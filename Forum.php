@@ -1,0 +1,250 @@
+<?php
+declare(strict_types=1);
+
+require __DIR__.'/Database.php';
+require_once __DIR__.'/Traffic.php';
+require_once __DIR__.'/FriendlyUrls.php';
+require __DIR__.'/Actions.php';
+require __DIR__.'/Media.php';
+require __DIR__.'/Views.php';
+require __DIR__.'/Appearance.php';
+require_once __DIR__.'/Themes.php';
+require_once __DIR__.'/AdminImports.php';
+require_once __DIR__.'/ThemeImport.php';
+require_once __DIR__.'/Content.php';
+require_once __DIR__.'/Events.php';
+require_once __DIR__.'/Gallery.php';
+require_once __DIR__.'/Editor.php';
+require_once __DIR__.'/Accounts.php';
+require_once __DIR__.'/AccountActivation.php';
+require_once __DIR__.'/Clubs.php';
+require_once __DIR__.'/Courses.php';
+require_once __DIR__.'/Blogs.php';
+require_once __DIR__.'/Feedback.php';
+require_once __DIR__.'/Commerce.php';
+require_once __DIR__.'/Achievements.php';
+require_once __DIR__.'/Privacy.php';
+require_once __DIR__.'/Statuses.php';
+require_once __DIR__.'/Moderation.php';
+require_once __DIR__.'/Participation.php';
+
+header_remove('X-Powered-By');
+header('X-CommunityEx: ready');
+header('X-CommunityEx-Version: '.VERSION);
+$challenge=challengeCsp(is_string($_GET['p']??null)?$_GET['p']:'');
+header("Content-Security-Policy: default-src 'self'; script-src 'self'$challenge; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+header('X-Content-Type-Options: nosniff');
+header('Referrer-Policy: same-origin');
+header('Permissions-Policy: camera=(), microphone=(), geolocation=()');
+header('Cache-Control: private, no-store');
+ini_set('display_errors','0');
+ini_set('session.use_strict_mode','1');
+ini_set('session.use_only_cookies','1');
+ini_set('session.use_trans_sid','0');
+$secure=(!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS']!=='off') || getenv('CX_HTTPS')==='1';
+session_name($secure?'__Host-communityex':'communityex');
+session_set_cookie_params(['path'=>'/','secure'=>$secure,'httponly'=>true,'samesite'=>'Lax']);
+$sessions=dataDir().'/sessions';
+if (!is_dir($sessions) && !@mkdir($sessions,0700) && !is_dir($sessions)) {
+    http_response_code(503); exit('Private session storage unavailable. Run the installer first.');
+}
+Traffic::admit(dataDir(),$sessions);
+ini_set('session.save_handler','files');
+ini_set('session.gc_probability','1');
+ini_set('session.gc_divisor','100');
+ini_set('session.gc_maxlifetime',(string)Assurance::idle());
+session_save_path($sessions);
+if (!session_start()) {http_response_code(503);exit('Session storage unavailable.');}
+if (Assurance::expired($_SESSION,time())) sessionFor(null);
+$_SESSION['touched']=time();
+$_SESSION['csrf']??=bin2hex(random_bytes(32));
+$me=null; $boards=[]; $admin=$staff=false; $scope='0'; $site='CommunityEx';
+function refreshViewer(): void {
+    global $me,$boards,$admin,$staff,$scope,$site;
+    $site=setting('title','CommunityEx');
+    $me=isset($_SESSION['uid']) ? one('SELECT * FROM users WHERE id=? AND version=? AND blocked=0',[$_SESSION['uid'],$_SESSION['version']]) : null;
+    $admin=($me['role']??'')==='admin';
+    $staff=$admin || ($me['role']??'')==='moderator';
+    $boards=accessible($me);
+    $scope=implode(',',array_map('intval',array_keys($boards)))?:'0';
+}
+function param(string $k,string $default=''): string {
+    $v=$_GET[$k]??$default;
+    ensure(is_string($v) && mb_check_encoding($v) && mb_strlen($v)<=250,'Invalid query.',400);
+    return trim($v);
+}
+function member(): int {
+    global $me;
+    ensure($me,'Sign in to continue.',403);
+    return $me['id'];
+}
+function board(int $id,bool $writing=false): array {
+    global $boards,$staff;
+    ensure(isset($boards[$id]),'Forum not found.',404);
+    $b=$boards[$id];
+    if ($writing) {
+        member();
+        ensure(!in_array($b['kind'],['category','redirect'],true) && (!$b['readonly']||$staff),'This forum is read only.',403);
+    }
+    return $b;
+}
+function topic(int $id,bool $writing=false): array {
+    global $staff;
+    $t=one('SELECT * FROM topics WHERE id=?',[$id]);
+    ensure($t && (!$t['hidden'] || $staff),'Topic not found.',404);
+    board($t['board'],$writing);
+    if ($writing) ensure(!$t['archived'] && (!$t['locked']||$staff),'This topic is closed.',403);
+    return $t;
+}
+function post(int $id,bool $writing=false): array {
+    global $staff;
+    $p=one('SELECT * FROM posts WHERE id=?',[$id]);
+    ensure($p && (!$p['hidden']||$staff),'Post not found.',404);
+    if (!$staff) ensure(!value('SELECT hidden FROM topics WHERE id=?',[$p['topic']]),'Post not found.',404);
+    topic($p['topic'],$writing);
+    return $p;
+}
+function threadFor(int $id): array {
+    $row=one('SELECT t.* FROM threads t JOIN participants p ON p.thread=t.id WHERE t.id=? AND p.user=?',[$id,member()]);
+    ensure($row,'Conversation not found.',404);
+    return $row;
+}
+function postUrl(int $id): string {
+    global $staff;
+    $p=post($id);
+    $cond=$staff?'':' AND hidden=0';
+    $n=value("SELECT count(*) FROM posts WHERE topic=? AND (created,id)<(?,?) $cond",[$p['topic'],$p['created'],$id]);
+    return '?p=topic&id='.$p['topic'].'&page='.(1+intdiv($n,postsPerPage())).'#post-'.$id;
+}
+function redirectTo(string $target): never {
+    global $action,$db;
+    if ($db instanceof PDO && in_array($action??'',['login','second','register','confirm','activate','activate-confirm','theme-pick','test-email'],true)) {
+        $kind=$action==='login' && isset($_SESSION['second'])?'login-challenge':$action;
+        Assurance::event($kind,(int)($_SESSION['uid']??0));
+    }
+    header('Location: '.FriendlyUrls::location($target),true,303);
+    exit;
+}
+function download(int $id): never {
+    $f=fileFor($id);
+    session_write_close();
+    $stream=null;
+    $size=$f['bytes'];
+    if (!$f['digest']) {
+        $opened=openLinkedFile($f);
+        ensure($opened,'Media is not available on this installation.',404);
+        [$stream,$size]=$opened;
+    }
+    if ($f['download'] && !isset($_SERVER['HTTP_RANGE']) && $_SERVER['REQUEST_METHOD']==='GET'
+        && value("SELECT 1 FROM media WHERE file=? AND root='downloads'",[$id])) query('UPDATE downloads SET hits=hits+1 WHERE id=?',[$f['download']]);
+    header("Content-Security-Policy: default-src 'none'; sandbox");
+    header('Content-Type: application/octet-stream');
+    header("Content-Disposition: attachment; filename=\"download\"; filename*=UTF-8''".rawurlencode($f['name']));
+    ob_end_clean();
+    $range=downloadRange($size,$_SERVER['HTTP_RANGE']??null);
+    if ($range!==null) {
+        if ($stream) sendStream($stream,...$range);
+        else sendChunks($f['digest'],...$range);
+    }
+    if ($stream) fclose($stream);
+    exit;
+}
+
+ob_start();
+try {
+    $loopback=PHP_SAPI==='cli-server' && in_array($_SERVER['REMOTE_ADDR'],['127.0.0.1','::1'],true)
+        && preg_match('/^(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?$/iD',$_SERVER['HTTP_HOST']??'');
+    ensure($secure || $loopback,'HTTPS is required.',403);
+    if (getenv('CX_LOCAL_ONLY')==='1') ensure($loopback,'This installation is local only.',403);
+    Assurance::startup($secure);
+    $requestPath=FriendlyUrls::requestPath($_SERVER);
+    if ($requestPath==='' && ($_GET['p']??'')==='setup') {
+        ensure(!Assurance::restricted(),'Browser setup is off.',403);
+        require_once __DIR__.'/SetupWeb.php';
+        setupWeb();
+    }
+    $db=connect();
+    $friendly=setting('friendly_urls','0')==='1';
+    FriendlyUrls::dispatch($requestPath,$friendly);
+    refreshViewer();
+    if ($requestPath==='forums/' && !$friendly && $admin) $_SESSION['notice']??='Friendly URL check passed.';
+    $route=param('p','home');
+    if ($_SERVER['REQUEST_METHOD']!=='POST') {
+        Assurance::gate($route,false);
+        maintenanceGate($route);
+    }
+    $id=(int)param('id','0');
+    $page=min(1000000,max(1,(int)param('page','1')));
+    $offset=($page-1)*PAGE;
+    if ($_SERVER['REQUEST_METHOD']==='POST') {
+        ensure(is_string($_POST['csrf']??null) && hash_equals($_SESSION['csrf'],$_POST['csrf']),'Form expired. Reload and try again.',403);
+        $action=field('action',40);
+        Assurance::gate($action,true);
+        maintenanceGate($action,true);
+        $target=(int)field('id',16,false);
+        $remote=Traffic::address($_SERVER['REMOTE_ADDR']);
+        if ($action==='theme-pick') {
+            throttle('themes:'.$remote,40,300);
+            redirectTo(atomic(function(){refreshViewer();return pickTheme();}));
+        }
+        if (in_array($action,['login','register'],true)) {
+            throttle('account:'.$remote,20,600);
+            if ($action==='register') throttle('signup:'.$remote,6,3600);
+            if ($action==='register') ensure(setting('registration')==='open','Registration is closed.',403);
+            requireChallenge($action);
+            redirectTo(authenticate($action));
+        }
+        if ($action==='activate' || $action==='activate-confirm') redirectTo(activationAction($action));
+        if ($action==='confirm' || $action==='second') {
+            throttle('confirm:'.$remote,15,300);
+            redirectTo($action==='confirm'?confirmSignup():secondLogin());
+        }
+        member();
+        throttle('write:'.$me['id'],70,60);
+        if ($admin && $action==='manage-download-listing') prepareManagedDownload();
+        // Migration controls its own transaction, including rollback of a preview.
+        if (in_array($action,['import-preview','import-apply'],true)) redirectTo(adminImportAction($action));
+        if ($action==='test-email') redirectTo(testAdminEmail());
+        if ($action==='editor-preview') editorPreview();
+        if (str_starts_with($action,'two-step-') || $action==='password' ||
+            ($action==='privacy-case' && ($_POST['decision']??'')==='release')) throttle('security:'.$me['id'],10,300);
+        screenPost($action);
+        if (in_array($action,['create','reply','send','gallery-upload'],true)) throttle('publish:'.$me['id'],15,60);
+        $dest=atomic(function() use ($action,$target){
+            refreshViewer();
+            member();
+            Assurance::gate($action,true);
+            maintenanceGate($action,true);
+            enforcePublishingLimits($action,$target);
+            $actor=member();
+            $next=change($action,$target);
+            Assurance::event($action,$actor,$target);
+            return $next;
+        });
+        redirectTo($dest);
+    }
+    ensure(in_array($_SERVER['REQUEST_METHOD'],['GET','HEAD'],true),'Method not allowed.',405);
+    if ($me && $me['seen']<time()-300) query('UPDATE users SET seen=? WHERE id=?',[time(),$me['id']]);
+    if ($route==='art') serveArt(param('slot'));
+    if ($route==='theme-css') themeStylesheet($id);
+    if ($route==='gallery-file') serveGalleryFile($id,param('size','photo'));
+    if ($route==='preview') previewImage($id);
+    if ($route==='file') download($id);
+    if ($route==='jump') redirectTo(postUrl($id));
+    render($route,$id);
+} catch (Throwable $e) {
+    ob_clean();
+    $status=$e instanceof Problem ? (int)$e->getCode() : 500;
+    if ($status<400 || $status>599) $status=422;
+    if ($status===500) error_log('CommunityEx: request failed in '.basename($e->getFile()).' at line '.$e->getLine());
+    if (isset($db) && $db instanceof PDO && $_SERVER['REQUEST_METHOD']==='POST') {
+        $label=in_array($action??'',['login','second','register','activate','confirm','password'],true)?$action:'write';
+        try {Assurance::event($label,(int)($me['id']??0),0,$status>=500?'error':'denied');}
+        catch (Throwable) {error_log('CommunityEx: unable to seal request outcome.');}
+    }
+    if (Assurance::restricted() && isset($action) && $status>=500) sessionFor(null);
+    http_response_code($status);
+    $msg=$e instanceof Problem ? $e->getMessage() : 'Something went wrong. Please try again.';
+    echo '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CommunityEx</title><link rel="stylesheet" href="theme.css"><main class="wrap narrow"><section class="card pad"><h1>'.esc($msg).'</h1><p><a href="./">Back to forums</a> &nbsp; <a href="?p=login">Sign in</a></p></section></main></html>';
+}
+echo FriendlyUrls::html(ob_get_clean());

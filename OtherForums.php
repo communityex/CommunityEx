@@ -1,0 +1,342 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Experimental MySQL adapters. Column allowlists prevent password hashes,
+ * recovery tokens and unrelated data from entering the temporary database.
+ */
+final class OtherForums {
+    private const PHPBB=[
+        'groups'=>'group_id group_name',
+        'users'=>'user_id username user_email group_id user_regdate user_type user_lastvisit',
+        'user_group'=>'group_id user_id user_pending',
+        'forums'=>'forum_id parent_id forum_name forum_desc forum_type forum_status left_id',
+        'topics'=>'topic_id forum_id topic_title topic_poster topic_time topic_status topic_type topic_visibility topic_approved topic_views topic_moved_id',
+        'posts'=>'post_id topic_id poster_id post_username post_time post_text post_visibility post_approved post_edit_time',
+        'attachments'=>'attach_id post_msg_id in_message is_orphan physical_filename real_filename filesize',
+        'topics_watch'=>'topic_id user_id',
+        'bookmarks'=>'topic_id user_id'
+    ];
+    private const XF=[
+        'user_group'=>'user_group_id title',
+        'user'=>'user_id username email user_group_id secondary_group_ids register_date user_state is_banned last_activity',
+        'node'=>'node_id parent_node_id node_type_id title description display_order',
+        'thread'=>'thread_id node_id title user_id post_date discussion_open sticky discussion_state view_count discussion_type',
+        'post'=>'post_id thread_id user_id username post_date message message_state last_edit_date',
+        'thread_watch'=>'thread_id user_id'
+    ];
+    private const SMF=[
+        'membergroups'=>'id_group group_name',
+        'members'=>'id_member member_name real_name email_address date_registered last_login id_group additional_groups id_post_group is_activated',
+        'ban_items'=>'id_member',
+        'categories'=>'id_cat name cat_order',
+        'boards'=>'id_board id_cat id_parent name description board_order redirect',
+        'topics'=>'id_topic id_board id_first_msg locked is_sticky num_views approved id_redirect_topic',
+        'messages'=>'id_msg id_topic id_member poster_name poster_time subject body modified_time approved',
+        'log_notify'=>'id_member id_topic id_board',
+        'attachments'=>'id_attach id_msg id_folder attachment_type filename file_hash size approved'
+    ];
+    private const MYBB=[
+        'usergroups'=>'gid title isbannedgroup',
+        'users'=>'uid username email usergroup additionalgroups regdate lastactive reputation',
+        'banned'=>'uid',
+        'awaitingactivation'=>'uid type',
+        'forums'=>'fid pid name description type disporder active open link',
+        'threads'=>'tid fid subject uid username dateline closed sticky views visible',
+        'posts'=>'pid tid uid username dateline message edittime visible',
+        'threadsubscriptions'=>'uid tid',
+        'forumsubscriptions'=>'uid fid',
+        'attachments'=>'aid pid filename attachname filesize visible'
+    ];
+    private const REQUIRED=[
+        'phpbb'=>['users'=>'user_id','groups'=>'group_id','forums'=>'forum_id','topics'=>'topic_id','posts'=>'post_id'],
+        'xenforo'=>['user'=>'user_id','user_group'=>'user_group_id','node'=>'node_id','thread'=>'thread_id','post'=>'post_id'],
+        'smf'=>['membergroups'=>'id_group group_name','members'=>'id_member','categories'=>'id_cat name',
+            'boards'=>'id_board id_cat id_parent name','topics'=>'id_topic id_board id_first_msg',
+            'messages'=>'id_msg id_topic poster_time subject body'],
+        'mybb'=>['usergroups'=>'gid title','users'=>'uid username','forums'=>'fid pid type name',
+            'threads'=>'tid fid subject dateline','posts'=>'pid tid dateline message']
+    ];
+    private array $map;
+    private PDO $db;
+    private array $found=[];
+    private array $skipped=[];
+    private string $prefix;
+    public function __construct(private readonly string $family,?string $prefix=null) {
+        $this->map=match ($family) {
+            'phpbb'=>self::PHPBB,'xenforo'=>self::XF,'smf'=>self::SMF,'mybb'=>self::MYBB,
+            default=>throw new Problem('Choose phpbb, xenforo, smf or mybb.')
+        };
+        $this->prefix=$prefix??($family==='xenforo'?'xf_':$family.'_');
+        ensure(preg_match('/^[A-Za-z0-9_]*$/D',$this->prefix),'Use an alphanumeric table prefix with optional underscores.');
+        $this->db=new PDO('sqlite:',null,null,[PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+        $this->db->beginTransaction();
+        foreach ($this->map as $table=>$fields) {
+            $names=implode(' TEXT, ',explode(' ',$fields));
+            $this->db->exec("CREATE TABLE src_$table ($names TEXT)");
+        }
+    }
+    private function prepare(string $table,array $fields): ?Closure {
+        if (!str_starts_with($table,$this->prefix)) return null;
+        $name=substr($table,strlen($this->prefix));
+        if (!isset($this->map[$name])) return null;
+        $cols=array_values(array_intersect(explode(' ',$this->map[$name]),$fields));
+        ensure($cols,"Unsupported schema for $table.");
+        $this->found[$name]=array_unique(array_merge($this->found[$name]??[],$cols));
+        $list=implode(',',$cols);
+        $marks=implode(',',array_fill(0,count($cols),'?'));
+        $stmt=$this->db->prepare("INSERT INTO src_$name ($list) VALUES ($marks)");
+        return static function($r) use($cols,$stmt) {
+            $stmt->execute(array_map(static fn($k)=>$r[$k]??null,$cols));
+        };
+    }
+    private function scan(string $sql): PDOStatement {return $this->db->query($sql);}
+    private function validateTables(): void {
+        foreach (self::REQUIRED[$this->family] as $table=>$columns) {
+            ensure(isset($this->found[$table]),"Missing tables. Check forum type and prefix (expected $table).");
+            $keys=explode(' ',$columns);
+            $missing=array_diff($keys,$this->found[$table]);
+            ensure(!$missing,"Missing fields in $table: ".implode(', ',$missing));
+            $this->db->exec("CREATE UNIQUE INDEX pk_$table ON src_$table ($keys[0])");
+        }
+        // Apply the same exclusions to topics, posts, subscriptions and files.
+        // All views are in the temporary SQLite store. The dump stays read-only.
+        if ($this->family==='smf') {
+            ensure(array_intersect(['member_name','real_name'],$this->found['members']),'Missing SMF member names.');
+            $this->db->exec("CREATE TEMP VIEW transfer_topics AS SELECT * FROM src_topics WHERE COALESCE(id_redirect_topic,'0')='0'");
+            $this->db->exec('CREATE TEMP VIEW transfer_posts AS SELECT m.* FROM src_messages m JOIN transfer_topics t ON t.id_topic=m.id_topic');
+            // A missing board ID could otherwise accidentally match a generated category ID.
+            ensure(!$this->scan('SELECT 1 FROM transfer_topics t LEFT JOIN src_boards b ON t.id_board=b.id_board WHERE b.id_board IS NULL LIMIT 1')->fetchColumn(),'Missing SMF board for topic.');
+            $this->skipped['redirects']=(int)$this->scan("SELECT count(*) FROM src_topics WHERE id_redirect_topic<>'0'")->fetchColumn();
+            $this->skipped['unlinked posts']=(int)$this->scan('SELECT count(*) FROM src_messages m LEFT JOIN src_topics t ON t.id_topic=m.id_topic WHERE t.id_topic IS NULL')->fetchColumn();
+        } elseif ($this->family==='mybb') {
+            $this->db->exec("CREATE TEMP VIEW transfer_topics AS SELECT * FROM src_threads
+                WHERE COALESCE(visible,'0')<>'-2' AND COALESCE(closed,'') NOT LIKE 'moved|%'");
+            $this->db->exec("CREATE TEMP VIEW transfer_posts AS SELECT p.* FROM src_posts p JOIN transfer_topics t ON p.tid=t.tid WHERE COALESCE(p.visible,'0')<>'-2'");
+            $this->skipped['redirects']=(int)$this->scan("SELECT count(*) FROM src_threads WHERE closed LIKE 'moved|%'")->fetchColumn();
+            $this->skipped['draft topics']=(int)$this->scan("SELECT count(*) FROM src_threads WHERE visible='-2'")->fetchColumn();
+            $this->skipped['draft posts']=(int)$this->scan("SELECT count(*) FROM src_posts WHERE visible='-2'")->fetchColumn();
+            $this->skipped['unlinked posts']=(int)$this->scan("SELECT count(*) FROM src_posts p LEFT JOIN src_threads t ON p.tid=t.tid WHERE t.tid IS NULL AND COALESCE(p.visible,'0')<>'-2'")->fetchColumn();
+        }
+    }
+    private function smfAndMybb(string $kind): Generator {
+        $smf=$this->family==='smf';
+        switch ($kind) {
+            case 'groups':
+                $q=$smf?'SELECT id_group id,group_name name FROM src_membergroups':'SELECT gid id,title name FROM src_usergroups';
+                foreach ($this->scan($q) as $r) if ((int)$r['id']>0) yield $r;
+                return;
+            case 'members':
+                $q=$smf?
+                    "SELECT id_member id,COALESCE(NULLIF(real_name,''),member_name) name,email_address email,date_registered joined,last_login seen,
+                        id_group main,additional_groups extra,id_post_group post_group,0 reputation,
+                        (COALESCE(is_activated,'0')<>'1' OR id_member IN (SELECT id_member FROM src_ban_items WHERE id_member IS NOT NULL)) blocked
+                     FROM src_members":
+                    "SELECT uid id,username name,email,regdate joined,lastactive seen,usergroup main,additionalgroups extra,NULL post_group,reputation,
+                        (usergroup='5' OR usergroup IN (SELECT gid FROM src_usergroups WHERE isbannedgroup='1')
+                        OR uid IN (SELECT uid FROM src_banned) OR uid IN (SELECT uid FROM src_awaitingactivation WHERE type='r')) blocked
+                     FROM src_users";
+                $keys=$smf?'SELECT id_group FROM src_membergroups':'SELECT gid FROM src_usergroups';
+                $groups=array_fill_keys($this->scan($keys)->fetchAll(PDO::FETCH_COLUMN),true);
+                foreach ($this->scan($q) as $r) {
+                    $main=(int)$r['main'];
+                    $extra=[];
+                    foreach ([...explode(',',(string)$r['extra']),$r['post_group']] as $group) {
+                        $group=trim((string)$group);
+                        if ($group==='' || $group==='0') continue;
+                        if (!ctype_digit($group) || !isset($groups[$group])) {
+                            $this->skipped['unknown secondary groups']=1+($this->skipped['unknown secondary groups']??0);
+                            continue;
+                        }
+                        if ((int)$group!==$main) $extra[$group]=(int)$group;
+                    }
+                    // SMF group zero means ordinary members and has no membergroups row.
+                    yield ['id'=>$r['id'],'name'=>$r['name'],'email'=>$r['email'],'joined'=>(int)$r['joined'],'lastActivity'=>(int)$r['seen'],
+                        'primaryGroup'=>$main>0 && isset($groups[$main])?$main:null,'secondaryGroups'=>array_values($extra),
+                        'reputationPoints'=>(int)$r['reputation'],'banned'=>(bool)$r['blocked'] || ($main>0 && !isset($groups[$main]))];
+                }
+                return;
+            case 'forums':
+                if ($smf) {
+                    // SMF stores categories and boards in separate ID spaces. Preserve
+                    // board IDs, then assign category IDs above the largest board ID.
+                    $base=(int)$this->scan('SELECT max(CAST(id_board AS INTEGER)) FROM src_boards')->fetchColumn();
+                    foreach ($this->scan('SELECT * FROM src_categories') as $r)
+                        yield ['id'=>$base+(int)$r['id_cat'],'type'=>'category','name'=>$r['name'],'position'=>(int)$r['cat_order'],'sourceCategory'=>$r['id_cat']];
+                    foreach ($this->scan('SELECT * FROM src_boards') as $r) {
+                        $parent=(int)$r['id_parent'];
+                        ensure($parent>=0 && $parent<=$base && ($parent>0 || (int)$r['id_cat']>0),'Invalid SMF board hierarchy.');
+                        yield ['id'=>$r['id_board'],'name'=>$r['name'],'description'=>$r['description'],'position'=>(int)$r['board_order'],
+                            'parentId'=>$parent?:$base+(int)$r['id_cat'],'readonly'=>!empty($r['redirect'])];
+                    }
+                } else {
+                    foreach ($this->scan('SELECT * FROM src_forums') as $r)
+                        yield ['id'=>$r['fid'],'name'=>$r['name'],'description'=>$r['description'],'position'=>(int)$r['disporder'],
+                            'type'=>$r['type']==='c'?'category':'discussions','parentId'=>$r['pid'],
+                            'readonly'=>$r['open']!=='1' || $r['active']!=='1' || !empty($r['link'])];
+                }
+                return;
+            case 'topics':
+                if ($smf) {
+                    // The subject, date and author belong to the opening message.
+                    $q='SELECT t.*,m.subject,m.poster_time,m.poster_name,m.approved first_approved,u.id_member author
+                        FROM transfer_topics t LEFT JOIN src_messages m ON m.id_msg=t.id_first_msg AND m.id_topic=t.id_topic
+                        LEFT JOIN src_members u ON u.id_member=m.id_member';
+                    foreach ($this->scan($q) as $r) {
+                        ensure(isset($r['subject'],$r['poster_time']),'Missing SMF first message for topic '.$r['id_topic'].'.');
+                        yield ['id'=>$r['id_topic'],'forum'=>$r['id_board'],'title'=>plain($r['subject']),'date'=>(int)$r['poster_time'],
+                            'author'=>['id'=>(int)$r['author'],'name'=>$r['poster_name']],'firstPost'=>['id'=>$r['id_first_msg']],
+                            'locked'=>$r['locked']!=='0','pinned'=>!empty($r['is_sticky']),'views'=>(int)$r['num_views'],
+                            'hidden'=>$r['approved']!=='1' || $r['first_approved']!=='1'];
+                    }
+                } else {
+                    foreach ($this->scan('SELECT t.*,u.uid author FROM transfer_topics t LEFT JOIN src_users u ON t.uid=u.uid') as $r)
+                        yield ['id'=>$r['tid'],'forum'=>$r['fid'],'title'=>plain($r['subject']),'date'=>(int)$r['dateline'],
+                            'author'=>['id'=>(int)$r['author'],'name'=>$r['username']],'locked'=>$r['closed']!=='0',
+                            'pinned'=>!empty($r['sticky']),'views'=>(int)$r['views'],'hidden'=>$r['visible']!=='1'];
+                }
+                return;
+            case 'posts':
+                $q=$smf?
+                    'SELECT id_msg id,id_topic topic,u.id_member author,poster_name name,poster_time created,modified_time edited,body,approved visible
+                     FROM transfer_posts p LEFT JOIN src_members u ON u.id_member=p.id_member':
+                    'SELECT pid id,tid topic,u.uid author,p.username name,dateline created,edittime edited,message body,visible
+                     FROM transfer_posts p LEFT JOIN src_users u ON u.uid=p.uid';
+                foreach ($this->scan($q) as $r)
+                    yield ['id'=>$r['id'],'item_id'=>$r['topic'],'author'=>['id'=>(int)$r['author'],'name'=>$r['name']],
+                        'date'=>(int)$r['created'],'edited'=>(int)$r['edited']?:null,'content'=>$r['body'],'hidden'=>$r['visible']!=='1'];
+                return;
+            case 'follows':
+                yield from $this->scan($smf?
+                    'SELECT DISTINCT w.id_member member,w.id_topic topic FROM src_log_notify w JOIN src_members u ON w.id_member=u.id_member JOIN transfer_topics t ON w.id_topic=t.id_topic':
+                    'SELECT DISTINCT w.uid member,w.tid topic FROM src_threadsubscriptions w JOIN src_users u ON w.uid=u.uid JOIN transfer_topics t ON w.tid=t.tid');
+                return;
+            case 'boardFollows':
+                yield from $this->scan($smf?
+                    "SELECT DISTINCT w.id_member member,w.id_board forum FROM src_log_notify w JOIN src_members u ON w.id_member=u.id_member JOIN src_boards b ON w.id_board=b.id_board WHERE COALESCE(w.id_topic,'0')='0'":
+                    'SELECT DISTINCT w.uid member,w.fid forum FROM src_forumsubscriptions w JOIN src_users u ON w.uid=u.uid JOIN src_forums f ON w.fid=f.fid');
+                return;
+            case 'media':
+                $q=$smf?
+                    "SELECT a.id_attach id,a.id_msg parent,a.filename,a.size bytes,a.file_hash,a.id_folder FROM src_attachments a
+                     JOIN transfer_posts p ON p.id_msg=a.id_msg WHERE a.attachment_type='0' AND a.approved='1'":
+                    "SELECT a.aid id,a.pid parent,a.filename,a.filesize bytes,a.attachname FROM src_attachments a
+                     JOIN transfer_posts p ON p.pid=a.pid WHERE a.visible='1'";
+                foreach ($this->scan($q) as $r) {
+                    if ($smf && !preg_match('/^[a-f0-9]{40}$/iD',$r['file_hash']??'')) {
+                        $this->skipped['legacy filenames']=1+($this->skipped['legacy filenames']??0);
+                        continue;
+                    }
+                    $path=$smf?$r['id'].'_'.$r['file_hash']:$r['attachname'];
+                    if (!$path || preg_match('~[\x00-\x1f:\\\\]|(^|/)\.{0,2}(/|$)~',$path)) {
+                        $this->skipped['invalid paths']=1+($this->skipped['invalid paths']??0);
+                        continue;
+                    }
+                    yield ['id'=>$r['id'],'kind'=>'post','parent'=>$r['parent'],'root'=>'uploads','path'=>$path,
+                        'name'=>$r['filename']?:basename($path),'bytes'=>(int)$r['bytes'],'sourceFolder'=>$r['id_folder']??null];
+                }
+        }
+    }
+    private function records(string $kind): Generator {
+        if ($this->family==='smf' || $this->family==='mybb') {
+            yield from $this->smfAndMybb($kind);
+            return;
+        }
+        $bb=$this->family==='phpbb';
+        switch ($kind) {
+            case 'groups':
+                $q=$bb?'SELECT group_id id,group_name name FROM src_groups':'SELECT user_group_id id,title name FROM src_user_group';
+                foreach ($this->scan($q) as $row) yield $row;
+                return;
+            case 'members':
+                $q=$bb?
+                    "SELECT u.*,group_concat(g.group_id) secondary FROM src_users u LEFT JOIN src_user_group g ON u.user_id=g.user_id AND g.user_pending='0' GROUP BY u.user_id":
+                    "SELECT *,secondary_group_ids secondary FROM src_user";
+                foreach ($this->scan($q) as $r) {
+                    if ($bb && (int)$r['user_id']===1) continue;
+                    $blocked=$bb?!in_array($r['user_type'],['0','3'],true):($r['user_state']!=='valid' || !empty($r['is_banned']));
+                    yield ['id'=>(int)$r['user_id'],'name'=>$r['username'],'email'=>$bb?$r['user_email']:$r['email'],
+                        'joined'=>(int)($bb?$r['user_regdate']:$r['register_date']),'lastActivity'=>(int)($bb?$r['user_lastvisit']:$r['last_activity']),
+                        'primaryGroup'=>(int)($bb?$r['group_id']:$r['user_group_id'])?:null,
+                        'secondaryGroups'=>array_values(array_filter(array_map('intval',explode(',',(string)$r['secondary'])))),'banned'=>$blocked];
+                }
+                return;
+            case 'forums':
+                if ($bb) {
+                    foreach ($this->scan('SELECT * FROM src_forums') as $r) {
+                        yield ['id'=>$r['forum_id'],'name'=>$r['forum_name'],'description'=>$r['forum_desc'],'parentId'=>$r['parent_id'],
+                            'type'=>$r['forum_type']==='0'?'category':'discussions','position'=>(int)$r['left_id'],'readonly'=>$r['forum_status']!=='0' || $r['forum_type']==='2'];
+                    }
+                    if ($this->scan("SELECT COUNT(*) FROM src_topics WHERE forum_id='0'")->fetchColumn())
+                        yield ['id'=>2147483647,'name'=>'Global announcements','readonly'=>true];
+                } else foreach ($this->scan('SELECT * FROM src_node') as $r) {
+                    yield ['id'=>$r['node_id'],'name'=>$r['title'],'parentId'=>$r['parent_node_id'],'description'=>$r['description'],
+                        'position'=>(int)$r['display_order'],'type'=>$r['node_type_id']==='Forum'?'discussions':'category'];
+                }
+                return;
+            case 'topics':
+                $q=$bb?"SELECT t.*,u.user_id uid FROM src_topics t LEFT JOIN src_users u ON u.user_id=t.topic_poster":
+                    "SELECT t.*,u.user_id uid FROM src_thread t LEFT JOIN src_user u ON u.user_id=t.user_id";
+                foreach ($this->scan($q) as $r) {
+                    if (($bb && !empty($r['topic_moved_id'])) || (!$bb && $r['discussion_type']==='redirect')) {
+                        $this->skipped['redirects']=1+($this->skipped['redirects']??0);
+                        continue;
+                    }
+                    $id=$bb?$r['topic_id']:$r['thread_id'];
+                    $author=(int)$r['uid'];
+                    yield ['id'=>$id,'forum'=>$bb?((int)$r['forum_id']?:2147483647):$r['node_id'],
+                        'title'=>$bb?$r['topic_title']:$r['title'],'date'=>(int)($bb?$r['topic_time']:$r['post_date']),
+                        'author'=>$bb && $author===1?0:$author,'locked'=>$bb?$r['topic_status']!=='0':$r['discussion_open']!=='1',
+                        'views'=>(int)($bb?$r['topic_views']:$r['view_count']),'pinned'=>$bb?!empty($r['topic_type']):!empty($r['sticky']),
+                        'hidden'=>$bb?($r['topic_visibility']??$r['topic_approved'])!=='1':$r['discussion_state']!=='visible'];
+                }
+                return;
+            case 'posts':
+                $q=$bb?'SELECT p.*,u.user_id uid FROM src_posts p LEFT JOIN src_users u ON u.user_id=p.poster_id':
+                    'SELECT p.*,u.user_id uid FROM src_post p LEFT JOIN src_user u ON u.user_id=p.user_id';
+                foreach ($this->scan($q) as $r) {
+                    $author=(int)$r['uid'];
+                    yield ['id'=>$r['post_id'],'item_id'=>$bb?$r['topic_id']:$r['thread_id'],'date'=>(int)($bb?$r['post_time']:$r['post_date']),
+                        'author'=>['id'=>$bb && $author===1?0:$author,'name'=>$bb?$r['post_username']:$r['username']],
+                        'content'=>$bb?$r['post_text']:$r['message'],'edited'=>(int)($bb?$r['post_edit_time']:$r['last_edit_date'])?:null,
+                        'hidden'=>$bb?($r['post_visibility']??$r['post_approved'])!=='1':$r['message_state']!=='visible'];
+                }
+                return;
+            case 'follows':case 'bookmarks':
+                if (!$bb && $kind==='bookmarks') return;
+                $table=$kind==='bookmarks'?'bookmarks':($bb?'topics_watch':'thread_watch');
+                $q=$bb?"SELECT w.user_id member,w.topic_id topic FROM src_$table w JOIN src_users u ON u.user_id=w.user_id JOIN src_topics t ON t.topic_id=w.topic_id WHERE u.user_id!='1' AND COALESCE(t.topic_moved_id,'0')='0'":
+                    "SELECT w.user_id member,w.thread_id topic FROM src_thread_watch w JOIN src_user u ON u.user_id=w.user_id JOIN src_thread t ON w.thread_id=t.thread_id WHERE COALESCE(t.discussion_type,'')!='redirect'";
+                foreach ($this->scan($q) as $r) yield $r;
+                return;
+            case 'media':
+                if (!$bb) return;
+                foreach ($this->scan("SELECT a.* FROM src_attachments a JOIN src_posts p ON p.post_id=a.post_msg_id WHERE a.in_message='0' AND a.is_orphan='0'") as $a) {
+                    yield ['id'=>$a['attach_id'],'kind'=>'post','parent'=>$a['post_msg_id'],'root'=>'uploads',
+                        'path'=>$a['physical_filename'],'name'=>$a['real_filename'],'bytes'=>(int)$a['filesize']];
+                }
+        }
+    }
+    public function convert(string $input,string $dest): array {
+        ensure($dest!=='' && !file_exists($dest) && mkdir($dest,0700,true),'Supply a new snapshot directory.');
+        ensure(!str_starts_with(strtolower(realpath($dest).DIRECTORY_SEPARATOR),strtolower(__DIR__.DIRECTORY_SEPARATOR.'public'.DIRECTORY_SEPARATOR)),'Choose a private directory.');
+        (new DumpReader())->read($input,$this->prepare(...));
+        $this->validateTables();
+        $this->db->commit();
+        $version=match($this->family){'phpbb'=>3,'mybb'=>1,default=>2};
+        $m=['format'=>1,'source'=>$this->family,'version'=>$version,'files'=>[]];
+        $kinds=['groups','members','forums','topics','posts','follows','bookmarks','media'];
+        if (in_array($this->family,['smf','mybb'],true)) $kinds[]='boardFollows';
+        foreach ($kinds as $kind)
+            $m['files'][$kind]=snapshotFile($dest,$kind,$this->records($kind));
+        if (in_array($this->family,['smf','mybb'],true)) {
+            $all=(int)$this->scan('SELECT count(*) FROM src_attachments')->fetchColumn();
+            $this->skipped['unlinked or excluded attachments']=$all-$m['files']['media']['rows']
+                -($this->skipped['legacy filenames']??0)-($this->skipped['invalid paths']??0);
+        }
+        $m['skipped']=$this->skipped;
+        $json=json_encode($m,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR);
+        ensure(file_put_contents($dest.'/manifest.json',$json)===strlen($json),'Cannot save snapshot.');
+        return $m;
+    }
+}

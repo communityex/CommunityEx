@@ -1,0 +1,1143 @@
+'use strict';
+
+(() => {
+    // The editable DOM is a view. Store lines and inline runs, never HTML, in
+    // the draft and history. Untouched source lines retain their original spelling.
+    const marks = {bold:'**', italic:'*', strike:'~~', underline:'++', inline:'`'};
+    const tags = {bold:'strong', italic:'em', strike:'del', underline:'u', inline:'code'};
+    const blocks = {heading:'h2', subhead:'h3', heading3:'h4', quote:'div', bullets:'li', numbers:'li', code:'code'};
+    const groups = {quote:'blockquote', bullets:'ul', numbers:'ol', code:'pre'};
+    const prefixes = {heading:'# ', subhead:'## ', heading3:'### ', quote:'> ', bullets:'- '};
+    const text = line => line.runs.map(r => r.text).join('');
+    const width = line => line.runs.reduce((n,r) => n + r.text.length, 0);
+    const point = (row,col) => ({row,col});
+    const same = (a,b) => a.row === b.row && a.col === b.col;
+    const caret = a => ({a,b:a});
+    const edit = (type,runs) => ({type,runs:compact(runs)});
+    const stylesEqual = (a,b) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => a[k] === b[k]);
+    function compact(runs) {
+        const result = [];
+        for (const run of runs) {
+            if (!run.text) continue;
+            const last = result[result.length-1];
+            if (last && stylesEqual(last.style,run.style)) last.text += run.text;
+            else result.push({...run});
+        }
+        return result;
+    }
+    function slice(line,start,end=Infinity) {
+        const result = [];
+        let at = 0;
+        for (const r of line.runs) {
+            const part = r.text.slice(Math.max(0,start-at), Math.max(0,end-at));
+            if (part) result.push({text:part,style:r.style});
+            at += r.text.length;
+            if (at >= end) break;
+        }
+        return result;
+    }
+    function webAddress(value) {
+        if (!/^https?:\/\//i.test(value) || /[\\\s<>"`]/.test(value) || value.length > 2048) return '';
+        try {
+            const url = new URL(value);
+            if (!url.hostname || url.username || url.password) return '';
+            return value;
+        } catch { return ''; }
+    }
+
+    // Match Editor.php's bounded inline grammar. Every match is turned into
+    // text nodes and a small fixed set of elements, including on source reload.
+    function inline(value,links,style={},depth=0) {
+        if (depth >= 4 || !/[`[*_~:+]/.test(value)) return [{text:value,style}];
+        const rx = /`([^`]+)`|\[([^\[\]]{1,300})\]\((https?:\/\/(?:[^\s<>"()]|\([^\s<>"()]*\))+)\)|(https?:\/\/[^\s<>"`]+)|(?<!\*)\*\*\*(?=\S)(.{1,2048}?)(?<!\s)\*\*\*(?!\*)|(?<!\*)\*\*(?=\S)(.{1,2048}?)(?<!\s)\*\*(?!\*)|(?<!\*)\*(?=[^\s*])([^*]{1,2048})(?<!\s)\*(?!\*)|(?<!\w)_(?=[^\s_])([^_]{1,2048})(?<!\s)_(?!\w)|~~(?=\S)(.{1,2048}?)(?<!\s)~~|\+\+(?=\S)(.{1,2048}?)(?<!\s)\+\+/giu;
+        const runs = [];
+        const plain = str => { if (str) runs.push({text:str,style}); };
+        let at = 0;
+        for (const m of value.matchAll(rx)) {
+            plain(value.slice(at,m.index));
+            at = m.index + m[0].length;
+            if (m[1]) runs.push({text:m[1],style:{...style,inline:true}});
+            else if (m[3] || m[4]) {
+                let url = m[3] || m[4].replace(/[.,!?;:']+$/,'');
+                if (m[4] && url.endsWith(')') && url.split('(').length < url.split(')').length) url = url.slice(0,-1);
+                if (!links || !webAddress(url)) plain(m[0]);
+                else if (m[2]) runs.push(...inline(m[2],false,{...style,link:url},depth+1));
+                else {
+                    runs.push({text:url,style:{...style,link:url}});
+                    plain(m[4].slice(url.length));
+                }
+            } else {
+                const next = m[5] ? {bold:true,italic:true} : m[6] ? {bold:true} :
+                    m[7] || m[8] ? {italic:true} : m[9] ? {strike:true} : {underline:true};
+                runs.push(...inline(m.slice(5).find(Boolean),links,{...style,...next},depth+1));
+            }
+        }
+        plain(value.slice(at));
+        return runs;
+    }
+
+    function parse(source,links) {
+        const rows = [];
+        const input = source.replace(/\r\n?/g,'\n').split('\n');
+        const fence = /^\s*(?:```|‵‵‵)(?:[a-z0-9_+.-]{1,24})?\s*$/i;
+        for (let i=0; i<input.length; i++) {
+            const raw = input[i];
+            if (fence.test(raw)) {
+                const block = {open:raw,close:''};
+                const start = rows.length;
+                while (++i < input.length && !fence.test(input[i])) {
+                    rows.push({type:'code',block,raw:input[i],runs:[{text:input[i],style:{}}]});
+                }
+                block.close = input[i] || '';
+                if (start === rows.length) rows.push({type:'code',block,runs:[]});
+                continue;
+            }
+            const m = raw.match(/^(>|[-*+]|\d{1,6}[.)]|#{1,3})\s+(.*)$/);
+            let type = 'plain';
+            if (m) type = ({'>':'quote','#':'heading','##':'subhead','###':'heading3'})[m[1]] ||
+                (/^\d/.test(m[1]) ? 'numbers' : 'bullets');
+            rows.push({type,raw,runs:compact(inline(m ? m[2] : raw,links))});
+        }
+        return rows;
+    }
+
+    // Keep enclosing marks open across adjacent runs with mixed formatting.
+    function serializeRuns(runs) {
+        const out = [];
+        const stack = [];
+        function close(n,next) {
+            while (stack.length > n) {
+                const {key,url,mark,start} = stack.pop();
+                const body = out.splice(start).join('');
+                if (key === 'link') {
+                    const bare = body===url && (!next || /^\s/.test(next.text));
+                    out.push(bare ? url : '[' + body + '](' + url + ')');
+                }
+                else if (!body.trim()) out.push(body);
+                else {
+                    const content = body.trim();
+                    const offset = body.indexOf(content);
+                    // Two neighboring star runs can otherwise be read back as
+                    // one triple delimiter. Use the alternate emphasis syntax.
+                    const adjacent = out.at(-1)?.endsWith('*') || next?.style.bold;
+                    const delimiter = key==='italic' && adjacent && !stack.some(m=>m.key==='bold') ? '_' : mark;
+                    out.push(body.slice(0,offset) + delimiter + content + delimiter + body.slice(offset+content.length));
+                }
+            }
+        }
+        for (const run of runs) {
+            const {text,style} = run;
+            const keys = ['link','underline','strike','bold','italic','inline'].filter(k=>style[k]);
+            let keep = 0;
+            while (keep < stack.length && stack[keep].key===keys[keep] && style[keys[keep]]===stack[keep].url) keep++;
+            close(keep,run);
+            for (const key of keys.slice(keep)) {
+                stack.push({key,url:style[key],mark:marks[key],start:out.length});
+            }
+            out.push(text);
+        }
+        close(0);
+        return out.join('');
+    }
+    function serialize(rows) {
+        // Toolbar state on an empty line must not make an empty post valid.
+        if (rows.length===1 && !width(rows[0])) return '';
+        const output = [];
+        let number = 0;
+        rows.forEach((row,i) => {
+            const prev = rows[i-1], next = rows[i+1];
+            if (row.type === 'code') {
+                if (prev?.type !== 'code' || prev.block !== row.block) output.push(row.block?.open || '```');
+                output.push(text(row));
+                if (next?.type !== 'code' || next.block !== row.block) output.push(row.block?.close || '```');
+                number = 0;
+            } else {
+                number = row.type === 'numbers' ? number + 1 : 0;
+                const prefix = number ? number + '. ' : (prefixes[row.type] || '');
+                output.push(row.raw ?? prefix + serializeRuns(row.runs));
+            }
+        });
+        return output.join('\n');
+    }
+
+    window.CommunityExRich = function(body,options={}) {
+        const links = options.allowLinks !== false;
+        const element = document.createElement('div');
+        element.className = 'compose-rich body';
+        element.contentEditable = 'true';
+        element.setAttribute('role','textbox');
+        element.setAttribute('aria-multiline','true');
+        element.setAttribute('aria-label',body.getAttribute('aria-label') || 'Message');
+        element.setAttribute('aria-placeholder',body.placeholder);
+        element.setAttribute('aria-required',String(body.required));
+        element.dataset.placeholder = body.placeholder;
+        element.spellcheck = body.spellcheck;
+        const undo = [], redo = [];
+        let value = body.value, rows = parse(value,links);
+        let selected = caret(point(0,0)), pending = null;
+        let active = true, composing = false, typing = null, internal = false;
+        let nodes = [];
+        const lastPoint = () => point(rows.length-1,width(rows[rows.length-1]));
+        const collapsed = () => same(selected.a,selected.b);
+        const rangeEnd = () => selected.b.col === 0 && selected.b.row > selected.a.row ? selected.b.row-1 : selected.b.row;
+        const report = message => { options.onError?.(message); return false; };
+
+        function paintLine(node,row) {
+            node.replaceChildren();
+            for (const run of row.runs) {
+                if (!run.text) continue;
+                let parent = node;
+                if (links && run.style.link) {
+                    const link = document.createElement('a');
+                    link.setAttribute('href',run.style.link);
+                    link.rel = 'ugc nofollow noreferrer';
+                    parent.append(link);
+                    parent = link;
+                }
+                for (const [key,tag] of Object.entries(tags)) if (run.style[key]) {
+                    const tagNode = document.createElement(tag);
+                    parent.append(tagNode);
+                    parent = tagNode;
+                }
+                parent.append(document.createTextNode(run.text));
+            }
+            if (!node.firstChild) node.append(document.createElement('br'));
+        }
+        function render(previous) {
+            element.dataset.empty = String(rows.length===1 && !width(rows[0]) && rows[0].type==='plain');
+            if (previous && previous.length===rows.length && rows.every((r,i)=> r.type===previous[i].type && r.block===previous[i].block)) {
+                rows.forEach((r,i) => { if (r!==previous[i]) paintLine(nodes[i],r); });
+                return;
+            }
+            const fragment = document.createDocumentFragment();
+            let group;
+            nodes = rows.map((row,i) => {
+                const previous = rows[i-1];
+                const wrapper = groups[row.type];
+                if (wrapper && (previous?.type !== row.type || previous.block !== row.block)) {
+                    group = document.createElement(wrapper);
+                    fragment.append(group);
+                }
+                const line = document.createElement(blocks[row.type] || 'div');
+                line.dataset.line = i;
+                paintLine(line,row);
+                (wrapper ? group : fragment).append(line);
+                return line;
+            });
+            element.replaceChildren(fragment);
+        }
+
+        // Save offsets in the text model, not live DOM ranges. Toolbar dialogs
+        // can move focus or replace nodes without invalidating the selection.
+        function locate(node,offset) {
+            const host = node.nodeType===3 ? node.parentElement : node;
+            const line = host.closest?.('[data-line]');
+            if (line && element.contains(line)) {
+                const range = document.createRange();
+                range.setStart(line,0);
+                range.setEnd(node,offset);
+                return point(+line.dataset.line,range.toString().length);
+            }
+            const child = node.childNodes[offset];
+            const next = child?.matches?.('[data-line]') ? child : child?.querySelector?.('[data-line]');
+            if (next) return point(+next.dataset.line,0);
+            const end = node.querySelectorAll?.('[data-line]');
+            if (end?.length && offset>0) {
+                const id = +end[end.length-1].dataset.line;
+                return point(id,width(rows[id]));
+            }
+            return offset ? lastPoint() : point(0,0);
+        }
+        function remember() {
+            const selection = document.getSelection();
+            if (!active || composing || !selection?.rangeCount) return false;
+            const range = selection.getRangeAt(0);
+            if (!element.contains(range.commonAncestorContainer)) return false;
+            const a = locate(range.startContainer,range.startOffset);
+            const b = range.collapsed ? a : locate(range.endContainer,range.endOffset);
+            if (same(a,selected.a) && same(b,selected.b)) return false;
+            selected = {a,b};
+            typing = pending = null;
+            return true;
+        }
+        function domPoint({row,col}) {
+            const walker = document.createTreeWalker(nodes[row],NodeFilter.SHOW_TEXT);
+            for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+                if (col<=n.length) return [n,col];
+                col -= n.length;
+            }
+            return [nodes[row],0];
+        }
+        function focus() {
+            if (!active || element.hidden) return;
+            element.focus({preventScroll:true});
+            const range = document.createRange();
+            range.setStart(...domPoint(selected.a));
+            range.setEnd(...domPoint(selected.b));
+            const sel = document.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+            if (range.collapsed && element.scrollHeight > element.clientHeight) {
+                const rect = range.getBoundingClientRect(), box = element.getBoundingClientRect();
+                if (rect.height && rect.bottom > box.bottom-8) element.scrollTop += rect.bottom-box.bottom+8;
+                else if (rect.height && rect.top < box.top+8) element.scrollTop += rect.top-box.top-8;
+            }
+        }
+        function selectionText() {
+            const {a,b} = selected;
+            return rows.slice(a.row,b.row+1).map((line,i) => text(line).slice(i ? 0 : a.col,i+a.row===b.row ? b.col : undefined)).join('\n');
+        }
+
+        function currentStyle() {
+            if (pending && collapsed()) return pending;
+            const {a,b} = selected;
+            if (collapsed()) {
+                const line = rows[a.row];
+                const pos = Math.max(0,a.col-1);
+                const style = {...slice(line,pos,pos+1)[0]?.style};
+                // Typing after a link should not extend its destination label.
+                if (style.link && slice(line,a.col,a.col+1)[0]?.style.link!==style.link) delete style.link;
+                return style;
+            }
+            let common;
+            for (let i=a.row;i<=rangeEnd();i++) {
+                const parts = slice(rows[i],i===a.row ? a.col : 0,i===b.row ? b.col : Infinity);
+                for (const {style} of parts) {
+                    common ??= {...style};
+                    for (const key of Object.keys(common)) if (style[key]!==common[key]) delete common[key];
+                    if (!Object.keys(common).length) return {};
+                }
+            }
+            return common || {};
+        }
+        function state() {
+            const enabled = Object.keys(currentStyle());
+            const type = rows[selected.a.row].type;
+            if (type!=='plain' && rows.slice(selected.a.row,rangeEnd()+1).every(r=>r.type===type)) enabled.push(type);
+            return {active:enabled,canUndo:undo.length>0,canRedo:redo.length>0};
+        }
+        function notify() { if (active) options.onState?.(state()); }
+        const snapshot = () => ({rows,value,selected,pending});
+        function publish(previous) {
+            render(previous);
+            focus();
+            internal = true;
+            try {
+                body.value = value;
+                body.dispatchEvent(new Event('input',{bubbles:true}));
+            } finally { internal = false; }
+            notify();
+        }
+        function change(next,selection,group='',force=false) {
+            const source = serialize(next);
+            if (body.maxLength>=0 && source.length>body.maxLength && source.length>=value.length) {
+                if (force) { render(); focus(); }
+                return report('This would exceed the character limit. Select a shorter passage.');
+            }
+            const time = performance.now();
+            if (!group || typing?.key!==group || time>typing.until || !collapsed() || !same(typing.at,selected.a)) {
+                undo.push(snapshot());
+                if (undo.length>60) undo.shift();
+            }
+            redo.length = 0;
+            const previous = rows;
+            rows = next;
+            selected = selection;
+            value = source;
+            pending = null;
+            typing = group ? {key:group,until:time+800,at:selected.b} : null;
+            publish(force ? null : previous);
+            return true;
+        }
+        function travel(back) {
+            const target = (back ? undo : redo).pop();
+            if (!target) return false;
+            (back ? redo : undo).push(snapshot());
+            typing = null;
+            ({rows,value,selected,pending} = target);
+            publish();
+            return true;
+        }
+
+        // A replacement may span any number of paragraphs. Only the outer
+        // fragments and inserted rows need to be rebuilt.
+        function replace(input,kind='insert',style=null,force=false,range=selected) {
+            const {a,b} = range;
+            const group = kind==='typing' || kind.startsWith('delete') ? kind : '';
+            if (!input && !a.row && !a.col && same(b,lastPoint())) {
+                return change([edit('plain',[])],caret(a),group,force);
+            }
+            const before = rows[a.row], after = rows[b.row];
+            const left = slice(before,0,a.col), right = slice(after,b.col);
+            const typingStyle = before.type==='code' ? {} : (style || currentStyle());
+            const source = input.replace(/\r\n?/g,'\n');
+            if (body.maxLength>=0 && source.length>body.maxLength) {
+                if (force) {render();focus();}
+                return report('The inserted text exceeds the character limit.');
+            }
+            const markdown = kind==='markdown' && before.type!=='code';
+            const inserted = markdown ? parse(source,links) : source.split('\n').map((part,i) => {
+                const type = i && !groups[before.type] ? 'plain' : before.type;
+                const row = edit(type,[{text:part,style:typingStyle}]);
+                if (type==='code') row.block = before.block;
+                return row;
+            });
+            if (markdown && inserted[0].type!=='plain' && left.length) inserted.unshift(edit(before.type,[]));
+            const first = inserted[0];
+            inserted[0] = {...first,raw:undefined,runs:compact([...left,...first.runs])};
+            const i = inserted.length-1, last = inserted[i];
+            const pos = point(a.row+i,width(last));
+            inserted[i] = {...last,raw:undefined,runs:compact([...last.runs,...right])};
+            const next = [...rows.slice(0,a.row),...inserted,...rows.slice(b.row+1)];
+            return change(next,caret(pos),group,force);
+        }
+        function enter() {
+            const {row} = selected.a;
+            const line = rows[row];
+            if (collapsed() && groups[line.type] && !width(line) && (line.type!=='code' || rows[row+1]?.type!=='code')) {
+                const next = rows.slice();
+                next[row] = edit('plain',[]);
+                return change(next,selected);
+            }
+            return replace('\n');
+        }
+        const segmenter = typeof Intl.Segmenter==='function' ? new Intl.Segmenter(undefined,{granularity:'grapheme'}) : null;
+        function erase(type) {
+            if (!collapsed()) return replace('');
+            const {row,col} = selected.a;
+            const line = rows[row], content = text(line);
+            const back = !type.endsWith('Forward');
+            // The range removed by Backspace is not the user's selection.
+            // History must restore the original caret, including after repeats.
+            let range;
+            if (back && !col) {
+                if (line.type!=='plain') return formatBlock(line.type);
+                if (!row) return false;
+                range = {a:point(row-1,width(rows[row-1])),b:selected.b};
+            } else if (!back && col===content.length) {
+                if (row===rows.length-1) return false;
+                range = {a:selected.a,b:point(row+1,0)};
+            } else {
+                const part = back ? content.slice(0,col) : content.slice(col);
+                let n;
+                if (type.includes('Line')) n=part.length;
+                else if (type.includes('Word')) n=part.match(back ? /\S*\s*$/ : /^\s*\S*/)[0].length;
+                else if (segmenter) n=segmenter.segment(content).containing(back ? col-1 : col).segment.length;
+                else n=(back ? Array.from(part).pop() : Array.from(part)[0]).length;
+                range = {a:point(row,back ? Math.max(0,col-n) : col),b:point(row,back ? col : Math.min(content.length,col+n))};
+            }
+            return replace('',type,{},false,range);
+        }
+        function formatBlock(tool) {
+            const start = selected.a.row, end = rangeEnd();
+            const remove = rows.slice(start,end+1).every(r=>r.type===tool);
+            const next = rows.slice();
+            for (let i=start;i<=end;i++) {
+                const runs = tool==='code' ? [{text:text(rows[i]),style:{}}] : rows[i].runs;
+                next[i] = edit(remove ? 'plain' : tool,runs);
+            }
+            return change(next,selected);
+        }
+        function formatInline(tool) {
+            const {a,b} = selected;
+            const style = currentStyle();
+            const apply = old => {
+                if (tool==='clear') return {};
+                const next = {...old};
+                if (style[tool]) delete next[tool];
+                else next[tool] = true;
+                return next;
+            };
+            if (collapsed() && tool!=='clear') {
+                if (rows[a.row].type==='code') return false;
+                pending = apply(style);
+                typing = null;
+                focus();
+                notify();
+                return true;
+            }
+            const next = rows.slice();
+            for (let i=a.row;i<=rangeEnd();i++) {
+                const line = rows[i];
+                if (line.type==='code' && tool!=='clear') continue;
+                const start = i===a.row && !collapsed() ? a.col : 0;
+                const end = i===b.row && !collapsed() ? b.col : width(line);
+                const middle = slice(line,start,end).map(run=>({text:run.text,style:apply(run.style)}));
+                next[i] = edit(tool==='clear' ? 'plain' : line.type,[...slice(line,0,start),...middle,...slice(line,end)]);
+            }
+            return change(next,selected);
+        }
+        function command(tool,arg) {
+            if (!active || composing) return false;
+            remember();
+            if (tool==='undo' || tool==='redo') return travel(tool==='undo');
+            if (Object.hasOwn(marks,tool) || tool==='clear') return formatInline(tool);
+            if (Object.hasOwn(blocks,tool)) return formatBlock(tool);
+            if (tool==='insert' || tool==='markdown') return replace(String(arg ?? ''),tool);
+            if (tool==='link' && links && rows[selected.a.row].type!=='code') {
+                if (!arg) {options.onLink?.();return true;}
+                const url = webAddress(String(arg.url || '').trim()).replaceAll('(','%28').replaceAll(')','%29');
+                const label = String(arg.label || '').trim();
+                if (!url || url.length>2048 || label.length>300 || /[\r\n[\]]/.test(label)) {
+                    return report('Use a valid HTTP or HTTPS address and a short label without square brackets.');
+                }
+                return replace(label || url,'insert',{link:url});
+            }
+            return false;
+        }
+
+        // Keep IME composition native. For speech, autocorrect and other edits
+        // the browser cannot cancel, import only the changed plain text.
+        function importText() {
+            const intact = nodes.every(node=>element.contains(node));
+            const live = intact ? nodes.map(node=>node.textContent).join('\n') : element.innerText;
+            const old = rows.map(text).join('\n');
+            if (live===old) {render();focus();return;}
+            let left = 0, right = 0;
+            while (left<old.length && old[left]===live[left]) left++;
+            while (right<old.length-left && right<live.length-left && old[old.length-1-right]===live[live.length-1-right]) right++;
+            const toPoint = index => {
+                const parts = old.slice(0,index).split('\n');
+                return point(parts.length-1,parts[parts.length-1].length);
+            };
+            selected = {a:toPoint(left),b:toPoint(old.length-right)};
+            replace(live.slice(left,live.length-right),'native',null,true);
+        }
+        element.addEventListener('compositionstart',()=>{remember();composing=true;});
+        element.addEventListener('compositionend',()=>{composing=false;importText();});
+        element.addEventListener('input',event=>{
+            event.stopPropagation();
+            if (!composing && !event.isComposing) importText();
+        });
+        const nativeTools = {
+            historyUndo:'undo',historyRedo:'redo',formatBold:'bold',formatItalic:'italic',
+            formatUnderline:'underline',formatStrikeThrough:'strike',formatRemove:'clear',
+            insertOrderedList:'numbers',insertUnorderedList:'bullets'
+        };
+        element.addEventListener('beforeinput',event=>{
+            if (!event.cancelable || composing || event.isComposing) return;
+            const type = event.inputType;
+            event.preventDefault();
+            remember();
+            if (type==='insertText' || type==='insertReplacementText') {
+                replace(event.data ?? event.dataTransfer?.getData('text/plain') ?? '','typing');
+            } else if (type==='insertParagraph' || type==='insertLineBreak') enter();
+            else if (type.startsWith('delete') && type!=='deleteByDrag' && type!=='deleteByCut') erase(type);
+            else if (Object.hasOwn(nativeTools,type)) command(nativeTools[type]);
+        });
+        element.addEventListener('keydown',event=>{
+            if (composing || event.isComposing || event.altKey || (!event.ctrlKey && !event.metaKey)) return;
+            const key = event.key.toLowerCase();
+            const tool = event.shiftKey ? ({s:'strike',z:'redo'})[key] :
+                ({b:'bold',i:'italic',u:'underline',e:'inline',k:'link',z:'undo',y:'redo'})[key];
+            if (!tool || (tool==='link' && !links)) return;
+            event.preventDefault();
+            command(tool);
+        });
+
+        // Never let the browser's HTML clipboard importer handle pasted or
+        // dropped content. The outer composer can still catch file drops.
+        element.addEventListener('paste',event=>{
+            event.preventDefault();
+            const plain = event.clipboardData?.getData('text/plain');
+            if (plain) command('insert',plain);
+        });
+        element.addEventListener('cut',event=>{
+            event.preventDefault();
+            remember();
+            if (event.clipboardData && !collapsed()) {
+                event.clipboardData.setData('text/plain',selectionText());
+                replace('');
+            }
+        });
+        element.addEventListener('dragover',event=>event.preventDefault());
+        element.addEventListener('drop',event=>{
+            event.preventDefault();
+            if (event.dataTransfer?.files.length) return;
+            const plain = event.dataTransfer?.getData('text/plain');
+            if (!plain) return;
+            const {clientX:x,clientY:y} = event;
+            const pt = document.caretPositionFromPoint?.(x,y);
+            const range = !pt && document.caretRangeFromPoint?.(x,y);
+            const node = pt?.offsetNode || range?.startContainer;
+            if (node && element.contains(node)) {
+                selected = caret(locate(node,pt?.offset ?? range.startOffset));
+                pending = null;
+            } else remember();
+            replace(plain);
+        });
+        element.addEventListener('click',event=>{
+            if (event.target.closest('a')) event.preventDefault();
+        });
+        document.addEventListener('selectionchange',()=>{if (remember()) notify();});
+
+        function reload() {
+            if (internal || body.value===value) return;
+            value = body.value;
+            rows = parse(value,links);
+            selected = caret(lastPoint());
+            typing = pending = null;
+            undo.length = redo.length = 0;
+            render();
+            notify();
+        }
+        function sync() {
+            if (active && !internal && body.value!==value) reload();
+            return body.value;
+        }
+        function setActive(show) {
+            if (show) reload();
+            else remember();
+            active = Boolean(show);
+            element.hidden = !active;
+            body.hidden = active;
+            typing = null;
+            notify();
+        }
+        body.addEventListener('input',()=>{if (active && !internal) reload();});
+        body.form?.addEventListener('reset',()=>setTimeout(reload,0));
+        render();
+        body.before(element);
+        body.hidden = true;
+        queueMicrotask(notify);
+        return {element, command, setActive, reload, focus, selected:()=>{remember();return selectionText();}, sync, state};
+    };
+})();
+
+'use strict';
+
+(() => {
+    const faces = [
+        ['😀','Grin'], ['😄','Happy'], ['😂','Tears of joy'], ['😊','Smile'], ['😉','Wink'], ['😎','Cool'],
+        ['🤔','Thinking'], ['😮','Surprised'], ['😅','Relieved'], ['😢','Sad'], ['😬','Grimace'], ['🤩','Star eyes'],
+        ['👍','Thumbs up'], ['👎','Thumbs down'], ['👏','Applause'], ['🙌','Celebration'], ['👋','Wave'], ['🙏','Thanks'],
+        ['❤️','Heart'], ['💡','Idea'], ['🎉','Party'], ['⭐','Star'], ['🚀','Rocket'], ['🔥','Fire'],
+        ['✅','Done'], ['⚠️','Warning'], ['📌','Pin'], ['🎮','Gamepad'], ['🕹️','Joystick'], ['🏆','Trophy']
+    ];
+
+    function composer(box) {
+        const find = selector => box.querySelector(selector);
+        const form = box.closest('form');
+        const body = find('textarea[name="body"]');
+        const note = find('.compose-note');
+        const count = find('.compose-count');
+        const bar = find('.compose-bar');
+        const write = find('[data-mode=write]');
+        const sourceMode = find('[data-mode=source]');
+        const expand = find('.compose-expand');
+        const allowLinks = !box.hasAttribute('data-no-links');
+        let rich = null, editing = 'write';
+        const visual = () => !!rich && editing === 'write';
+        const focusEdit = () => visual() ? rich.focus() : body.focus();
+        const preview = find('[data-mode=preview]');
+        const output = find('.compose-preview');
+        const actions = Array.from(bar.querySelectorAll('[data-tool]'));
+        const button = tool => actions.find(item => item.dataset.tool === tool);
+        const max = body.maxLength;
+        const formatCount = new Intl.NumberFormat(document.documentElement.lang || 'en');
+        const selected = () => visual() ? rich.selected() : body.value.substring(body.selectionStart, body.selectionEnd);
+
+        function status(text = '', error = false) {
+            note.textContent = text;
+            note.classList.toggle('is-error', error);
+        }
+
+        // Group adjacent typing, but let every toolbar action undo as one step.
+        // All history stays in this editor and is discarded on navigation.
+        const undo = [], redo = [];
+        const snapshot = () => ({text:body.value, start:body.selectionStart, end:body.selectionEnd});
+        let typingUntil = 0, typingAt = -1;
+        function checkpoint() {
+            undo.push(snapshot());
+            if (undo.length > 60) undo.shift();
+            redo.length = 0;
+            typingUntil = 0;
+        }
+        function paintTools(state) {
+            for (const item of actions) {
+                if (!['link','emoji','undo','redo','clear'].includes(item.dataset.tool)) {
+                    if (state) item.setAttribute('aria-pressed',String(state.active.includes(item.dataset.tool)));
+                    else item.removeAttribute('aria-pressed');
+                }
+            }
+            button('undo').disabled = !(state ? state.canUndo : undo.length);
+            button('redo').disabled = !(state ? state.canRedo : redo.length);
+            if (actions.find(a => a.tabIndex === 0)?.disabled) rove(button('bold'));
+        }
+        function refresh() {
+            const length = body.value.length;
+            const words = body.value.trim().match(/\S+/gu)?.length || 0;
+            count.textContent = formatCount.format(words) + (words === 1 ? ' word · ' : ' words · ') +
+                formatCount.format(length) + ' / ' + formatCount.format(max);
+            count.classList.toggle('near-limit', length >= max * .95);
+            body.setCustomValidity(length>max ? 'Please shorten your message.' :
+                length && !body.value.trim() ? 'Enter some text.' : '');
+            paintTools(visual() ? rich.state() : null);
+        }
+        function changed() {
+            body.dispatchEvent(new Event('input', {bubbles:true}));
+            focusEdit();
+        }
+        function travel(back) {
+            const next = (back ? undo : redo).pop();
+            if (!next) return;
+            (back ? redo : undo).push(snapshot());
+            typingUntil = 0;
+            body.value = next.text;
+            body.setSelectionRange(next.start, next.end);
+            changed();
+        }
+        body.addEventListener('beforeinput', event => {
+            if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {
+                if (event.cancelable) {
+                    event.preventDefault();
+                    travel(event.inputType === 'historyUndo');
+                }
+                return;
+            }
+            const typing = event.inputType === 'insertText' && body.selectionStart === body.selectionEnd;
+            if (!typing || performance.now() >= typingUntil || typingAt !== body.selectionStart) checkpoint();
+            if (typing) typingUntil = performance.now() + 800;
+        });
+        body.addEventListener('input', () => {
+            typingAt = body.selectionEnd;
+            refresh();
+            status();
+        });
+
+        // All selection changes use the same length guard and preserve the rest of the draft.
+        function replace(text, left = text.length, right = left, start = body.selectionStart, end = body.selectionEnd) {
+            if (body.value.length - (end - start) + text.length > max) {
+                status('This would exceed the character limit. Select a shorter passage.', true);
+                return;
+            }
+            checkpoint();
+            body.setRangeText(text, start, end, 'end');
+            body.setSelectionRange(start + left, start + right);
+            changed();
+        }
+        function wrap(mark, placeholder) {
+            const text = selected();
+            const n = mark.length;
+            const a = body.selectionStart, b = body.selectionEnd;
+            if (text.includes('\n')) {
+                // Formatting is line-based. Leave block markers and indentation intact.
+                const rows = text.split('\n').map(line => line.match(/^(\s*(?:(?:#{1,3}|[-*+>]|\d+[.)])\s+)?)(.*?)(\s*)$/s));
+                const remove = rows.every(([, ,part]) => !part ||
+                    (part.length > 2*n && part.startsWith(mark) && part.endsWith(mark)));
+                const formatted = rows.map(([,lead,part,tail]) => {
+                    const content = !part ? '' : remove ? part.slice(n,-n) : mark + part + mark;
+                    return lead + content + tail;
+                }).join('\n');
+                replace(formatted, 0, formatted.length);
+            } else if (a >= n && body.value.slice(a-n, a) === mark && body.value.slice(b, b+n) === mark) {
+                replace(text, 0, text.length, a-n, b+n);
+            } else if (text.length > 2*n && text.startsWith(mark) && text.endsWith(mark)) {
+                replace(text.slice(n, -n), 0, text.length-2*n);
+            } else {
+                const trimmed = text.trim() || placeholder;
+                const padding = text.indexOf(trimmed);
+                const left = padding > 0 ? text.slice(0, padding) : '';
+                const right = padding >= 0 ? text.slice(padding + trimmed.length) : '';
+                const start = left.length + n;
+                replace(left + mark + trimmed + mark + right, start, start + trimmed.length);
+            }
+        }
+        function lines(tool) {
+            const start = body.value.slice(0, body.selectionStart).lastIndexOf('\n') + 1;
+            const last = Math.max(body.selectionStart, body.selectionEnd-1);
+            const newline = body.value.indexOf('\n', last);
+            const end = newline < 0 ? body.value.length : newline;
+            const rows = body.value.slice(start, end).split('\n');
+            const markers = {heading:'# ', subhead:'## ', bullets:'- ', quote:'> '};
+            const pattern = {heading:/^# /, subhead:/^## /, bullets:/^[-*+] /, numbers:/^\d+[.)] /, quote:/^> /}[tool];
+            const remove = rows.every(line => pattern.test(line));
+            const text = rows.map((line,i) => {
+                if (remove) return line.replace(pattern,'');
+                const marker = tool === 'numbers' ? (i+1) + '. ' : markers[tool];
+                if (tool === 'quote') return marker + line;
+                return marker + line.replace(/^(?:#{1,3}|[-*+]|\d+[.)]) /,'');
+            }).join('\n');
+            replace(text, selected() ? 0 : text.length, text.length, start, end);
+        }
+        function codeBlock() {
+            const fence = '```';
+            const before = body.selectionStart && body.value[body.selectionStart-1] !== '\n' ? '\n' : '';
+            const block = before + fence + '\n';
+            const code = selected();
+            replace(block + code + '\n' + fence + '\n', block.length, block.length + code.length);
+        }
+        function continueList(event) {
+            if (selected() || event.shiftKey || event.isComposing) return;
+            const pos = body.selectionStart;
+            const line = body.value.slice(0, pos).split('\n').pop();
+            const match = line.match(/^([-*+>]|(\d{1,6})([.)])) (.*)$/);
+            if (!match || (body.value[pos] && body.value[pos] !== '\n')) return;
+            if (((body.value.slice(0,pos).match(/^[ \t]*(?:```|‵‵‵)(?:[a-z0-9_+.-]{1,24})?[ \t]*$/gim) || []).length % 2) !== 0) return;
+            event.preventDefault();
+            if (!match[4].trim()) replace('',0,0,pos-line.length,pos);
+            else replace('\n' + (match[2] ? (Number(match[2])+1)+match[3] : match[1]) + ' ');
+        }
+
+        const link = find('#compose-link'), emoji = find('#compose-emoji');
+        const address = find('[data-link-url]'), caption = find('[data-link-label]');
+        function closePanels() {
+            link.hidden = emoji.hidden = true;
+            button('link').setAttribute('aria-expanded','false');
+            button('emoji').setAttribute('aria-expanded','false');
+            address.value = caption.value = '';
+        }
+        function panel(name) {
+            if (name === 'link' && !allowLinks) return;
+            const target = name === 'link' ? link : emoji;
+            const opening = target.hidden;
+            closePanels();
+            if (!opening) { focusEdit(); return; }
+            target.hidden = false;
+            button(name).setAttribute('aria-expanded','true');
+            if (target === link) {
+                const text = selected().trim();
+                if (/^https?:\/\/\S+$/i.test(text)) address.value = text;
+                else caption.value = text.replace(/[\r\n\[\]]/g,' ').slice(0,300);
+                (address.value ? caption : address).focus();
+            } else emoji.querySelector('button').focus();
+        }
+        function addLink() {
+            const url = address.value.trim();
+            const label = caption.value.trim();
+            let parsed;
+            try { parsed = new URL(url); } catch {}
+            if (!parsed || !/^https?:\/\//i.test(url) || parsed.username || parsed.password || /[\\\s<>"`]/.test(url)) {
+                status('Enter a full HTTP or HTTPS web address without sign-in details.',true);
+                address.focus();
+                return;
+            }
+            if (/[\[\]]/.test(label)) {
+                status('Remove square brackets from the link text.',true);
+                caption.focus();
+                return;
+            }
+            const safe = parsed.href.replaceAll('(', '%28').replaceAll(')', '%29');
+            if (safe.length > 2048) { status('This web address is too long.',true); return; }
+            closePanels();
+            if (visual()) { rich.command('link',{label,url:safe}); return; }
+            replace(label ? '[' + label + '](' + safe + ')' : safe);
+        }
+        for (const [symbol, label] of faces) {
+            const pick = document.createElement('button');
+            pick.type = 'button';
+            pick.dataset.emoji = symbol;
+            pick.textContent = symbol;
+            pick.title = label;
+            pick.setAttribute('aria-label',label);
+            pick.addEventListener('click', () => { closePanels(); if (visual()) rich.command('insert',symbol); else replace(symbol); });
+            emoji.append(pick);
+        }
+        find('[data-close]').addEventListener('click', () => {closePanels(); focusEdit();});
+        find('[data-insert]').addEventListener('click', addLink);
+        link.addEventListener('keydown', event => {
+            if (event.key === 'Enter' && event.target.tagName === 'INPUT') {
+                event.preventDefault();
+                addLink();
+            }
+        });
+        document.addEventListener('pointerdown',event => {
+            if (!link.hidden || !emoji.hidden) {
+                if (!box.contains(event.target) || event.target === body || rich?.element.contains(event.target)) closePanels();
+            }
+        });
+        function command(tool) {
+            if (!output.hidden) return;
+            if (tool==='link' || tool==='emoji') { panel(tool); return; }
+            closePanels();
+            if (visual()) { rich.command(tool); return; }
+            if (tool === 'clear') {
+                if (!selected()) { status('Select the text to clear its formatting.'); return; }
+                const plain = selected().replace(/^(?:#{1,3}|[-*+>]|\d+[.)]) /gm,'')
+                    .replace(/(\*\*\*|\*\*|~~|\+\+|\*|`)([^\n]+?)\1/g,'$2');
+                replace(plain,0,plain.length);
+                return;
+            }
+            const wraps = {bold:['**','bold text'], italic:['*','italic text'], underline:['++','underlined text'], strike:['~~','struck text'], inline:['`','code']};
+            if (wraps[tool]) wrap(...wraps[tool]);
+            else if (tool==='code') codeBlock();
+            else if (tool==='undo' || tool==='redo') travel(tool==='undo');
+            else lines(tool);
+        }
+        function rove(active) {
+            actions.forEach(item => { item.tabIndex = item === active ? 0 : -1; });
+        }
+        actions.forEach(item => {
+            // Keep the insertion point when the pointer moves to a format control.
+            item.addEventListener('mousedown', event => {if (event.button===0) event.preventDefault();});
+            item.addEventListener('click', () => command(item.dataset.tool));
+            item.addEventListener('focus', () => rove(item));
+        });
+        rove(button('bold'));
+        bar.addEventListener('keydown', event => {
+            const available = actions.filter(item => !item.disabled && !item.hidden);
+            const here = available.indexOf(event.target);
+            const n = available.length;
+            const to = {Home:0, End:n-1, ArrowLeft:(here+n-1)%n, ArrowRight:(here+1)%n}[event.key];
+            if (to !== undefined) { event.preventDefault(); available[to].focus(); }
+        });
+        box.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && (!link.hidden || !emoji.hidden)) {
+                event.preventDefault();
+                closePanels();
+                focusEdit();
+            } else if (event.key === 'Escape' && box.classList.contains('is-expanded')) {
+                expand.click();
+            }
+        });
+        body.addEventListener('keydown', event => {
+            if (event.isComposing) return;
+            if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey) { continueList(event); return; }
+            if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+            const keys = event.shiftKey ? {z:'redo',s:'strike'} : {b:'bold',i:'italic',u:'underline',k:'link',e:'inline',z:'undo',y:'redo'};
+            const tool = keys[event.key.toLowerCase()];
+            if (tool) { event.preventDefault(); command(tool); }
+        });
+
+        let pending;
+        function mode(reading, editor = editing) {
+            closePanels();
+            if (rich && editor !== editing) {
+                // Rich history belongs to the rendered document. Source history
+                // cannot safely replay an earlier document after rich edits.
+                undo.length = redo.length = 0;
+                editing = editor;
+                rich.setActive(visual());
+            }
+            write.setAttribute('aria-pressed',String(!reading && editing === 'write'));
+            sourceMode.setAttribute('aria-pressed',String(!reading && editing === 'source'));
+            preview.setAttribute('aria-pressed',String(reading));
+            bar.inert = reading;
+            body.hidden = reading || visual();
+            if (rich) rich.element.hidden = reading || !visual();
+            output.hidden = !reading;
+            box.classList.toggle('is-source',editing==='source');
+            if (!reading) {
+                pending?.abort();
+                output.replaceChildren();
+                refresh();
+                focusEdit();
+            }
+        }
+        write.addEventListener('click', () => mode(false,'write'));
+        sourceMode.addEventListener('click', () => mode(false,'source'));
+        expand.addEventListener('click', () => {
+            const open = box.classList.toggle('is-expanded');
+            expand.setAttribute('aria-pressed',String(open));
+            expand.title = open ? 'Collapse editor' : 'Expand editor';
+            expand.setAttribute('aria-label',expand.title);
+            box.scrollIntoView({block:'nearest'});
+            if (output.hidden) focusEdit();
+        });
+        body.addEventListener('invalid', event => {
+            if (body.hidden) {
+                event.preventDefault();
+                mode(false);
+                status(body.validationMessage || 'Enter a message.',true);
+            }
+        });
+        preview.addEventListener('click', async () => {
+            if (!output.hidden) return;
+            if (!body.value.trim()) { status('Write something to preview first.'); focusEdit(); return; }
+            status();
+            mode(true);
+            output.textContent = 'Preparing preview…';
+            output.setAttribute('aria-busy','true');
+            const controller = new AbortController();
+            pending = controller;
+            const payload = new URLSearchParams({
+                action:'editor-preview', csrf:form.elements.namedItem('csrf').value,
+                body:body.value, context:box.dataset.context
+            });
+            try {
+                // The hidden field named "action" shadows the form's action property.
+                const response = await fetch(form.getAttribute('action') || './', {
+                    method:'POST', body:payload, credentials:'same-origin', mode:'same-origin',
+                    redirect:'error', cache:'no-store', signal:controller.signal
+                });
+                if (!response.ok || !response.headers.get('content-type')?.startsWith('application/json')) throw new Error();
+                const result = await response.json();
+                if (typeof result.html !== 'string') throw new Error();
+                if (controller.signal.aborted) return;
+                // Only insert markup produced by the same-origin, escaping PHP renderer.
+                output.innerHTML = result.html;
+                output.focus({preventScroll:true});
+            } catch {
+                if (controller.signal.aborted) return;
+                mode(false);
+                status('Preview unavailable. Your text is still here. Try again in a moment.',true);
+            } finally {
+                if (pending === controller) output.removeAttribute('aria-busy');
+            }
+        });
+
+        // Quote a selected passage when it belongs to this post. Otherwise quote
+        // the rendered text, excluding signatures, menus and attachment controls.
+        const privateMessage = box.dataset.context === 'message';
+        const selector = privateMessage ? '[data-message-quote]' : '[data-quote]';
+        if (privateMessage || box.closest('#reply')) {
+            document.querySelectorAll(selector).forEach(trigger => {
+                const source = trigger.closest('article');
+                const content = source?.querySelector('.body');
+                if (!content) return;
+                function selectedExcerpt() {
+                    const selection = window.getSelection();
+                    if (!selection || selection.isCollapsed ||
+                        !content.contains(selection.anchorNode) || !content.contains(selection.focusNode)) return '';
+                    return selection.toString().trim();
+                }
+                // Moving focus to the button can collapse an existing passage selection.
+                let excerpt = '';
+                trigger.addEventListener('pointerdown', () => { excerpt = selectedExcerpt(); });
+                trigger.addEventListener('click', event => {
+                    event.preventDefault();
+                    const words = (event.detail && excerpt) || selectedExcerpt() || content.innerText.trim();
+                    excerpt = '';
+                    if (!words) return;
+                    const author = source.querySelector('.row strong,.row b')?.textContent.trim() || 'Guest';
+                    const quote = '> ' + author + ' wrote:\n' + words.split(/\r?\n/).map(line => '> ' + line).join('\n');
+                    mode(false);
+                    if (visual()) {
+                        rich.command('markdown',(body.value.trim() ? '\n\n' : '') + quote + '\n\n');
+                        rich.element.scrollIntoView({block:'center'});
+                        return;
+                    }
+                    const pos = body.selectionEnd;
+                    const pad = pos && body.value[pos-1] !== '\n' ? '\n\n' : '';
+                    const addition = pad + quote + '\n\n';
+                    replace(addition, addition.length, addition.length, pos, pos);
+                    body.scrollIntoView({block:'center'});
+                });
+            });
+        }
+        const file = find('input[type=file]');
+        if (file) {
+            const clear = find('[data-remove]'), name = find('.compose-hint');
+            const hint = name.textContent;
+            function updateFile() {
+                const item = file.files[0];
+                file.setCustomValidity('');
+                clear.hidden = !item;
+                name.textContent = item ? item.name : hint;
+                const allowed = file.accept.toLowerCase().split(',').map(type => type.trim()).filter(Boolean);
+                if (item && (item.size > 5*1024*1024 || !allowed.some(type => item.name.toLowerCase().endsWith(type)))) {
+                    file.setCustomValidity('Choose a permitted file. ' + hint);
+                    status(file.validationMessage,true);
+                } else status();
+            }
+            file.addEventListener('change', updateFile);
+            clear.addEventListener('click', () => { file.value=''; updateFile(); file.focus(); });
+            box.addEventListener('dragover', event => {
+                if (!event.dataTransfer?.types.includes('Files')) return;
+                event.preventDefault();
+                box.classList.add('is-over');
+            });
+            box.addEventListener('dragleave', event => {
+                if (!box.contains(event.relatedTarget)) box.classList.remove('is-over');
+            });
+            box.addEventListener('drop', event => {
+                box.classList.remove('is-over');
+                const files = event.dataTransfer?.files;
+                if (!files?.length) return;
+                event.preventDefault();
+                if (files.length !== 1) { status('Drop one file at a time.',true); return; }
+                try { file.files = files; updateFile(); }
+                catch { status('Use “Attach a file” to choose this file.',true); }
+            });
+        }
+
+        // Storage requires explicit consent on a public post. The server omits
+        // these controls and the session-bound draft key from private forms.
+        const keep = find('[data-keep]');
+        if (keep && !privateMessage && box.dataset.saveKey) {
+            const options = find('.compose-drafts'), restore = find('[data-restore]'), discard = find('[data-discard]');
+            const board = form.querySelector('select[name=board]');
+            const publicBoards = box.dataset.boards?.split(',') || [];
+            const fields = [body,...form.querySelectorAll('input[name=title],input[name=tags]')];
+            let key;
+            function unavailable() {
+                options.hidden = true;
+                keep.checked = false;
+                status('Tab storage is unavailable. Your message is still in the editor.',true);
+            }
+            function reset() {
+                keep.checked = false;
+                options.hidden = !!board && !publicBoards.includes(board.value);
+                key = options.hidden ? '' : 'communityex:draft:' + box.dataset.saveKey + (board ? ':' + board.value : '');
+                if (!key) return;
+                try {
+                    const exists = !!sessionStorage.getItem(key);
+                    restore.hidden = discard.hidden = !exists;
+                    keep.parentElement.hidden = exists;
+                } catch { options.hidden = true; key = ''; }
+            }
+            function clearDraft() {
+                if (!key) return false;
+                try { sessionStorage.removeItem(key); reset(); return true; }
+                catch { unavailable(); }
+            }
+            function store() {
+                if (!key || !keep.checked || (board && !publicBoards.includes(board.value))) return;
+                const values = Object.fromEntries(fields.map(field => [field.name,field.value]));
+                try {
+                    sessionStorage.setItem(key,JSON.stringify(values));
+                    discard.hidden = false;
+                } catch { unavailable(); }
+            }
+            restore.addEventListener('click', () => {
+                if (fields.some(field => field.value.trim())) {
+                    status('Clear the current text before restoring a draft.',true);
+                    return;
+                }
+                try {
+                    const values = JSON.parse(sessionStorage.getItem(key));
+                    if (!values || fields.some(field => typeof values[field.name] !== 'string' ||
+                        values[field.name].length > field.maxLength)) throw new Error();
+                    checkpoint();
+                    fields.forEach(field => { field.value=values[field.name]; });
+                    keep.checked = true;
+                    keep.parentElement.hidden = false;
+                    restore.hidden = true;
+                    changed();
+                    status('Draft restored. Attach files again if needed.');
+                } catch { status('This draft could not be restored.',true); }
+            });
+            discard.addEventListener('click', () => { if (clearDraft()) status('Saved draft removed.'); });
+            keep.addEventListener('change', () => {
+                if (keep.checked) { store(); if (keep.checked) status('Text will stay in this tab until you submit or discard.'); }
+                else if (clearDraft()) status('Saved draft removed.');
+            });
+            fields.forEach(field => field.addEventListener('input',store));
+            board?.addEventListener('change', () => { status(); reset(); });
+            form.addEventListener('submit',() => { if (keep.checked) clearDraft(); });
+            reset();
+        }
+
+        if (!allowLinks) button('link').hidden = true;
+        if (typeof window.CommunityExRich === 'function' && window.getSelection && typeof InputEvent !== 'undefined') {
+            try {
+                rich = window.CommunityExRich(body,{
+                    allowLinks,
+                    onError:message=>status(message,true),
+                    onLink:()=>panel('link'),
+                    onState:state=>{if (visual()) paintTools(state);}
+                });
+                sourceMode.hidden = false;
+            } catch {
+                find('.compose-rich')?.remove();
+                body.hidden = false;
+                rich = null;
+                status('Visual editing unavailable. You can still use the text tools.');
+            }
+        }
+        box.classList.add('is-interactive');
+        find('.compose-tools').hidden = count.hidden = false;
+        refresh();
+    }
+    document.querySelectorAll('[data-composer]').forEach(composer);
+})();

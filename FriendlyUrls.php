@@ -1,0 +1,125 @@
+<?php
+declare(strict_types=1);
+
+// The same table handles both directions. The two slots are the directory
+// and a single record. Authorization still happens in the normal controller.
+final class FriendlyUrls {
+    private const ROUTES=[
+        'forums'=>['home',null], 'forum'=>[null,'board'], 'topic'=>[null,'topic'],
+        'post'=>[null,'jump'], 'members'=>['members','member'], 'pages'=>['pages','page'],
+        'downloads'=>['downloads','downloads'], 'events'=>['events','events'],
+        'activity'=>['activity',null], 'search'=>['search',null],
+        'saved'=>['saved',null], 'following'=>['following',null],
+        'inbox'=>['inbox','inbox'], 'alerts'=>['alerts',null],
+        'clubs'=>['clubs','club'],'club-topics'=>[null,'club-topic'],'blogs'=>['blogs','blog'],
+        'courses'=>['courses','course'],'lessons'=>[null,'lesson'],
+        'gallery'=>['gallery',null], 'album'=>[null,'album'], 'photo'=>[null,'photo']
+    ];
+    private const PAGED=['board','topic','members','downloads','events','activity','search','saved','following','inbox','alerts','gallery','album','clubs','club','club-topic','blogs','blog','courses'];
+    private static string $base='/';
+    private static bool $enabled=false;
+    private static bool $nested=false;
+
+    // Only the actual PHP entry point supplies the mount path. Never derive
+    // a redirect authority or a URL prefix from a Host or forwarded header.
+    public static function requestPath(array $server): string {
+        $script=$server['SCRIPT_NAME']??'';
+        ensure(preg_match('~\A/(?:[a-zA-Z0-9_-][a-zA-Z0-9_.-]*/)*index\.php\z~',$script),'Page not found.',404);
+        self::$base=substr($script,0,-strlen('index.php'));
+        $uri=explode('?',$server['REQUEST_URI']??'',2)[0];
+        self::$nested=true;
+        ensure(str_starts_with($uri,self::$base) && empty($server['PATH_INFO']),'Page not found.',404);
+        $path=substr($uri,strlen(self::$base));
+        self::$nested=$path!=='' && $path!=='index.php';
+        return self::$nested?$path:'';
+    }
+
+    private static function key(string $route,string $value): bool {
+        if ($route==='page') return strlen($value)<=120 && preg_match('/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/',$value);
+        return ctype_digit($value) && (int)$value>0 && (string)(int)$value===$value;
+    }
+
+    public static function dispatch(string $path,bool $enabled): void {
+        self::$enabled=$enabled;
+        if ($path==='') return;
+        $probe=$path==='forums/';
+        ensure(($enabled || $probe) && $_SERVER['REQUEST_METHOD']==='GET','Page not found.',404);
+        ensure(preg_match('~\A([a-z]+)(?:/([a-z0-9-]+))?(?:/page/([1-9][0-9]{0,6}))?/?\z~',$path,$m),'Page not found.',404);
+        $key=$m[2]??'';
+        $route=self::ROUTES[$m[1]][(int)($key!=='')]??null;
+        ensure($route!==null && ($key==='' || self::key($route,$key)),'Page not found.',404);
+        // Reject ambiguous destinations instead of letting query parameters
+        // override the path. Filters, dates and search text remain in $_GET.
+        ensure(!array_intersect_key($_GET,array_flip(['p','id','slug','page'])),'Conflicting route parameters.',400);
+        $params=['p'=>$route];
+        if ($key!=='') $params[$route==='page'?'slug':'id']=$key;
+        if (isset($m[3])) {
+            ensure(in_array($route,self::PAGED,true) && (int)$m[3]<=1000000,'Page not found.',404);
+            $params['page']=$m[3];
+        }
+        $_GET=$params+$_GET;
+        if ($probe) header('X-CommunityEx-Routing: ready');
+    }
+
+    // Keep unrecognized destinations as normal query URLs, including account
+    // recovery, administration, forms, artwork and permission-checked files.
+    public static function location(string $target): string {
+        ensure(($target==='' || $target[0]==='?') && !preg_match('/[\x00-\x1f\x7f]/',$target),'Invalid destination.',400);
+        if (!self::$enabled && !self::$nested) return './'.$target;
+        $fallback=self::$base.$target;
+        if (!self::$enabled || $target==='') return $fallback;
+        [$query,$fragment]=array_pad(explode('#',substr($target,1),2),2,null);
+        $parts=[];
+        foreach (explode('&',$query) as $pair) {
+            [$name,$value]=array_pad(explode('=',$pair,2),2,null);
+            if ($value===null || !preg_match('/\A[a-z_]+\z/',$name) || isset($parts[$name])) return $fallback;
+            $parts[$name]=$value;
+        }
+        $route=$parts['p']??'';
+        $field=$route==='page'?'slug':'id';
+        if (isset($parts[$field==='slug'?'id':'slug'])) return $fallback;
+        $key=$parts[$field]??null;
+        $page=$parts['page']??null;
+        foreach (self::ROUTES as $prefix=>$variants) {
+            if ($variants[(int)($key!==null)]!==$route) continue;
+            $url=self::$base.$prefix.'/';
+            if ($key!==null) {
+                if (!self::key($route,$key)) return $fallback;
+                $url.=$key.'/';
+            }
+            if ($page!==null) {
+                if (!in_array($route,self::PAGED,true) || !self::key('id',$page) || (int)$page>1000000) return $fallback;
+                if ($page!=='1') $url.='page/'.$page.'/';
+            }
+            unset($parts['p'],$parts[$field],$parts['page']);
+            $rest=[];
+            foreach ($parts as $name=>$value) $rest[]=$name.'='.$value;
+            return $url.($rest?'?'.implode('&',$rest):'').($fragment===null?'':'#'.$fragment);
+        }
+        return $fallback;
+    }
+
+    // Process only generated tags in a completed HTML response. Escaped post
+    // examples, visible headings, outside links and same-document anchors stay
+    // intact. No <base> tag or relaxation of the CSP is needed.
+    public static function html(string $html): string {
+        if (!self::$enabled && !self::$nested) return $html;
+        return preg_replace_callback('~<(a|img|script|link|form)\s[^<>]*>~',static function(array $match): string {
+            $tag=$match[0];
+            $attribute=match($match[1]) {'a','link'=>'href','img','script'=>'src','form'=>'action'};
+            if (!preg_match('~\s'.$attribute.'="([^"]*)"~',$tag,$value,PREG_OFFSET_CAPTURE)) {
+                // GET search/filter and jump-to-page forms have a hidden p
+                // field and must submit at the site root, even on nested paths.
+                if ($match[1]==='form') return '<form action="'.self::$base.'"'.substr($tag,5);
+                return $tag;
+            }
+            [$raw,$offset]=$value[1];
+            $url=html_entity_decode($raw,ENT_QUOTES|ENT_HTML5,'UTF-8');
+            if ($url==='./') $out=self::$base;
+            elseif (str_starts_with($url,'?')) $out=self::location($url);
+            elseif (preg_match('~\A[a-z-]+\.(?:css|js|svg)(?:\?v=[0-9]+)?\z~',$url)) $out=self::$base.$url;
+            else return $tag;
+            return substr_replace($tag,esc($out),$offset,strlen($raw));
+        },$html)??$html;
+    }
+}

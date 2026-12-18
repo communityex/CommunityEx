@@ -1,0 +1,86 @@
+<?php
+declare(strict_types=1);
+
+function installerTests(string $dir): void {
+    // install() refreshes public assets. Exercise the complete CLI in a
+    // disposable source tree, so the test never touches an operator's site.
+    $root=$dir.'/installer';
+    ensure(mkdir($root,0700),'Cannot create disposable installer fixture.');
+    $root=realpath($root);
+    $files=['console.php','router.php','Installer.php','SetupWeb.php','Database.php','Import.php','Capture.php','Backup.php',
+        'Media.php','OtherForums.php','AccountActivation.php','EmailSettings.php','NativeStorage.php','StorageBudgets.php','Storage.php','UploadTypes.php','Content.php',
+        'Events.php','Source.php','ContentImport.php','DumpReader.php','schema.sql','Accounts.sql','Activation.sql',
+        'Content.sql','Events.sql','Themes.sql','NativeStorage.sql','MediaSizes.sql','Gallery.sql','Clubs.sql','Blogs.sql','Courses.sql','ClubImport.php','Feedback.sql','Commerce.sql','Achievements.sql','Participation.sql','Participation.php','Privacy.sql','Statuses.sql','Assurance.sql','Moderation.sql','Assurance.php','Feedback.php','PublishingLimits.php','theme.css','app.js','editor.js',
+        'editor.css','panels.css','theme-studio.css','theme-studio.js','admin.css','gallery.css','gallery.js','landscape.svg','mark.svg'];
+    foreach ($files as $name) {
+        ensure(copy(__DIR__.'/'.$name,$root.'/'.$name),'Cannot prepare installer fixture.');
+    }
+    $run=static function(string $cmd,string $input,string $password='') use ($root): array {
+        $env=['CX_DATA'=>$root.'/private','CX_PASSWORD'=>$password];
+        foreach (['PATH','SystemRoot','TEMP','TMP','TMPDIR','PHPRC','PHP_INI_SCAN_DIR'] as $key) {
+            if (getenv($key)!==false) $env[$key]=getenv($key);
+        }
+        $process=proc_open([PHP_BINARY,$root.'/console.php',$cmd],
+            [0=>['pipe','r'],1=>['pipe','w'],2=>['redirect',1]],$pipes,$root,$env,['bypass_shell'=>true]);
+        ensure(is_resource($process),'Cannot launch installer fixture.');
+        fwrite($pipes[0],$input);
+        fclose($pipes[0]);
+        $out=stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        $exit=proc_close($process);
+        check(!preg_match('/PHP (Warning|Deprecated|Fatal|Notice)/',$out),'installer ran without PHP diagnostics');
+        return [$exit,$out];
+    };
+
+    $defaults="\n\nowner@example.test\n\n";
+    [$exit,$out]=$run('setup',$defaults."\n");
+    check($exit===0 && str_contains($out,'Setup cancelled') && !file_exists($root.'/private') && !file_exists($root.'/public'),
+        'setup defaults to cancellation without creating directories');
+    [$exit,$out]=$run('setup',$defaults);
+    check($exit!==0 && str_contains($out,'Input ended') && !file_exists($root.'/private'),'EOF cannot confirm installation');
+
+    $password=bin2hex(random_bytes(20));
+    $selected=$root."/Owner's data/site";
+    $input=str_repeat('x',61)."\nTest site\n!\nTest Owner\ninvalid\nOWNER@example.test\n".
+        "relative\n$root/public/nested\n$root/../other\n$selected\nyes\n";
+    [$exit,$out]=$run('setup',$input,$password);
+    check($exit===0 && str_contains($out,'absolute path') && str_contains($out,'separate from the public') &&
+        str_contains($out,'without dot segments') && str_contains($out,'valid email'),'setup re-prompts for invalid input');
+    check(str_contains($out,'Review your installation') && str_contains($out,'Test Owner <owner@example.test>') &&
+        str_contains($out,'CX_PASSWORD') && !str_contains($out,$password),'review shows identity and keeps the supplied secret private');
+    check(is_file($root.'/public/index.php') && is_file($selected.'/community.sqlite') &&
+        !file_exists($root.'/public/nested') && !file_exists($root.'/private'),'install respects the reviewed data directory');
+    check(str_contains($out,'CX_DATA') && str_contains($out,'127.0.0.1:8080') && str_contains($out,'Import forums'),
+        'setup explains local start and import');
+    $pdo=new PDO('sqlite:'.$selected.'/community.sqlite');
+    $owner=$pdo->query('SELECT name,email,password,role FROM users')->fetchAll(PDO::FETCH_ASSOC);
+    $settings=$pdo->query('SELECT name,value FROM settings')->fetchAll(PDO::FETCH_KEY_PAIR);
+    check(count($owner)===1 && $owner[0]['role']==='admin' && $owner[0]['email']==='owner@example.test' &&
+        $owner[0]['name']==='Test Owner' && password_verify($password,$owner[0]['password']),'setup creates one administrator');
+    check($settings['title']==='Test site' && $settings['registration']==='closed','initial registration closed');
+    $pdo=null;
+    $before=hash_file('sha256',$selected.'/community.sqlite');
+    [$exit,$out]=$run('setup',"\n\nanother@example.test\n$selected\n");
+    check($exit!==0 && str_contains($out,'already exist') && hash_file('sha256',$selected.'/community.sqlite')===$before,
+        'existing installation is preserved');
+    $stale=$root.'/stale';
+    mkdir($stale,0700);
+    file_put_contents($stale.'/community.sqlite-wal','test');
+    [$exit,$out]=$run('setup',"\n\nanother@example.test\n$stale\n");
+    check($exit!==0 && str_contains($out,'already exist') && !file_exists($stale.'/community.sqlite'),
+        'stale WAL blocks installation');
+    if (function_exists('symlink') && @symlink($root.'/public',$root.'/alias')) {
+        [$exit,$out]=$run('setup',"\n\nanother@example.test\n$root/alias/private\n");
+        check($exit!==0 && str_contains($out,'separate from the public') && !file_exists($root.'/public/private'),
+            'a missing directory under an alias of the web root is rejected');
+        if (PHP_OS_FAMILY==='Windows') rmdir($root.'/alias');
+        else unlink($root.'/alias');
+    }
+
+    [$exit,$out]=$run('install',$defaults."yes\n");
+    check($exit===0 && preg_match_all('/generated administrator password now: ([a-f0-9]{32})\b/i',$out,$generated)===1,
+        'bare install opens the wizard and prints the generated password once');
+    $pdo=new PDO('sqlite:'.$root.'/private/community.sqlite');
+    $hash=$pdo->query("SELECT password FROM users WHERE name='Administrator' AND role='admin'")->fetchColumn();
+    check(password_verify($generated[1][0],$hash),'generated password matches the installed account');
+}

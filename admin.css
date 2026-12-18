@@ -1,0 +1,49 @@
+.admin-shell{display:grid;grid-template-columns:208px minmax(0,1fr);gap:26px;align-items:start;margin-block:24px 48px}
+.admin-rail{overflow:hidden;padding:0 0 12px}
+.admin-head{display:flex;align-items:center;gap:9px;font-weight:750;color:var(--ink);padding:18px 15px;border-bottom:1px solid var(--line)}
+.admin-rail details{display:none}
+.admin-rail nav>div{padding:12px 9px 0}
+.admin-rail nav h2{margin:4px 10px 6px;color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.09em}
+.admin-rail nav a{display:block;padding:7px 10px;color:var(--ink);border-radius:7px;line-height:1.4;font-size:14px;font-weight:540}
+.admin-rail nav a:is(:hover,:focus-visible),.admin-counts a:hover{background:var(--shade);color:var(--accent)}
+.admin-rail nav a[aria-current]{background:var(--soft);color:var(--accent);font-weight:740;box-shadow:inset 3px 0 currentColor}
+.admin-main{min-width:0;overflow-wrap:anywhere;container-name:workspace;container-type:inline-size}
+.admin-main>.bar:first-child{margin-top:0}
+.admin-main :is(select,input,textarea,button,.btn){min-width:0;max-width:100%}
+.admin-main form.row,.admin-main .stat{flex-wrap:wrap}
+.admin-main form.row input.grow{flex-basis:160px}
+.admin-main form.row select{width:auto}
+.admin-main .stack>hr{margin:0;width:100%;border:0;border-top:1px solid var(--line)}
+.admin-counts,.admin-dash{display:grid;gap:16px;grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:20px}
+.admin-counts a{padding:17px 19px;display:grid;gap:4px;color:var(--ink)}
+.admin-counts strong{font-weight:740;letter-spacing:-.035em;font-size:clamp(22px,2vw,32px);line-height:1.25;font-variant-numeric:tabular-nums}
+.admin-counts a>span{color:var(--dim);font-size:14px;font-weight:580}
+.admin-counts span span{float:right;color:var(--accent)}
+.admin-dash{grid-template-columns:1fr 1fr;align-items:start;gap:20px}
+.admin-event,.admin-forum{border-top:1px solid var(--line);padding:13px 0}
+.admin-forum{gap:12px;flex-wrap:wrap}
+.admin-forum>.grow{flex-basis:min(40%,220px)}
+.admin-forum>svg{color:var(--accent)}
+.admin-forum:last-child{padding-bottom:0}
+.admin-main small{color:var(--dim)}
+@container workspace (max-width:760px){
+ .admin-main .columns.admin,.admin-dash{grid-template-columns:minmax(0,1fr)}
+ .admin-counts{grid-template-columns:1fr 1fr;gap:10px}
+ .admin-counts a{padding:13px}
+}
+@container workspace (max-width:460px){
+ .admin-forum .badge{order:3;flex-basis:100%;text-align:center}
+ .admin-forum>svg{display:none}
+ .admin-main .card.pad{padding:15px}
+ .admin-main .btn,.admin-main button{white-space:normal;overflow-wrap:anywhere}
+}
+@media(max-width:960px){
+ .admin-shell{grid-template-columns:minmax(0,1fr);margin-top:12px;gap:18px}
+ .admin-rail{padding:0}
+ .admin-head{display:none}
+ .admin-rail details{display:block}
+ .admin-rail summary{padding:13px 16px;font-weight:700;color:var(--accent);cursor:pointer}
+ .admin-rail details:not([open])+nav{display:none}
+ .admin-rail nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));padding:0 5px 12px}
+ .admin-rail nav>div{padding:0 4px 10px}
+}

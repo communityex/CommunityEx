@@ -1,0 +1,362 @@
+<?php
+declare(strict_types=1);
+
+// Menu destinations are typed. A saved URL can never act as an arbitrary local route.
+const MENU_KINDS=[
+    'dropdown'=>'Dropdown', 'page'=>'Page', 'external'=>'External website (HTTPS)',
+    'forums'=>'Forum directory', 'board'=>'Forum', 'topic'=>'Topic', 'pages'=>'All pages',
+    'store'=>'Store','subscriptions'=>'Memberships','leaderboard'=>'Leaderboard',
+    'clubs'=>'Clubs','blogs'=>'Blogs','courses'=>'Courses',
+    'calendar'=>'Events', 'gallery'=>'Gallery', 'downloads'=>'Downloads', 'category'=>'Download category', 'download'=>'Download listing',
+    'activity'=>'Activity', 'members'=>'Members', 'online'=>'Online members', 'staff'=>'Staff',
+    'search'=>'Search forums', 'unread'=>'Unread activity', 'mine'=>'My topics',
+    'following'=>'Following', 'saved'=>'Saved topics', 'inbox'=>'Inbox', 'profile'=>'My profile',
+    'settings'=>'Account settings', 'new'=>'Start topic', 'alerts'=>'Notifications', 'reports'=>'Reports',
+    'admin'=>'Administration','register'=>'Register','login'=>'Sign in'
+];
+const AUDIENCES=['admin'=>'Administrators','members'=>'Signed-in members','groups'=>'Selected group','public'=>'Everyone'];
+
+function siteAccess(array $r): bool {
+    global $admin,$me;
+    if ($admin) return true;
+    return match ($r['access']) {
+        'public'=>true,'members'=>(bool)$me,
+        'groups'=>$me && $r['team'] && value('SELECT 1 FROM membership WHERE user=? AND team=?',[$me['id'],$r['team']]),
+        default=>false
+    };
+}
+function audienceControls(array $r): string {
+    $groups=array_column(rows('SELECT id,name FROM teams ORDER BY name'),'name','id');
+    return '<label>Audience<select name="access">'.options(AUDIENCES,$r['access']??'admin').'</select></label>'
+        .'<label>Group<select name="team">'.options([0=>'No group']+$groups,$r['team']??0).'</select></label>';
+}
+function readAudience(): array {
+    $access=field('access');
+    ensure(isset(AUDIENCES[$access]),'Choose an audience.');
+    $group=$access==='groups'?(int)field('team',16):null;
+    if ($access==='groups') ensure(value('SELECT 1 FROM teams WHERE id=?',[$group]),'Select an existing group.');
+    return [$access,$group];
+}
+function siteSlug(string $slug): string {
+    return trim(preg_replace('/[^a-z0-9]+/','-',strtolower(trim($slug))),'-');
+}
+function savePage(int $id): string {
+    global $admin;
+    ensure($admin,'Administrator access required.',403);
+    $title=field('title',180);
+    $slug=siteSlug(field('slug',120,false)?:$title);
+    ensure($slug!=='' && strlen($slug)<=120,'Use a short page address with letters or numbers.');
+    ensure(!value('SELECT id FROM site_pages WHERE slug=? AND id<>?',[$slug,$id]),'This page address is already in use.');
+    $body=field('body',250000,false);
+    $state=field('state');
+    ensure(in_array($state,['draft','published','archived'],true),'Choose a page status.');
+    ensure($state!=='published' || $body!=='','Add content before publishing.');
+    [$access,$team]=readAudience();
+    $now=time();
+    if ($id) {
+        $revision=(int)field('revision',16);
+        ensure(query('UPDATE site_pages SET title=?,slug=?,body=?,state=?,access=?,team=?,updated=?,revision=revision+1 WHERE id=? AND revision=?',
+            [$title,$slug,$body,$state,$access,$team,$now,$id,$revision])->rowCount(),'The page changed while you were editing. Reload to compare versions.',409);
+        $revision++;
+    } else {
+        $revision=1;
+        $id=add('site_pages',['title'=>$title,'slug'=>$slug,'body'=>$body,'updated'=>$now,'state'=>$state,'access'=>$access,'team'=>$team]);
+    }
+    add('page_versions',['page'=>$id,'revision'=>$revision,'title'=>$title,'slug'=>$slug,'body'=>$body,'author'=>member(),'updated'=>$now]);
+    audit(member(),"Saved page #$id ($state, $access)");
+    $_SESSION['notice']='Page saved.';
+    return '?p=page-editor&id='.$id;
+}
+function pageRecord(string $slug): array {
+    global $admin;
+    $row=one('SELECT * FROM site_pages WHERE slug=?',[$slug]);
+    ensure($row && ($admin || ($row['state']==='published' && siteAccess($row))),'Page not found.',404);
+    return $row;
+}
+function pageText(string $body): string {
+    // Use the same escaped text format as discussions, plus section headings.
+    $lines=explode("\n",str_replace("\r",'',$body));
+    $result=[];$block=[];$inCode=false;
+    foreach ($lines as $line) {
+        if (trim($line)===str_repeat(chr(96),3) || trim($line)==='‵‵‵') $inCode=!$inCode;
+        if (!$inCode && preg_match('/^(#{1,3})\s+(.+)$/u',$line,$match)) {
+            if ($block) $result[]=bodyHtml(implode("\n",$block));
+            $block=[];$level=1+strlen($match[1]);
+            $result[]='<h'.$level.'>'.esc($match[2]).'</h'.$level.'>';
+        } else $block[]=$line;
+    }
+    if ($block) $result[]=bodyHtml(implode("\n",$block));
+    return implode("\n",$result);
+}
+function renderSitePage(array $row): void {
+    global $admin;
+    echo '<article class="card pad narrow editorial">';
+    titleBar($row['title'],$admin?'<a class="btn soft" href="?p=page-editor&amp;id='.$row['id'].'">Edit page</a>':'');
+    if ($row['state']!=='published') echo '<p class="notice">Administrator preview · '.esc(ucfirst($row['state'])).'</p>';
+    echo '<div class="body">'.pageText($row['body']).'</div></article>';
+}
+function pagesDirectory(): void {
+    global $admin;
+    titleBar('Pages',$admin?'<a class="btn soft" href="?p=menus">Menus</a><a class="btn primary" href="?p=page-editor">Create page</a>':'');
+    echo '<section class="card list">';
+    $shown=0;
+    foreach (rows('SELECT id,title,slug,state,access,team,updated FROM site_pages ORDER BY title COLLATE NOCASE') as $row) {
+        if (!$admin && ($row['state']!=='published' || !siteAccess($row))) continue;
+        $shown++;
+        echo '<div class="line row"><div class="grow"><a class="subject" href="?p=page&amp;slug='.rawurlencode($row['slug']).'">'.esc($row['title']).'</a>';
+        if ($admin) echo '<div class="muted">'.esc(ucfirst($row['state'])).' · '.esc(AUDIENCES[$row['access']]).' · '.esc($row['slug']).'</div>';
+        echo '</div>'.ago($row['updated']);
+        if ($admin) echo '<a class="btn soft" href="?p=page-editor&amp;id='.$row['id'].'">Edit</a>';
+        echo '</div>';
+    }
+    if (!$shown) echo '<p class="empty">No pages available.</p>';
+    echo '</section>';
+}
+function pageEditor(int $id): void {
+    global $admin;
+    ensure($admin,'Administrator access required.',403);
+    $row=$id?one('SELECT * FROM site_pages WHERE id=?',[$id]):[];
+    ensure(!$id || $row,'Page not found.',404);
+    $rev=(int)param('rev');
+    if ($id && $rev) {
+        $past=one('SELECT title,body,slug FROM page_versions WHERE page=? AND revision=?',[$id,$rev]);
+        ensure($past,'Version not found.',404);
+        $row=$past+$row;
+        echo '<p class="notice">Editing a copy of version '.$rev.'. Saving creates a new version with the current audience.</p>';
+    }
+    titleBar($id?'Edit page':'Create page','<a class="btn soft" href="?p=pages">All pages</a>'.
+        ($id?'<a class="btn soft" href="?p=page&amp;slug='.rawurlencode(value('SELECT slug FROM site_pages WHERE id=?',[$id])).'">View saved page</a>':''));
+    echo form('save-page',$id).'<div class="columns admin"><section class="card pad stack">';
+    echo '<input type="hidden" name="revision" value="'.($row['revision']??0).'">'.input('title','Page title',$row['title']??'').input('slug','Page address',$row['slug']??'','text',120,false);
+    echo '<small>Leave blank to use the title. Example address <code>?p=page&amp;slug=community-guidelines</code></small>';
+    echo '<label>Page content<textarea rows="17" name="body" maxlength="250000">'.esc($row['body']??'').'</textarea></label>';
+    echo '<small>Start a heading with #, use **bold** for emphasis and paste full HTTPS links. Scripts and HTML do not run.</small></section>';
+    echo '<aside class="stack"><section class="card pad stack"><h2>Publishing</h2><label>Status<select name="state">'.options(['draft'=>'Draft','published'=>'Published','archived'=>'Archived'],$row['state']??'draft').'</select></label>';
+    echo audienceControls($row).'<button class="primary">Save page</button></section>';
+    if ($id) {
+        echo '<section class="card pad"><h2>Version history</h2>';
+        foreach (rows('SELECT revision,updated FROM page_versions WHERE page=? ORDER BY revision DESC LIMIT 30',[$id]) as $r)
+            echo '<p><a href="?p=page-editor&amp;id='.$id.'&amp;rev='.$r['revision'].'">Version '.$r['revision'].' · '.ago($r['updated']).'</a></p>';
+        echo '<a class="more" href="?p=menus&amp;pageid='.$id.'">Add to a menu →</a></section>';
+    }
+    echo '</aside></div></form>';
+}
+function validSiteLink(string $url): bool {
+    return str_starts_with($url,'https://') && filter_var($url,FILTER_VALIDATE_URL)
+        && !str_contains($url,'\\') && parse_url($url,PHP_URL_USER)===null && parse_url($url,PHP_URL_PASS)===null;
+}
+function menuUrl(array $r): ?string {
+    global $admin,$me,$staff,$boards;
+    $kind=$r['kind'];
+    $target=$r['target'];
+    $id=(int)$target;
+    if (!siteAccess($r)) return null;
+    if ($kind==='external') return validSiteLink($target)?$target:null;
+    if ($kind==='page') {
+        $page=one('SELECT slug,state,access,team FROM site_pages WHERE id=?',[$id]);
+        return $page && $page['state']==='published' && siteAccess($page)?'?p=page&slug='.rawurlencode($page['slug']):null;
+    }
+    if ($kind==='board') return isset($boards[$id])?'?p=board&id='.$id:null;
+    if ($kind==='topic') {
+        $t=one('SELECT board,hidden FROM topics WHERE id=?',[$id]);
+        return $t && isset($boards[$t['board']]) && (!$t['hidden'] || $staff)?'?p=topic&id='.$id:null;
+    }
+    if (in_array($kind,['category','download','downloads'],true)) {
+        $list=collectionsFor($me);
+        if ($kind==='downloads') return $list?'?p=downloads':null;
+        if ($kind==='category') return isset($list[$id])?'?p=downloads&category='.$id:null;
+        $d=one('SELECT collection,hidden,paid FROM downloads WHERE id=?',[$id]);
+        return $d && isset($list[$d['collection']]) && ($admin || (!$d['paid'] && !$d['hidden']))?'?p=downloads&id='.$id:null;
+    }
+    return match($kind) {
+        'store'=>commerceDirectoryVisible()?'?p=shop':null,
+        'subscriptions'=>commerceDirectoryVisible() && $me?'?p=memberships':null,
+        'leaderboard'=>achievementDirectoryVisible()?'?p=leaderboard':null,
+        'clubs'=>clubDirectoryVisible()?'?p=clubs':null,
+        'courses'=>courseDirectoryVisible()?'?p=courses':null,
+        'blogs'=>blogDirectoryVisible()?'?p=blogs':null,
+        'calendar'=>'?p=events','forums'=>'?p=home','pages','activity','members','gallery'=>'?p='.$kind,
+        'online','staff'=>'?p=members&filter='.$kind,
+        'search'=>'#forum-search',
+        'mine','unread'=>$me?'?p=activity&filter='.$kind:null,
+        'saved','following','inbox','settings','alerts','new'=>$me?'?p='.$kind:null,
+        'profile'=>$me?'?p=member&id='.$me['id']:null,
+        'admin'=>$admin?'?p=admin':null,'reports'=>$staff?'?p=reports':null,
+        'register'=>!$me && setting('registration')==='open'?'?p=register':null,
+        'login'=>!$me?'?p=login':null,
+        default=>null
+    };
+}
+function siteNavigation(string $route): void {
+    global $me;
+    $links=[];$children=[];
+    $mode=setting('navigation','append');
+    if ($mode!=='standard') {
+        $items=rows('SELECT * FROM menu_items WHERE enabled=1 ORDER BY position,id');
+        foreach ($items as $r) {
+            if ($r['kind']==='dropdown') continue;
+            $url=menuUrl($r);
+            if (!$url) continue;
+            $attr=$r['separate']?' target="_blank" rel="noopener noreferrer"':'';
+            $html='<a href="'.esc($url).'"'.$attr.'>'.esc($r['label']).'</a>';
+            if ($r['parent']) $children[$r['parent']][]=$html;
+            else $links[$r['id']]=$html;
+        }
+        $ordered=[];
+        foreach ($items as $r) {
+            if ($r['parent']) continue;
+            if ($r['kind']==='dropdown') {
+                if (!isset($children[$r['id']]) || !siteAccess($r)) continue;
+                $ordered[]='<details class="drop" name="site-nav"><summary>'.esc($r['label']).icon('down',14).'</summary><div class="card">'.implode('',$children[$r['id']]).'</div></details>';
+            } elseif (isset($links[$r['id']])) $ordered[]=$links[$r['id']];
+        }
+        $links=$ordered;
+    }
+    echo '<nav class="row tabs" aria-label="Main navigation">';
+    // An empty or entirely private custom menu must never strand visitors.
+    if ($mode!=='custom' || !$links) {
+        $nav=['home'=>['Forums','chat'],'activity'=>['Activity','activity'],'members'=>['Members','members']];
+        if (collectionsFor($me)) $nav['downloads']=['Downloads','layers'];
+        $nav['events']=['Events','calendar'];
+        if (value('SELECT 1 FROM gallery_albums a WHERE '.galleryAlbumScope().' LIMIT 1')) $nav['gallery']=['Gallery','layers'];
+        if (value("SELECT 1 FROM site_pages WHERE state='published' LIMIT 1")) {
+            foreach (rows("SELECT access,team FROM site_pages WHERE state='published'") as $page)
+                if (siteAccess($page)) {$nav['pages']=['Pages','book'];break;}
+        }
+        $extras=[];
+        if (clubDirectoryVisible()) $extras[]='<a href="?p=clubs">Clubs</a>';
+        if (courseDirectoryVisible()) $extras[]='<a href="?p=courses">Courses</a>';
+        if (blogDirectoryVisible()) $extras[]='<a href="?p=blogs">Blogs</a>';
+        if (statusDirectoryVisible()) $extras[]='<a href="?p=statuses">Status updates</a>';
+        if (achievementDirectoryVisible()) $extras[]='<a href="?p=leaderboard">Leaderboard</a>';
+        if (commerceDirectoryVisible()) $extras[]='<a href="?p=shop">Store</a>';
+        if ($extras) array_unshift($links,'<details class="drop" name="site-nav"><summary>More'.icon('down',14).'</summary><div class="card">'.implode('',$extras).'</div></details>');
+        foreach ($nav as $path=>[$label,$glyph]) {
+            $active=$route===$path || ($path==='home' && in_array($route,['board','topic','new'],true));
+            echo '<a href="?p='.$path.'"'.($active?' aria-current="page"':'').'>'.icon($glyph,17).$label.'</a>';
+        }
+    }
+    echo implode('',$links).'</nav>';
+}
+
+function changeNavigation(int $id): string {
+    global $admin;
+    ensure($admin,'Administrator access required.',403);
+    if (isset($_POST['mode'])) {
+        $mode=field('mode');
+        ensure(in_array($mode,['standard','append','custom'],true),'Unknown navigation mode.');
+        configure('navigation',$mode);
+        audit(member(),'Navigation mode changed to '.$mode);
+        $_SESSION['notice']='Navigation updated.';
+        return '?p=menus';
+    }
+    $label=field('label',70);
+    $kind=field('kind',30);
+    ensure(isset(MENU_KINDS[$kind]),'Choose a menu destination.');
+    $parent=(int)field('parent',16,false)?:null;
+    if ($parent) {
+        ensure($parent!==$id && $kind!=='dropdown' && value("SELECT 1 FROM menu_items WHERE id=? AND parent IS NULL AND kind='dropdown'",[$parent]),'Choose a top-level dropdown.');
+    }
+    if ($id && $kind!=='dropdown') ensure(!value('SELECT 1 FROM menu_items WHERE parent=?',[$id]),'Move the child links before changing this dropdown.');
+    $target=match($kind) {
+        'external','topic','download'=>field('target',2048),
+        'page','board','category'=>field('target_'.$kind,16),
+        default=>''
+    };
+    if ($kind==='external') ensure(validSiteLink($target),'Use a complete HTTPS address without credentials.');
+    $tables=['page'=>'site_pages','board'=>'boards','topic'=>'topics','download'=>'downloads','category'=>'collections'];
+    if (isset($tables[$kind])) {
+        ensure(ctype_digit($target) && value('SELECT 1 FROM '.$tables[$kind].' WHERE id=?',[$target]),'Select an existing destination.');
+    }
+    [$access,$team]=readAudience();
+    $enabled=(int)isset($_POST['enabled']);
+    $separate=(int)isset($_POST['separate']);
+    $position=(int)field('position',8,false);
+    if ($id) {
+        ensure(query('UPDATE menu_items SET label=?,kind=?,target=?,parent=?,position=?,access=?,team=?,enabled=?,separate=?,revision=revision+1 WHERE id=? AND revision=?',
+            [$label,$kind,$target,$parent,$position,$access,$team,$enabled,$separate,$id,(int)field('revision',16)])->rowCount(),'The menu changed. Reload before saving.',409);
+    } else $id=add('menu_items',compact('label','kind','target','parent','position','access','team','enabled','separate'));
+    audit(member(),"Updated navigation item #$id ($access)");
+    $_SESSION['notice']='Menu item saved.';
+    return '?p=menus';
+}
+function menuEditor(int $id): void {
+    global $admin;
+    ensure($admin,'Administrator access required.',403);
+    $all=array_column(rows('SELECT * FROM menu_items ORDER BY position,id'),null,'id');
+    ensure(!$id || isset($all[$id]),'Menu item not found.',404);
+    $page=(int)param('pageid');
+    $r=$all[$id]??['kind'=>$page?'page':'dropdown','target'=>$page?(string)$page:'','parent'=>(int)param('parent'),
+        'label'=>$page?(string)value('SELECT title FROM site_pages WHERE id=?',[$page]):'','position'=>10,'access'=>'admin','enabled'=>1];
+    titleBar('Navigation menus','<a class="btn soft" href="?p=pages">Pages</a><a class="btn primary" href="?p=menus#edit-menu">Add item</a>');
+    echo '<div class="columns admin"><div class="stack"><section class="card pad">'.form('save-menu');
+    echo '<label>Header navigation<select name="mode">'.options(['standard'=>'Standard links','append'=>'Standard and custom links','custom'=>'Custom links only'],setting('navigation','append')).'</select></label>';
+    echo '<small>Links to drafts and inaccessible destinations are hidden. Empty dropdowns disappear automatically.</small><button class="soft">Apply navigation</button></form></section>';
+    echo '<section class="card list"><div class="line"><h2>Menu structure</h2></div>';
+    $groups=[];$dropdowns=[0=>'Top level'];
+    foreach ($all as $item) {
+        $groups[(int)$item['parent']][]=$item;
+        if ($item['id']!==$id && $item['kind']==='dropdown' && !$item['parent']) $dropdowns[$item['id']]=$item['label'];
+    }
+    if (!$all) echo '<p class="empty">Add a dropdown, then add links beneath it.</p>';
+    foreach ($groups[0]??[] as $item) {
+        foreach ([$item,...($groups[$item['id']]??[])] as $link) {
+            $label=($link['parent']?'↳ ':'').esc($link['label']);
+            $kind=MENU_KINDS[$link['kind']]??'Needs a destination';
+            echo '<div class="line row'.($link['parent']?' subitem':'').'"><div class="grow"><a class="subject" href="?p=menus&amp;id='.$link['id'].'#edit-menu">'.$label.'</a>';
+            echo '<div class="muted">'.$link['position'].' · '.esc($kind).' · '.esc(AUDIENCES[$link['access']]).($link['enabled']?'':' · Disabled').'</div></div>';
+            if ($link['kind']==='dropdown') echo '<a class="btn soft" href="?p=menus&amp;parent='.$link['id'].'#edit-menu">Add link</a>';
+            echo '<a class="more" href="?p=menus&amp;id='.$link['id'].'#edit-menu">Edit</a></div>';
+        }
+    }
+    echo '</section></div><section class="card pad" id="edit-menu"><h2>'.($id?'Edit item':'Add item').'</h2>'.form('save-menu',$id);
+    echo '<input type="hidden" name="revision" value="'.($r['revision']??0).'">'.input('label','Menu label',$r['label'],'text',70);
+    echo '<label>Place under<select name="parent">'.options($dropdowns,$r['parent']??0).'</select></label>';
+    $kinds=MENU_KINDS;
+    if ($r['parent']) unset($kinds['dropdown']);
+    if (!isset($kinds[$r['kind']])) $kinds=[''=>'Choose a destination']+$kinds;
+    echo '<label>Destination<select name="kind" data-destination>'.options($kinds,$r['kind']).'</select></label>';
+    foreach (['page'=>['Page','site_pages','title'],'board'=>['Forum','boards','name'],'category'=>['Download category','collections','name']] as $key=>[$label,$table,$name]) {
+        $items=array_column(rows("SELECT id,$name FROM $table ORDER BY $name"),$name,'id');
+        echo '<label data-for="'.$key.'">'.$label.'<select name="target_'.$key.'">'.options([0=>'Select…']+$items,$key===$r['kind']?$r['target']:0).'</select></label>';
+    }
+    echo '<div data-for="external topic download">'.input('target','HTTPS address or numeric listing / topic ID',in_array($r['kind'],['external','topic','download'])?$r['target']:'','text',2048,false).'</div>';
+    echo input('position','Display order',(string)$r['position'],'number',8).audienceControls($r);
+    echo box('enabled','Enabled',(bool)$r['enabled']).box('separate','Open in a new tab',!empty($r['separate']));
+    echo '<button class="primary">Save item</button></form></section></div>';
+}
+
+// The migration creates drafts and disabled links. Never grant publication
+// rights based on the old site's menu labels or group identifiers.
+function stagePage(array $row): int {
+    $slug=siteSlug((string)($row['slug']??''))?:'page-'.(int)$row['id'];
+    while (value('SELECT id FROM site_pages WHERE slug=?',[$slug])) $slug.='-'.(int)$row['id'];
+    $copy=['title'=>(string)$row['title'],'slug'=>$slug,'body'=>(string)$row['body'],'updated'=>time()];
+    $page=add('site_pages',$copy);
+    add('page_versions',$copy+['page'=>$page,'revision'=>1]);
+    return $page;
+}
+function stageMenuItem(array $row): int {
+    $kind=$row['kind']??'unmapped';
+    $target=(string)($row['target']??'');
+    $map=['page'=>'sitePages','category'=>'collections','topic'=>'topics','download'=>'downloads','board'=>'forums'];
+    if (isset($map[$kind])) {
+        $target=(string)value('SELECT local_id FROM legacy WHERE kind=? AND source_id=?',[$map[$kind],$target]);
+        if (!$target) $kind='unmapped';
+    } elseif ($kind==='external' && !validSiteLink($target)) $kind='unmapped';
+    elseif ($kind!=='external') $target='';
+    return add('menu_items',['label'=>(string)$row['label'],'kind'=>isset(MENU_KINDS[$kind])?$kind:'unmapped',
+        'target'=>$kind==='unmapped'?'':$target,'position'=>(int)$row['position'],'separate'=>(int)!empty($row['newTab'])]);
+}
+function linkMenuParents(): int {
+    $unresolved=0;
+    foreach (rows("SELECT local_id,original FROM legacy WHERE kind='menuItems'") as $link) {
+        $row=json_decode($link['original'],true,32,JSON_THROW_ON_ERROR);
+        if (empty($row['parent'])) continue;
+        $parent=value("SELECT m.id FROM legacy l JOIN menu_items m ON m.id=l.local_id
+            WHERE l.kind='menuItems' AND l.source_id=? AND m.kind='dropdown' AND m.parent IS NULL",[(string)$row['parent']]);
+        if (!$parent || $row['kind']==='dropdown') {$unresolved++;continue;}
+        query('UPDATE menu_items SET parent=? WHERE id=?',[$parent,$link['local_id']]);
+    }
+    return $unresolved;
+}

@@ -1,0 +1,319 @@
+<?php
+declare(strict_types=1);
+
+const DOWNLOAD_AUDIENCES=['admin'=>'Administrators only','members'=>'Signed-in members','public'=>'Everyone'];
+
+// The operator approves a downloads root. A web administrator may link a
+// regular package beneath it, but cannot supply a root, URL or destination.
+final class ManagedPackage {
+    private static ?array $prepared=null;
+    private const INVALID='Choose a regular package in the approved downloads folder.';
+    private const CHANGED='The source file changed. Check the package and try again.';
+
+    private static function inspect(string $relative): array {
+        clearstatcache(true);
+        ensure(!preg_match('~[\p{C}:\\\\%?#<>|*"]~u',$relative),self::INVALID);
+        $root=mediaRoot('downloads');
+        ensure($root && is_dir($root) && dirname($root)!==$root,'Configure a downloads folder in File storage first.');
+        $base=nativePathKey($root);
+        foreach ([__DIR__,dataDir(),...array_values(nativeStores())] as $protected) {
+            $dir=realpath($protected);
+            if ($dir) ensure(!str_starts_with($base,nativePathKey($dir)) && !str_starts_with(nativePathKey($dir),$base),self::INVALID);
+        }
+        $file=$root;
+        foreach (explode('/',$relative) as $part) {
+            ensure($part!=='' && trim($part,' .')===$part && strlen($part)<=255
+                && !preg_match('/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iD',$part),self::INVALID);
+            $file.=DIRECTORY_SEPARATOR.$part;
+            ensure(!is_link($file),self::INVALID);
+        }
+        $resolved=mediaPath('downloads',$relative);
+        ensure($resolved && nativePathKey($resolved)===nativePathKey($file),self::INVALID);
+        $entry=@lstat($resolved);
+        ensure($entry && ($entry['mode']&0170000)===0100000 && $entry['nlink']===1 && $entry['size']>0,self::INVALID);
+        return [$resolved,self::identity($entry)];
+    }
+    private static function identity(array $stat): array {
+        return array_intersect_key($stat,array_flip(['dev','ino','size','mtime','ctime','nlink']));
+    }
+    private static function checkFormat(string $name,string $head): void {
+        $ext=strtolower(pathinfo($name,PATHINFO_EXTENSION));
+        $valid=match($ext) {
+            'zip'=>str_starts_with($head,"PK\x03\x04"),
+            '7z'=>str_starts_with($head,"7z\xbc\xaf\x27\x1c"),
+            'psd'=>str_starts_with($head,"8BPS\x00\x01"),
+            'pdf'=>str_starts_with($head,'%PDF-'),
+            'txt'=>(new finfo(FILEINFO_MIME_TYPE))->buffer($head)==='text/plain' && !str_contains($head,"\0"),
+            'png','jpg','jpeg','gif','webp'=>(@getimagesizefromstring($head)['mime']??null)===postFileTypes(POST_FORMATS)[$ext],
+            default=>false
+        };
+        ensure($valid && !preg_match('/\.(?:php\d*|phtml|phar|js|html?|svg|exe|cmd|bat|ps1|vbs|scr)\./i',$name),
+            'Choose a supported package with matching file contents.');
+    }
+
+    // Read the source outside the write transaction. The normal file endpoint
+    // verifies the same SHA-256 on every authorized download, including ranges.
+    public static function prepare(string $relative): void {
+        self::$prepared=null;
+        if ($relative==='') return;
+        [$path,$identity]=self::inspect($relative);
+        $fp=@fopen($path,'rb');
+        ensure($fp,self::INVALID);
+        try {
+            ensure(self::identity(fstat($fp))===$identity,self::CHANGED);
+            $head=fread($fp,65536);
+            ensure(is_string($head) && $head!=='',self::INVALID);
+            self::checkFormat(basename($relative),$head);
+            $hash=hash_init('sha256');
+            hash_update($hash,$head);
+            ensure(hash_update_stream($hash,$fp)+strlen($head)===$identity['size']
+                && self::identity(fstat($fp))===$identity,self::CHANGED);
+            self::$prepared=[$relative,$path,$identity,hash_final($hash)];
+        } finally {fclose($fp);}
+    }
+
+    public static function attach(int $id,string $relative): void {
+        global $db;
+        if ($relative==='') return;
+        $prepared=self::$prepared;
+        self::$prepared=null;
+        ensure($db->inTransaction() && $prepared && $prepared[0]===$relative,self::CHANGED,409);
+        [$path,$identity]=self::inspect($relative);
+        ensure($path===$prepared[1] && $identity===$prepared[2],self::CHANGED,409);
+        $sha=$prepared[3];
+        // Never publish another listing's package through a second reference.
+        ensure(!value("SELECT 1 FROM media WHERE root='downloads' AND relative_path=? COLLATE NOCASE LIMIT 1",[$relative])
+            && !value('SELECT 1 FROM files f LEFT JOIN media m ON m.file=f.id
+                WHERE f.download IS NOT NULL AND (m.sha256=? OR f.digest=?) LIMIT 1',[$sha,$sha]),
+            'This package is already associated with a listing.');
+        $file=add('files',['download'=>$id,'name'=>basename($relative),'bytes'=>$identity['size']]);
+        add('media',['file'=>$file,'root'=>'downloads','relative_path'=>$relative,
+            'expected'=>$identity['size'],'state'=>'verified','sha256'=>$sha]);
+    }
+}
+
+function prepareManagedDownload(): void {
+    global $admin;
+    ensure($admin,'Administrator access required.',403);
+    ManagedPackage::prepare(field('relative_path',1024,false));
+}
+
+// Higher ranks are more restrictive. Traverse the entire ancestry on writes,
+// even when the immediately selected parent is itself public.
+function downloadCategoryRank(array $categories,int $parent,int $editing=0): int {
+    $seen=[$editing=>true];
+    $rank=0;
+    while ($parent) {
+        ensure(isset($categories[$parent]) && !isset($seen[$parent]),'Choose an existing parent outside this category and its descendants.');
+        $seen[$parent]=true;
+        $rank=max($rank,match($categories[$parent]['access']) {'public'=>0,'members'=>1,default=>2});
+        $parent=(int)$categories[$parent]['parent'];
+    }
+    return $rank;
+}
+
+function downloadEditKey(array $row): string {
+    unset($row['hits']); // Normal downloads must not invalidate an open editor.
+    return hash_hmac('sha256',json_encode($row,JSON_THROW_ON_ERROR),$_SESSION['csrf']);
+}
+function downloadCurrent(string $table,int $id): array {
+    ensure(in_array($table,['collections','downloads'],true),'Unknown record.');
+    $row=one("SELECT * FROM $table WHERE id=?",[$id]);
+    ensure($row,'Download record not found.',404);
+    return $row;
+}
+function downloadSelection(string $key,bool $optional=false): int {
+    $raw=field($key,18,!$optional);
+    if ($optional && ($raw==='' || $raw==='0')) return 0;
+    ensure(preg_match('/^[1-9]\d*$/D',$raw),'Choose a category.');
+    return (int)$raw;
+}
+
+function manageDownload(string $action,int $id,int $uid): string {
+    global $admin,$me;
+    ensure($admin && ($me['id']??null)===$uid,'Administrator access required.',403);
+    ensure(in_array($action,['manage-download-category','manage-download-listing'],true),'Unknown download operation.',400);
+    $category=$action==='manage-download-category';
+    $current=$id?downloadCurrent($category?'collections':'downloads',$id):null;
+    if ($current) ensure(hash_equals(downloadEditKey($current),field('revision',64,false)),
+        'This record changed. Reload before saving.',409);
+    $categories=array_column(rows('SELECT * FROM collections'),null,'id');
+    if ($category) {
+        $name=field('name',120);
+        $description=field('description',3000,false);
+        $access=field('access',16);
+        ensure(isset(DOWNLOAD_AUDIENCES[$access]),'Choose a valid category audience.');
+        $parent=downloadSelection('parent',true);
+        $minimum=downloadCategoryRank($categories,$parent,$id);
+        $rank=match($access) {'public'=>0,'members'=>1,default=>2};
+        ensure($rank>=$minimum,'This parent has a narrower audience. Choose the same or a more private audience.');
+        if ($current) {
+            if ($rank<downloadCategoryRank($categories,$id))
+                ensure(isset($_POST['reviewed']),'Confirm that you reviewed the wider audience for this category and its contents.');
+            query('UPDATE collections SET name=?,description=?,parent=?,access=? WHERE id=?',
+                [$name,$description,$parent?:null,$access,$id]);
+        } else $id=add('collections',['name'=>$name,'description'=>$description,'access'=>$access,'parent'=>$parent?:null]);
+        audit($uid,"Saved download category #$id ($access)");
+        $_SESSION['notice']='Download category saved.';
+        return '?p=admin-downloads&filter=categories';
+    }
+
+    $collection=downloadSelection('collection');
+    $rank=downloadCategoryRank($categories,$collection);
+    $title=field('title',180);
+    $version=field('version',100,false);
+    $description=field('description',50000,false);
+    $visibility=field('visibility',16);
+    ensure(in_array($visibility,['hidden','listed'],true),'Choose a listing visibility.');
+    ensure(!isset($_POST['paid']) && (empty($current['paid']) || $visibility==='hidden'),
+        'Paid downloads must remain restricted.');
+    $hidden=(int)($visibility==='hidden');
+    $path=field('relative_path',1024,false);
+    if (!$hidden) {
+        ensure($path!=='' || ($id && value("SELECT 1 FROM files f LEFT JOIN media m ON m.file=f.id
+            WHERE f.download=? AND (f.digest IS NOT NULL OR m.root='downloads') LIMIT 1",[$id])),
+            'Link a package before listing this download.');
+        if ($current && !$current['hidden'] && $rank<downloadCategoryRank($categories,$current['collection']))
+            ensure(isset($_POST['reviewed']),'Confirm the wider audience before moving this download.');
+    }
+    $now=time();
+    if ($current) {
+        query('UPDATE downloads SET collection=?,title=?,version=?,description=?,hidden=?,updated=? WHERE id=?',
+            [$collection,$title,$version,$description,$hidden,$now,$id]);
+    } else {
+        $id=add('downloads',['collection'=>$collection,'title'=>$title,'version'=>$version,'description'=>$description,
+            'author'=>$uid,'created'=>$now,'updated'=>$now,'hidden'=>$hidden]);
+    }
+    ManagedPackage::attach($id,$path);
+    audit($uid,"Saved download #$id in category #$collection ($visibility)".($path!==''?' with a verified package':''));
+    $_SESSION['notice']='Download saved.';
+    return '?p=admin-downloads&id='.$id;
+}
+
+function downloadCategoryLabels(array $categories,int $exclude=0): array {
+    $labels=[];
+    foreach ($categories as $id=>$row) {
+        $parts=[];
+        $seen=[$exclude=>true];
+        while ($row) {
+            if (isset($seen[$row['id']])) continue 2;
+            $seen[$row['id']]=true;
+            $parts[]=$row['name'];
+            $row=$categories[(int)$row['parent']]??null;
+        }
+        $labels[$id]=implode(' / ',array_reverse($parts));
+    }
+    natcasesort($labels);
+    return $labels;
+}
+
+function downloadAdminEditor(int $id,bool $category,array $categories): void {
+    $row=$id?downloadCurrent($category?'collections':'downloads',$id):[];
+    $back='?p=admin-downloads'.($category?'&amp;filter=categories':'');
+    $actions='<a class="btn soft" href="'.$back.'">Back to '.($category?'categories':'downloads').'</a>';
+    if (!$category && $id) $actions.='<a class="btn soft" href="?p=downloads&amp;id='.$id.'">View listing</a>';
+    titleBar(($id?'Edit ':'Add ').($category?'download category':'download'),$actions);
+    if (!$category && !$categories) {
+        echo '<section class="card pad"><h2>Create a category first</h2><p>Each listing inherits its category’s audience.</p><a class="btn primary" href="?p=admin-downloads&amp;edit=category">Add category</a></section>';
+        return;
+    }
+    $choices=downloadCategoryLabels($categories,$category?$id:0);
+    echo '<div class="columns admin"><section class="card pad">';
+    echo form($category?'manage-download-category':'manage-download-listing',$id);
+    if ($id) echo '<input type="hidden" name="revision" value="'.downloadEditKey($row).'">';
+    if ($category) {
+        echo input('name','Category name',$row['name']??'','text',120);
+        echo '<label>Parent category<select name="parent">'.options([0=>'Top level']+$choices,$row['parent']??0).'</select></label>';
+        echo '<label>Audience<select name="access">'.options(DOWNLOAD_AUDIENCES,$row['access']??'admin').'</select></label>';
+    } else {
+        echo input('title','Title',$row['title']??'','text',180);
+        echo input('version','Version',$row['version']??'','text',100,false);
+        echo '<label>Category<select name="collection" required>'.options([''=>'Choose a category']+$choices,$row['collection']??'').'</select></label>';
+        if (!empty($row['paid'])) echo '<input type="hidden" name="visibility" value="hidden"><p class="notice">This paid listing remains restricted to administrators.</p>';
+        else echo '<label>Visibility<select name="visibility">'.options(['hidden'=>'Hidden from members and guests','listed'=>'Listed for the category audience'],
+            ($row['hidden']??1)?'hidden':'listed').'</select></label>';
+    }
+    echo '<label>Description<textarea name="description" maxlength="'.($category?3000:50000).'" rows="7">'.esc($row['description']??'').'</textarea></label>';
+    if (!$category) {
+        if (chosenRoot('downloads')) {
+            echo input('relative_path',$id?'Link another package':'Link a package','','text',1024,false);
+            echo '<small>Enter a relative path such as <code>releases/notes.zip</code>. Leave blank to keep all linked files unchanged.</small>';
+        } else echo '<p class="notice">To link a package, choose an approved downloads folder in <a class="more" href="?p=storage">File storage</a>.</p>';
+    }
+    if ($id) echo box('reviewed',$category?'I reviewed affected listings and subcategories before widening access.':'I reviewed the new audience before moving this listing to a broader category.',false);
+    echo '<button class="primary">Save '.($category?'category':'download').'</button></form></section>';
+    echo '<aside class="stack">';
+    if ($category) {
+        echo '<section class="card pad"><h2>Inherited access</h2><p>Choose an audience at least as restrictive as the parent. Changing a parent can affect every category beneath it.</p><p>Hidden and paid items stay private.</p></section>';
+    } else {
+        echo '<section class="card pad"><h2>Linked files</h2>';
+        $files=$id?rows('SELECT f.name,f.bytes,m.state FROM files f LEFT JOIN media m ON m.file=f.id WHERE f.download=? ORDER BY f.id',[$id]):[];
+        if (!$files) echo '<p class="muted">No files linked. Save a hidden draft or link a package.</p>';
+        foreach ($files as $file) echo '<p>'.esc($file['name']).'<br><small>'.number_format($file['bytes']).' bytes · '.esc($file['state']??'Database').'</small></p>';
+        echo '</section><section class="card pad"><h2>Package checks</h2><p>Use ZIP, 7Z, PDF, TXT, PNG, JPEG, GIF, WebP or PSD files in the approved downloads folder.</p><p>Verify the contents before linking. CommunityEx reads each package to record its size and SHA-256 checksum. Files stay in place.</p></section>';
+    }
+    echo '</aside></div>';
+}
+
+function downloadAdminPage(int $id): void {
+    global $admin,$offset;
+    ensure($admin,'Administrator access required.',403);
+    $categories=array_column(rows('SELECT * FROM collections ORDER BY name COLLATE NOCASE,id'),null,'id');
+    $edit=param('edit');
+    ensure(in_array($edit,['','category','listing'],true),'Unknown download editor.',404);
+    if ($id || $edit!=='') {
+        downloadAdminEditor($id,$edit==='category',$categories);
+        return;
+    }
+    $filter=param('filter','all');
+    $category=$filter==='categories';
+    $labels=downloadCategoryLabels($categories);
+    $q=trim(param('q'));
+    $selected=(int)param('category','0');
+    $actions=$category?'<a class="btn primary" href="?p=admin-downloads&amp;edit=category">Add category</a><a class="btn soft" href="?p=admin-downloads">Manage downloads</a>':
+        '<a class="btn primary" href="?p=admin-downloads&amp;edit=listing">Add download</a><a class="btn soft" href="?p=admin-downloads&amp;filter=categories">Categories</a><a class="btn soft" href="?p=downloads">View downloads</a>';
+    titleBar($category?'Download categories':'Manage downloads',$actions.'<a class="btn soft" href="?p=admin">Administration</a>');
+    echo '<form class="tools filters" method="get"><input type="hidden" name="p" value="admin-downloads">';
+    echo '<label class="grow">Search<input name="q" type="search" maxlength="250" value="'.esc($q).'"></label>';
+    if ($category) {
+        echo '<input type="hidden" name="filter" value="categories">';
+        $sql=' FROM collections c WHERE instr(lower(c.name),lower(?))>0';
+        $args=[$q];
+        $columns='c.*,(SELECT count(*) FROM downloads d WHERE d.collection=c.id) total';
+        $order='c.name COLLATE NOCASE,c.id';
+    } else {
+        ensure(!$selected || isset($categories[$selected]),'Unknown category.',404);
+        $filters=['all'=>'All listings','listed'=>'Listed','hidden'=>'Hidden','paid'=>'Paid','unlinked'=>'No package'];
+        ensure(isset($filters[$filter]),'Unknown download filter.',400);
+        echo '<label>Category<select name="category">'.options([0=>'All categories']+$labels,$selected).'</select></label>';
+        echo '<label>Visibility<select name="filter">'.options($filters,$filter).'</select></label>';
+        $sql=" FROM downloads d WHERE instr(lower(d.title || ' ' || coalesce(d.version,'')),lower(?))>0";
+        $args=[$q];
+        if ($selected) {$sql.=' AND d.collection=?';$args[]=$selected;}
+        $packages="(SELECT count(*) FROM files f LEFT JOIN media m ON m.file=f.id WHERE f.download=d.id AND (f.digest IS NOT NULL OR m.root='downloads'))";
+        $sql.=match($filter) {
+            'listed'=>' AND d.hidden=0 AND d.paid=0','hidden'=>' AND d.hidden=1 AND d.paid=0',
+            'paid'=>' AND d.paid=1','unlinked'=>' AND '.$packages.'=0',default=>''
+        };
+        $columns='d.id,d.collection,d.title,d.hidden,d.paid,d.hits,d.version,d.updated,'.$packages.' total';
+        $order='d.updated DESC,d.id DESC';
+    }
+    echo '<button class="primary">Filter</button><a class="btn soft" href="?p=admin-downloads'.($category?'&amp;filter=categories':'').'">Clear</a></form>';
+    $count=(int)value('SELECT count(*)'.$sql,$args);
+    $pages=pageCount($count);
+    echo '<p class="muted">'.number_format($count).' '.($category?'categories':'listings').'</p>';
+    pagination($pages,'Top');
+    echo '<div class="card list">';
+    if (!$count) echo '<p class="empty">No matching '.($category?'categories':'downloads').'.</p>';
+    foreach (rows('SELECT '.$columns.$sql.' ORDER BY '.$order.' LIMIT '.PAGE.' OFFSET '.$offset,$args) as $row) {
+        $url='?p=admin-downloads&amp;id='.$row['id'].($category?'&amp;edit=category':'');
+        $cat=$category?$row['id']:$row['collection'];
+        $audience=['Everyone','Members','Administrators'][downloadCategoryRank($categories,$cat)];
+        $status=$category?$audience:($row['paid']?'Paid · restricted':($row['hidden']?'Hidden':$audience));
+        $title=$category?$labels[$cat]:$row['title'];
+        $meta=$category?number_format($row['total']).' listings':$labels[$cat].' · '.number_format($row['total']).' packages · '.number_format($row['hits']).' downloads';
+        echo '<a class="line row" href="'.$url.'"><div class="grow"><b>'.esc($title).'</b> '.esc($row['version']??'').' <span class="badge">'.esc($status).'</span><div class="muted">'.esc($meta).'</div></div><span class="more">Edit</span></a>';
+    }
+    echo '</div>';
+    pagination($pages);
+}

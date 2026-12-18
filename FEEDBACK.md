@@ -1,0 +1,42 @@
+# Download reviews and event comments
+
+Signed-in members can comment on accessible downloads and on events that are ongoing or have a future occurrence. A repeating event has one comment section for the entire series. Past events retain approved comments and close new submissions.
+
+On a download, choose a rating from one to five stars to submit a review. A download author can comment on their own listing but cannot rate it. Members may have one native review per download and can submit a replacement after rejection. The displayed average uses published ratings only.
+
+Every new submission awaits administrator approval. Comments and reviews share the [daily post allowance](PUBLISHING.md), short-term publishing limit and spam checks. They do not create forum posts or alerts.
+
+## Review feedback
+
+As an administrator, select **Review feedback** on a download or event. Select **All pending feedback** to review the entire site. Filter by status or area and use the page controls to work through longer queues.
+
+- **Approve** publishes the entry to the item's current audience. Review the body, rating, version and any imported download author response together. **Reject** keeps an entry private.
+- **Hide** removes an approved entry and its rating. **Return to review** moves a hidden or rejected entry back into the pending queue. Publishing still requires a separate approval.
+- Paid and hidden downloads and draft events cannot receive new feedback or approvals. Private category rules, parent categories, event audiences and team membership still govern access. Changing an item's audience also changes who can see its published feedback.
+
+Only administrators can operate the review queue. Decisions are recorded in the activity log. If a record changes during review, reload before making another decision.
+
+## Import existing feedback
+
+New [Invision 4 and 5 SQL imports](MIGRATION.md) stage supported feedback automatically. For an existing import, back up the private data directory and run the following commands from the project directory with the same `CX_DATA` setting.
+
+```sh
+php console.php feedback-import
+php console.php feedback-import --apply
+```
+
+The first command previews counts and rolls back. The second stages entries for administrator review. Repeating either command skips previously staged source IDs and preserves review decisions. A REST-only capture lacks this history.
+
+| Snapshot history | Supported fields |
+| --- | --- |
+| `downloads_comments` | Download, author when available, date, comment and source approval |
+| `downloads_reviews` | Download, author when available, date, review, rating, version when available, original author response and source approval |
+| `calendar_event_comments` | Event series, author when available, date, comment and source approval |
+
+Source approval `1` goes to **Awaiting review**. All other values, including missing approval, go to **Hidden**. No imported record is automatically published. Explicitly anonymous entries receive no account association. If a source omits the anonymity flag, an available member mapping stays private and the entry displays as anonymous.
+
+Imported text uses plain paragraphs. The importer excludes scripts and template fragments. It limits each review, comment and author response to 100,000 characters. Invalid ratings are excluded from averages. Entries missing a usable target, identifier or supported content stay in private history. Check the preview's unmapped and invalid counts against the original archive. This import excludes attachments, reactions, edit history and nested replies. Responses from the original download author are displayed with their reviews. New author responses are outside this release.
+
+## Tests
+
+Run `php FeedbackTests.php` to exercise synthetic imports, rollback, private staging, restricted downloads and events, membership changes, moderation, ratings, paging and publishing limits.

@@ -1,0 +1,255 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/GeneralSettings.php';
+require __DIR__.'/Pages.php';
+require __DIR__.'/Catalog.php';
+require_once __DIR__.'/GalleryViews.php';
+require_once __DIR__.'/Administration.php';
+
+function esc(mixed $s): string {
+    return htmlspecialchars((string)$s, ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8');
+}
+function icon(string $key,int $size=19): string {
+    $paths=[
+        'chat'=>'M21 11c0 5-4 9-9 9a10 10 0 0 1-4-.8L3 21l1.5-5C.5 10 5 3 12 3c5 0 9 3 9 8ZM8 10h8m-8 4h5',
+        'activity'=>'M2 12h5l3-9 4 18 3-9h5',
+        'members'=>'M15 20v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2M9 4a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7Zm8 1a3.5 3.5 0 0 1 0 6m1 3a4 4 0 0 1 3 4v2',
+        'search'=>'M10 3a7 7 0 1 1 0 14 7 7 0 0 1 0-14Zm5 12 6 6',
+        'plus'=>'M5 12h14M12 5v14','down'=>'m6 9 6 6 6-6','next'=>'m9 6 6 6-6 6',
+        'announce'=>'m3 10 14-6v16L3 14Zm2 6 2 5h3l-2-5m12-7 2-1m-2 6 2 1',
+        'heart'=>'M12 21 4 13C-2 5 7 1 12 7c5-6 14-2 8 6Z',
+        'coffee'=>'M3 9h14v6c0 7-14 7-14 0V9Zm14 1h2c5 0 3 6-2 6M5 3v2m5-2v2m5-2v2',
+        'help'=>'M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20ZM9 9c0-4 6-4 6 0 0 2-3 2-3 4v.5m0 3v.2',
+        'code'=>'m7 7-5 5 5 5M17 7l5 5-5 5M14 4l-4 16',
+        'rocket'=>'M8 11c4-8 9-8 13-8 0 5-1 10-8 13zm0 0-6 1 4-5h5m2 9-1 6 5-4v-5m-11 3-3 5 5-3m7-10 1 1',
+        'layers'=>'m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5',
+        'globe'=>'M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20Zm0 0c6 6 6 14 0 20-6-6-6-14 0-20ZM2 12h20',
+        'book'=>'M12 6C9 4 6 4 2 4v14c4 0 7 0 10 2 3-2 6-2 10-2V4c-4 0-7 0-10 2v14',
+        'tool'=>'M21 5a6 6 0 0 1-7 8L6 21a2 2 0 1 1-3-3l8-8a6 6 0 0 1 8-7l-4 4 2 2Z',
+        'bell'=>'M4 17c4-4-1-12 8-13 9 1 4 9 8 13ZM10 20q2 3 4 0M12 2v2',
+        'mail'=>'M3 5h18v14H3ZM3 6l9 7 9-7','save'=>'M6 3h12v18l-6-4-6 4Z',
+        'lock'=>'M5 10h14v11H5Zm3 0V7a4 4 0 0 1 8 0v3m-4 5v2',
+        'pin'=>'m14 3 7 7-6 1-4 6-4-4 6-4ZM7 17l-4 4',
+        'calendar'=>'M3 5h18v16H3zM3 10h18M7 3v4m10-4v4M8 14h2m4 0h2M8 17h2',
+        'moon'=>'M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z',
+        'trend'=>'M3 18l7-7 4 4 7-9m-6 0h6v6',
+        'file'=>'M8 13l8-8c5-4 8 1 5 4L10 20C4 25-2 17 4 12l9-9m-6 12 9-9',
+    ];
+    return '<svg aria-hidden="true" width="'.$size.'" height="'.$size.'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="'.($paths[$key]??$paths['chat']).'"/></svg>';
+}
+function ago(int $stamp): string {
+    $d=max(0,time()-$stamp);
+    $s=match(true) {
+        $d<60=>'Just now',$d<3600=>intdiv($d,60).' min ago',$d<86400=>intdiv($d,3600).' hr ago',
+        $d<172800=>'Yesterday',default=>siteDate('M j, Y',$stamp)
+    };
+    return '<time datetime="'.gmdate('c',$stamp).'" title="'.esc(siteDate('Y-m-d H:i e',$stamp)).'">'.$s.'</time>';
+}
+function visibleProfile(int $id): bool {
+    global $me,$admin;
+    static $listed=[];
+    if (!$id) return false;
+    if ($admin || $id===($me['id']??0)) return true;
+    return $listed[$id]??=(bool)value('SELECT 1 FROM users WHERE id=? AND listed=1 AND blocked=0',[$id]);
+}
+function avatar(string $name,int $id=0): string {
+    static $photos=[];
+    $image='';
+    if (visibleProfile($id)) {
+        $photo=$photos[$id]??=value("SELECT f.id FROM files f JOIN media m ON m.file=f.id WHERE f.avatar=? AND m.state IN ('present','verified') ORDER BY f.id DESC LIMIT 1",[$id]);
+        if ($photo) $image='<img loading="lazy" alt="" src="?p=preview&amp;id='.$photo.'">';
+    }
+    $initials=mb_substr(trim($name),0,1);
+    if (str_contains($name,' ')) $initials.=mb_substr($name,mb_strrpos($name,' ')+1,1);
+    return '<span aria-hidden="true" class="avatar a'.(($id?:crc32($name))%8).'">'.esc(mb_strtoupper($initials)).$image.'</span>';
+}
+function personLink(array $row): string {
+    $name=esc($row['username']??$row['guest']??'Guest');
+    return !visibleProfile((int)($row['author']??0))?$name:'<a href="?p=member&amp;id='.(int)$row['author'].'">'.$name.'</a>';
+}
+function form(string $action,int $id=0,string $class='stack'): string {
+    return '<form method="post" action="./" class="'.esc($class).'"'.(in_array($action,['create','reply'])?' enctype="multipart/form-data"':'').'><input type="hidden" name="csrf" value="'.esc($_SESSION['csrf']).'"><input type="hidden" name="action" value="'.esc($action).'"><input type="hidden" name="id" value="'.$id.'">';
+}
+function actionBtn(string $action,int $id,string $label,string $icon='',string $style='soft'): string {
+    return form($action,$id,'inline').'<button class="'.esc($style).'">'.($icon?icon($icon,16):'').esc($label).'</button></form>';
+}
+function input(string $name,string $label,string $value='',string $type='text',int $max=180,bool $required=true): string {
+    return '<label>'.esc($label).'<input type="'.$type.'" name="'.$name.'" value="'.esc($value).'" maxlength="'.$max.'"'.($type==='password'?' autocomplete="'.($name==='current'?'current-password':'new-password').'"':'').($required?' required':'').'></label>';
+}
+function box(string $name,string $label,bool $on): string {
+    return '<label class="check"><input type="checkbox" name="'.$name.'"'.($on?' checked':'').'>'.esc($label).'</label>';
+}
+function options(array $choices,mixed $selected): string {
+    $s='';
+    foreach ($choices as $k=>$v) $s.='<option value="'.esc($k).'"'.((string)$k===(string)$selected?' selected':'').'>'.esc($v).'</option>';
+    return $s;
+}
+// Count only rows this visitor is allowed to see, then clamp stale bookmarks.
+function pageCount(int $total,int $size=PAGE): int {
+    global $page,$offset;
+    $pages=max(1,(int)ceil($total/$size));
+    $page=min($page,$pages);
+    $offset=($page-1)*$size;
+    return $pages;
+}
+function pagination(int $pages,string $where='Bottom'): void {
+    global $page;
+    if ($pages<=1) return;
+    $params=[];
+    foreach (['p','id','category','q','filter','from'] as $key) {
+        if (isset($_GET[$key]) && is_string($_GET[$key])) $params[$key]=$_GET[$key];
+    }
+    $link=static function(int $number,string $label,string $rel='') use($params) {
+        $href=esc(http_build_query(['page'=>$number]+$params));
+        $attr=$rel?' rel="'.$rel.'"':' aria-label="Page '.$number.'"';
+        echo '<a class="btn soft" href="?'.$href.'"'.$attr.'>'.$label.'</a>';
+    };
+    echo '<nav class="pager" aria-label="'.$where.' pagination"><div class="steps">';
+    if ($page>1) $link($page-1,'← Previous','prev');
+    // Keep the two endpoints reachable even in an inbox with thousands of pages.
+    $start=max(2,min($page-2,$pages-5));
+    $end=min($pages-1,$start+4);
+    $numbers=$pages<=8?range(1,$pages):[1,...range($start,$end),$pages];
+    $previous=0;
+    foreach ($numbers as $n) {
+        if ($n>$previous+1) echo '<span aria-hidden="true">…</span>';
+        if ($page===$n) echo '<span class="btn primary" aria-current="page">'.$n.'</span>';
+        else $link($n,(string)$n);
+        $previous=$n;
+    }
+    if ($page<$pages) $link($page+1,'Next →','next');
+    echo '</div><form method="get" class="pagejump">';
+    foreach ($params as $key=>$value) echo '<input type="hidden" name="'.$key.'" value="'.esc($value).'">';
+    echo '<label>Page <input type="number" name="page" aria-label="Jump to page" inputmode="numeric" min="1" max="'.$pages.'" value="'.$page.'" required> of '.$pages.'</label><button class="btn soft">Go</button></form></nav>';
+}
+function titleBar(string $title,string $actions=''): void {
+    echo '<div class="bar"><h1>'.esc($title).'</h1><div class="tools">'.$actions.'</div></div>';
+}
+function newTopic(int $id=0): string {
+    global $me;
+    $href=$me?'?p=new&amp;id='.$id:'?p=login&amp;next=new&amp;id='.$id;
+    return '<a class="btn primary" href="'.$href.'">'.icon('plus').'Start topic</a>';
+}
+function top(string $title,string $route): void {
+    global $site,$me,$staff,$admin,$scope;
+    $open=!Assurance::restricted() && !maintenanceActive() && setting('registration')==='open';
+    $midnight=themeValue('layout')==='midnight';
+    $logo=artUrl('logo');
+    ?><!doctype html>
+<html lang="en"<?=$midnight && !artUrl('banner')?' data-night':''?> data-layout="<?=$midnight?'midnight':'classic'?>" data-theme="<?=$midnight?'dark':'light'?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title><?=esc($title)?> · <?=esc($site)?></title>
+<?php if ($route==='home' && setting('intro')!==''):?><meta name="description" content="<?=esc(setting('intro'))?>"><?php endif;?>
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=8"><link rel="stylesheet" href="editor.css?v=3"><link rel="stylesheet" href="panels.css?v=1"><?php themeHead($route);
+if (in_array($route,['gallery','album','photo','gallery-review'],true)) echo '<link rel="stylesheet" href="gallery.css?v=1"><script src="gallery.js?v=1" defer></script>';
+if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css?v=1">';?><script src="app.js?v=6" defer></script><script src="editor.js?v=3" defer></script></head>
+<body><a class="skip" href="#main">Skip to content</a>
+<?php themePreviewNotice(); supportBar();?>
+<header><div class="wrap row mast">
+<a href="./" class="brand"><?php if($logo):?><img class="wordmark" src="<?=$logo?>" alt="<?=esc($site)?>"><?php if (themeValue('strapline')):?><small><?=esc(themeValue('strapline'))?></small><?php endif;?>
+<?php else:?><img src="mark.svg" width="35" height="35" alt=""><?php if ($site==='CommunityEx'): ?>Community<span>Ex</span><?php else: ?><?=esc($site)?><?php endif;endif;?></a>
+<?php siteNavigation($route);?>
+<?php ob_start();?><form method="get" class="search"><?=icon('search',18)?><input name="p" type="hidden" value="search"><input id="forum-search" aria-label="Search forums" type="search" name="q" maxlength="150" placeholder="Search forums" value="<?=esc(param('q'))?>" required><kbd>/</kbd></form><?php $search=ob_get_clean(); if (!$midnight) echo $search;?>
+<div class="userbar row">
+<button class="plain theme" aria-label="Toggle color theme"><?=icon('moon',19)?></button>
+<?php if ($me):
+$unread=value("SELECT count(*) FROM alerts a JOIN posts p ON p.id=a.post JOIN topics t ON t.id=p.topic WHERE t.board IN ($scope) AND a.user=? AND a.seen=0 AND p.hidden=0 AND t.hidden=0",[$me['id']]);
+$dm=value('SELECT COUNT(*) FROM participants WHERE user=? AND seen=0',[$me['id']]);?>
+<a aria-label="Inbox (<?=$dm?> unread)" class="glyph <?=$dm?'dot':''?>" href="?p=inbox"><?=icon('mail')?></a>
+<a aria-label="Notifications (<?=$unread?> unread)" class="glyph <?=$unread?'dot':''?>" href="?p=alerts"><?=icon('bell')?></a>
+<details class="menu"><summary aria-label="Account menu"><?=avatar($me['name'],$me['id'])?><?php if ($midnight) echo '<span class="viewer-name">'.esc($me['name']).'</span>';?><?=icon('down',14)?></summary>
+<div class="panel card"><strong><?=esc($me['name'])?></strong><a href="?p=member&amp;id=<?=$me['id']?>">Profile</a>
+<a href="?p=warnings">My notices<?php if ($n=moderationNoticeCount()) echo ' ('.$n.')';?></a>
+<a href="?p=saved">Saved topics</a><a href="?p=following">Following</a><a href="?p=settings">Account settings</a>
+<?php if($staff):?><a href="?p=reports">Reports</a><?php endif;if($admin):?><a href="?p=admin">Administration</a><?php endif;?>
+<?=actionBtn('logout',0,'Sign out','','plain')?></div></details>
+<?php else:?><a class="signin" href="?p=login">Sign in</a><?php if ($open):?><a class="btn primary join" href="?p=register">Join now</a><?php endif;endif;?>
+</div></div></header>
+<?php if ($midnight):?><div class="trail"><div class="wrap row"><a href="./"><?=icon('layers',16)?> Home</a><?php if ($route!=='home') echo icon('next',14).esc($title);echo $search;?></div></div><?php endif;?>
+<main class="wrap" id="main">
+<?php if ($admin && maintenanceActive()):?><p class="notice">Maintenance mode is on. <a href="?p=general">Reopen the forum</a></p><?php endif;?>
+<?php if (!maintenanceActive() && ($announcement=setting('announcement'))!==''):?><p class="notice"><?=esc($announcement)?></p><?php endif;?>
+<?php if (!empty($_SESSION['notice'])) { echo '<p class="notice">'.esc($_SESSION['notice']).'</p>'; unset($_SESSION['notice']); }
+    if (!$midnight && $route!=='home') echo '<div class="crumb"><a href="./">Forums</a>'.icon('next',14).esc($title).'</div>';
+}
+function render(string $route,int $id): void {
+    global $boards,$me,$staff,$admin,$scope;
+    $title=match($route) {
+        'page'=>($sitePage=pageRecord(param('slug')))['title'],'pages'=>'Pages','page-editor'=>'Edit page','menus'=>'Navigation menus',
+        'home'=>'Forums','board'=>board($id)['name'],'topic'=>topic($id)['title'],'new'=>'New topic',
+        'warnings'=>'My notices','moderation'=>'Moderation cases',
+        'statuses'=>'Status updates','status'=>'Status','status-review'=>'Review updates',
+        'security-review'=>'Security review','polls'=>'Polls','privacy'=>'Privacy & choices','privacy-admin'=>'Privacy management',
+        'feedback-review'=>'Review comments','leaderboard'=>'Leaderboard','achievements'=>'Achievements','achievement-admin'=>'Manage achievements',
+        'shop'=>'Store','product'=>'Product','cart'=>'Cart','orders'=>'My orders','memberships'=>'Memberships',
+        'commerce-admin'=>'Commerce settings','commerce-products'=>'Products','commerce-orders'=>'Manage orders',
+        'clubs'=>'Clubs','club'=>'Club','club-topic'=>'Club topic','club-edit'=>'Club settings','club-members'=>'Club members',
+        'courses'=>'Courses','course'=>'Course','lesson'=>'Lesson','course-certificate'=>'Certificate','course-admin'=>'Manage courses',
+        'blogs'=>'Blogs','blog'=>'Blog entry','blog-editor'=>'Write entry','blog-review'=>'Blog review','blog-settings'=>'Blog settings',
+        'gallery'=>'Gallery','album'=>galleryAlbum($id)['title'],'photo'=>'Image','gallery-review'=>'Gallery review',
+        'admin-forums'=>'Manage forums','admin-audit'=>'Activity log','admin-members'=>'Manage members','admin-downloads'=>'Manage downloads',
+        'imports'=>'Import forums','general'=>'General settings','email'=>'Email settings',
+        'activity'=>'Latest activity','search'=>'Search results','saved'=>'Saved topics','following'=>'Following',
+        'members'=>'Members','member'=>'Member profile','admin'=>'Administration','reports'=>'Reports','edit'=>'Edit post',
+        'login'=>'Sign in','register'=>'Create an account','settings'=>'Account settings','alerts'=>'Notifications',
+        'inbox'=>'Private messages','compose'=>'New message','downloads'=>'Downloads','migration'=>'Migration review','events'=>'Events','event-edit'=>'Edit event','guard'=>'Registration & spam','activate','activate-confirm'=>'Activate account','confirm'=>'Confirm email','second'=>'Two-step sign-in','storage'=>'File storage','appearance'=>'Appearance',default=>throw new Problem('Page not found.',404)
+    };
+    if (Assurance::restricted() && !$me) {
+        echo '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'.
+            esc($title).'</title><link rel="stylesheet" href="theme.css"><main class="wrap narrow">';
+        if ($route==='privacy') privacyCenter();
+        elseif ($route==='second') verificationPage('second');
+        else authPage('login');
+        echo privacyFooter().'</main></html>';
+        return;
+    }
+    top($title,$route);
+    $panel=$admin && adminSection($route);
+    if ($panel) adminNav($route);
+    switch ($route) {
+        case 'warnings': case 'moderation': moderationPage($route,$id);break;
+        case 'status': case 'statuses': case 'status-review': statusPage($route,$id);break;
+        case 'privacy': privacyCenter();break;
+        case 'privacy-admin': privacyAdminPage($id);break;
+        case 'security-review': assurancePage();break;
+        case 'polls': pollsPage();break;
+        case 'shop': case 'product': case 'cart': case 'orders': case 'memberships':
+        case 'commerce-admin': case 'commerce-products': case 'commerce-orders': commercePage($route,$id);break;
+        case 'achievements': case 'achievement-admin': case 'leaderboard': achievementPage($route,$id);break;
+        case 'feedback-review': feedbackReviewPage();break;
+        case 'clubs': case 'club': case 'club-topic': case 'club-edit': case 'club-members': clubPage($route,$id);break;
+        case 'courses': case 'course': case 'lesson': case 'course-certificate': case 'course-admin': coursePage($route,$id);break;
+        case 'blogs': case 'blog': case 'blog-editor': case 'blog-review': case 'blog-settings': blogPage($route,$id);break;
+        case 'gallery': case 'album': case 'photo': case 'gallery-review': galleryPage($route,$id);break;
+        case 'admin-forums': adminForums($id);break;
+        case 'admin-audit': adminLog();break;
+        case 'admin-members': memberAdminPage($id);break;
+        case 'admin-downloads': downloadAdminPage($id);break;
+        case 'page': renderSitePage($sitePage);break;
+        case 'pages': pagesDirectory();break;
+        case 'page-editor': pageEditor($id);break;
+        case 'menus': menuEditor($id);break;
+        case 'home': homePage();break;
+        case 'board': case 'activity': case 'search': case 'saved': case 'following': topicsPage($route,$id,$title);break;
+        case 'topic': discussion($id);break;
+        case 'new': case 'edit': editorPage($route,$id);break;
+        case 'login': case 'register': authPage($route);break;
+        case 'members': case 'member': case 'settings': peoplePage($route,$id);break;
+        case 'inbox': case 'compose': messagesPage($route,$id);break;
+        case 'reports': case 'alerts': reviewPage($route);break;
+        case 'admin': adminPage($id);break;
+        case 'downloads': catalogPage($id);break;
+        case 'migration': migrationPage();break;
+        case 'imports': adminImportsPage();break;
+        case 'general': generalSettingsPage();break;
+        case 'email': emailSettingsPage();break;
+        case 'events': eventsPage($id);break;
+        case 'event-edit': editEventPage($id);break;
+        case 'guard': guardPage();break;
+        case 'activate': case 'activate-confirm': activationPage($route);break;
+        case 'second': case 'confirm': verificationPage($route);break;
+        case 'storage': storagePage();break;
+        case 'appearance': appearancePage($id);break;
+    }
+    if ($panel) echo '</div></div>';
+    echo '</main><footer class="wrap row"><span>Powered by <b>CommunityEx</b> '.VERSION.'</span>';themePicker();echo privacyFooter();echo '<a href="#main">Back to top ↑</a></footer></body></html>';
+}

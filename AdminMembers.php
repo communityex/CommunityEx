@@ -1,0 +1,213 @@
+<?php
+declare(strict_types=1);
+
+const ADMIN_MEMBER_ROLES=['member'=>'Member','moderator'=>'Moderator','admin'=>'Administrator'];
+const ADMIN_MEMBER_STATES=['blocked'=>'Blocked','unblocked'=>'Unblocked','pending'=>'No password','unlisted'=>'Unlisted'];
+
+function memberAdminActor(): int {
+    global $admin;
+    $actor=(int)($_SESSION['uid']??0);
+    ensure($admin && $actor>0 && value("SELECT 1 FROM users WHERE id=? AND role='admin' AND blocked=0 AND version=?",
+        [$actor,$_SESSION['version']??0]),'Administrator access required.',403);
+    return $actor;
+}
+
+// Keep email searches out of URLs, browser history, referrers and access logs.
+// A short-lived handle lets the standard pager and several tabs work together.
+function memberAdminSearch(): string {
+    $q=field('q',254,false);
+    $role=field('role',12,false);
+    $status=field('status',12,false);
+    ensure(($role==='' || isset(ADMIN_MEMBER_ROLES[$role])) && ($status==='' || isset(ADMIN_MEMBER_STATES[$status])),
+        'Choose a valid account filter.');
+    if ($q==='' && $role==='' && $status==='') return '?p=admin-members';
+    $key=bin2hex(random_bytes(16));
+    $prior=array_filter($_SESSION['member_searches']??[],static fn($s)=>$s['expires']>time());
+    $_SESSION['member_searches']=[$key=>compact('q','role','status')+['expires'=>time()+900]]+array_slice($prior,0,5,true);
+    return '?p=admin-members&filter='.$key;
+}
+
+function memberAdminProtected(array $user,int $actor): bool {
+    // ID 1 is the original owner on every installation.
+    return $user['id']===1 || $user['id']===$actor || $user['role']==='admin';
+}
+
+function manageMember(string $action,int $id,int $uid): string {
+    global $db;
+    ensure(memberAdminActor()===$uid && ($_SERVER['REQUEST_METHOD']??'')==='POST'
+        && is_string($_SESSION['csrf']??null) && is_string($_POST['csrf']??null)
+        && hash_equals($_SESSION['csrf'],$_POST['csrf']),'Form expired. Reload and try again.',403);
+    ensure($db->inTransaction(),'Use the account transaction.',500);
+    if ($action==='manage-member-search') return memberAdminSearch();
+    ensure($id>0 && (string)$id===field('id',16),'Choose a member.');
+    $u=one('SELECT id,role,blocked,version FROM users WHERE id=?',[$id]);
+    ensure($u,'Member not found.',404);
+    ensure(!memberAdminProtected($u,$uid),'This account is protected.',403);
+    ensure(field('member_version',20)===(string)$u['version'],'Account changed. Reload before continuing.',409);
+    $role=$u['role'];$blocked=$u['blocked'];
+    switch ($action) {
+        case 'manage-member-role':
+            $role=field('role',12);
+            ensure(in_array($role,['member','moderator'],true),'Choose Member or Moderator.');
+            ensure($role!==$u['role'],'That role is already assigned.',409);
+            $event="Changed account #$id from ".$u['role']." to $role";
+            break;
+        case 'manage-member-block':
+            $choice=field('blocked',1);
+            ensure($choice==='0' || $choice==='1','Choose whether to block this account.');
+            $blocked=(int)$choice;
+            ensure($blocked!==$u['blocked'],'This access status is already set.',409);
+            $event=($blocked?'Blocked':'Unblocked')." account #$id";
+            break;
+        case 'manage-member-sessions':
+            $event="Revoked sessions for account #$id";
+            break;
+        case 'manage-member-grant':
+        case 'manage-member-revoke':
+            $team=filter_var(field('team',16),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            ensure($team && value('SELECT 1 FROM teams WHERE id=?',[$team]),'Choose an existing group.');
+            if ($action==='manage-member-grant') {
+                ensure(query('INSERT OR IGNORE INTO membership(user,team,main) VALUES(?,?,0)',[$id,$team])->rowCount(),
+                    'This membership already exists.',409);
+                $event="Added account #$id to group #$team";
+            } else {
+                ensure(query('DELETE FROM membership WHERE user=? AND team=?',[$id,$team])->rowCount(),
+                    'This membership no longer exists.',409);
+                $event="Removed account #$id from group #$team";
+            }
+            break;
+        default: throw new Problem('Unknown member action.',400);
+    }
+    // Every access change ends current sessions and invalidates pending claims.
+    ensure(query("UPDATE users SET role=?,blocked=?,version=version+1
+        WHERE id=? AND version=? AND role IN ('member','moderator') AND id<>1 AND id<>?",
+        [$role,$blocked,$id,$u['version'],$uid])->rowCount(),'Account changed. Reload before continuing.',409);
+    query('DELETE FROM activation_requests WHERE user=?',[$id]);
+    audit($uid,$event);
+    $_SESSION['notice']=$event.'. Existing sessions and pending activation codes were revoked.';
+    $filter=field('filter',32,false);
+    $page=max(1,min(1000000,(int)field('page',7,false)));
+    $return=isset($_SESSION['member_searches'][$filter])?'&filter='.$filter:'';
+    return '?p=admin-members&id='.$id.$return.($page>1?'&page='.$page:'');
+}
+
+function memberAdminStatus(array $u): string {
+    if ($u['blocked']) return 'Blocked';
+    if (!usableLoginAddress($u['email'])) return 'Missing email';
+    return $u['has_password']?'Active':'No password';
+}
+
+function memberAdminPage(int $id): void {
+    global $page,$offset;
+    $actor=memberAdminActor();
+    $filter=param('filter');
+    $state=$_SESSION['member_searches'][$filter]??null;
+    if ($filter!=='' && (!$state || $state['expires']<=time())) {
+        unset($_SESSION['member_searches'][$filter]);
+        $state=null;$filter='';
+        echo '<p class="notice">This search expired. Start a new search to filter the directory.</p>';
+    }
+    $suffix=$filter!==''?'&amp;filter='.esc($filter):'';
+    if ($id) {
+        memberAdminDetail($id,$actor,$filter,$suffix.($page>1?'&amp;page='.$page:''));
+        return;
+    }
+
+    $q=$state['q']??'';$role=$state['role']??'';$status=$state['status']??'';
+    $where=['1'];$args=[];
+    if (preg_match('/^#?([1-9][0-9]{0,17})$/D',$q,$m)) {
+        $where[]='u.id=?';$args[]=$m[1];
+    } elseif ($q!=='') {
+        $where[]='(instr(lower(u.name),lower(?)) OR instr(lower(u.email),lower(?)))';
+        array_push($args,$q,$q);
+    }
+    if ($role!=='') {$where[]='u.role=?';$args[]=$role;}
+    $where[]=match($status) {
+        'blocked'=>'u.blocked=1','unblocked'=>'u.blocked=0','pending'=>'u.password IS NULL','unlisted'=>'u.listed=0',default=>'1'
+    };
+    $sql=' FROM users u WHERE '.implode(' AND ',$where);
+    $total=(int)value('SELECT COUNT(*)'.$sql,$args);
+    $pages=pageCount($total);
+    $items=rows('SELECT u.id,u.name,u.email,u.role,u.blocked,u.listed,u.password IS NOT NULL AS has_password'.
+        $sql.' ORDER BY u.name COLLATE NOCASE,u.id LIMIT '.PAGE.' OFFSET '.$offset,$args);
+    titleBar('Manage members','<a class="btn soft" href="?p=guard">Registration requests</a>');
+    echo '<section class="card pad"><h2>Find accounts</h2>'.form('manage-member-search').
+        '<label>Display name, email or account ID<input name="q" type="search" value="'.esc($q).'" autocomplete="off" maxlength="254"></label>'.
+        '<div class="tools"><label>Role<select name="role">'.options([''=>'All roles']+ADMIN_MEMBER_ROLES,$role).'</select></label>'.
+        '<label>Status<select name="status">'.options([''=>'All statuses']+ADMIN_MEMBER_STATES,$status).'</select></label>'.
+        '<button class="primary">Search</button><a class="btn soft" href="?p=admin-members">Clear</a></div></form></section>';
+    echo '<p class="muted">'.number_format($total).($total===1?' account':' accounts');
+    if ($total) echo ' · Showing '.number_format($offset+1).'–'.number_format($offset+count($items));
+    echo '</p>';
+    pagination($pages,'Top');
+    echo '<section class="card list" aria-label="Accounts">';
+    if (!$items) echo '<p class="empty">No accounts match this search. Try a different name, role or status.</p>';
+    foreach ($items as $u) {
+        $href='?p=admin-members&amp;id='.$u['id'].$suffix.($page>1?'&amp;page='.$page:'');
+        echo '<a class="line row" href="'.$href.'">'.avatar($u['name'],$u['id']).
+            '<div class="grow"><b>'.esc($u['name']).'</b> <span class="muted">#'.$u['id'].'</span>'.
+            '<div class="muted">'.esc($u['email']?:'No email address').'</div>'.
+            '<small>'.ADMIN_MEMBER_ROLES[$u['role']].(!$u['listed']?' · Unlisted':'').'</small></div>'.
+            '<span class="badge">'.memberAdminStatus($u).'</span>'.icon('next',16).'</a>';
+    }
+    echo '</section>';
+    pagination($pages);
+}
+
+function memberAdminDetail(int $id,int $actor,string $filter,string $suffix): void {
+    global $page;
+    $u=one("SELECT id,name,email,joined,seen,listed,role,blocked,version,password IS NOT NULL AS has_password,
+        EXISTS(SELECT 1 FROM two_step WHERE user=users.id) AS enrolled,
+        EXISTS(SELECT 1 FROM legacy WHERE kind='members' AND local_id=users.id) AS imported
+        FROM users WHERE id=?",[$id]);
+    ensure($u,'Member not found.',404);
+    $protected=memberAdminProtected($u,$actor);
+    $groups=rows('SELECT t.id,t.name,m.main FROM teams t JOIN membership m ON t.id=m.team WHERE m.user=? ORDER BY t.name COLLATE NOCASE,t.id',[$id]);
+    $form=static fn(string $action,string $style='stack')=>form('manage-member-'.$action,$id,$style).
+        '<input type="hidden" name="member_version" value="'.$u['version'].'">'.
+        '<input type="hidden" name="filter" value="'.esc($filter).'"><input type="hidden" name="page" value="'.$page.'">';
+    titleBar($u['name'],'<a class="btn soft" href="?p=admin-members'.$suffix.'">Back to members</a>'.
+        '<a class="btn soft" href="?p=member&amp;id='.$id.'">View profile</a>');
+    echo '<div class="columns admin"><div class="stack"><section class="card pad"><h2>Account #'.$id.'</h2>'.
+        '<p>'.avatar($u['name'],$id).' <b>'.esc($u['name']).'</b> <span class="badge">'.memberAdminStatus($u).'</span></p>'.
+        '<p>'.esc($u['email']?:'No email address').'</p>';
+    foreach (['Role'=>ADMIN_MEMBER_ROLES[$u['role']],'Source'=>$u['imported']?'Imported':'Local',
+        'Directory'=>$u['listed']?'Listed':'Unlisted','Two-step sign-in'=>$u['enrolled']?'Enabled':'Off',
+        'Joined'=>$u['joined']?siteDate('j M Y',$u['joined']):'Unknown',
+        'Last seen'=>$u['seen']?siteDate('j M Y H:i',$u['seen']):'No activity recorded'] as $label=>$value) {
+        echo '<div class="row stat"><span>'.esc($label).'</span><b>'.esc($value).'</b></div>';
+    }
+    if (!usableLoginAddress($u['email'])) echo '<p class="notice">A server operator must verify the missing login email before this account can sign in.</p>';
+    elseif (!$u['has_password']) echo '<p class="notice">This account still needs a password before it can sign in.</p>';
+    echo '</section><section class="card pad"><h2>Group memberships</h2>'.
+        '<p class="muted">Groups can grant access to private forums and pages. Check the audience before changing a membership.</p>';
+    if (!$groups) echo '<p>No groups assigned.</p>';
+    foreach ($groups as $team) {
+        echo '<div class="row stat"><span class="grow">'.esc($team['name']).' #'.$team['id'].($team['main']?' · Primary':'').'</span>';
+        if (!$protected) echo $form('revoke','inline').'<input type="hidden" name="team" value="'.$team['id'].'">'.
+            '<button class="soft" aria-label="Remove from '.esc($team['name']).'">Remove</button></form>';
+        echo '</div>';
+    }
+    if (!$protected) {
+        $choices=[];
+        foreach (query('SELECT id,name FROM teams WHERE NOT EXISTS(SELECT 1 FROM membership WHERE user=? AND team=teams.id) ORDER BY name COLLATE NOCASE,id',[$id]) as $team)
+            $choices[$team['id']]=$team['name'].' #'.$team['id'];
+        if ($choices) echo '<hr>'.$form('grant').'<label>Add to group<select name="team" required>'.options([''=>'Select a group']+$choices,'').'</select></label>'.
+            '<button class="soft">Add membership</button></form>';
+    }
+    echo '</section></div><aside class="stack">';
+    if ($protected) {
+        echo '<section class="card pad"><h2>Protected account</h2><p>You can review this account here. The owner, administrators and your own account cannot be changed on this screen.</p></section>';
+    } else {
+        echo '<section class="card pad stack"><h2>Account access</h2>'.
+            '<p class="muted">Every role, block or group change signs this member out on all devices and cancels pending activation codes.</p>'.
+            $form('role').'<label>Role<select name="role">'.options(['member'=>'Member','moderator'=>'Moderator'],$u['role']).'</select></label>'.
+            '<small>Moderators can review reports and manage discussions.</small><button class="soft">Save role</button></form>'.
+            '<hr>'.$form('block').'<input type="hidden" name="blocked" value="'.($u['blocked']?'0':'1').'">'.
+            '<small>'.($u['blocked']?'Allow sign-in again if credentials are active.':'Prevent sign-in while keeping existing posts.').'</small>'.
+            '<button class="soft">'.($u['blocked']?'Unblock account':'Block account').'</button></form></section>'.
+            '<section class="card pad stack"><h2>Sessions</h2><p>Require a fresh sign-in on every device. The password and two-step settings stay unchanged.</p>'.
+            $form('sessions').'<button class="soft">Revoke all sessions</button></form></section>';
+    }
+    echo '</aside></div>';
+}

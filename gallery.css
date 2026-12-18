@@ -1,0 +1,114 @@
+/* Gallery surfaces use the active site's palette. Photo overlays always sit on a dark matte. */
+.ga-root{min-width:0;--ga-gap:clamp(12px,1.6vw,21px)}
+.ga-root figure{margin:0}
+.ga-root :where(figure,section):target{scroll-margin-top:18px}
+.ga-root :is(.bar,.tools)>*{min-width:0}
+.ga-tabs,.ga-back,.ga-section,.ga-byline,.ga-info .ga-section{display:flex;align-items:center;flex-wrap:wrap}
+.ga-tabs{gap:2px 5px;padding:5px;border:1px solid var(--line);border-radius:13px;background:var(--paper);box-shadow:var(--shadow);margin-bottom:20px}
+.ga-tabs a{padding:10px 16px;border-radius:9px;font-size:14px;font-weight:620;color:var(--dim)}
+.ga-tabs a:is(:hover,[aria-current]){background:var(--soft);color:var(--accent)}
+.ga-tabs+.ga-tabs{width:fit-content;padding:0;gap:6px;background:transparent;box-shadow:none;border:0}
+.ga-tabs+.ga-tabs a{padding:8px 12px;font-size:13px}
+.ga-tabs+.ga-tabs a[aria-current]{box-shadow:inset 0 0 0 1px var(--accent)}
+.ga-section,.ga-back{justify-content:space-between;gap:8px 14px;margin:22px 0 14px}
+.ga-section .more,.ga-back a{display:inline-flex;align-items:center;gap:5px;font-size:14px;font-weight:620}
+.ga-back{margin-top:0}
+.ga-back a{min-height:40px}
+.ga-empty{padding:clamp(34px,7vw,85px) 18px;text-align:center}
+.ga-empty svg{color:var(--accent);margin-bottom:13px}
+.ga-empty p{margin:8px auto 0;max-width:44ch}
+.ga-intro{color:var(--dim);font-size:14px}
+.ga-caption{white-space:pre-wrap;color:var(--ink);font-size:15px;line-height:1.65}
+
+.ga-covers,.ga-grid{display:grid;gap:var(--ga-gap);margin-bottom:28px}
+.ga-covers{grid-template-columns:repeat(3,minmax(0,1fr))}
+.ga-cover{display:flex;position:relative;align-items:flex-end;isolation:isolate;background:#1c263c;border-radius:15px;overflow:hidden;min-height:clamp(174px,15vw,225px);padding:19px}
+.ga-cover,.ga-cover:hover{color:white}
+.ga-cover img,.ga-cover:after,.ga-fallback{position:absolute;inset:0;width:100%;height:100%;z-index:-2;object-fit:cover}
+.ga-cover:after{content:"";z-index:-1;background:linear-gradient(0deg,#080e20f5 0%,#0a12267d 48%,#0a12260a 94%)}
+.ga-fallback{display:grid;place-items:center;background:linear-gradient(130deg,#343355,#564da3);color:#ffffff80}
+.ga-cover:nth-child(3n+2) .ga-fallback{background:linear-gradient(130deg,#193754,#218885)}
+.ga-cover:nth-child(3n) .ga-fallback{background:linear-gradient(130deg,#3a264c,#bc6854)}
+.ga-cover-text{display:grid;gap:4px;min-width:0;font-size:13px;text-shadow:0 1px 5px #061128cc}
+.ga-cover-text strong,.ga-snippet{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.ga-cover-text strong{font-size:clamp(18px,1.6vw,22px);letter-spacing:-.025em;line-height:1.28}
+.ga-flag{position:absolute;top:12px;left:12px;max-width:calc(100% - 24px);display:inline-flex;align-items:center;gap:6px;font-size:12px;line-height:1.35;font-weight:650;background:#070e20d9;border:1px solid #ffffff38;border-radius:8px;color:#fff;padding:5px 9px}
+
+.ga-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+.ga-tile{display:flex;flex-direction:column}
+.ga-tile:target,.ga-editor:target{outline:2px solid var(--accent);outline-offset:3px}
+.ga-shot{display:block;position:relative;background:var(--shade);overflow:hidden;border-radius:13px 13px 0 0;aspect-ratio:4/3}
+.ga-shot img{display:block;width:100%;height:100%;object-fit:cover}
+.ga-tile figcaption{min-width:0;padding:14px 16px;display:flex;flex:1;flex-direction:column;align-items:flex-start;gap:8px}
+.ga-snippet{font-weight:650;line-height:1.42}
+.ga-collection{display:flex;align-items:center;gap:6px;color:var(--accent);font-size:13px;font-weight:600}
+.ga-byline{gap:4px 12px;color:var(--dim);font-size:13px}
+.ga-byline span{font-weight:600;color:var(--ink)}
+.ga-tile .ga-byline{margin-top:auto}
+.ga-decisions{margin-top:8px}
+.ga-decisions button{padding:8px 12px}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){
+  .ga-cover img,.ga-shot img{transition:transform .3s ease}
+  .ga-cover:hover img,.ga-shot:hover img{transform:scale(1.035)}
+}
+
+/* A fixed stage height keeps the navigation in place between landscape and portrait shots. */
+.ga-view{display:grid;grid-template-columns:minmax(0,1fr) clamp(290px,27vw,355px);align-items:start}
+.ga-stage{position:relative;display:grid;place-items:center;background:#0c101a;height:70vh;height:70svh;min-height:270px;border-radius:14px 0 0 14px;overflow:hidden}
+.ga-photo{display:block;object-fit:contain;width:100%;height:100%;min-height:0;min-width:0}
+.ga-stage:fullscreen{width:100%;height:100%;border-radius:0;min-height:0}
+.ga-arrow,.ga-expand{position:absolute;display:grid;place-items:center;width:44px;height:44px;padding:0;border-radius:50%;border:1px solid #ffffff55;background:#080e1bbd;color:#fff}
+.ga-arrow{top:50%;transform:translateY(-50%)}
+.ga-previous{left:12px}.ga-next{right:12px}
+.ga-expand{right:12px;top:12px}
+.ga-stage :is(a,button):is(:hover,:focus-visible){background:#fff;color:#131927}
+.ga-info{display:flex;flex-direction:column;min-width:0;gap:14px}
+.ga-info .ga-section,.ga-info p{margin:0}
+.ga-info .ga-section,.ga-meta{font-size:13px;color:var(--dim)}
+.ga-info h1{font-size:clamp(20px,2vw,24px)}
+.ga-edit{border-top:1px solid var(--line);padding-top:12px}
+.ga-edit summary{line-height:30px}
+.ga-edit form,.ga-edit p{margin-top:10px}
+.ga-edit p{font-size:13px;color:var(--dim)}
+.ga-editor{margin:24px auto 0;max-width:820px}
+.ga-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+.ga-pick{border:1px dashed var(--dim);background:var(--shade);border-radius:12px;padding:18px}
+.ga-pick svg{margin-right:4px;color:var(--accent)}
+.ga-pick input{margin-top:14px;padding:9px}
+.ga-pick p{margin:10px 0 0}
+.ga-pick p:empty{display:none}
+.ga-pick input::file-selector-button{border:0;border-radius:6px;color:var(--accent);background:var(--soft);cursor:pointer;padding:9px 12px;font:inherit;font-weight:600;margin-right:10px}
+.ga-pick.is-over{outline:2px solid var(--accent);background:var(--soft)}
+
+@media(max-width:1100px){
+  .ga-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(max-width:850px){
+  .ga-covers,.ga-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ga-view{grid-template-columns:100%}
+  .ga-stage{height:57vh;height:57svh;border-radius:14px 14px 0 0}
+  .ga-covers .ga-cover:nth-child(3):last-child{grid-column:1/-1}
+}
+@media(max-width:620px){
+  .ga-fields{grid-template-columns:minmax(0,1fr)}
+  .ga-tabs{gap:3px}
+  .ga-tabs a,.ga-tabs+.ga-tabs a{flex:1 1 auto;text-align:center;font-size:13px;padding:10px 8px}
+  .ga-root .bar .btn{padding-inline:12px}
+  .ga-cover{padding:14px;min-height:154px}
+  .ga-cover-text strong{font-size:17px}
+  .ga-flag{left:8px;top:8px;max-width:calc(100% - 16px);font-size:11px;padding:5px 7px}
+  .ga-tile figcaption{padding:11px;gap:6px}
+  .ga-snippet{font-size:14px}
+  .ga-byline,.ga-collection{font-size:12px}
+  .ga-pick{padding:12px}
+  .ga-root :is(input,select,textarea){font-size:16px}
+  .ga-previous{left:7px}.ga-next,.ga-expand{right:7px}
+}
+@media(max-width:455px){
+  .ga-covers{grid-template-columns:minmax(0,1fr)}
+  .ga-cover{min-height:142px}
+  .ga-decisions,.ga-decisions form,.ga-decisions button{width:100%}
+}
+@media(max-width:365px){
+  .ga-grid{grid-template-columns:minmax(0,1fr)}
+}

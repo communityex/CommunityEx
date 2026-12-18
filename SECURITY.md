@@ -1,0 +1,103 @@
+# Security and deployment
+
+CommunityEx 0.3.0 is an early self-hosted release. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
+
+## Deployment boundaries
+
+- Use a patched 64-bit PHP 8.5 or later runtime with Argon2id, PDO SQLite with JSON functions and `RETURNING` support, mbstring, DOM, fileinfo, filter, sessions and zlib. Check the [installation requirements](README.md) for optional modules. Keep PHP, its extensions, SQLite and the web server updated.
+- Serve only the generated **public** directory. Disable directory listings and restrict PHP execution to the application entry point. Keep source files, tests, logs, snapshots, SQL dumps, media libraries and application secrets outside the web root. Never cache authenticated HTML, private files or error responses in a shared cache.
+- Set `CX_DATA` to an absolute private directory on a local filesystem. The default is the data folder beside the source. Restrict permissions to the service identity and authorized operators. SQLite uses WAL. Keep the active database, session files, locking and traffic counters off network shares and synchronized drives.
+- For a local rehearsal, use the PHP development server bound to loopback and set `CX_LOCAL_ONLY=1`. This setting requires the CLI server, a loopback client and a loopback host. Use a production server with TLS for deployment. Keep PHP errors out of browser responses and protect server logs.
+- Use dedicated read-only roots for linked media. Approve writable storage for new attachments separately. Check web server and PHP body-size limits, disk capacity and [storage budgets](STORAGE-BUDGETS.md). The application checks uploaded formats and permits up to 5 MiB per new post attachment or gallery upload. Imported media needs separate review. Apply your own scanning policy to untrusted files.
+- Treat a database backup as sensitive. It can contain account details, private messages, historical records, uploaded content, notes and edit history. Protect backups in storage and transit, restrict access and test a full restore.
+
+### TLS and reverse proxies
+
+PHP considers a request secure when its server environment supplies HTTPS or when the operator sets `CX_HTTPS=1`. Set the override only on a backend that can accept traffic exclusively from a trusted TLS terminator. Redirect or reject cleartext requests at the edge. Block direct origin access and validate the requested host.
+
+Configure the web server to resolve client addresses from **only the known proxy addresses** and pass the result as `REMOTE_ADDR`. Strip untrusted forwarding headers before adding the edge’s own values. CommunityEx reads the server address variable directly. A proxy that supplies its own address for every visitor puts those visitors in the same traffic bucket. Test both a legitimate proxied request and a forged forwarding header in staging.
+
+### Traffic limits
+
+[Traffic.php](Traffic.php) checks requests reaching the forum entry point before opening a session or SQLite connection. It tracks fixed one-minute windows. One request counts toward the request limit and, where applicable, the POST and fresh-session limits.
+
+| Budget | Per address bucket | Default per minute | Across this installation | Default per minute |
+|---|---|---:|---|---:|
+| All requests | `CX_RPM_REQUESTS` | 480 | `CX_RPM_TOTAL_REQUESTS` | 6,000 |
+| POST requests | `CX_RPM_POSTS` | 100 | `CX_RPM_TOTAL_POSTS` | 1,000 |
+| Requests without a matching session file | `CX_RPM_SESSIONS` | 80 | `CX_RPM_TOTAL_SESSIONS` | 600 |
+
+Set the variables in the PHP server environment. Each accepts `0` or a positive decimal integer of up to eight digits without leading zeros. Zero disables that individual limit. An unset or malformed value uses its default. The restricted readiness check expects all six limits to be positive.
+
+- IPv4 addresses use their full address. IPv4-mapped IPv6 addresses use the IPv4 form. Other IPv6 addresses use their first 64 bits. Unknown addresses share a bucket. The limiter hashes these values into 8,192 slots, so unrelated clients can occasionally share a budget. Shared networks and browsers without cookies can reach the limits sooner.
+- The private `CX_DATA/request-window.bin` contains a random salt and fixed-size counters. Keep it writable and support file locking. A depleted budget returns HTTP 429. Counter storage or locking failures can return HTTP 503. These responses include `Retry-After` for the next minute boundary.
+- The application also applies separate account and action throttles and [daily publishing limits](PUBLISHING.md). Enforce connection, request body, timeout and traffic controls upstream. PHP may receive or parse request bodies before the application runs. Static files served directly by the server bypass the PHP counters. Test peak browsing, galleries, shared connections and sign-in on your intended server.
+
+## Installation and administration
+
+Run `php console.php setup` privately or use `php console.php setup-web` on a fresh private directory for browser installation. The browser key expires after 30 minutes. Keep it out of URLs, shared logs and chat. Restrict access to the setup page. Browser setup is unavailable under the restricted profile.
+
+Limit write access to the private import inbox to trusted operators. Check backup provenance and integrity, use a blank destination and keep registration closed. [Review the migration procedure](MIGRATION.md) before granting forum access or publishing staged content. Remove obsolete working copies according to your retention policy.
+
+Maintenance mode pauses ordinary forum access while allowing administrators to sign in and work. For an offline snapshot, also stop administrative writes, scheduled jobs and command-line changes.
+
+## Standard and restricted profiles
+
+The server accepts `CX_SECURITY_PROFILE=standard` (the default) or `CX_SECURITY_PROFILE=restricted`. An unknown profile blocks the forum web entry point and imported account activation. Operator CLI commands have separate authority. Before switching to restricted mode, turn off `CX_IMPORT_ACTIVATION`, pause its scheduler and review outstanding requests. These settings belong to the server operator. Use matching configuration for web requests and CLI jobs.
+
+| Control | Standard | Restricted |
+|---|---|---|
+| Signed-in session expiry | 2 hours idle or 24 hours from sign-in | 15 minutes idle or 8 hours from sign-in |
+| Guest access | Follows site and forum permissions | Home redirects to sign-in. Guests can access sign-in, its second step and the privacy notice. |
+| Authentication | Two-step sign-in when enrolled | Every signed-in account must be enrolled and have a second-step-verified session. |
+| Enrollment and imports | Subject to administrator and operator settings | Browser setup, registration, signup approvals, imported-account activation routes, browser imports and browser file uploads are blocked. Disabling two-step sign-in is blocked. |
+| Post edits | Set `CX_POST_HISTORY=1` to capture prior text | Previous text is retained and an edit reason is required. |
+| Transport and response headers | HTTPS outside supported loopback testing | HTTPS and a usable audit key are mandatory. The app adds one-year HSTS, no-referrer and search-engine exclusion headers. |
+
+### Prepare for a restricted deployment
+
+1. Use a privately isolated standard installation for setup and migration. Close registration, keep content screening enabled, customize the privacy notice and verify the recovery procedure. Finish any required browser uploads or imports first.
+2. Enroll every active account with a password in two-step sign-in, including at least one available administrator. Store recovery codes and protect the separate authenticator key. A password alone cannot establish a restricted session. Confirm access in a second session before changing deployment policy.
+3. Generate a random 32-byte key using a cryptographically secure generator and supply its 64 hexadecimal characters as `CX_AUDIT_KEY` through a secret manager. The validator also requires at least 12 distinct decoded bytes. Protect it independently of the database. Use the same key in web and CLI environments. Keep it available for backups and verification. Replacing or losing the key breaks continuity.
+4. Configure HTTPS, select `restricted` and restart the applicable PHP workers. Sign in with the second factor and perform a controlled administrative action to create a sealed event. Verify that guest access and uploads are blocked. Check session expiry and recovery using test accounts.
+5. Open **Administration → Security review** and run the checks below. Correct every unexpected result before use.
+
+```sh
+php console.php security-check
+php console.php audit-verify
+```
+
+The first command reports restricted readiness and exits with code 2 if any readiness item fails. It also verifies the chain when all items pass. The second command verifies the event chain directly. Save the returned `checkpoint` value in separate protected storage. To verify against a previously saved checkpoint, replace the placeholder in `php console.php audit-verify SEQUENCE:SEAL` with that exact value.
+
+[Assurance.php](Assurance.php) chains selected events using HMAC-SHA-256 and verifies linked administrator records and post revisions. Supplying a valid audit key can start sealing in standard mode too. After initialization, keep the key available for subsequent writes. An independent checkpoint helps detect rollback of the recorded history. The chain cannot independently protect against loss of both the database and the verification key or prove that every server operation was captured. Keep separate server logs, monitoring and recovery controls. See the [deployment review guide](REGULATORY-REVIEW.md).
+
+## Identity and access
+
+Registration starts closed. Review the registration and spam controls before opening it. Outside local preview the default signup mode requires manual review. Immediate access skips mailbox verification. Email confirmation needs a verified sender and [working mail transport](MAIL.md). The server’s `CX_MAIL_FROM` overrides the administrator’s sender selection. Confirmation codes are tied to the requesting browser for 15 minutes with up to five attempts.
+
+In production, sign-up challenges fail closed unless a provider is ready or an operator explicitly selects `CX_CAPTCHA_MODE=off`. Loopback preview skips the default challenge. Use `turnstile` or `hcaptcha` with `CX_CHALLENGE_SITE_KEY` and `CX_CHALLENGE_SECRET`. Set `CX_CHALLENGE_HOSTNAME` for Turnstile to the expected hostname without a scheme or port. Restrict the key to your host. `CX_CHALLENGE_LOGIN=1` also covers sign-in. `CX_CHALLENGE_SEND_IP=1` opts into sending the client address to the provider. Account for third-party scripts and transfers in your privacy notice.
+
+Passwords use Argon2id. New passwords require at least 15 characters and pass basic repetition and common-password checks. Use unique passphrases or a password manager. Members can enroll an authenticator under account settings. Keep the ten recovery codes private. Back up `CX_DATA/two-step.key` separately from the database and retain support for the same encryption provider after a server move.
+
+Imported password hashes, sessions and staff roles do not transfer. Review identity, mailbox ownership, bans, validation flags and privileged groups individually. Imported email activation is off by default. Keep it off during a rehearsal with real addresses and in restricted deployments. See [account activation and recovery](MIGRATION.md#activate-imported-accounts) for manual recovery and optional mail worker instructions.
+
+Run `php console.php groups` to find local group IDs. Use `php console.php new-group NAME`, `php console.php group USER_ID GROUP_ID` and `php console.php revoke USER_ID GROUP_ID` to manage membership. A group does not confer a staff role. Review every ancestor before changing a forum audience. Private conversations require participant access. Historical moderation cases remain [administrator-only](MODERATION.md).
+
+## Privacy and operator requests
+
+Customize the [privacy notice and request workflow](PRIVACY.md) for the actual installation, including the responsible organization, contact method, services, retention and backups. Review listing and public-statistics preferences separately. A profile preference does not remove existing contributions or historical records.
+
+- For a verified access or export case under review, run `php console.php privacy-export CASE_ID`. The CLI stages a private file under `CX_DATA/exports`. Review the content, recipient and delivery channel before release. Neither automatic delivery nor case closure occurs. See [private export scope](PRIVACY-EXPORT.md).
+- For a verified deletion case, `php console.php privacy-erase CASE_ID` previews the proposed core account anonymization. Protect the confirmation token, review holds and retained records, and follow the [anonymization procedure](PRIVACY-ERASURE.md) before any irreversible step. Review imported archives, media, backups and external systems separately.
+- Treat case notes, verification evidence, old post revisions, exported files and audit data as sensitive. Limit access and review retention and preservation requirements. Never store passwords, recovery codes or original identity documents in case notes.
+
+## Operational checks
+
+1. Before upgrading, take a recovery copy with the installed version. A connection from new code can migrate the schema. Follow the [upgrade guide](UPGRADE.md).
+2. Back up to a new protected file with `php console.php backup PATH`. Preserve linked libraries, native upload folders, path configuration, authenticator and audit keys, and applicable private operational keys separately. Test an isolated restore.
+3. Run `php console.php check` and compare source totals. Run `php tests.php` in an isolated checkout. Check denied access through search, direct links, private messages, profiles, files and notifications using separate roles.
+4. Measure a representative workload on the intended host. SQLite serializes writers. Keep the original system available for rollback until cutover is accepted.
+
+## Reporting
+
+Please keep vulnerability reports and reproduction details private. Use the repository’s private security reporting channel if enabled. Do not include live data, credentials or member information.

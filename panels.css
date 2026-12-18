@@ -1,0 +1,68 @@
+/* Shared by the forum sidebar and the events directory. */
+.event-entry,.download-entry,.newest-member {
+  display:flex;align-items:center;gap:13px;min-width:0;padding:14px 0;line-height:1.4
+}
+.event-entry+.event-entry,.download-entry+.download-entry,.newest-member {border-top:1px solid var(--line)}
+.event-entry>div,.download-entry>span,.newest-member>span {min-width:0}
+.event-entry .subject,.download-entry b,.newest-member b {display:block;font-weight:650;line-height:1.35}
+.community-panel .subject,.community-panel b {font-size:14px}
+.community-panel .muted,.event-when {font-size:12px;color:var(--dim);margin-top:4px;display:block}
+.event-entry .badge,.event-summary {margin-top:7px}
+.event-summary {display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.community-panel .event-summary {display:-webkit-box}
+.community-panel .event-entry {align-items:start}
+.event-tile,.download-tile {
+  flex-shrink:0;display:grid;place-items:center;width:48px;height:48px;border-radius:10px;
+  background:var(--soft);color:var(--accent);overflow:hidden;text-align:center
+}
+.event-tile {border:1px solid var(--line);line-height:1;grid-template-rows:18px 1fr}
+.event-tile span {width:100%;font-size:10px;font-weight:750;text-transform:uppercase;line-height:18px;letter-spacing:.08em}
+.event-tile b {background:var(--shade);color:var(--ink);font-size:19px;width:100%;line-height:28px;font-variant-numeric:tabular-nums}
+.download-tile img {object-fit:cover}
+.member-totals {display:grid;grid-template-columns:1fr 1fr;padding:17px 0;gap:14px;line-height:1.2}
+.member-totals>div+div {border-left:1px solid var(--line);padding-left:14px}
+.member-totals b {font-size:20px;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.newest-member .avatar {flex-shrink:0;width:44px;height:44px}
+.newest-member .muted:first-child {margin:0 0 3px}
+.newest-member {padding-bottom:0}
+[data-layout=midnight] .community-panel :is(.event-entry,.download-entry,.member-totals,.newest-member,.panel-empty) {padding:16px 18px}
+[data-layout=midnight] .community-panel .panel-empty {margin:0}
+[data-layout=midnight] .community-panel .more {margin-top:10px}
+.event-list {overflow:hidden}
+.event-list .event-entry {padding:20px;gap:20px;scroll-margin-block:30px}
+.event-list .event-entry:is(:hover,:target) {background:var(--shade)}
+.event-list .event-when {font-size:14px}
+.event-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.event-fields input {min-width:0;width:100%}
+.event-month {
+  display:grid;grid-template-columns:repeat(7,minmax(0,1fr));overflow:hidden;
+  background:var(--line);gap:1px
+}
+.event-month-heading {margin:24px 0 12px}
+.event-weekday,.event-blank {background:var(--shade)}
+.event-weekday {text-align:center;font-size:13px;padding:9px;color:var(--dim)}
+.event-day {min-height:110px;background:var(--paper);padding:8px}
+.event-day time,.day-count {display:grid;place-items:center;border-radius:50%;font-size:13px;width:26px;height:26px}
+.event-day time[aria-current=date] {color:var(--paper);background:var(--accent);font-weight:700}
+.day-link,.day-count {color:var(--accent);background:var(--soft);font-weight:620}
+.day-link {
+  display:block;margin-top:4px;padding:3px 5px;border-radius:5px;font-size:12px;
+  line-height:1.5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis
+}
+.day-link:hover,.day-count:hover {text-decoration:underline}
+.day-count {display:none}
+@media(max-width:760px) {
+  .event-day {min-height:64px;padding:5px 1px}
+  .event-weekday {padding:8px 0;font-size:11px}
+  .event-day time,.day-count {margin-inline:auto}
+  .day-link {display:none}
+  .day-count {display:grid}
+  .event-list .event-entry {align-items:start;padding:15px;gap:12px}
+  .event-list .event-when {font-size:12px}
+  .event-list .event-entry .btn {padding-inline:10px}
+}
+@media(max-width:420px) {
+  .event-fields {grid-template-columns:minmax(0,1fr)}
+  .event-list .event-entry {display:grid;grid-template-columns:48px 1fr}
+  .event-list .event-entry .btn {grid-column:2;justify-self:start}
+}

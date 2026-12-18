@@ -1,0 +1,230 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/NativeStorage.php';
+require_once __DIR__.'/Assurance.php';
+
+const VERSION = '0.3.0';
+const ICONS = ['chat','announce','help','code','rocket','layers','coffee','globe','heart','tool','book'];
+const PAGE = 20;
+const DATABASE_SCHEMA_VERSION = 16;
+
+class Problem extends RuntimeException {}
+
+function ensure(mixed $ok, string $message, int $status = 422): void {
+    if (!$ok) throw new Problem($message, $status);
+}
+function dataDir(): string {
+    return getenv('CX_DATA') ?: __DIR__.'/data';
+}
+function databaseSchemaVersion(PDO $connection): int {
+    $version=(int)$connection->query('PRAGMA user_version')->fetchColumn();
+    ensure($version>=1 && $version<=DATABASE_SCHEMA_VERSION,'Unsupported schema version.',503);
+    return $version;
+}
+function connect(bool $new = false, ?string $path = null): PDO {
+    $file = $path ?? dataDir().'/community.sqlite';
+    if ($new) {
+        ensure(!file_exists($file), 'Database already exists. Use a new data directory.');
+    } else {
+        ensure(is_file($file), 'Run the command-line installer first.', 503);
+    }
+    $db = new PDO('sqlite:'.$file, null, null, [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_TIMEOUT => 10
+    ]);
+    $db->exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=10000; PRAGMA trusted_schema=OFF');
+    if ($new) $db->exec('PRAGMA journal_mode=WAL');
+    if ($new || databaseSchemaVersion($db)<DATABASE_SCHEMA_VERSION) {
+        $db->exec('BEGIN IMMEDIATE');
+        try {
+            if ($new) $db->exec(file_get_contents(__DIR__.'/schema.sql'));
+            // A competing connection may have finished the upgrade while we
+            // waited for the writer lock. Only the locked version is authoritative.
+            $version=databaseSchemaVersion($db);
+            if ($version===1) $db->exec(file_get_contents(__DIR__.'/Content.sql'));
+            if ($version<3) $db->exec(file_get_contents(__DIR__.'/Accounts.sql'));
+            if ($version<4) $db->exec(file_get_contents(__DIR__.'/Events.sql'));
+            if ($version<5) $db->exec(file_get_contents(__DIR__.'/Activation.sql'));
+            if ($version<6) $db->exec(file_get_contents(__DIR__.'/Themes.sql'));
+            if ($version<7) $db->exec(file_get_contents(__DIR__.'/NativeStorage.sql'));
+            if ($version<8) $db->exec(file_get_contents(__DIR__.'/MediaSizes.sql'));
+            if ($version<9) $db->exec(file_get_contents(__DIR__.'/Gallery.sql'));
+            if ($version<10) installStorageBudgets($db);
+            if ($version<11) foreach (['Clubs','Blogs','Courses'] as $schema) $db->exec(file_get_contents(__DIR__.'/'.$schema.'.sql'));
+            if ($version<12) foreach (['Feedback','Commerce','Achievements','Participation'] as $schema) $db->exec(file_get_contents(__DIR__.'/'.$schema.'.sql'));
+            if ($version<13) $db->exec(file_get_contents(__DIR__.'/Privacy.sql'));
+            if ($version<14) $db->exec(file_get_contents(__DIR__.'/Statuses.sql'));
+            if ($version<15) $db->exec(file_get_contents(__DIR__.'/Assurance.sql'));
+            if ($version<16) $db->exec(file_get_contents(__DIR__.'/Moderation.sql'));
+            if ($version<DATABASE_SCHEMA_VERSION) $db->exec('PRAGMA user_version='.DATABASE_SCHEMA_VERSION);
+            $db->exec('COMMIT');
+        } catch (Throwable $error) {
+            if ($db->inTransaction()) $db->exec('ROLLBACK');
+            throw $error;
+        }
+    }
+    return $db;
+}
+function query(string $sql, array $args = []): PDOStatement {
+    global $db;
+    $st = $db->prepare($sql);
+    $st->execute($args);
+    return $st;
+}
+function rows(string $sql, array $args = []): array {
+    return query($sql, $args)->fetchAll();
+}
+function one(string $sql, array $args = []): ?array {
+    return query($sql, $args)->fetch() ?: null;
+}
+function value(string $sql, array $args = []): mixed {
+    return query($sql, $args)->fetchColumn();
+}
+// Table and column names here are constants supplied by the application.
+function add(string $table, array $fields): int {
+    global $db;
+    $names = implode(',', array_keys($fields));
+    query("INSERT INTO $table ($names) VALUES (".implode(',',array_fill(0,count($fields),'?')).')',array_values($fields));
+    return (int)$db->lastInsertId();
+}
+function atomic(callable $fn, bool $preview = false): mixed {
+    global $db;
+    $db->exec('BEGIN IMMEDIATE');
+    try {
+        $result = $fn();
+        $db->exec($preview ? 'ROLLBACK' : 'COMMIT');
+    } catch (Throwable $e) {
+        $db->exec('ROLLBACK');
+        nativeStorageFinish(false);
+        throw $e;
+    }
+    nativeStorageFinish(!$preview);
+    return $result;
+}
+function setting(string $key, string $fallback = ''): string {
+    $v = value('SELECT value FROM settings WHERE name=?',[$key]);
+    return $v === false ? $fallback : (string)$v;
+}
+function configure(string $key,string $val): void {
+    query('INSERT OR REPLACE INTO settings(name,value) VALUES(?,?)',[$key,$val]);
+}
+function passwordFor(#[SensitiveParameter] string $password): string {
+    ensure(mb_check_encoding($password,'UTF-8') && mb_strlen($password)>=15 && strlen($password)<=512,'Use at least 15 characters, up to 512 bytes.');
+    $flat=mb_strtolower(trim($password));
+    ensure(!preg_match('/^(.{1,6})\\1+$/uD',$flat) && !in_array($flat,['123456789012345','1234567890123456','password123456789','qwertyuiopasdfghjkl','letmein123456789','communityex12345','correct horse battery staple'],true),
+        'Choose a less predictable password or a unique passphrase.');
+    return password_hash($password, PASSWORD_ARGON2ID);
+}
+function validName(string $name): bool {
+    return (bool)preg_match('/^[\pL\pN][\pL\pN._ -]{1,39}$/uD',$name);
+}
+function emailFor(string $mail): string {
+    ensure(strlen($mail)<=254 && filter_var($mail,FILTER_VALIDATE_EMAIL), 'Enter a valid email address.');
+    return strtolower($mail);
+}
+// Content-addressed blocks keep duplicate attachments cheap and bound memory for large media.
+function putObject(string $kind,int $ref,string $name,$stream,int $bytes,string $digest): int {
+    global $db;
+    ensure(in_array($kind,['post','message','download','avatar'],true),'Unsupported file association.');
+    $name=trim(preg_replace('/[\x00-\x1f\x7f]/','',basename(str_replace('\\','/',$name))));
+    ensure($name!=='' && strlen($name)<=1024,'Invalid attachment name.');
+    ensure($bytes>=0 && preg_match('/^[0-9a-f]{64}$/D',$digest),'Invalid file metadata.');
+    $new=query('INSERT OR IGNORE INTO objects(digest,bytes) VALUES(?,?)',[$digest,$bytes])->rowCount();
+    if ($new) {
+        $sum=hash_init('sha256');
+        $stmt=$db->prepare('INSERT INTO chunks VALUES(?,?,?)');
+        $size=$seq=0;
+        while (!feof($stream)) {
+            $data=fread($stream,1048576);
+            ensure($data!==false,'Cannot read attachment.');
+            if ($data==='') break;
+            $size+=strlen($data);
+            hash_update($sum,$data);
+            $stmt->bindValue(1,$digest);
+            $stmt->bindValue(2,$seq++,PDO::PARAM_INT);
+            $stmt->bindValue(3,$data,PDO::PARAM_LOB);
+            $stmt->execute();
+        }
+        ensure(hash_equals($digest,hash_final($sum)) && $size===$bytes,'Attachment checksum or size mismatch.');
+    } else ensure($bytes===(int)value('SELECT bytes FROM objects WHERE digest=?',[$digest]),'Duplicate size mismatch.');
+    return add('files',[$kind=>$ref,'name'=>$name,'bytes'=>$bytes,'digest'=>$digest]);
+}
+function putFile(int $post,string $name,string $bytes): int {
+    $stream=fopen('php://temp','w+b');
+    try {
+        fwrite($stream,$bytes);
+        rewind($stream);
+        return putObject('post',$post,$name,$stream,strlen($bytes),hash('sha256',$bytes));
+    } finally {fclose($stream);}
+}
+function collectionsFor(?array $user): array {
+    $items=array_column(rows('SELECT * FROM collections ORDER BY name'),null,'id');
+    $out=[];
+    foreach ($items as $id=>$item) {
+        $seen=[];
+        while ($item) {
+            if (isset($seen[$item['id']]) || !canSee($item,$user,[],[])) continue 2;
+            $seen[$item['id']]=1;
+            $item=$item['parent'] ? ($items[$item['parent']]??null) : null;
+        }
+        $out[$id]=$items[$id];
+    }
+    return $out;
+}
+function fileFor(int $id): array {
+    global $me,$admin;
+    $f=one('SELECT * FROM files WHERE id=?',[$id]);
+    ensure($f,'File unavailable.',404);
+    if ($f['post']) post($f['post']);
+    elseif ($f['message']) threadFor((int)value('SELECT thread FROM messages WHERE id=?',[$f['message']]));
+    elseif ($f['avatar']) ensure($admin || $f['avatar']===($me['id']??0) || value('SELECT 1 FROM users WHERE id=? AND listed=1 AND blocked=0',[$f['avatar']]),'File unavailable.',404);
+    elseif ($f['download']) {
+        $d=one('SELECT * FROM downloads WHERE id=?',[$f['download']]);
+        ensure($d && isset(collectionsFor($me)[$d['collection']]) && ($admin || (!$d['hidden'] && !$d['paid'])),'File unavailable.',404);
+    } else throw new Problem('File unavailable.',404);
+    return $f;
+}
+function boardTree(): array {
+    return array_column(rows('SELECT * FROM boards ORDER BY position,id'),null,'id');
+}
+function canSee(array $b, ?array $user, array $memberships, array $grants): bool {
+    if (($user['role']??'')==='admin') return true;
+    return match ($b['access']) {
+        'public'=>true, 'members'=>!!$user,
+        'groups'=>!!array_intersect($memberships,$grants[$b['id']]??[]),
+        default=>false
+    };
+}
+// Apply the most restrictive audience in the path. A broken tree is never public.
+function accessible(?array $user): array {
+    $tree = boardTree();
+    $groups = $user ? array_column(rows('SELECT team FROM membership WHERE user=?',[$user['id']]),'team') : [];
+    $grants = [];
+    foreach (rows('SELECT * FROM grants') as $row) $grants[$row['board']][] = $row['team'];
+    $out = [];
+    foreach ($tree as $id=>$node) {
+        $visited = [];
+        for ($cur=$node; ; $cur=$tree[$cur['parent']]) {
+            if (isset($visited[$cur['id']]) || !canSee($cur,$user,$groups,$grants)) continue 2;
+            $visited[$cur['id']] = true;
+            if ($cur['parent']===null) break;
+            if (!isset($tree[$cur['parent']])) continue 2;
+        }
+        $out[$id]=$node;
+    }
+    return $out;
+}
+function updateTopic(int $id): void {
+    query('UPDATE topics SET updated=COALESCE((SELECT MAX(created) FROM posts WHERE topic=? AND hidden=0),created) WHERE id=?',[$id,$id]);
+}
+function audit(int $actor, string $event): void {
+    $id=add('audit',['actor'=>$actor,'event'=>$event,'created'=>time()]);
+    Assurance::event('admin-record',$actor,$id,'ok',Assurance::recordDigest('audit',$id));
+}
+function verifyDatabase(): void {
+    ensure(value('PRAGMA integrity_check')==='ok' && !one('PRAGMA foreign_key_check'),'Database integrity check failed.');
+    ensure(count(accessible(['role'=>'admin','id'=>0])) === count(boardTree()),'Forum hierarchy has a cycle or missing parent.');
+    ensure(!one('SELECT t.id FROM topics t WHERE NOT EXISTS(SELECT 1 FROM posts p WHERE p.topic=t.id) LIMIT 1'),'A topic has no posts. Check the source export.');
+}

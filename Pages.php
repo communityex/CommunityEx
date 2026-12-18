@@ -1,0 +1,368 @@
+<?php
+declare(strict_types=1);
+
+function boardChoices(): array {
+    global $boards,$staff;
+    $out=[];
+    foreach ($boards as $id=>$b) {
+        if (in_array($b['kind'],['category','redirect']) || ($b['readonly'] && !$staff)) continue;
+        $prefix=$b['parent']?$boards[$b['parent']]['name'].' / ':'';
+        $out[$id]=$prefix.$b['name'];
+    }
+    return $out;
+}
+function boardList(?int $parent=null): void {
+    global $boards,$scope,$staff,$me;
+    $byParent=[];
+    foreach ($boards as $b) $byParent[(int)$b['parent']][]=$b;
+    $roots=$byParent[(int)$parent]??[];
+    $groups=[];
+    foreach ($roots as $b) {
+        if ($b['kind']==='category') $groups[$b['id']]=$byParent[$b['id']]??[];
+        else $groups[0][]=$b;
+    }
+    if (!$groups) return;
+    // Uncategorised legacy club boards should not displace the main directory.
+    if (isset($groups[0])) {
+        $loose=$groups[0];
+        unset($groups[0]);
+        $groups[0]=$loose;
+    }
+    // One aggregate pass serves the directory. Hidden rows never enter the public counts.
+    $counts=array_column(rows("SELECT t.board,count(DISTINCT t.id) topics,count(p.id) posts FROM topics t
+        LEFT JOIN posts p ON p.topic=t.id AND p.hidden=0 WHERE t.hidden=0 AND t.board IN ($scope) GROUP BY t.board"),null,'board');
+    foreach ($groups as $key=>$items) {
+        $group=$boards[$key]??null;
+        ?><section class="card boards"><div class="sectiontitle"><h2><?=$group?'<a href="?p=board&amp;id='.$key.'">'.esc($group['name']).'</a>':'Forums'?></h2>
+        <span class="muted">Topics</span><span class="muted">Posts</span><span class="muted">Latest post</span></div>
+        <?php if (!$items) echo '<p class="empty">No forums here yet.</p>';
+        foreach ($items as $b):
+            $id=$b['id'];
+            $last=one('SELECT p.id,p.author,p.guest,p.created,u.name username,t.title FROM topics t JOIN posts p ON p.topic=t.id LEFT JOIN users u ON u.id=p.author
+                WHERE t.id=(SELECT id FROM topics WHERE board=? AND hidden=0 AND EXISTS(SELECT 1 FROM posts WHERE topic=topics.id AND hidden=0) ORDER BY updated DESC,id DESC LIMIT 1)
+                AND p.hidden=0 ORDER BY p.created DESC,p.id DESC LIMIT 1',[$id]);
+            $href=($b['kind']==='redirect' && str_starts_with($b['destination']??'','https://'))?$b['destination']:'?p=board&id='.$id;
+            ?><div class="boardrow">
+            <div class="row boardmain"><span class="tile i<?=array_search($b['icon'],ICONS,true)?>"><?=icon($b['icon'],22)?></span>
+            <div><a class="subject" href="<?=esc($href)?>"><?=esc($b['name'])?></a>
+            <?php if ($b['access']!=='public') echo icon('lock',13);?>
+            <div class="muted description"><?=esc($b['description'])?></div>
+            <?php if (isset($byParent[$id])): ?><div class="sub"><?php foreach ($byParent[$id] as $child):?><a href="?p=board&amp;id=<?=$child['id']?>"><?=esc($child['name'])?></a><?php endforeach;?></div><?php endif;?>
+            </div></div><span class="count"><?=number_format($counts[$id]['topics']??0)?></span><span class="count"><?=number_format($counts[$id]['posts']??0)?></span>
+            <div class="row last"><?php if ($last):?><?=avatar($last['username']??'Guest',$last['author']??0)?><div>
+            <a class="clip" href="?p=jump&amp;id=<?=$last['id']?>"><?=esc($last['title'])?></a><div class="muted clip"><?=personLink($last)?> · <?=ago($last['created'])?></div></div>
+            <?php else:?><span class="muted">No posts yet</span><?php endif;?></div>
+            </div><?php endforeach;?></section><?php
+    }
+}
+function sideBar(): void {
+    global $scope,$boards;
+    $latest=rows("SELECT t.id,t.title,t.updated,t.board,(SELECT COUNT(*) FROM posts WHERE topic=t.id AND hidden=0) n
+        FROM topics t WHERE t.board IN ($scope) AND t.hidden=0 AND EXISTS(SELECT 1 FROM posts WHERE topic=t.id AND hidden=0) ORDER BY t.updated DESC,t.id DESC LIMIT 5");
+    ?><aside class="stack">
+    <section class="card pad highlights"><h2><?=icon('activity')?>Latest activity</h2>
+    <?php if (!$latest) echo '<p class="muted">New topics will appear here.</p>';
+    foreach ($latest as $t):?>
+    <div class="highlight"><a href="?p=topic&amp;id=<?=$t['id']?>"><?=esc($t['title'])?></a>
+    <div class="muted row"><span class="clip"><?=esc($boards[$t['board']]['name'])?></span><span>·</span><?=ago($t['updated'])?></div></div>
+    <?php endforeach;?><a class="more" href="?p=activity">All activity <?=icon('next',14)?></a></section>
+    <?php eventPanel();topDownloadsPanel();memberStatsPanel();?>
+    </aside><?php
+}
+function homePage(): void {
+    global $me,$admin,$boards;
+    $midnight=themeValue('layout')==='midnight';
+    $sky=$midnight && !artUrl('banner');
+    if ($sky) nightBanner();
+    if (!$midnight):?><section class="hero"><div><h1>Community forums</h1><p><?=esc(setting('intro'))?></p></div></section>
+    <div class="row toolbar"><h2>Forums</h2><div class="tools">
+    <?php if ($admin):?><a href="?p=admin" class="btn soft"><?=icon('tool',16)?>Manage</a><?php endif;?>
+    <?php if ($me):?><a href="?p=saved" class="btn soft"><?=icon('save',16)?>Saved</a><?php endif;?>
+    <?php if (boardChoices()) echo newTopic();?></div></div>
+    <?php endif;?><div class="columns"><div class="stack"><?php
+    if ($midnight && !$sky) featureBanner();
+    if ($boards) boardList();
+    else echo '<section class="card pad"><h2>'.($admin?'Set up your community':'No visible forums yet').'</h2><p>'.($admin?'Create a category and a discussion forum, or use the command-line importer before adding any forums.':'Check back later or sign in to see member areas.').'</p><a class="btn primary" href="?p='.($admin?'admin':'login').'">'.($admin?'Manage forums':'Sign in').'</a></section>';
+    ?></div><?php sideBar();?></div><?php
+}
+function topicsPage(string $route,int $id,string $title): void {
+    global $boards,$scope,$staff,$me,$offset;
+    $cond="t.board IN ($scope) AND t.hidden=0";
+    $params=[];$extra='';$order='t.updated DESC,t.id DESC';
+    if ($route==='board') {
+        $b=board($id);
+        $cond='t.board=?'.($staff?'':' AND t.hidden=0');
+        $params[]=$id;
+        $extra=isset(boardChoices()[$id])?newTopic($id):'';
+        if ($me) $extra.=actionBtn('watch',$id,value('SELECT 1 FROM board_follows WHERE board=? AND user=?',[$id,$me['id']])?'Following forum':'Follow forum','bell');
+        $order='t.pinned DESC,'.$order;
+    } elseif (in_array($route,['saved','following'])) {
+        $table=$route==='saved'?'bookmarks':'follows';
+        $cond.=" AND EXISTS(SELECT 1 FROM $table WHERE topic=t.id AND user=?)";
+        $params[]=member();
+    } elseif ($route==='search') {
+        $q=param('q');
+        ensure($q!=='' && mb_strlen($q)<=150,'Enter a search term.');
+        $title='Results for “'.$q.'”';
+        $cond.=" AND (instr(lower(t.title || ' ' || t.tags),lower(?)) OR EXISTS(SELECT 1 FROM posts p WHERE p.topic=t.id AND p.hidden=0 AND instr(lower(p.body),lower(?))))";
+        $params=[$q,$q];
+    } else {
+        $extra=newTopic();
+        if (param('filter')==='mine') {$cond.=' AND t.author=?';$params[]=member();}
+        if (param('filter')==='unread') {
+            $cond.=' AND EXISTS(SELECT 1 FROM posts p WHERE p.topic=t.id AND p.hidden=0 AND p.id>COALESCE((SELECT last_post FROM reads WHERE user=? AND topic=t.id),0))';
+            $params[]=member();
+        }
+    }
+    titleBar($title,$extra);
+    if ($route==='board') {
+        echo '<p class="muted">'.esc($b['description']).'</p>';
+        boardList($id);
+        if ($b['kind']==='category') return;
+    }
+    if ($route==='activity' && $me) {
+        echo '<div class="tools filters">';
+        foreach ([''=>'Everything','mine'=>'My topics','unread'=>'Unread'] as $key=>$label)
+            echo '<a href="?p=activity&amp;filter='.$key.'" class="btn '.(param('filter')===$key?'primary':'soft').'">'.$label.'</a>';
+        echo '</div>';
+    }
+    $pages=pageCount(value("SELECT COUNT(*) FROM topics t WHERE $cond",$params));
+    pagination($pages,'Top');
+    $list=rows("SELECT t.*,u.name username,(SELECT COUNT(*) FROM posts p WHERE p.topic=t.id AND p.hidden=0) n
+        FROM topics t LEFT JOIN users u ON u.id=t.author WHERE $cond ORDER BY $order LIMIT ".(PAGE+1)." OFFSET $offset",$params);
+    echo '<section class="card list">';
+    if (!$list) echo '<p class="empty">No topics found.</p>';
+    foreach (array_slice($list,0,PAGE) as $t):
+        ?><article class="row line"><?=avatar($t['username']??'Guest',$t['author']??0)?><div class="grow">
+        <a class="subject" href="?p=topic&amp;id=<?=$t['id']?>"><?=$t['pinned']?icon('pin',16):''?><?=$t['locked']?icon('lock',15):''?><?=esc($t['title'])?></a>
+        <?php if($t['hidden']) echo '<span class="badge">Hidden</span>'; if ($t['answer'] && value('SELECT 1 FROM posts WHERE id=? AND hidden=0',[$t['answer']])) echo '<span class="badge">Solved</span>';?>
+        <div class="muted"><?=personLink($t)?> · <a href="?p=board&amp;id=<?=$t['board']?>"><?=esc($boards[$t['board']]['name'])?></a>
+        <?php if ($t['tags']) echo ' · '.esc($t['tags']);?></div></div>
+        <span class="tiny"><?=icon('chat',15)?> <?=max(0,$t['n']-1)?></span><span class="muted time"><?=ago($t['updated'])?></span></article>
+    <?php endforeach;echo '</section>'; pagination($pages);
+}
+function editorPage(string $route,int $id): void {
+    global $staff;
+    $uid=member();
+    echo '<div class="narrow card pad">';
+    if ($route==='edit') {
+        $p=post($id,true);
+        ensure($staff || $p['author']===$uid,'Access denied.',403);
+        echo '<h1>Edit post</h1>'.form('edit',$id);
+        if (Assurance::restricted() || getenv('CX_POST_HISTORY')==='1')
+            echo input('edit_reason','Reason for edit','','text',240,Assurance::restricted());
+        editor('Save changes',$p['body'],false);
+    } else {
+        $choices=boardChoices();
+        ensure($choices,'There are no writable forums yet.');
+        echo '<h1>Start a topic</h1>'.form('create').'<label>Forum<select name="board" required>'.options([''=>'Select a forum']+$choices,$id?:'').'</select></label>';
+        echo input('title','Topic title').input('tags','Tags, separated by commas','','text',150,false);
+        pollEditor();
+        editor('Publish topic');
+    }
+    echo '</div>';
+}
+function discussion(int $id): void {
+    global $me,$admin,$staff,$boards,$offset,$page;
+    $t=topic($id);
+    $b=$boards[$t['board']];
+    $write=$me && !$t['archived'] && ($staff || (!$t['locked'] && !$b['readonly']));
+    $tools='';
+    if ($me) {
+        foreach (['follow'=>['Follow','Following','bell'],'bookmark'=>['Save','Saved','save']] as $action=>[$off,$on,$glyph]) {
+            $active=value("SELECT 1 FROM {$action}s WHERE user=? AND topic=?",[$me['id'],$id]);
+            $tools.=actionBtn($action,$id,$active?$on:$off,$glyph);
+        }
+    }
+    titleBar($t['title'],$tools);
+    ?><p class="muted"><a href="?p=board&amp;id=<?=$b['id']?>"><?=esc($b['name'])?></a> · <?=ago($t['created'])?> · <?=number_format($t['views'])?> views <?=esc($t['tags'])?></p>
+    <?php if ($staff):?><details class="mod"><summary>Moderator tools</summary><div class="tools">
+    <?php foreach (['locked'=>['Lock','Unlock'],'pinned'=>['Pin','Unpin'],'hidden'=>['Hide','Restore']] as $key=>$labels) echo actionBtn($key,$id,$labels[(int)(bool)$t[$key]]);
+    if ($admin) echo form('move',$id,'row').'<select name="board" aria-label="Destination">'.options(boardChoices(),$b['id']).'</select><button class="soft">Move</button></form>';?>
+    </div></details><?php endif;
+    pollPanel($t,$write);
+    if ($t['hidden']) echo '<p class="notice">Hidden topic</p>';
+    if ($t['pinned']) echo '<span class="badge">Pinned</span>';
+    $size=postsPerPage();
+    $pages=pageCount(value('SELECT COUNT(*) FROM posts WHERE topic=?'.($staff?'':' AND hidden=0'),[$id]),$size);
+    pagination($pages,'Top');
+    $list=rows('SELECT p.*,u.name username,u.role FROM posts p LEFT JOIN users u ON u.id=p.author WHERE p.topic=?'.($staff?'':' AND p.hidden=0').' ORDER BY p.created,p.id LIMIT '.($size+1)." OFFSET $offset",[$id]);
+    $visible=array_slice($list,0,$size);
+    if ($page===1) query('UPDATE topics SET views=views+1 WHERE id=?',[$id]);
+    if ($me && $visible) query('INSERT INTO reads(topic,user,last_post) VALUES(?,?,?) ON CONFLICT(topic,user) DO UPDATE SET last_post=max(last_post,excluded.last_post)',[$id,$me['id'],max(array_column($visible,'id'))]);
+    foreach ($visible as $idx=>$p):
+        $pid=$p['id'];
+        $likes=rows('SELECT label,COUNT(*) n FROM reactions WHERE post=? GROUP BY label',[$pid]);
+        ?><article class="card pad post" id="post-<?=$pid?>"><div class="row">
+        <?=avatar($p['username']??'Guest',$p['author']??0)?><div class="grow"><strong><?=personLink($p)?></strong>
+        <?php if (isset($p['role']) && $p['role']!=='member') echo '<span class="badge">'.esc($p['role']).'</span>';
+        if ($p['hidden']) echo '<span class="badge">Hidden</span>';
+        if ($t['answer']===$pid) echo '<span class="badge">Solution</span>';?>
+        <div class="muted"><?=ago($p['created'])?><?=$p['edited']?' · Edited':''?></div></div>
+        <a class="muted" href="?p=jump&amp;id=<?=$pid?>">#<?=$offset+$idx+1?></a></div>
+        <div class="body"><?=bodyHtml($p['body'])?></div>
+        <?php attachments('post',$pid);?>
+        <div class="tools postbar">
+        <?php foreach ($likes as $like) echo '<span class="badge">'.esc($like['label']).' '.$like['n'].'</span>';
+        if ($me):
+            echo actionBtn('like',$pid,value('SELECT 1 FROM reactions WHERE post=? AND user=?',[$pid,$me['id']])?'Undo reaction':'Like','heart','plain');
+            if ($write) echo '<button class="plain" data-quote="'.$pid.'">Quote</button>';
+            if ($write && ($staff || $p['author']===$me['id'])) echo '<a href="?p=edit&amp;id='.$pid.'">Edit</a>';
+            if ($staff) echo actionBtn('moderate',$pid,$p['hidden']?'Restore':'Hide','','plain').actionBtn('answer',$pid,$t['answer']===$pid?'Unmark solution':'Mark solution','','plain');
+            ?><details><summary>Report</summary><?=form('report',$pid).input('reason','Reason','','text',500)?><button class="soft">Submit report</button></form></details><?php endif;?>
+        </div></article><?php endforeach;
+    pagination($pages);
+    if ($write) {
+        echo '<section class="card pad" id="reply">'.form('reply',$id);
+        editor('Post reply');echo '</section>';
+    } elseif (!$me && !$t['locked'] && !$t['archived'] && !$b['readonly']) echo '<a class="btn primary" href="?p=login&amp;next=reply&amp;id='.$id.'&amp;page='.$page.'">Sign in to reply</a>';
+    else echo '<p class="notice">This discussion is closed.</p>';
+}
+
+function authPage(string $route): void {
+    $new=$route==='register';
+    $open=!Assurance::restricted() && !maintenanceActive() && setting('registration')==='open';
+    ensure(!$new || $open,'Registration is closed.',403);
+    echo '<div class="card pad auth"><h1>'.($new?'Join the community':'Sign in').'</h1>';
+    if (!$new && !Assurance::restricted() && !maintenanceActive() && value('SELECT 1 FROM imports LIMIT 1')) {
+        $help=importedActivationEnabled()?'<a href="?p=activate">Activate your imported account</a>.':'Contact the site owner if you have not set one yet.';
+        echo '<p class="notice">Moved here from another forum? Use your new CommunityEx password. Previous passwords did not transfer. '.$help.'</p>';
+    }
+    echo privacyCollectionNotice();
+    echo form($route);
+    if ($new) echo input('name','Display name','','text',40);
+    echo input('email','Email address','','email',254);
+    ?><label>Password<input name="password" type="password" <?=$new?'minlength="15" ':''?>maxlength="512" autocomplete="<?=$new?'new':'current'?>-password" required></label>
+    <?php if ($new) {
+        echo '<small>Use a unique passphrase of at least 15 characters.</small>';
+        echo '<label class="trap" aria-hidden="true">Leave empty<input name="contact_site" tabindex="-1" autocomplete="off"></label>';
+    }
+    echo challengeMarkup($route);
+    if (!$new && param('next')==='reply') echo '<input type="hidden" name="reply" value="'.(int)param('id').'"><input type="hidden" name="page" value="'.max(1,(int)param('page')).'">';
+    if (!$new && param('next')==='new') echo '<input type="hidden" name="new" value="'.(int)param('id').'">';
+    ?><button class="primary"><?=$new?'Create account':'Sign in'?></button></form>
+    <?php if ($new) echo '<p>Already registered? <a href="?p=login">Sign in</a></p>';
+    elseif ($open) echo '<p>New here? <a href="?p=register">Create an account</a></p>';
+    echo '</div>';
+}
+function peoplePage(string $route,int $id): void {
+    global $me,$admin,$scope,$offset;
+    if ($route==='settings') {
+        member();
+        echo '<div class="stack narrow"><section class="card pad"><h1>Account settings</h1>'.form('profile');
+        echo '<label>About me<textarea name="bio" maxlength="1000" rows="5">'.esc($me['bio']).'</textarea></label>'.box('listed','Show my profile in the member directory',(bool)$me['listed']).'<button class="primary">Save changes</button></form></section>';
+        echo '<section class="card pad"><h2>Change password</h2>'.form('password').input('current','Current password','','password',512).input('password','New password (15 or more characters)','','password',512).'<button class="primary">Change and sign out</button></form></section>';
+        echo '<section class="card pad"><h2>Privacy</h2>'.privacyFooter().'</section>';
+        twoStepSettings();
+        echo '</div>';
+    } elseif ($route==='member') {
+        $u=one('SELECT * FROM users WHERE id=?',[$id]);
+        ensure($u && ($admin || ($me['id']??0)===$id || ($u['listed'] && !$u['blocked'])),'Profile unavailable.',404);
+        $count=value("SELECT COUNT(*) FROM posts p JOIN topics t ON t.id=p.topic WHERE p.author=? AND p.hidden=0 AND t.hidden=0 AND t.board IN ($scope)",[$id]);
+        echo '<section class="card pad narrow"><div class="row">'.avatar($u['name'],$id).'<h1>'.esc($u['name']).'</h1></div>';
+        echo '<p class="muted">'.esc(ucfirst($u['role'])).(privacyShowStats($id)?' · Joined '.siteDate('F Y',$u['joined']).' · '.number_format($count).' posts':'').'</p><p class="body">'.esc($u['bio']).'</p>';
+        if ($me && $id===$me['id']) echo '<a class="btn soft" href="?p=settings">Edit profile</a>';
+        elseif ($me && $u['listed'] && $u['password'] && !$u['blocked']) echo '<a class="btn primary" href="?p=compose&amp;id='.$id.'">Send message</a>';
+        achievementProfile($id);
+        if ($admin) echo ' <a class="btn soft" href="?p=admin-members&amp;id='.$id.'">Manage account</a>';
+        echo '</section>';
+        statusProfile($id);
+    } else {
+        $q=param('q');
+        $filter=param('filter');
+        titleBar(match($filter){'online'=>'Online members','staff'=>'Staff directory',default=>'Members'});
+        echo '<form class="row filters"><input name="p" value="members" type="hidden"><input type="hidden" name="filter" value="'.esc($filter).'"><input type="search" name="q" aria-label="Find a member" placeholder="Find a member" value="'.esc($q).'"><button class="primary">Find</button></form>';
+        $where=($admin?'':'listed=1 AND blocked=0 AND ').'instr(lower(name),lower(?))';
+        if ($filter==='online') $where.=' AND listed=1 AND blocked=0 AND public_stats=1 AND seen>'.(time()-60*onlineMinutes());
+        if ($filter==='staff') $where.=" AND role IN ('admin','moderator')";
+        $pages=pageCount(value("SELECT COUNT(*) FROM users WHERE $where",[$q]));
+        pagination($pages,'Top');
+        $members=rows("SELECT id,name,joined,listed,role,blocked,public_stats FROM users WHERE $where ORDER BY name LIMIT ".(PAGE+1)." OFFSET $offset",[$q]);
+        echo '<section class="card list">';
+        if (!$members) echo '<p class="empty">No members found.</p>';
+        foreach (array_slice($members,0,PAGE) as $u) {
+            echo '<a class="line row" href="?p=member&amp;id='.$u['id'].'">'.avatar($u['name'],$u['id']).'<b class="grow">'.esc($u['name']).'</b><span class="badge">'.($u['blocked']?'Blocked':(!$u['listed']?'Unlisted':esc($u['role']))).'</span>'.($u['public_stats']?'<span class="muted">Joined '.siteDate('M Y',$u['joined']).'</span>':'').'</a>';
+        }
+        echo '</section>';pagination($pages);
+    }
+}
+function messagesPage(string $route,int $id): void {
+    global $offset,$page;
+    $uid=member();
+    echo '<div class="narrow">';
+    if ($route==='compose') {
+        $u=one('SELECT name FROM users WHERE id=? AND listed=1 AND blocked=0 AND password IS NOT NULL',[$id]);
+        ensure($u && $uid!==$id,'Recipient unavailable.',404);
+        titleBar('Message '. $u['name']);
+        echo '<section class="card pad">'.form('send').'<input type="hidden" name="recipient" value="'.$id.'">'.input('title','Subject');
+        editor('Send message','',false);echo '</section>';
+    } elseif ($id) {
+        $t=threadFor($id);
+        $from=max(1,(int)param('from','1'));
+        titleBar($t['title'],'<a href="?p=inbox&amp;page='.$from.'">All messages</a>');
+        $pages=pageCount(value('SELECT COUNT(*) FROM messages WHERE thread=?',[$id]));
+        pagination($pages,'Top');
+        $messages=rows('SELECT m.*,u.name username FROM messages m LEFT JOIN users u ON u.id=m.author WHERE thread=? ORDER BY created,m.id LIMIT '.(PAGE+1)." OFFSET $offset",[$id]);
+        if (count($messages)<=PAGE) query('UPDATE participants SET seen=1 WHERE thread=? AND user=?',[$id,$uid]);
+        foreach (array_slice($messages,0,PAGE) as $index=>$m) {
+            echo '<article id="message-'.$m['id'].'" class="card pad post"><div class="row"><b class="grow">'.personLink($m).'</b>'.ago($m['created']).'<a class="muted" href="#message-'.$m['id'].'">#'.($offset+$index+1).'</a></div><div class="body">'.bodyHtml($m['body']).'</div>';
+            attachments('message',$m['id']);
+            echo '<button type="button" class="plain" data-message-quote="'.$m['id'].'">Quote</button></article>';
+        }
+        pagination($pages);
+        echo '<div class="card pad">'.form('send',$id);editor('Send reply','',false);echo '</div>';
+    } else {
+        titleBar('Inbox','<a class="btn soft" href="?p=members">Find a member</a>');
+        $pages=pageCount(value('SELECT COUNT(*) FROM participants WHERE user=?',[$uid]));
+        pagination($pages,'Top');
+        $list=rows('SELECT t.*,p.seen,(SELECT COUNT(*) FROM messages WHERE thread=t.id) n FROM threads t JOIN participants p ON t.id=p.thread WHERE p.user=? ORDER BY t.updated DESC,t.id DESC LIMIT '.(PAGE+1)." OFFSET $offset",[$uid]);
+        echo '<div class="card list">';
+        if (!$list) echo '<p class="empty">Your inbox is empty.</p>';
+        foreach (array_slice($list,0,PAGE) as $t) {
+            $url='?p=inbox&amp;id='.$t['id'].'&amp;from='.$page;
+            $last=max(1,(int)ceil($t['n']/PAGE));
+            echo '<div class="line row">'.($t['seen']?'':'<span class="badge">New</span>').'<a class="grow subject" href="'.$url.'">'.esc($t['title']).'</a><span class="tiny">'.icon('mail',16).' '.$t['n'].'</span><a class="muted" href="'.$url.'&amp;page='.$last.'" title="Go to the latest page">'.ago($t['updated']).' →</a></div>';
+        }
+        echo '</div>';pagination($pages);
+    }
+    echo '</div>';
+}
+function reviewPage(string $route): void {
+    global $staff,$scope,$offset;
+    $uid=member();
+    $reports=$route==='reports';
+    ensure(!$reports || $staff,'Staff only.',403);
+    titleBar($reports?'Reports':'Notifications',$reports?'':actionBtn('read',0,'Mark all read'));
+    $sql=$reports?'SELECT f.post,f.reason,t.title FROM flags f JOIN posts p ON p.id=f.post JOIN topics t ON t.id=p.topic WHERE f.closed=0':
+        "SELECT a.post,a.seen,t.title FROM alerts a JOIN posts p ON p.id=a.post JOIN topics t ON t.id=p.topic WHERE a.user=? AND t.hidden=0 AND p.hidden=0";
+    $sql.=" AND t.board IN ($scope)";
+    $pages=pageCount(value("SELECT COUNT(*) FROM ($sql)",$reports?[]:[$uid]));
+    pagination($pages,'Top');
+    $list=rows($sql." ORDER BY p.id DESC LIMIT ".(PAGE+1)." OFFSET $offset",$reports?[]:[$uid]);
+    echo '<section class="card list">';
+    if (!$list) echo '<p class="empty">You’re all caught up.</p>';
+    foreach (array_slice($list,0,PAGE) as $a) {
+        echo '<div class="line row"><div class="grow"><a class="subject" href="?p=jump&amp;id='.$a['post'].'">'.esc($a['title']).'</a><div class="muted">'.esc($a['reason']??'New reply').'</div></div>';
+        echo ($reports?actionBtn('resolve',$a['post'],'Resolve reports'):($a['seen']?'':'<span class="badge">New</span>')).'</div>';
+    }
+    echo '</section>';pagination($pages);
+}
+function boardEditor(int $id): void {
+    global $boards;
+    $b=$id?board($id):[]; ?>
+    <section class="card pad" id="form"><h2><?=$id?'Edit forum':'Add a forum'?></h2><?=form('board',$id)?>
+    <?=input('name','Name',$b['name']??'','text',120)?>
+    <label>Description<textarea name="description" rows="3" maxlength="3000"><?=esc($b['description']??'')?></textarea></label>
+    <label>Type<select name="kind"><?=options(['category'=>'Category','discussions'=>'Discussion forum','questions'=>'Questions','redirect'=>'External link'],$b['kind']??'discussions')?></select></label>
+    <label>Parent<select name="parent"><option value="0">Top level</option><?php foreach ($boards as $f) if ($f['id']!==$id) echo options([$f['id']=>$f['name']],$b['parent']??0);?></select></label>
+    <label>Who can read<select name="access"><?=options(['admin'=>'Administrators only','groups'=>'Selected groups','members'=>'All signed-in members','public'=>'Everyone'],$b['access']??'admin')?></select></label>
+    <small>Parent restrictions also apply. Review imported permissions before opening a forum.</small>
+    <?php $teams=rows('SELECT * FROM teams ORDER BY name');
+    if ($teams):?><details><summary>Selected groups</summary>
+    <?php foreach ($teams as $team) echo '<label class="check"><input type="checkbox" name="teams[]" value="'.$team['id'].'"'.(value('SELECT 1 FROM grants WHERE team=? AND board=?',[$team['id'],$id])?' checked':'').'>'.esc($team['name']).'</label>';?></details><?php endif;?>
+    <?=box('readonly','Only staff can post',!empty($b['readonly']))?>
+    <label>Icon<select name="icon"><?=options(array_combine(ICONS, array_map('ucfirst',ICONS)),$b['icon']??'chat')?></select></label>
+    <?=input('position','Display order',(string)($b['position']??0),'number',8)?>
+    <?=input('destination','Destination for external links',$b['destination']??'','url',240,false)?>
+    <button class="primary"><?=$id?'Save forum':'Create forum'?></button></form></section><?php
+}

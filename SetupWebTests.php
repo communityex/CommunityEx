@@ -1,0 +1,180 @@
+<?php
+declare(strict_types=1);
+if (PHP_SAPI!=='cli') {http_response_code(404);exit;}
+require_once __DIR__.'/SetupWeb.php';
+
+// All key material is generated inside the test and kept out of test output.
+// The setup route runs via the normal Forum.php request and session bootstrap.
+function setupWebTests(string $dir): void {
+    global $db;
+    $environment=[];
+    foreach (['CX_DATA','CX_HTTPS','CX_LOCAL_ONLY','CX_CAPTCHA_MODE','CX_CHALLENGE_LOGIN'] as $name) {
+        $environment[$name]=getenv($name);
+        putenv($name);
+    }
+    putenv('CX_LOCAL_ONLY=1');
+    putenv('CX_CAPTCHA_MODE=off');
+    $root=$dir.'/browser-setup';
+    $marker=$root.'/.communityex-setup';
+    $database=$root.'/community.sqlite';
+    $password=bin2hex(random_bytes(24));
+    $issue=static function() use($marker): string {
+        $key=issueSetupKey();
+        $record=file_get_contents($marker);
+        check((bool)preg_match('/^[a-f0-9]{64}$/D',$key),'256-bit setup key');
+        check(!str_contains($record,$key) && str_contains($record,hash('sha256',$key)),'only the key digest is stored');
+        return $key;
+    };
+    $expire=static function() use($marker): void {
+        $state=json_decode(file_get_contents($marker),true,flags:JSON_THROW_ON_ERROR);
+        $state['expires']=time()-1;
+        file_put_contents($marker,json_encode($state,JSON_THROW_ON_ERROR));
+    };
+    $post=static function(TestClient $client,string $action,#[SensitiveParameter] array $data,int $status=303): string {
+        return $client->request('?p=setup',$data+['action'=>$action,'csrf'=>$client->csrf],$status);
+    };
+    try {
+        $db=null;
+        putenv('CX_DATA='.__DIR__.'/public');
+        rejects('issueSetupKey','public web root');
+        putenv('CX_DATA='.__DIR__.'/public/new-private-site');
+        rejects('issueSetupKey','public directory');
+        check(!is_dir(dataDir()),'refuse a public site before creating its directory');
+        putenv('CX_DATA='.$root);
+        ensure(mkdir($root,0700),'Cannot create test root.');
+        withServer($root,static function(string $base) use($root,$marker,$database,$issue,$expire,$post,$password) {
+            global $db;
+            $user=new TestClient($base);
+            $other=new TestClient($base);
+            (new TestClient($base))->request('?p=setup',null,404);
+            check(!is_file($marker) && !is_file($database),'web requests never issue a key or create a database');
+            $key=$issue();
+            $first=$user->request('?p=setup');
+            $headers=strtolower($user->headers);
+            check(str_contains($first,'name="key"') && !str_contains($first,'name="password"') && !str_contains($first,$key),'first step only asks for a key');
+            check(str_contains($headers,'private, no-store') && str_contains($headers,'no-referrer') && str_contains($headers,'httponly'),'private setup response and cookie policy');
+            $other->request('?p=setup');
+            $user->request('?p=setup&stage=owner',null,404);
+            $post($user,'setup-owner',[],403);
+            $post($user,'setup-key',['csrf'=>$other->csrf,'key'=>$key],403);
+            $user->request('?p=setup',['action'=>'setup-key','key'=>$key],403);
+            check(json_decode(file_get_contents($marker),true)['attempts']===0,'failed CSRF checks do not spend key attempts');
+
+            $lock=fopen($marker,'r+b');
+            ensure(flock($lock,LOCK_EX|LOCK_NB),'Cannot hold synthetic installation lock.');
+            try {
+                $user->request('?p=setup',null,409);
+                rejects('issueSetupKey','in progress');
+                rejects(fn()=>createDatabaseForSetup('a@example.test','Owner','Busy',$password),'in progress');
+            } finally {fclose($lock);}
+            check(!file_exists($database),'lock prevents a second installer');
+            $expire();
+            $post($user,'setup-key',['key'=>$key],404);
+            $next=$issue();
+            check($next!==$key,'new key invalidates old key');
+            for ($i=0;$i<8;$i++) {
+                $response=$post($i%2?$user:$other,'setup-key',['key'=>$key],$i===7?429:403);
+                check(!str_contains($response,$key) && !str_contains($response,$next),'failed key never reflected');
+            }
+            $post($user,'setup-key',['key'=>$next],429);
+            check(!is_file($database),'key attempts bounded across sessions');
+
+            $claim=static function() use($user,$issue,$post,$marker): void {
+                $fresh=$issue();
+                $user->request('?p=setup');
+                $previous=clone $user;
+                $post($user,'setup-key',['key'=>$fresh]);
+                check($user->location==='?p=setup' && !str_contains($user->headers,$fresh),'key is absent from redirects');
+                $owner=$user->request($user->location);
+                check(str_contains($owner,'name="confirm"') && !str_contains($owner,$fresh),'owner form after key confirmation');
+                check($previous->cookie!==$user->cookie && $previous->csrf!==$user->csrf,'verified key rotates both credentials');
+                check(!str_contains(file_get_contents($marker),hash('sha256',$fresh)),'key consumed before owner form');
+                $post($previous,'setup-owner',[],403);
+            };
+            $claim();
+            $other->request('?p=setup',null,404);
+            $post($other,'setup-owner',[],404);
+            $expire();
+            $post($user,'setup-owner',[],404);
+            $claim();
+            $issue();
+            $post($user,'setup-owner',[],403);
+            $claim();
+            $fields=['email'=>'Owner@Example.test','name'=>'Workshop Owner','title'=>'Workshop & notes','password'=>$password,'confirm'=>$password];
+            $post($user,'setup-owner',['csrf'=>$other->csrf]+$fields,403);
+            foreach ([['title'=>' '],['name'=>'-'],['email'=>'invalid'],['confirm'=>'mismatch'],['password'=>'short','confirm'=>'short']] as $invalid) {
+                $result=$post($user,'setup-owner',$invalid+$fields,422);
+                check(str_contains($result,'role="alert"') && !str_contains($result,$password),'validation without password reflection');
+                check(!is_file($database) && !glob($root.'/.setup-*'),'invalid input leaves no database or staging files');
+            }
+            $before=clone $user;
+            $post($user,'setup-owner',$fields);
+            check($user->location==='?p=setup' && $before->cookie!==$user->cookie,'owner sign-in rotates the verified session');
+            $success=$user->request($user->location);
+            check(str_contains($success,'Step 3 of 3') && str_contains($success,'?p=imports') && !str_contains($success,$password),'success and next steps');
+            check(!is_file($marker) && !glob($root.'/.setup-*'),'installer private state removed');
+            check(str_contains($user->request('?p=imports'),'Import forums'),'setup owner can open import tool');
+            $user->request('?p=admin');
+            $before->request('?p=admin',null,403);
+            $other->request('?p=admin',null,403);
+            $user->request('?p=setup',null,404);
+            $other->request('?p=setup',null,404);
+            $post($user,'setup-owner',$fields,404);
+            rejects('issueSetupKey','already exists');
+            rejects(fn()=>createDatabaseForSetup('owner@example.test','Another','Overwritten',$password),'already exists');
+            $db=connect();
+            verifyDatabase();
+            $owner=one('SELECT * FROM users');
+            check(value('SELECT count(*) FROM users')===1 && $owner['email']==='owner@example.test' && $owner['role']==='admin','one normalized administrator');
+            check(password_get_info($owner['password'])['algoName']==='argon2id' && password_verify($password,$owner['password']),'Argon2id password');
+            check(setting('title')==='Workshop & notes' && setting('registration')==='closed' && !value('SELECT count(*) FROM boards'),'closed import-ready site');
+            $db=null;
+            $user->action('logout');
+            $user->request('?p=login');
+            $user->action('login',['email'=>'owner@example.test','password'=>$password]);
+            $user->request('?p=admin');
+        });
+        $log=file_get_contents($root.'/server.log');
+        check(!str_contains($log,$password) && !preg_match('/\b[a-f0-9]{64}\b/',$log),'no passwords or setup keys logged');
+
+        // Check shared CLI publication against an expired browser setup, a
+        // leftover SQLite journal and a pre-existing empty database file.
+        $root=$dir.'/console-setup';
+        $marker=$root.'/.communityex-setup';
+        $database=$root.'/community.sqlite';
+        putenv('CX_DATA='.$root);
+        issueSetupKey();
+        $state=json_decode(file_get_contents($marker),true);
+        file_put_contents($marker,'unrelated file');
+        rejects('issueSetupKey','unavailable');
+        check(file_get_contents($marker)==='unrelated file','preserve files with an unrelated format');
+        $state['expires']=1;
+        file_put_contents($marker,json_encode($state));
+        file_put_contents($database.'-wal','synthetic journal');
+        rejects('issueSetupKey','already exists');
+        check(file_get_contents($database.'-wal')==='synthetic journal','preserve sidecar from an existing installation');
+        unlink($database.'-wal');
+        touch($database);
+        rejects(fn()=>createDatabaseForSetup('owner@example.test','Owner','CLI',$password),'already exists');
+        check(filesize($database)===0,'never overwrite an existing empty database');
+        unlink($database);
+        createDatabaseForSetup('owner@example.test','Owner','CLI',$password);
+        $db=connect();
+        verifyDatabase();
+        check(setting('title')==='CLI' && !is_file($marker),'CLI install works after browser key expiry');
+        echo "Private setup and shared installation checks passed.\n";
+    } finally {
+        $db=null;
+        foreach ($environment as $key=>$value) putenv($value===false?$key:$key.'='.$value);
+    }
+}
+
+if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
+    require_once __DIR__.'/tests.php';
+    $folder=__DIR__.'/.setup-check-'.bin2hex(random_bytes(12));
+    ensure(mkdir($folder,0700),'Cannot create test directory.');
+    try {
+        setupWebTests($folder);
+        echo "PASS $checks assertions.\n";
+    } finally {clearTestDir($folder);}
+}

@@ -1,0 +1,474 @@
+<?php
+declare(strict_types=1);
+
+const SHOP_ACCESS=['hidden'=>'Hidden','members'=>'Members','public'=>'Everyone'];
+const SHOP_CURRENCIES=['USD'=>'USD','GBP'=>'GBP','EUR'=>'EUR'];
+const SHOP_STATES=['submitted'=>'Submitted','confirmed'=>'Confirmed','completed'=>'Completed',
+    'cancelled'=>'Cancelled','declined'=>'Declined'];
+
+function commerceDirectoryVisible(): bool {
+    global $admin,$me;
+    $access=setting('commerce_access','hidden');
+    return $admin || $access==='public' || ($me && $access==='members');
+}
+function commerceOpen(): bool {
+    global $me;
+    return $me && in_array(setting('commerce_access','hidden'),['members','public'],true);
+}
+function shopPrice(string $raw): int {
+    ensure(preg_match('/^([0-9]{1,8})(?:\.([0-9]{1,2}))?$/D',$raw,$matches),
+        'Enter a price with up to two decimal places, such as 12.50.');
+    return (int)$matches[1]*100+(int)str_pad($matches[2]??'',2,'0');
+}
+function shopDecimal(int $minor): string {
+    return intdiv($minor,100).'.'.str_pad((string)($minor%100),2,'0',STR_PAD_LEFT);
+}
+function shopMoney(int $minor,string $currency): string {
+    return esc($currency).' '.shopDecimal($minor);
+}
+function shopInteger(string $key,int $min,int $max): int {
+    $raw=field($key,10);
+    ensure(ctype_digit($raw) && (int)$raw>=$min && (int)$raw<=$max,"Enter a valid $key between $min and $max.");
+    return (int)$raw;
+}
+function shopChoice(string $name,array $choices): string {
+    $v=field($name,20);
+    ensure(isset($choices[$v]),'Choose an available option.');
+    return $v;
+}
+function shopProduct(int $id,bool $manage=false): array {
+    global $admin,$me;
+    $product=one('SELECT * FROM shop_products WHERE id=?',[$id]);
+    ensure($product && (($manage && $admin) || (commerceDirectoryVisible() &&
+        ($product['access']==='public' || ($me && $product['access']==='members')))),'Product unavailable.',404);
+    return $product;
+}
+function shopToken(array $row): string {
+    return hash_hmac('sha256',json_encode($row,JSON_THROW_ON_ERROR),$_SESSION['csrf']);
+}
+function shopVerify(array $row): void {
+    ensure(hash_equals(shopToken($row),field('revision',64,false)),'Details have changed. Reload and review before continuing.',409);
+}
+function shopRevision(array $row): string {
+    return '<input type="hidden" name="revision" value="'.shopToken($row).'">';
+}
+function shopProductSave(int $id,int $uid): string {
+    $old=$id?shopProduct($id,true):null;
+    if ($old) shopVerify($old);
+    $name=field('name',160);
+    $description=field('description',20000,false);
+    $category=field('category',120,false);
+    $access=shopChoice('access',SHOP_ACCESS);
+    $currency=shopChoice('currency',SHOP_CURRENCIES);
+    $raw=field('price',16,false);
+    $price=$raw===''?null:shopPrice($raw);
+    $stock=field('stock',10,false)===''?null:shopInteger('stock',0,999999999);
+    $days=shopInteger('days',0,3650);
+    if ($access!=='hidden') {
+        ensure($price!==null,'Set the price before listing this product.');
+        if (!$old || $old['access']==='hidden' || ($old['access']==='members' && $access==='public') ||
+            ($price===0 && $old['price']!==0))
+            ensure(isset($_POST['reviewed']),'Review the product, audience, price and fulfillment terms before publication.');
+    }
+    $now=time();
+    if ($old) {
+        if (($stock===null)!==($old['stock']===null))
+            ensure(!value("SELECT 1 FROM shop_items i JOIN shop_orders o ON i.order_id=o.id
+                WHERE i.product=? AND o.state IN ('submitted','confirmed') LIMIT 1",[$id]),
+                'Finish open orders before switching inventory tracking.');
+        query('UPDATE shop_products SET name=?,description=?,category=?,access=?,currency=?,price=?,stock=?,days=?,updated=?,revision=revision+1 WHERE id=?',
+            [$name,$description,$category,$access,$currency,$price,$stock,$days,$now,$id]);
+    } else {
+        $id=add('shop_products',compact('name','description','category','access','currency','price','stock','days')
+            +['created'=>$now,'updated'=>$now]);
+    }
+    audit($uid,"Saved product #$id ($access)");
+    $_SESSION['notice']='Product saved.';
+    return '?p=commerce-products&id='.$id;
+}
+
+function shopAvailable(array $product,int $quantity): bool {
+    return $product['price']!==null && $product['access']!=='hidden' && (!$product['days'] || $quantity===1)
+        && ($product['stock']===null || $quantity<=$product['stock']);
+}
+function shopCartRows(int $uid): array {
+    // Only these products and quantities participate in the review token.
+    return rows('SELECT p.id,p.name,p.price,p.currency,p.access,p.stock,p.days,p.revision,
+        c.quantity,c.token,c.revision AS accepted FROM shop_cart c JOIN shop_products p ON p.id=c.product
+        WHERE c.member=? ORDER BY p.id',[$uid]);
+}
+function shopCartChange(string $action,int $id,int $uid): string {
+    if ($action==='commerce-remove') {
+        query('DELETE FROM shop_cart WHERE member=? AND product=?',[$uid,$id]);
+        return '?p=cart';
+    }
+    ensure(commerceOpen(),'The store is closed.',403);
+    $product=shopProduct($id);
+    ensure(field('revision',16,false)===(string)$product['revision'],'Product changed. Review the new details.',409);
+    $quantity=shopInteger('quantity',1,99);
+    $current=(int)value('SELECT quantity FROM shop_cart WHERE member=? AND product=?',[$uid,$id]);
+    if ($action==='commerce-add') $quantity+=$current;
+    ensure($quantity<=99 && shopAvailable($product,$quantity),'Check availability and quantity. Memberships are limited to one.');
+    ensure(!value('SELECT 1 FROM shop_cart c JOIN shop_products p ON c.product=p.id
+        WHERE c.member=? AND c.product<>? AND p.access<>? AND p.currency<>? LIMIT 1',[$uid,$id,'hidden',$product['currency']]),
+        'Place a separate order for items priced in another currency.');
+    ensure($current || value('SELECT count(*) FROM shop_cart WHERE member=?',[$uid])<50,'Use up to 50 products per order.');
+    query('INSERT INTO shop_cart(member,product,quantity,revision,token) VALUES(?,?,?,?,?)
+        ON CONFLICT(member,product) DO UPDATE SET quantity=excluded.quantity,revision=excluded.revision,token=excluded.token',
+        [$uid,$id,$quantity,$product['revision'],bin2hex(random_bytes(16))]);
+    return '?p=cart';
+}
+function shopActiveTerm(int $member,int $product,int $time): bool {
+    return (bool)value('SELECT 1 FROM shop_memberships WHERE member=? AND product=? AND ended IS NULL AND expires>? LIMIT 1',
+        [$member,$product,$time]);
+}
+function shopPendingTerm(int $member,int $product): bool {
+    return (bool)value("SELECT 1 FROM shop_items i JOIN shop_orders o ON o.id=i.order_id
+        WHERE i.product=? AND o.member=? AND i.days>0 AND o.state IN ('submitted','confirmed') LIMIT 1",[$product,$member]);
+}
+function shopCheckout(int $uid): string {
+    ensure(commerceOpen(),'The store is closed.',403);
+    ensure(isset($_POST['manual']),'Confirm that this is a manual order request.');
+    $rows=shopCartRows($uid);
+    ensure($rows,'Your cart is empty.');
+    shopVerify($rows);
+    throttle('shop:'.$uid,5,600);
+    $total=0;
+    $currency=$rows[0]['currency'];
+    $now=time();
+    foreach ($rows as $row) {
+        ensure($row['revision']===$row['accepted'] && $row['currency']===$currency && shopAvailable($row,$row['quantity']),
+            'Review the changed items and update the cart before ordering.',409);
+        if ($row['days']) ensure(!shopActiveTerm($uid,$row['id'],$now) && !shopPendingTerm($uid,$row['id']),
+            'This membership is already active or awaiting fulfillment.');
+        $total+=$row['price']*$row['quantity'];
+    }
+    // BEGIN IMMEDIATE serializes this check and the reservation. Neither
+    // totals, units, member IDs nor item terms are accepted from the browser.
+    $order=add('shop_orders',['member'=>$uid,'state'=>'submitted','currency'=>$currency,'total'=>$total,'created'=>$now,'updated'=>$now]);
+    foreach ($rows as $row) {
+        if ($row['stock']!==null)
+            ensure(query('UPDATE shop_products SET stock=stock-? WHERE id=? AND stock>=?',[$row['quantity'],$row['id'],$row['quantity']])->rowCount()===1,
+                'Availability changed. Review the cart.',409);
+        add('shop_items',['order_id'=>$order,'product'=>$row['id'],'name'=>$row['name'],'price'=>$row['price'],
+            'quantity'=>$row['quantity'],'days'=>$row['days']]);
+    }
+    query('DELETE FROM shop_cart WHERE member=?',[$uid]);
+    audit($uid,"Submitted manual order #$order");
+    $_SESSION['notice']='Order request sent for review. No payment was taken.';
+    return '?p=orders&id='.$order;
+}
+
+function shopOrder(int $id,int $uid,bool $manage): array {
+    global $admin;
+    $order=one('SELECT o.*,u.name username FROM shop_orders o JOIN users u ON u.id=o.member WHERE o.id=?',[$id]);
+    ensure($order && (($manage && $admin) || $order['member']===$uid),'Order not found.',404);
+    return $order;
+}
+function shopTransitions(string $state,bool $manage): array {
+    if (!$manage) return $state==='submitted'?['cancelled'=>'Cancel request']:[];
+    return match($state) {
+        'submitted'=>['confirmed'=>'Confirm order','declined'=>'Decline'],
+        'confirmed'=>['completed'=>'Complete and activate terms','cancelled'=>'Cancel order'],
+        default=>[]
+    };
+}
+function shopOrderChange(int $id,int $uid,bool $manage): string {
+    $order=shopOrder($id,$uid,$manage);
+    ensure(field('previous',16,false)===$order['state'],'Order already changed. Reload before continuing.',409);
+    $state=shopChoice('state',shopTransitions($order['state'],$manage));
+    $now=time();
+    if ($state==='completed') ensure(isset($_POST['fulfilled']),'Confirm manual fulfillment of this order.');
+    foreach (rows('SELECT * FROM shop_items WHERE order_id=?',[$id]) as $item) {
+        if ($state==='cancelled' || $state==='declined') {
+            query('UPDATE shop_products SET stock=stock+? WHERE id=? AND stock IS NOT NULL',[$item['quantity'],$item['product']]);
+        } elseif ($state==='completed' && $item['days']) {
+            ensure(!shopActiveTerm($order['member'],$item['product'],$now),'This membership is already active.');
+            add('shop_memberships',['item'=>$item['id'],'member'=>$order['member'],'product'=>$item['product'],
+                'starts'=>$now,'expires'=>$now+86400*$item['days']]);
+        }
+    }
+    query('UPDATE shop_orders SET state=?,updated=? WHERE id=?',[$state,$now,$id]);
+    audit($uid,"Changed manual order #$id to $state");
+    $_SESSION['notice']='Order updated.';
+    return '?p='.($manage?'commerce-orders':'orders').'&id='.$id;
+}
+function commerceAction(string $action,int $id): string {
+    global $admin,$db;
+    $uid=member();
+    ensure($db->inTransaction(),'Store changes require a transaction.',500);
+    switch ($action) {
+        case 'commerce-add': case 'commerce-update': case 'commerce-remove': return shopCartChange($action,$id,$uid);
+        case 'commerce-checkout': return shopCheckout($uid);
+        case 'commerce-cancel': return shopOrderChange($id,$uid,false);
+    }
+    ensure($admin,'Administrator access required.',403);
+    switch ($action) {
+        case 'commerce-settings':
+            $access=shopChoice('access',SHOP_ACCESS);
+            configure('commerce_access',$access);
+            audit($uid,"Changed manual store access to $access");
+            $_SESSION['notice']='Store settings saved.';
+            return '?p=commerce-admin';
+        case 'commerce-save': return shopProductSave($id,$uid);
+        case 'commerce-order': return shopOrderChange($id,$uid,true);
+        case 'commerce-end':
+            ensure(isset($_POST['confirmed']),'Confirm early expiry first.');
+            $now=time();
+            ensure(query('UPDATE shop_memberships SET ended=? WHERE item=? AND ended IS NULL AND expires>?',[$now,$id,$now])->rowCount()===1,
+                'Active membership not found.',404);
+            audit($uid,"Ended membership for order item #$id");
+            $_SESSION['notice']='Membership ended.';
+            return '?p=commerce-orders&filter=memberships';
+        default: throw new Problem('Unknown store action.',400);
+    }
+}
+
+function shopNavigation(bool $manage=false): string {
+    global $me,$admin,$route;
+    $links=[];
+    if (commerceDirectoryVisible()) $links['shop']='Store';
+    if ($manage && $admin) $links+=['commerce-admin'=>'Store settings','commerce-products'=>'Products',
+        'commerce-orders'=>'Orders','commerce-orders&filter=memberships'=>'Memberships'];
+    else {
+        if ($me) $links+=['cart'=>'Cart','orders'=>'My orders','memberships'=>'My memberships'];
+        if ($admin) $links['commerce-admin']='Manage store';
+    }
+    $html='';
+    foreach ($links as $key=>$label) if ($route!==$key || param('id')!=='' || param('filter')!=='')
+        $html.='<a class="btn soft" href="?p='.esc($key).'">'.$label.'</a>';
+    return $html;
+}
+function shopPlan(int $days): string {
+    return $days?$days.'-day membership':'One-time item';
+}
+function shopAdmin(): void {
+    titleBar('Store settings',shopNavigation(true));
+    echo '<div class="columns admin"><section class="card pad"><h2>Manual orders</h2>';
+    echo form('commerce-settings').'<label>Store audience<select name="access">'.options(
+        ['hidden'=>'Closed','members'=>'Members','public'=>'Everyone'],setting('commerce_access','hidden')).'</select></label>';
+    echo '<small>Only members can place orders. Closing the store stops new orders. Members can still see their history.</small>';
+    echo '<button class="primary">Save store settings</button></form></section>';
+    echo '<aside class="card pad"><h2>Order queue</h2>';
+    foreach (['submitted'=>'Awaiting confirmation','confirmed'=>'Awaiting fulfillment'] as $key=>$label)
+        echo '<a class="row stat" href="?p=commerce-orders&amp;filter='.$key.'"><span>'.$label.'</span><b>'
+            .number_format(value('SELECT count(*) FROM shop_orders WHERE state=?',[$key])).'</b></a>';
+    echo '<p>Review and fulfill each order manually. Completing an order starts any membership terms. Payments, automatic renewal, file access and group changes are outside this workflow.</p></aside></div>';
+}
+function shopProductForm(int $id): void {
+    $row=$id?shopProduct($id,true):[];
+    titleBar($id?'Edit product':'Add product','<a class="btn soft" href="?p=commerce-products">All products</a>');
+    echo '<div class="columns admin"><section class="card pad">'.form('commerce-save',$id).($id?shopRevision($row):'');
+    echo input('name','Product name',$row['name']??'','text',160).input('category','Category',$row['category']??'','text',120,false);
+    echo '<label>Description<textarea name="description" rows="6" maxlength="20000">'.esc($row['description']??'').'</textarea></label>';
+    echo '<label>Audience<select name="access">'.options(SHOP_ACCESS,$row['access']??'hidden').'</select></label>';
+    echo '<label>Currency<select name="currency">'.options(SHOP_CURRENCIES,$row['currency']??'USD').'</select></label>';
+    echo input('price','Unit price',isset($row['price'])?shopDecimal($row['price']):'','text',11,false);
+    echo '<small>Use two decimal places. Enter 0 for a free item. Only hidden drafts can have a blank price.</small>';
+    echo '<label>Available units<input type="number" name="stock" min="0" max="999999999" value="'.esc($row['stock']??'').'"></label>';
+    echo '<small>Leave blank for unlimited availability. Zero means out of stock. Open orders have already reserved their units.</small>';
+    echo '<label>Membership length in days<input type="number" name="days" min="0" max="3650" required value="'.($row['days']??0).'"></label>';
+    echo '<small>Use 0 for a one-time item. Memberships start on manual completion and expire without renewal.</small>';
+    echo box('reviewed','I checked the product, terms, price and audience before publication.',false);
+    echo '<button class="primary">Save product</button></form></section><aside class="stack">';
+    if (!empty($row['source_id'])) {
+        echo '<section class="card pad"><h2>Catalog import</h2>';
+        if ($row['source_plan']) echo '<p class="notice">The source suggests a subscription. Set a length or choose a one-time item after checking the original terms.</p>';
+        $prices=json_decode($row['source_prices']??'{}',true,8,JSON_THROW_ON_ERROR);
+        echo '<p>Source price references</p>';
+        foreach ($prices as $code=>$minor) echo '<div class="row stat">'.shopMoney($minor,$code).'</div>';
+        if (!$prices) echo '<small>No recognized price was found.</small>';
+        echo '<p>Check inventory and restricted audiences before listing.</p></section>';
+    }
+    echo '<section class="card pad"><h2>Manual fulfillment</h2><p>Describe what the member will receive. A membership records a term only. Staff fulfill any benefits separately.</p><p>Existing orders keep the name, price and duration accepted at checkout.</p></section></aside></div>';
+}
+function shopCatalog(bool $manage): void {
+    global $me,$admin,$offset;
+    $actions=$manage?'<a class="btn primary" href="?p=commerce-products&amp;edit=new">Add product</a>':'';
+    titleBar($manage?'Products':'Store',$actions.shopNavigation($manage));
+    if (!$manage) {
+        if ($admin && !commerceOpen()) echo '<p class="notice">The store is closed. This is an administrator preview.</p>';
+        echo '<p>Staff review and fulfill requests manually. No payments are collected here.</p>';
+    }
+    $q=param('q');
+    $category=param('category');
+    $filter=param('filter','all');
+    $filters=['all'=>'All products','plans'=>'Memberships','single'=>'One-time items'];
+    if ($manage) $filters+=['hidden'=>'Hidden drafts','imports'=>'Catalog imports','empty'=>'Out of stock'];
+    ensure(isset($filters[$filter]),'Unknown catalog filter.',404);
+    $scope=$manage?'1':($me?"access IN ('members','public')":"access='public'");
+    $categories=[''=>'All categories'];
+    foreach (rows("SELECT DISTINCT category FROM shop_products WHERE $scope AND category<>'' ORDER BY category COLLATE NOCASE") as $row)
+        $categories[$row['category']]=$row['category'];
+    $p=$manage?'commerce-products':'shop';
+    echo '<form class="tools filters" method="get"><input type="hidden" name="p" value="'.$p.'">';
+    echo '<label class="grow">Search<input type="search" name="q" maxlength="250" value="'.esc($q).'"></label>';
+    echo '<label>Category<select name="category">'.options($categories,$category).'</select></label>';
+    echo '<label>Show<select name="filter">'.options($filters,$filter).'</select></label>';
+    echo '<button class="primary">Filter</button><a class="btn soft" href="?p='.$p.'">Clear</a></form>';
+    $where=" FROM shop_products WHERE $scope";
+    $args=[];
+    if ($q!=='') {$where.=' AND (instr(lower(name),lower(?)) OR instr(lower(description),lower(?)))';$args=[$q,$q];}
+    if ($category!=='') {$where.=' AND category=?';$args[]=$category;}
+    $where.=match($filter) {
+        'plans'=>' AND days>0','single'=>' AND days=0','hidden'=>" AND access='hidden'",
+        'imports'=>' AND source_id IS NOT NULL','empty'=>' AND stock=0',default=>''
+    };
+    $count=value('SELECT count(*)'.$where,$args);
+    $pages=pageCount($count);
+    pagination($pages,'Top');
+    echo '<div class="card list">';
+    if (!$count) echo '<p class="empty">No matching products.</p>';
+    foreach (rows('SELECT id,name,access,days,category,price,currency,stock'.$where.' ORDER BY name COLLATE NOCASE,id LIMIT '.PAGE.' OFFSET '.$offset,$args) as $row) {
+        $url='?p='.($manage?'commerce-products':'product').'&amp;id='.$row['id'];
+        echo '<a class="line row" href="'.$url.'"><div class="grow"><b>'.esc($row['name']).'</b>';
+        if ($manage) echo ' <span class="badge">'.SHOP_ACCESS[$row['access']].'</span>';
+        echo '<div class="muted">'.($row['category']!==''?esc($row['category']).' · ':'').shopPlan($row['days']);
+        if ($row['stock']===0) echo ' · Out of stock';
+        echo '</div></div><b>'.($row['price']===null?'Unpriced':shopMoney($row['price'],$row['currency'])).'</b></a>';
+    }
+    echo '</div>';
+    pagination($pages);
+}
+
+function shopQuantity(array $row,int $quantity=1): string {
+    $max=$row['days']?1:min(99,$row['stock']??99);
+    return '<input type="hidden" name="revision" value="'.$row['revision'].'"><label>Quantity<input type="number" name="quantity" min="1" max="'.$max
+        .'" value="'.min($quantity,$max).'" required></label>';
+}
+function shopProductPage(int $id): void {
+    global $me;
+    $row=shopProduct($id);
+    titleBar($row['name'],shopNavigation());
+    echo '<div class="columns"><article class="card pad"><small>'.esc($row['category']).'</small>';
+    echo '<div class="body">'.nl2br(esc($row['description'])).'</div></article><aside class="card pad stack">';
+    echo '<h2>'.shopMoney($row['price'],$row['currency']).'</h2><b>'.shopPlan($row['days']).'</b>';
+    if ($row['days']) echo '<p>Starts when staff complete the order. This term expires automatically. There is no automatic renewal.</p>';
+    if ($row['stock']===0) echo '<p class="notice">Out of stock</p>';
+    elseif (!$me) echo '<a class="btn primary" href="?p=login">Sign in to order</a>';
+    elseif (commerceOpen()) {
+        if ($row['stock']!==null) echo '<small>'.number_format($row['stock']).' available</small>';
+        if ($row['days'] && (shopActiveTerm($me['id'],$id,time()) || shopPendingTerm($me['id'],$id)))
+            echo '<p class="notice">This membership is active or awaiting fulfillment.</p>';
+        else echo form('commerce-add',$id).shopQuantity($row).'<button class="primary">Add to cart</button></form>';
+    }
+    echo '<small>Manual order request. No online payment.</small></aside></div>';
+}
+
+function shopCartPage(int $uid): void {
+    titleBar('Cart',shopNavigation());
+    $rows=shopCartRows($uid);
+    if (!$rows) {echo '<p class="empty">Your cart is empty.</p>';return;}
+    $ready=true;
+    $currency=null;
+    $total=0;
+    echo '<div class="stack">';
+    foreach ($rows as $row) {
+        echo '<section class="card pad stack">';
+        if ($row['access']==='hidden' || !commerceOpen()) {
+            $ready=false;
+            echo '<b>Item unavailable</b>';
+        } else {
+            $currency??=$row['currency'];
+            echo '<a class="more" href="?p=product&amp;id='.$row['id'].'">'.esc($row['name']).'</a>';
+            echo '<div class="row"><span class="grow">'.shopPlan($row['days']).' · '.shopMoney($row['price'],$row['currency']).' × '.$row['quantity'].'</span>';
+            echo '<b>'.shopMoney($row['quantity']*$row['price'],$row['currency']).'</b></div>';
+            if ($row['revision']!==$row['accepted'] || !shopAvailable($row,$row['quantity']) || $row['currency']!==$currency) {
+                echo '<p class="notice">Review changed terms, availability and currency. Update this item or remove it before ordering.</p>';
+                $ready=false;
+            }
+            if ($row['stock']!==0)
+                echo form('commerce-update',$row['id'],'tools').shopQuantity($row,$row['quantity']).'<button class="soft">Update item</button></form>';
+            $total+=$row['quantity']*$row['price'];
+        }
+        echo actionBtn('commerce-remove',$row['id'],'Remove').'</section>';
+    }
+    if ($ready) {
+        echo '<section class="card pad"><h2>Total · '.shopMoney($total,$currency).'</h2>';
+        echo form('commerce-checkout').shopRevision($rows).box('manual','I understand this is a manual order request. No payment will be taken here.',false);
+        echo '<button class="primary">Submit order request</button></form></section>';
+    }
+    echo '</div>';
+}
+
+function shopOrdersPage(int $uid,bool $manage,int $id): void {
+    global $offset;
+    $route=$manage?'commerce-orders':'orders';
+    if ($id) {
+        $order=shopOrder($id,$uid,$manage);
+        titleBar('Order #'.$id,shopNavigation($manage));
+        echo '<section class="card pad stack"><div class="row"><b>'.SHOP_STATES[$order['state']].'</b>'.ago($order['created']).'</div>';
+        if ($manage) echo '<p>Requested by '.esc($order['username']).'</p>';
+        foreach (rows('SELECT * FROM shop_items WHERE order_id=? ORDER BY id',[$id]) as $item) {
+            echo '<div class="row stat"><div class="grow"><b>'.esc($item['name']).'</b><br><small>'.shopPlan($item['days'])
+                .' · '.$item['quantity'].' × '.shopMoney($item['price'],$order['currency']).'</small></div>';
+            echo '<b>'.shopMoney($item['quantity']*$item['price'],$order['currency']).'</b></div>';
+        }
+        echo '<h2>Total · '.shopMoney($order['total'],$order['currency']).'</h2><p>Manual fulfillment. No payment information is stored here.</p>';
+        foreach (shopTransitions($order['state'],$manage) as $state=>$label) {
+            echo form($manage?'commerce-order':'commerce-cancel',$id);
+            echo '<input type="hidden" name="previous" value="'.$order['state'].'"><input type="hidden" name="state" value="'.$state.'">';
+            if ($state==='completed') echo box('fulfilled','I verified manual fulfillment and approve starting the membership terms.',false);
+            echo '<button class="'.(in_array($state,['declined','cancelled'],true)?'soft':'primary').'">'.$label.'</button></form>';
+        }
+        echo '</section>';
+        return;
+    }
+    titleBar($manage?'Orders':'My orders',shopNavigation($manage));
+    $filter=param('filter','all');
+    $filters=['all'=>'All orders']+SHOP_STATES;
+    ensure(isset($filters[$filter]),'Unknown order status.',404);
+    echo '<form method="get" class="tools filters"><input type="hidden" name="p" value="'.$route.'">';
+    echo '<label>Status<select name="filter">'.options($filters,$filter).'</select></label><button class="primary">Filter</button></form>';
+    $where=' FROM shop_orders o JOIN users u ON u.id=o.member WHERE '.($manage?'1':'o.member=?');
+    $args=$manage?[]:[$uid];
+    if ($filter!=='all') {$where.=' AND o.state=?';$args[]=$filter;}
+    $count=value('SELECT count(*)'.$where,$args);
+    $pages=pageCount($count);
+    pagination($pages,'Top');
+    echo '<div class="card list">';
+    if (!$count) echo '<p class="empty">No matching orders.</p>';
+    foreach (rows('SELECT o.*,u.name username'.$where.' ORDER BY o.id DESC LIMIT '.PAGE.' OFFSET '.$offset,$args) as $row) {
+        echo '<a class="line row" href="?p='.$route.'&amp;id='.$row['id'].'"><div class="grow"><b>Order #'.$row['id'].'</b>';
+        echo ' <span class="badge">'.SHOP_STATES[$row['state']].'</span><div class="muted">'.($manage?esc($row['username']).' · ':'').ago($row['created']).'</div></div>';
+        echo '<b>'.shopMoney($row['total'],$row['currency']).'</b></a>';
+    }
+    echo '</div>';
+    pagination($pages);
+}
+function shopMembershipsPage(int $uid,bool $manage): void {
+    global $offset;
+    titleBar($manage?'Memberships':'My memberships',shopNavigation($manage));
+    $where=' FROM shop_memberships m JOIN shop_items i ON i.id=m.item JOIN users u ON u.id=m.member'.($manage?'':' WHERE m.member=?');
+    $args=$manage?[]:[$uid];
+    $count=value('SELECT count(*)'.$where,$args);
+    $pages=pageCount($count);
+    $now=time();
+    pagination($pages,'Top');
+    echo '<div class="stack">';
+    if (!$count) echo '<p class="empty">No membership terms yet.</p>';
+    foreach (rows('SELECT m.*,i.order_id,i.name,u.name username'.$where.' ORDER BY m.expires DESC,m.item DESC LIMIT '.PAGE.' OFFSET '.$offset,$args) as $row) {
+        $state=$row['ended']?'Ended':($row['expires']<=$now?'Expired':'Active');
+        echo '<section class="card pad stack"><div class="row"><b>'.esc($row['name']).'</b><span class="badge">'.$state.'</span></div>';
+        if ($manage) echo '<p>'.esc($row['username']).'</p>';
+        echo '<small>'.esc(siteDate('M j, Y H:i',$row['starts'])).' – '.esc(siteDate('M j, Y H:i e',$row['ended']??$row['expires'])).'</small>';
+        echo '<a class="more" href="?p='.($manage?'commerce-orders':'orders').'&amp;id='.$row['order_id'].'">Order #'.$row['order_id'].'</a>';
+        if ($manage && $state==='Active') echo form('commerce-end',$row['item']).box('confirmed','Confirm early expiry',false).'<button class="soft">End membership</button></form>';
+        echo '</section>';
+    }
+    echo '</div>';
+    pagination($pages);
+}
+function commercePage(string $route,int $id): void {
+    global $admin;
+    if (str_starts_with($route,'commerce-')) ensure($admin,'Administrator access required.',403);
+    if (in_array($route,['shop','product'],true)) ensure(commerceDirectoryVisible(),'The store is closed.',404);
+    match($route) {
+        'shop'=>shopCatalog(false),'product'=>shopProductPage($id),'cart'=>shopCartPage(member()),
+        'orders'=>shopOrdersPage(member(),false,$id),'memberships'=>shopMembershipsPage(member(),false),
+        'commerce-admin'=>shopAdmin(),
+        'commerce-products'=>$id || param('edit')==='new'?shopProductForm($id):shopCatalog(true),
+        'commerce-orders'=>param('filter')==='memberships'?shopMembershipsPage(member(),true):shopOrdersPage(member(),true,$id),
+        default=>throw new Problem('Store page not found.',404)
+    };
+}

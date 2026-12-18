@@ -1,0 +1,167 @@
+# CommunityEx
+
+**Self-hosted PHP forum software · 0.3.0**
+
+[Try the public demo](https://communityex.org/) · [Install](#install-communityex) · [Upgrade](UPGRADE.md) · [Import a forum](#import-a-forum) · [Security](SECURITY.md) · [Review and testing](#what-was-reviewed-and-what-worked)
+
+CommunityEx brings discussions, private messages, events, downloads and publishing together on a site you host. It runs on PHP and SQLite, so you can rehearse a migration on a local PC with a MySQL backup and a copy of your uploads.
+
+CommunityEx is an independent project inspired by Invision Community. It was built from scratch and never reverse engineered. It has no affiliation with Invision Community.
+
+**Vibe coded by Codex. Any developer can play.**
+
+The public demo is a shared sandbox with sample content and limited features. Use a new nickname and a unique password. Keep personal information and real backups out of the demo. Visitor accounts, posts, replies and sessions reset every day at 00:00 UTC.
+
+## Features
+
+| Area | Capabilities |
+| --- | --- |
+| Forums | Discussion boards, visual post editor, polls, accepted answers and search |
+| Members | Private messaging, notifications, [profile updates](STATUSES.md), [ranks and badges](ACHIEVEMENTS.md) |
+| Publishing | Pages, custom menus, [blogs](BLOGS.md), [clubs](CLUBS.md), events and [free courses](COURSES.md) |
+| Media and commerce | Galleries, versioned downloads, [reviews and comments](FEEDBACK.md) and an optional [store](COMMERCE.md) with manual payments and fulfillment |
+| Administration | Themes, member and group permissions, [publishing limits](PUBLISHING.md) and [moderation](MODERATION.md) |
+
+## Install CommunityEx
+
+Use **64-bit PHP 8.5 or later** with current security updates, Argon2id, PDO SQLite with JSON functions and `RETURNING` support, mbstring, DOM, fileinfo, filter, session and zlib. No Composer or Node build is required. MySQL and MariaDB are optional even when importing a MySQL dump.
+
+| Optional PHP support | Used for |
+| --- | --- |
+| cURL | REST capture, CAPTCHA checks and HTTP tests |
+| GD with JPEG and PNG | Gallery processing, previews and local logo conversion |
+| Zip and XMLReader | ZIP and XML design imports. Zip also enables inspected ZIP attachments |
+| Sodium or OpenSSL | Two-step enrollment |
+| PDO MySQL | Reading a separately restored local Invision database |
+
+Extract a release or clone this repository. Open a terminal in the directory containing `console.php`. Run `php -v` and `php -m` to check your PHP installation. Choose one setup method for a **new installation**. Both create one administrator and start with registration closed.
+
+### Guided terminal setup
+
+```sh
+php console.php setup
+```
+
+Enter the site title, owner name, sign-in email and private data directory. For a migration, choose an owner email distinct from imported addresses. Confirm with `yes` and save the generated password privately. Follow the printed instructions to set `CX_DATA` in your shell. Start a local preview in the same shell.
+
+```sh
+php -S 127.0.0.1:8080 -t public router.php
+```
+
+Open [your local installation](http://127.0.0.1:8080/) and sign in. For unattended installation, use `php console.php install EMAIL NAME SITE` in place of the wizard. Supply any preset password through a temporary `CX_PASSWORD` environment variable and clear it immediately.
+
+### Browser setup
+
+Set `CX_DATA` to a private absolute directory or use the default `data/` beside the source. Run both commands in the same environment.
+
+```sh
+php console.php setup-web
+php -S 127.0.0.1:8080 -t public router.php
+```
+
+Open [the local installer](http://127.0.0.1:8080/?p=setup). Enter the single-use key from the terminal within 30 minutes. Keep it out of URLs and logs. Finish the owner form within 15 minutes in the same browser. Choose a unique password of at least 15 characters.
+
+### Choose your next step
+
+- **Start fresh.** Create a category and a discussion board in Administration. Check both audiences. Parent restrictions apply to child boards.
+- **Migrate.** Leave the site empty and registration closed. Continue with [Import a forum](#import-a-forum).
+- **Explore locally.** Run `php console.php demo` on a separate blank installation. It adds sample discussions and opens registration.
+
+Keep `CX_DATA` and sessions on private, unsynchronized local storage outside the web root. Use the same directory for web, CLI and scheduled jobs. Reserve the built-in PHP server for loopback testing. On a server, configure HTTPS and expose **only `public/`**. Follow the [deployment checklist](SECURITY.md) before opening access.
+
+## Upgrade an existing installation
+
+**Back up with the installed release before connecting newer code.** Versions 0.1.0 and 0.2.0 use schema 8. Version 0.3.0 upgrades directly to schema 16 on the first connection, including `php console.php check`.
+
+Pause traffic and jobs. Run `php console.php backup /private/before.sqlite` with a new private filename. Save external media, configuration, keys and the matching code separately. Rehearse a restore, then run `php console.php build` and `php console.php check` from the new release with the intended `CX_DATA`. Skip setup and core import during upgrades. See [Upgrade and rollback](UPGRADE.md) for the full sequence and recovery checks.
+
+## Import a forum
+
+Start with one empty installation, a trusted UTF-8 `.sql` or `.sql.gz` backup and matching media. The [migration guide](MIGRATION.md) covers source preparation, Windows and Linux paths, CLI options, account recovery and cutover. A core import transfers one snapshot. Incremental synchronization and merging into an active forum are unsupported.
+
+| Source | Coverage |
+| --- | --- |
+| Invision Community 4 and 5 | SQL backup or restored local database. Members, groups, nested forums, topics, posts, reactions, follows, supported private conversations, download listings and file references. Pages and events start as drafts and menu items start disabled. |
+| Invision REST API | Groups, members, forums, topics and posts. Optional `--messages` requires additional access. Use SQL for media references, Downloads, Pages, events and source permissions. |
+| Simple Machines Forum 2.x | Experimental core import, categories, subscriptions and supported post attachments |
+| MyBB 1.8 | Experimental core import, subscriptions, reputation and supported post attachments |
+| phpBB 3.x | Experimental core import, bookmarks, global announcements and supported post attachments |
+| XenForo 2.x | Experimental core import, node hierarchy and secondary groups. Move attachments separately. |
+
+The experimental adapters cover members, groups, boards, topics, posts, moderation flags and topic subscriptions. They exclude private messages, plug-ins and custom permissions. None of the import paths transfers usable source passwords or grants staff privileges.
+
+### Preview and apply
+
+**From Administration**, place a copy of the backup in `CX_DATA/import-inbox`. Limit write access to the operator. Choose **Import forums**, select the platform, file and table prefix, then run the preview. Review counts, skipped records and checksums. Confirm in the same session within 15 minutes. Applying rechecks the source and snapshot hashes.
+
+**Use the terminal for long conversions.** This example uses Invision 5 with an `ibf_` prefix. Replace the paths and prefix, or omit the prefix for unprefixed tables. Choose a new snapshot directory.
+
+```sh
+php console.php mysql 5 /private/forum.sql.gz /private/snapshot ibf_
+php console.php import /private/snapshot
+```
+
+Compare the preview with the source. Check `inventory.json` for unmapped tables. When satisfied, apply that same snapshot once.
+
+```sh
+php console.php import /private/snapshot --apply
+php console.php check
+```
+
+Use `mysql 4` for Invision 4, `mysql 5 "@mysql"` for a restored version 5 database, `capture` for REST or `other` with `smf`, `mybb`, `phpbb` or `xenforo`. See `php console.php help` for the argument order. Core SQL imports have no fixed dump-size or record-count ceiling. Disk space, memory, timeouts, supported layouts and individual field limits still matter.
+
+### Additional Invision tools
+
+New SQL imports stage supported clubs, feedback and historical poll results for review. The tools below use data from the core import or the matching original backup. Run each command without `--apply` to preview it. Compare counts and skipped items, back up, then append `--apply` to the same command. Some transfers run only once per destination.
+
+| Input | Commands after `php console.php` | Result |
+| --- | --- | --- |
+| Existing imported data | `clubs-import`, `feedback-import`, `polls-import` | Archived clubs, moderated feedback and read-only poll results |
+| Imported warning and report history | `moderation-import` | Private administrator cases without automatic penalties or notices |
+| Version, SQL file and optional prefix | `blog-import`, `cms-import`, `status-import` | Unpublished blog entries, [custom database articles](CMS-IMPORT.md) as draft pages and private profile updates |
+| Version, SQL file and optional prefix | `achievements-import`, `commerce-import` | Hidden ranks, badges and products. Customer transactions, active subscriptions and paid access stay outside the transfer. |
+| Version, SQL file, dedicated local image folder and optional prefix | `gallery-import` | [Experimental gallery transfer](GALLERY-IMPORT.md) into archived administrator-only albums. Re-encoded still images lose original metadata and animation. |
+| Version, SQL file, optional prefix and optional `--logos DIRECTORY` | `theme-backup` | [Supported design settings and local logos](THEME-BACKUP.md) for private review |
+
+Use `4` or `5` for the source version. Invision 5 ZIP, XML, JSON or CSS design exports can also be reviewed under **Administration → Appearance**. The converter maps recognized settings and artwork. Original templates, scripts, arbitrary stylesheets and exact layouts do not transfer.
+
+### Connect media and verify access
+
+Use dedicated read-only media folders on disk or a mounted NAS. Preserve relative paths. Keep backups and unrelated files separate.
+
+```sh
+php console.php storage uploads /private/media/uploads
+php console.php storage downloads /private/media/downloads
+php console.php storage screenshots /private/media/screenshots
+php console.php media --hash
+```
+
+Review **Administration → Migration review** and file status. Imported forums and download categories start administrator-only. Check every parent audience, private message participant, hidden record and paid listing. Compare older posts, formatting, internal links and add-ons with the original. Test direct links as a guest, member, moderator and administrator.
+
+Imported members need a verified recovery process and a new password. Choose manual recovery or explicitly enable [imported account activation](SECURITY.md#identity-and-access) with a configured mail worker. Keep delivery off during rehearsals. Retain the original forum and media until you have tested access and rollback.
+
+## Operate your site
+
+- Set the time zone, topic page size, announcement and maintenance message under **General settings**. Test [friendly URLs](URLS.md) before enabling them.
+- Configure [email delivery](MAIL.md), registration approval, CAPTCHA, spam controls and two-step sign-in before admitting members.
+- Select permitted formats and [upload allowances](STORAGE-BUDGETS.md) under **File storage**. New attachments use SQLite by default. To use a separate writable folder, run `php console.php native-storage posts PATH` and select the alias in Administration.
+- Publish a [privacy notice](PRIVACY.md) and define who reviews requests. [Private exports](PRIVACY-EXPORT.md) need review before delivery. [Account anonymization](PRIVACY-ERASURE.md) retains historical content.
+
+## What was reviewed and what worked
+
+A private migration rehearsal used a real Invision Community 5.1.1 backup. Other source adapters were exercised with synthetic fixtures. Local testing on Windows with PHP 8.5.14 covered setup, import previews and rollback, member and administrator workflows, private conversations, file permissions and moderation. The Windows test suite passed over 8,000 assertions with GD enabled. The separate HTTP security suite passed 430 checks. In-app Chromium layout checks used synthetic content across 25 pages at nine widths from 320 to 1440 pixels. Editor testing also included Brave. Other browser engines, assistive technologies and every combination of PHP build and source version remain unverified.
+
+Limited hosted demos ran on PHP 8.3. Those demos exercised only part of the release. Verify your source tables, customizations and hosting environment independently.
+
+The [regulatory engineering review](REGULATORY-REVIEW.md) maps selected controls and gaps to FDA 21 CFR Part 11, EU GMP Annex 11, UK MHRA GxP guidance, US banking guidance, EU and UK GDPR and California CCPA/CPRA. It covers restricted access, selected audit records and privacy workflows. CommunityEx has no regulated electronic-signature workflow. The review provides no certification or assurance of compliance. No agency has validated the release as part of this work. Arrange independent security and deployment reviews before production use.
+
+## Test and contribute
+
+Run these commands in an isolated checkout with PHP cURL, `proc_open` and the extensions for the features you want to exercise. The tests use disposable databases, synthetic records and local HTTP servers.
+
+```sh
+php tests.php
+php SecurityFlowTests.php
+```
+
+Start with [Forum.php](Forum.php) for routing, [Actions.php](Actions.php) for writes and [Database.php](Database.php) for persistence and access checks. Include a small synthetic regression test with changes. Keep private data and credentials out of issues and pull requests. [Report security concerns privately](SECURITY.md#reporting).

@@ -1,0 +1,33 @@
+# Core account anonymization
+
+This optional console operation makes **irreversible changes** to a member account. It leaves the account number in place and preserves historical content. It can form one step in a deletion request. It does not establish that every identifying record has been erased.
+
+## Before planning a change
+
+1. In [Privacy management](PRIVACY.md), locate the exact deletion request. Verify the requester independently and record the verification. Check the case number, member number and account identity. Arrange a separate response channel because the account will lose access.
+2. Review the request against applicable retention decisions. An administrator can place a hold on any related case. A hold also applies across closed cases. Releasing one requires an administrator's current password, a reason and any enabled second factor. Operators can pause all anonymization by setting `CX_ERASURE_HOLD=1` on the console host.
+3. Review imported records, files, linked services and backups. Prepare a tested recovery plan consistent with the site's retention policy. Confirm the intended private database in `CX_DATA`. Restrict the directory and console to authorized operators.
+
+The operation refuses an owner, administrator, moderator, blocked account, unverified request, stale verification, inactive verifying administrator or held account. Only a verified **deletion** case **In review** is eligible. A case number and an account number are different identifiers.
+
+## Preview
+
+Run `php console.php privacy-erase CASE_ID` using the request number. Review the account and case numbers, versions, credential counts and retained records. The preview leaves account and case data untouched. On first use it creates a private 32-byte `privacy-confirmation.key` in the data directory. The operating system account running the console needs access to this key.
+
+The preview returns a private `confirmation` token that expires after ten minutes. It is bound to the case, account, affected credentials, site directory and preview summary. Keep console output private. Do not copy the token into chat, a permanent environment file, a command argument or a shared log.
+
+## Apply only after review
+
+Pass the token as `CX_ERASURE_CONFIRM` for one invocation of `php console.php privacy-erase CASE_ID --apply`. Use your host’s private environment injection or a hidden-input prompt. Remove the variable immediately afterward. If the preview expires, a hold changes or relevant data changes, review a fresh preview.
+
+CommunityEx rechecks authorization and the preview under the same database write lock as the changes. It replaces the display name with a random alias, clears the account email, password, biography, reputation and join and activity times, disables public listing and statistics, blocks access and revokes existing sessions. It removes that account's authenticator credentials, recovery codes and linked activation requests. A successful operation records an audit entry and, where configured, a sealed security event. The case stays **In review**.
+
+## Finish the request manually
+
+The account identifier, posts, message history, names in quoted text, private conversations, attachments, avatars and other authored material remain. Review imports and original backups separately, including `legacy`, `history`, SQL dumps, snapshots, upload directories and replicas. Also review pending registrations, commerce records, subscriptions, recovery copies, session files, privacy requests, logs, exports, databases and their journals, third-party services and backup restoration procedures.
+
+The displayed counts cover selected records only. Database updates do not securely overwrite storage media. Assess the remaining links to the person, preserve required records, document further actions and deliver the response through a verified channel. Only then confirm residual review in the case and mark it completed. Do not reactivate or reassign an anonymized account.
+
+## Tests
+
+Run `php PrivacyErasureTests.php` to check disposable synthetic accounts, stale previews, legal holds, staff protections, transactional rollback, credential removal, preservation of other records and manual closure. The test creates its own temporary database and keys.

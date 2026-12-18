@@ -1,0 +1,96 @@
+<?php
+declare(strict_types=1);
+
+// Every file link is checked again at download time, including message files.
+function attachments(string $kind,int $id): void {
+    ensure(in_array($kind,['post','message','download','avatar'],true),'Unknown file context.');
+    $files=rows("SELECT f.id,f.name,f.bytes,f.digest,m.state,m.root,m.relative_path,m.expected,m.sha256,s.actual FROM files f LEFT JOIN media m ON m.file=f.id LEFT JOIN media_sizes s ON s.file=f.id WHERE f.$kind=? ORDER BY f.id",[$id]);
+    if (!$files) return;
+    echo '<div class="filelist">';
+    foreach ($files as $f) {
+        $size=$f['digest']?$f['bytes']:($f['root']===null?nativeFileSize($f):linkedSize($f));
+        $ok=$size!==null;
+        $size??=0;
+        $unit=match(true){$size>=1073741824=>3,$size>=1048576=>2,$size>=1024=>1,default=>0};
+        $label=number_format($size/(1024**$unit),$unit?1:0).' '.['B','KiB','MiB','GiB'][$unit];
+        if ($ok && $size<=12*1024*1024 && $f['root']!=='downloads' && preg_match('/\.(jpg|jpeg|png|webp|gif)$/iD',$f['name'])) {
+            echo '<a class="thumbnail" href="?p=preview&amp;id='.$f['id'].'" target="_blank" rel="noopener"><img loading="lazy" alt="'.esc($f['name']).'" src="?p=preview&amp;id='.$f['id'].'"></a>';
+        }
+        $body=icon('file',16).'<span>'.esc($f['name']).'</span><small>'.($ok?$label:'Unavailable').'</small>';
+        if ($ok && $f['root']==='downloads') echo '<a class="btn primary" href="?p=file&amp;id='.$f['id'].'">Download '.$body.'</a>';
+        elseif ($ok) echo '<a class="btn soft" href="?p=file&amp;id='.$f['id'].'">'.$body.'</a>';
+        else echo '<span class="btn unavailable">'.$body.'</span>';
+    }
+    echo '</div>';
+}
+function catalogPage(int $id): void {
+    global $me,$admin,$offset,$boards;
+    $collections=collectionsFor($me);
+    $scope=implode(',',array_map('intval',array_keys($collections)))?:'0';
+    $cat=(int)param('category','0');
+    if ($id) {
+        $d=one("SELECT d.*,u.name username FROM downloads d LEFT JOIN users u ON u.id=d.author WHERE d.id=? AND collection IN ($scope)",[$id]);
+        ensure($d && ($admin || (!$d['hidden'] && !$d['paid'])),'Download not found.',404);
+        titleBar($d['title'],'<a class="btn soft" href="?p=downloads&amp;category='.$d['collection'].'">Back to category</a>');
+        echo '<article class="card pad"><div class="muted">'.personLink($d).' · Updated '.ago($d['updated']).' · '.number_format($d['hits']).' downloads</div>';
+        if ($d['hidden'] || $d['paid']) echo '<p class="notice">Restricted listing. Review access before publishing.</p>';
+        if ($d['version']) echo '<p class="badge">Version '.esc($d['version']).'</p>';
+        attachments('download',$id);
+        echo '<div class="body">'.bodyHtml($d['description']).'</div>';
+        if ($d['topic']) {
+            $topic=one('SELECT board,hidden FROM topics WHERE id=?',[$d['topic']]);
+            if ($topic && isset($boards[$topic['board']]) && !$topic['hidden']) echo '<p><a class="more" href="?p=topic&amp;id='.$d['topic'].'">Join the discussion →</a></p>';
+        }
+        echo '</article>';
+        feedbackPanel('download',$id);
+        return;
+    }
+    ensure(!$cat || isset($collections[$cat]),'Category unavailable.',404);
+    $q=param('q');
+    $params=[$q];
+    $cond="collection IN ($scope) AND instr(lower(title),lower(?))";
+    if (!$admin) $cond.=' AND hidden=0 AND paid=0';
+    if ($cat) {$cond.=' AND collection=?';$params[]=$cat;}
+    titleBar($collections[$cat]['name']??'Downloads');
+    echo '<form class="row filters"><input type="hidden" name="p" value="downloads"><select aria-label="Category" name="category">'.options([0=>'All categories']+array_column($collections,'name','id'),$cat).'</select><input type="search" placeholder="Find a download" aria-label="Find a download" name="q" value="'.esc($q).'"><button class="primary">Filter</button></form>';
+    $pages=pageCount(value("SELECT COUNT(*) FROM downloads WHERE $cond",$params));
+    pagination($pages,'Top');
+    $list=rows("SELECT id,title,collection,version,updated,hits,hidden,paid FROM downloads WHERE $cond ORDER BY updated DESC,id DESC LIMIT ".(PAGE+1)." OFFSET $offset",$params);
+    echo '<div class="card list">';
+    if (!$list) echo '<p class="empty">No downloads found.</p>';
+    foreach(array_slice($list,0,PAGE) as $d) {
+        echo '<a class="line row" href="?p=downloads&amp;id='.$d['id'].'"><span class="tile">'.icon('layers').'</span><div class="grow"><b>'.esc($d['title']).'</b> '.esc($d['version']);
+        if ($d['hidden'] || $d['paid']) echo '<span class="badge">Restricted</span>';
+        echo '<div class="muted">'.esc($collections[$d['collection']]['name']).' · '.number_format($d['hits']).' downloads</div></div><span class="muted">'.ago($d['updated']).'</span></a>';
+    }
+    echo '</div>';pagination($pages);
+}
+function migrationPage(): void {
+    global $admin;
+    ensure($admin,'Administrator access required.',403);
+    titleBar('Migration review','<a class="btn soft" href="?p=admin">Administration</a>');
+    $import=one('SELECT version,completed FROM imports');
+    ensure($import,'No import recorded.',404);
+    echo '<p>Imported '.gmdate('Y-m-d H:i',$import['completed']).' UTC. Review forum and download permissions before opening registration.</p>';
+    echo '<div class="columns admin"><div class="stack"><section class="card pad"><h2>Forum access</h2>';
+    foreach (rows('SELECT b.id,b.name,b.access,a.restricted,a.visible,a.readable,a.topics,a.replies FROM boards b LEFT JOIN source_acl a ON a.board=b.id ORDER BY b.position,b.id') as $b) {
+        echo '<details class="review"><summary>'.esc($b['name']).' <span class="badge">'.esc($b['access']).'</span></summary>';
+        if ($b['restricted']??1) echo '<p>Restricted or unknown source rules. Review manually.</p>';
+        echo '<p class="muted">Original group IDs for viewing, reading, creating topics and replying</p>';
+        foreach (['visible','readable','topics','replies'] as $key) echo '<p class="muted">'.ucfirst($key).' · '.esc($b[$key]??'Unknown').'</p>';
+        echo '<a class="more" href="?p=admin&amp;id='.$b['id'].'#form">Edit forum access</a></details>';
+    }
+    echo '</section><section class="card pad"><h2>Download categories</h2>';
+    foreach (rows('SELECT * FROM collections ORDER BY name') as $cat) {
+        echo '<details class="review"><summary>'.esc($cat['name']).' <span class="badge">'.esc($cat['access']).'</span></summary>';
+        echo form('collection',$cat['id']).'<label>Audience<select name="access">'.options(['admin'=>'Administrators','members'=>'Signed-in members','public'=>'Everyone'],$cat['access']).'</select></label><small>Parent restrictions apply. Paid and hidden records remain private.</small><button class="soft">Save audience</button></form></details>';
+    }
+    echo '</section></div><aside class="stack"><section class="card pad"><h2>Imported records</h2>';
+    foreach (rows('SELECT kind,count(*) n FROM legacy GROUP BY kind') as $r) echo '<div class="stat row"><span>'.esc(ucfirst($r['kind'])).'</span><b>'.number_format($r['n']).'</b></div>';
+    echo '</section><section class="card pad"><h2>Linked files</h2>';
+    foreach (rows('SELECT root,state,count(*) n FROM media GROUP BY root,state ORDER BY root') as $r) echo '<div class="stat row"><span>'.esc($r['root'].' · '.$r['state']).'</span><b>'.number_format($r['n']).'</b></div>';
+    echo '</section><section class="card pad"><h2>Source group IDs</h2>';
+    foreach (rows("SELECT l.source_id,g.name FROM legacy l JOIN teams g ON g.id=l.local_id WHERE l.kind='groups' ORDER BY g.name") as $g)
+        echo '<div class="stat row"><span>'.esc($g['name']).'</span><b>'.esc($g['source_id']).'</b></div>';
+    echo '</section></aside></div>';
+}

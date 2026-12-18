@@ -1,0 +1,260 @@
+<?php
+declare(strict_types=1);
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+umask(0077);
+require __DIR__.'/Database.php';
+require __DIR__.'/Import.php';
+require __DIR__.'/Capture.php';
+require __DIR__.'/Backup.php';
+require __DIR__.'/Media.php';
+require __DIR__.'/OtherForums.php';
+require_once __DIR__.'/AccountActivation.php';
+require_once __DIR__.'/SetupWeb.php';
+
+function buildWeb(): void {
+    $web = __DIR__.'/public';
+    if (!is_dir($web)) mkdir($web,0755);
+    ensure(is_dir($web) && !is_link($web),'Invalid web root.');
+    $data = realpath(dataDir());
+    $root = realpath($web);
+    ensure(!$data || !str_starts_with(strtolower($data.DIRECTORY_SEPARATOR),strtolower($root.DIRECTORY_SEPARATOR)), 'Keep the data outside the public folder.');
+    $index = "<?php\ndeclare(strict_types=1);\nrequire dirname(__DIR__).'/Forum.php';\n";
+    ensure(file_put_contents($web.'/index.php',$index)!==false,'Cannot build entry point.');
+    foreach (['theme.css','app.js','editor.js','editor.css','panels.css','theme-studio.css','theme-studio.js','admin.css','gallery.css','gallery.js','landscape.svg','mark.svg'] as $name) {
+        ensure(copy(__DIR__.'/'.$name,$web.'/'.$name),'Cannot build static assets.');
+        chmod($web.'/'.$name,0644);
+    }
+    chmod($web.'/index.php',0644);
+    chmod($web,0755);
+}
+function install(string $email,string $name,string $title): void {
+    global $db;
+    ensure(validName($name) && mb_strlen($title)>0 && mb_strlen($title)<=60,'Invalid administrator or site name.');
+    $email=emailFor($email);
+    $password = getenv('CX_PASSWORD') ?: bin2hex(random_bytes(16));
+    buildWeb();
+    createDatabaseForSetup($email,$name,$title,$password);
+    echo "Installed. Document root: ".__DIR__."/public\nRegistration starts closed.\n";
+    if (!getenv('CX_PASSWORD')) echo "Store your generated administrator password now: $password\n";
+}
+function command(array $args): void {
+    global $db;
+    $cmd=$args[1]??'help';
+    ensure(PHP_VERSION_ID>=80500 && PHP_INT_SIZE===8,'Use PHP 8.5+ (64-bit).');
+    foreach (['pdo_sqlite','mbstring','dom'] as $ext) ensure(extension_loaded($ext),"Enable $ext.");
+    ensure(defined('PASSWORD_ARGON2ID'),'Install PHP with Argon2 support.');
+    if ($cmd==='setup' || ($cmd==='install' && !isset($args[2]))) {
+        require_once __DIR__.'/Installer.php';
+        installerWizard();
+        return;
+    }
+    if ($cmd==='setup-web') {
+        buildWeb();
+        $key=issueSetupKey();
+        echo "Open ?p=setup and enter this single-use setup key within 30 minutes.\n$key\n";
+        return;
+    }
+    if ($cmd==='install') {
+        install($args[2]??'', $args[3]??'Administrator', $args[4]??'CommunityEx');
+        return;
+    }
+    if ($cmd==='build') {buildWeb();return;}
+    if ($cmd==='other') {
+        $result=(new OtherForums($args[2]??'',$args[5]??null))->convert($args[3]??'',$args[4]??'');
+        echo json_encode($result,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR)."\n";
+        return;
+    }
+    if ($cmd==='mysql') {
+        $review=(new Backup())->convert($args[2]??'',$args[3]??'',$args[4]??'',$args[5]??'');
+        echo json_encode($review['review']??[],JSON_THROW_ON_ERROR|JSON_PRETTY_PRINT)."\n";
+        return;
+    }
+    if ($cmd==='capture') {
+        capture($args[2]??'', $args[3]??'', $args[4]??'', in_array('--messages',$args,true));
+        return;
+    }
+    if ($cmd==='help') {
+        echo <<<'TXT'
+CommunityEx • PHP forum software
+  setup                           Start the interactive installation wizard
+  setup-web                       Issue a private, single-use browser setup key
+  install EMAIL [NAME] [SITE]     Install and create the administrator
+  build                           Refresh public web files after an update
+  demo                            Populate a blank installation with sample data
+  capture 4|5 API_URL DIR [--messages]    Capture official REST data with CX_API_KEY
+  mysql 4|5 FILE DIR [PREFIX]     Convert MySQL dump or @mysql to a snapshot
+  other FAMILY FILE DIR [PREFIX]  Core imports for phpbb, xenforo, smf or mybb
+  storage KIND PATH               Approve and select a private media folder
+  native-storage ALIAS PATH       Approve a separate folder for new post attachments
+  security-check                                      Review restricted deployment settings
+  audit-verify [SEQUENCE:SEAL]                         Verify history and optional prior checkpoint
+  privacy-export CASE_ID                              Prepare a verified request privately
+  privacy-erase CASE_ID [--apply]                      Preview account anonymization
+  theme-backup 4|5 FILE [PREFIX] [--logos DIRECTORY] [--apply]
+  status-import 4|5 FILE [PREFIX] [--apply]            Stage profile updates
+  cms-import 4|5 FILE [PREFIX] [--apply]               Stage database records as pages
+  moderation-import [--apply]                         Stage private warning and report history
+  polls-import [--apply]                              Stage historical poll results
+  feedback-import [--apply]                           Stage comments and ratings
+  achievements-import 4|5 FILE [PREFIX] [--apply]      Stage ranks and badges
+  commerce-import 4|5 FILE [PREFIX] [--apply]          Stage private product catalog
+  blog-import 4|5 FILE [PREFIX] [--apply]              Stage unpublished blogs
+  clubs-import [--apply]                              Stage clubs from history
+  gallery-import 4|5 FILE MEDIA_DIR [PREFIX] [--apply]  Private album import
+  media [--hash]                  Check configured local upload roots
+  import DIR [--apply]            Validate by default, or apply an offline snapshot
+  check                           Run database consistency checks
+  backup FILE                     Create a new SQLite snapshot
+  activation-mail                 Process imported account activation requests
+  recover-email ID                Assign CX_VERIFIED_EMAIL to an import missing an address
+  password ID                     Reset a verified account using CX_PASSWORD
+  accounts                        List account IDs, names and status
+  group USER_ID GROUP_ID          Grant an existing user group membership
+  revoke USER_ID GROUP_ID         Revoke group membership
+  groups                          List group IDs
+  new-group NAME                  Create a group
+TXT;
+        return;
+    }
+    $db=connect();
+    switch ($cmd) {
+        case 'security-check':
+            require_once __DIR__.'/Traffic.php';
+            require_once __DIR__.'/Privacy.php';
+            $checks=Assurance::checks();
+            echo json_encode(['restricted_readiness'=>$checks,'independent_review_required'=>true],JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
+            if (in_array(false,$checks,true)) exit(2);
+            Assurance::verify();
+            break;
+        case 'audit-verify':
+            ensure(count($args)<=3,'Use audit-verify [SEQUENCE:SEAL].');
+            echo json_encode(Assurance::verify($args[2]??''),JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
+            break;
+        case 'privacy-export': case 'privacy-erase':
+            ensure(preg_match('/^[1-9][0-9]{0,16}$/D',$args[2]??'') && (count($args)===3 ||
+                ($cmd==='privacy-erase' && count($args)===4 && $args[3]==='--apply')),'Supply one valid case number.');
+            if ($cmd==='privacy-export') {
+                require_once __DIR__.'/PrivacyExport.php';
+                $result=privacyExport((int)$args[2]);
+            } else {
+                require_once __DIR__.'/PrivacyErasure.php';
+                $result=privacyErasure((int)$args[2],isset($args[3]),getenv('CX_ERASURE_CONFIRM')?:null);
+            }
+            echo json_encode($result,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
+            break;
+        case 'theme-backup':
+            require_once __DIR__.'/ThemeBackup.php';
+            echo json_encode(themeBackupCommand(array_slice($args,2)),JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
+            break;
+        case 'moderation-import':
+            require_once __DIR__.'/Moderation.php';
+            ensure(in_array(array_slice($args,2),[[],['--apply']],true),'Use moderation-import [--apply].');
+            echo json_encode(importModeration(isset($args[2])),JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
+            break;
+        case 'polls-import':
+            require_once __DIR__.'/Participation.php';
+            ensure(in_array(array_slice($args,2),[[],['--apply']],true),'Use polls-import [--apply].');
+            echo json_encode(atomic(fn()=>stagePolls(),!isset($args[2])),JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
+            break;
+        case 'feedback-import':
+            require_once __DIR__.'/Feedback.php';
+            ensure(in_array(array_slice($args,2),[[],['--apply']],true),'Use feedback-import [--apply].');
+            echo json_encode(importFeedback(isset($args[2])),JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
+            break;
+        case 'cms-import':
+            require_once __DIR__.'/CmsImport.php';
+            echo json_encode(cmsImportCommand(array_slice($args,2)),JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
+            break;
+        case 'status-import': case 'achievements-import':
+            require_once __DIR__.($cmd==='status-import'?'/StatusImport.php':'/AchievementImport.php');
+            $params=array_slice($args,2);
+            $apply=end($params)==='--apply';
+            if ($apply) array_pop($params);
+            ensure(in_array(count($params),[2,3],true) && in_array($params[0],['4','5'],true),'Use '.$cmd.' 4|5 FILE [PREFIX] [--apply].');
+            $reader=$cmd==='status-import'?'importStatuses':'importAchievements';
+            echo json_encode($reader((int)$params[0],$params[1],$params[2]??'',$apply),JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
+            break;
+        case 'commerce-import':
+            require_once __DIR__.'/CommerceImport.php';
+            echo json_encode(commerceImportCommand(array_slice($args,2)),JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
+            break;
+        case 'blog-import':
+            require_once __DIR__.'/BlogImport.php';
+            echo json_encode(blogImportCommand(array_slice($args,2)),JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
+            break;
+        case 'clubs-import':
+            require_once __DIR__.'/ClubImport.php';
+            ensure(in_array(array_slice($args,2),[[],['--apply']],true),'Use clubs-import [--apply].');
+            echo json_encode(importClubs(isset($args[2])),JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
+            break;
+        case 'gallery-import':
+            require_once __DIR__.'/GalleryImport.php';
+            echo json_encode(galleryImportCommand(array_slice($args,2)),JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
+            break;
+        case 'activation-mail':
+            echo processActivationMail()." activation emails sent.\n"; break;
+        case 'demo':
+            require __DIR__.'/Demo.php';
+            atomic(fn()=>seedDemo());
+            echo "Demo loaded.\n"; break;
+        case 'native-storage':
+            approveNativeStorage($args[2]??'',$args[3]??'');
+            echo "Attachment folder approved. Select it in File storage.\n"; break;
+        case 'storage':
+            addStorage($args[2]??'',$args[3]??'');
+            echo "Media path configured. Run media to check linked files.\n"; break;
+        case 'media':
+            echo json_encode(checkMedia(in_array('--hash',$args,true))+checkNativeFiles(),JSON_THROW_ON_ERROR|JSON_PRETTY_PRINT)."\n"; break;
+        case 'check':
+            verifyDatabase();
+            foreach (['users','boards','topics','posts','files','messages','reactions'] as $table)
+                echo "$table: ".value("SELECT count(*) FROM $table")."\n";
+            echo "Integrity OK\n"; break;
+        case 'import':
+            ensure(!isset($args[3]) || ($args[3]==='--apply' && count($args)===4),'Expected import DIR [--apply].');
+            $apply=isset($args[3]);
+            $report=(new Migrator())->run($args[2]??'',!$apply);
+            echo json_encode($report,JSON_THROW_ON_ERROR|JSON_PRETTY_PRINT)."\n";
+            echo $apply ? "Import complete. Review private forums before release.\n" : "Dry run. No changes saved.\n";
+            break;
+        case 'backup':
+            $file=$args[2]??'';
+            ensure($file!=='' && !file_exists($file),'Specify a new backup path outside the web root.');
+            $dir=realpath(dirname($file));
+            ensure($dir && !str_starts_with(strtolower($dir.DIRECTORY_SEPARATOR),strtolower(__DIR__.'/public'.DIRECTORY_SEPARATOR)),'Invalid backup directory.');
+            query('VACUUM INTO ?',[$file]);
+            echo "Backup created.\n"; break;
+        case 'accounts':
+            foreach (query('SELECT id,name,role,blocked,email,password IS NOT NULL AS active FROM users') as $u) {
+                $u['needs_email']=!usableLoginAddress($u['email']);
+                $u['active']=(int)($u['active'] && !$u['blocked'] && !$u['needs_email']);
+                unset($u['email']);
+                echo json_encode($u)."\n";
+            }
+            break;
+        case 'recover-email':
+        case 'password':
+            $id=filter_var($args[2]??'',FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            ensure($id && count($args)===3,'Supply only a positive local account ID.');
+            if ($cmd==='recover-email') {
+                recoverImportedEmail($id,(string)getenv('CX_VERIFIED_EMAIL'));
+                echo "Verified address assigned. Now set a new password with php console.php password $id.\n";
+                break;
+            }
+            operatorPassword($id,(string)getenv('CX_PASSWORD'));
+            echo "Password set. Previous sessions are invalid.\n"; break;
+        case 'new-group':
+            $name=trim($args[2]??'');
+            ensure($name!=='' && mb_strlen($name)<100,'Supply a group name.');
+            echo "Group ".add('teams',['name'=>$name])."\n"; break;
+        case 'groups':
+            foreach (query('SELECT id,name FROM teams') as $g) echo json_encode($g)."\n";
+            break;
+        case 'group': case 'revoke':
+            query(($cmd==='group'?'INSERT OR IGNORE INTO membership(user,team) VALUES(?,?)':'DELETE FROM membership WHERE user=? AND team=?'),[(int)($args[2]??0),(int)($args[3]??0)]);
+            break;
+        default: throw new Problem('Unknown command. Try php console.php help.');
+    }
+}
+try {command($argv);}
+catch(Throwable $e) {fwrite(STDERR,"CommunityEx: ".$e->getMessage()."\n");exit(1);}
