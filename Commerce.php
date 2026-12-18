@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/StripeCheckout.php';
+require_once __DIR__.'/CommerceLocation.php';
 
 const SHOP_ACCESS=['hidden'=>'Hidden','members'=>'Members','public'=>'Everyone'];
 const SHOP_CURRENCIES=['USD'=>'USD','GBP'=>'GBP','EUR'=>'EUR'];
@@ -177,6 +179,13 @@ function shopOrderChange(int $id,int $uid,bool $manage): string {
     $order=shopOrder($id,$uid,$manage);
     ensure(field('previous',16,false)===$order['state'],'Order already changed. Reload before continuing.',409);
     $state=shopChoice('state',shopTransitions($order['state'],$manage));
+    $payment=StripeCheckout::payment($id);
+    StripeCheckout::checkTransition($payment,$order,$state);
+    $gateway=field('stripe',5,false);
+    if ($gateway!=='') {
+        ensure($manage && $state==='confirmed','Only an administrator can confirm hosted checkout.',403);
+        StripeCheckout::confirm($order,$gateway);
+    }
     $now=time();
     if ($state==='completed') ensure(isset($_POST['fulfilled']),'Confirm manual fulfillment of this order.');
     foreach (rows('SELECT * FROM shop_items WHERE order_id=?',[$id]) as $item) {
@@ -189,7 +198,8 @@ function shopOrderChange(int $id,int $uid,bool $manage): string {
         }
     }
     query('UPDATE shop_orders SET state=?,updated=? WHERE id=?',[$state,$now,$id]);
-    audit($uid,"Changed manual order #$id to $state");
+    $channel=$gateway!==''?'Stripe '.$gateway:($payment?'Stripe '.$payment['mode']:'manual');
+    audit($uid,"Changed $channel order #$id to $state");
     $_SESSION['notice']='Order updated.';
     return '?p='.($manage?'commerce-orders':'orders').'&id='.$id;
 }
@@ -200,6 +210,7 @@ function commerceAction(string $action,int $id): string {
     switch ($action) {
         case 'commerce-add': case 'commerce-update': case 'commerce-remove': return shopCartChange($action,$id,$uid);
         case 'commerce-checkout': return shopCheckout($uid);
+        case 'commerce-pay': return StripeCheckout::reserve($id,$uid);
         case 'commerce-cancel': return shopOrderChange($id,$uid,false);
     }
     ensure($admin,'Administrator access required.',403);
@@ -244,16 +255,32 @@ function shopPlan(int $days): string {
 }
 function shopAdmin(): void {
     titleBar('Store settings',shopNavigation(true));
-    echo '<div class="columns admin"><section class="card pad"><h2>Manual orders</h2>';
+    echo '<div class="columns admin"><section class="card pad"><h2>Order requests</h2>';
     echo form('commerce-settings').'<label>Store audience<select name="access">'.options(
         ['hidden'=>'Closed','members'=>'Members','public'=>'Everyone'],setting('commerce_access','hidden')).'</select></label>';
     echo '<small>Only members can place orders. Closing the store stops new orders. Members can still see their history.</small>';
-    echo '<button class="primary">Save store settings</button></form></section>';
+    echo '<button class="primary">Save store settings</button></form>';
+    $mode=StripeCheckout::mode();
+    echo '<h2>Stripe Checkout</h2>';
+    if ($mode) {
+        echo '<p><b>'.($mode==='test'?'Test mode · No real payments':'Live payments enabled').'</b></p>';
+        echo '<p>When confirming an eligible order, choose manual payment or Stripe. Review the payment before fulfillment.</p>';
+        echo '<p>'.(StripeCheckout::tax()?'Stripe Tax adds applicable tax at checkout using the billing address.':
+            'Automatic tax is off.').'</p>';
+    } else echo '<p>Hosted payments are unavailable. Staff can still confirm orders manually. See COMMERCE.md for server settings.</p>';
+    echo '</section>';
     echo '<aside class="card pad"><h2>Order queue</h2>';
     foreach (['submitted'=>'Awaiting confirmation','confirmed'=>'Awaiting fulfillment'] as $key=>$label)
         echo '<a class="row stat" href="?p=commerce-orders&amp;filter='.$key.'"><span>'.$label.'</span><b>'
             .number_format(value('SELECT count(*) FROM shop_orders WHERE state=?',[$key])).'</b></a>';
-    echo '<p>Review and fulfill each order manually. Completing an order starts any membership terms. Payments, automatic renewal, file access and group changes are outside this workflow.</p></aside></div>';
+    echo '<p>Review and fulfill each order manually. Completing an order starts any membership terms. Automatic renewal, file access and group changes are outside this workflow.</p></aside></div>';
+}
+function shopPaymentNotice(): string {
+    $mode=StripeCheckout::mode();
+    if (!$mode) return 'Staff review and fulfill requests manually. No online payment is taken.';
+    if ($mode==='test') return 'Stripe is in test mode. Do not enter real payment details.';
+    return 'Staff review orders before offering payment. Eligible orders can use Stripe Checkout.'.
+        (StripeCheckout::tax()?' Prices exclude tax. Stripe adds applicable tax before you pay.':'');
 }
 function shopProductForm(int $id): void {
     $row=$id?shopProduct($id,true):[];
@@ -288,7 +315,7 @@ function shopCatalog(bool $manage): void {
     titleBar($manage?'Products':'Store',$actions.shopNavigation($manage));
     if (!$manage) {
         if ($admin && !commerceOpen()) echo '<p class="notice">The store is closed. This is an administrator preview.</p>';
-        echo '<p>Staff review and fulfill requests manually. No payments are collected here.</p>';
+        echo '<p>'.shopPaymentNotice().'</p>';
     }
     $q=param('q');
     $category=param('category');
@@ -352,11 +379,12 @@ function shopProductPage(int $id): void {
             echo '<p class="notice">This membership is active or awaiting fulfillment.</p>';
         else echo form('commerce-add',$id).shopQuantity($row).'<button class="primary">Add to cart</button></form>';
     }
-    echo '<small>Manual order request. No online payment.</small></aside></div>';
+    echo '<small>'.shopPaymentNotice().'</small></aside></div>';
 }
 
 function shopCartPage(int $uid): void {
     titleBar('Cart',shopNavigation());
+    commerceLocationNotice();
     $rows=shopCartRows($uid);
     if (!$rows) {echo '<p class="empty">Your cart is empty.</p>';return;}
     $ready=true;
@@ -384,11 +412,63 @@ function shopCartPage(int $uid): void {
         echo actionBtn('commerce-remove',$row['id'],'Remove').'</section>';
     }
     if ($ready) {
-        echo '<section class="card pad"><h2>Total · '.shopMoney($total,$currency).'</h2>';
+        echo '<section class="card pad"><h2>'.(StripeCheckout::mode() && StripeCheckout::tax()?'Subtotal':'Total').' · '.shopMoney($total,$currency).'</h2>';
+        echo '<p>'.shopPaymentNotice().'</p>';
         echo form('commerce-checkout').shopRevision($rows).box('manual','I understand this is a manual order request. No payment will be taken here.',false);
         echo '<button class="primary">Submit order request</button></form></section>';
     }
     echo '</div>';
+}
+
+function shopPaymentLabel(array $p,string $state): string {
+    $status=match($p['state']) {
+        'ready'=>'Awaiting payment','starting'=>'Preparing checkout','open'=>'Awaiting payment confirmation',
+        'expired'=>'Checkout expired','paid'=>$p['mode']==='test'?'Simulated payment':'Paid'
+    };
+    if ($state==='cancelled' && $p['state']!=='paid') $status='Closed without payment';
+    return ($p['mode']==='test'?'Stripe test':'Stripe').' · '.$status;
+}
+function shopPaymentPanel(array $order,?array $p,bool $manage): void {
+    $id=$order['id'];
+    $mode=StripeCheckout::mode();
+    $currency=$order['currency'];
+    if (!$p) {
+        $offer=$order['state']==='submitted' && $mode && commerceOpen() && StripeCheckout::eligible($order);
+        echo '<h2>'.($offer && StripeCheckout::tax()?'Subtotal':'Total').' · '.shopMoney($order['total'],$currency).'</h2>';
+        if ($offer) {
+            echo '<p>'.shopPaymentNotice().'</p>';
+            if ($manage) echo form('commerce-order',$id).shopRevision([$order,$mode,StripeCheckout::tax()])
+                .'<input type="hidden" name="previous" value="submitted"><input type="hidden" name="state" value="confirmed">'
+                .'<input type="hidden" name="stripe" value="'.$mode.'"><button class="primary">Confirm for Stripe '
+                .($mode==='test'?'test checkout':'payment').'</button></form>';
+        } else echo '<p>Staff handle this order manually.</p>';
+        return;
+    }
+    echo '<h2>'.shopPaymentLabel($p,$order['state']).'</h2>';
+    echo '<div class="row stat"><span>Subtotal</span><b>'.shopMoney($order['total'],$currency).'</b></div>';
+    if ($p['mode']==='test') echo '<p class="notice">Test order only. No real payment or fulfillment.</p>';
+    if ($p['state']==='paid') {
+        echo '<div class="row stat"><span>'.($p['tax_enabled']?'Sales tax':'Additional tax').'</span><b>'.shopMoney($p['tax'],$currency).'</b></div>';
+        echo '<div class="row stat"><b>'.($p['mode']==='test'?'Test total':'Total paid').'</b><b>'.shopMoney($p['paid_total'],$currency).'</b></div>';
+        echo '<small>Payment confirmed '.ago($p['updated']).'</small>';
+        if ($manage) echo '<small>Stripe payment reference '.esc($p['intent']).'. Review refunds and disputes in Stripe before fulfillment.</small>';
+        return;
+    }
+    if ($order['state']!=='confirmed') return;
+    if ($p['tax_enabled']) echo '<p>Stripe will calculate applicable sales tax from your billing address and show the final total before payment.</p>';
+    if ($p['state']==='open') echo '<p>Return here after checkout and refresh to see payment confirmation. Leaving checkout keeps the order open.</p>';
+    if ($manage) return;
+    if (!commerceOpen() || $mode!==$p['mode'] || StripeCheckout::tax()!==$p['tax_enabled']) {
+        echo '<p>Checkout is paused. Please contact staff.</p>';
+    } elseif ($link=StripeCheckout::link($p)) {
+        echo '<a class="btn primary" rel="noreferrer" href="'.esc($link).'">Continue to Stripe'.($p['mode']==='test'?' test checkout':'').'</a>';
+    } elseif (in_array($p['state'],['starting','open'],true) && $p['expires']<=time() &&
+        ($p['state']==='open' || $p['expires']+300>=time())) {
+        echo '<p>Waiting for the checkout status. Contact staff if the order does not update.</p>';
+    } else {
+        echo form('commerce-pay',$id).shopRevision([$order,$p])
+            .'<button class="primary">Prepare Stripe '.($p['mode']==='test'?'test ':'').'checkout</button></form>';
+    }
 }
 
 function shopOrdersPage(int $uid,bool $manage,int $id): void {
@@ -404,9 +484,12 @@ function shopOrdersPage(int $uid,bool $manage,int $id): void {
                 .' · '.$item['quantity'].' × '.shopMoney($item['price'],$order['currency']).'</small></div>';
             echo '<b>'.shopMoney($item['quantity']*$item['price'],$order['currency']).'</b></div>';
         }
-        echo '<h2>Total · '.shopMoney($order['total'],$order['currency']).'</h2><p>Manual fulfillment. No payment information is stored here.</p>';
-        foreach (shopTransitions($order['state'],$manage) as $state=>$label) {
+        $payment=StripeCheckout::payment($id);
+        shopPaymentPanel($order,$payment,$manage);
+        foreach (StripeCheckout::transitions($payment,shopTransitions($order['state'],$manage)) as $state=>$label) {
             echo form($manage?'commerce-order':'commerce-cancel',$id);
+            if ($payment) echo shopRevision([$order,$payment]);
+            if ($state==='confirmed') $label='Confirm manual order';
             echo '<input type="hidden" name="previous" value="'.$order['state'].'"><input type="hidden" name="state" value="'.$state.'">';
             if ($state==='completed') echo box('fulfilled','I verified manual fulfillment and approve starting the membership terms.',false);
             echo '<button class="'.(in_array($state,['declined','cancelled'],true)?'soft':'primary').'">'.$label.'</button></form>';
@@ -429,9 +512,15 @@ function shopOrdersPage(int $uid,bool $manage,int $id): void {
     echo '<div class="card list">';
     if (!$count) echo '<p class="empty">No matching orders.</p>';
     foreach (rows('SELECT o.*,u.name username'.$where.' ORDER BY o.id DESC LIMIT '.PAGE.' OFFSET '.$offset,$args) as $row) {
+        $payment=StripeCheckout::payment($row['id']);
         echo '<a class="line row" href="?p='.$route.'&amp;id='.$row['id'].'"><div class="grow"><b>Order #'.$row['id'].'</b>';
-        echo ' <span class="badge">'.SHOP_STATES[$row['state']].'</span><div class="muted">'.($manage?esc($row['username']).' · ':'').ago($row['created']).'</div></div>';
-        echo '<b>'.shopMoney($row['total'],$row['currency']).'</b></a>';
+        echo ' <span class="badge">'.SHOP_STATES[$row['state']].'</span><div class="muted">'.($manage?esc($row['username']).' · ':'').ago($row['created']).'</div>';
+        if ($payment) {
+            echo '<small>'.shopPaymentLabel($payment,$row['state']);
+            if ($payment['state']==='paid' && $payment['tax_enabled']) echo ' · Tax '.shopMoney($payment['tax'],$row['currency']);
+            echo '</small>';
+        }
+        echo '</div><b>'.shopMoney($payment['paid_total']??$row['total'],$row['currency']).'</b></a>';
     }
     echo '</div>';
     pagination($pages);

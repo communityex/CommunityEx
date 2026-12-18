@@ -93,6 +93,16 @@
 .body h2,.body h3,.body h4{margin:.65em 0 .2em;line-height:1.32}
 .body h2{font-size:1.4em}.body h3{font-size:1.2em}.body h4{font-size:1.06em}
 .body a{text-decoration:underline;text-underline-offset:.16em}
+.body .post-topic,.body .post-video{display:grid;gap:.35rem;max-width:42rem;margin:.55rem 0;padding:1rem;border:1px solid var(--line);border-radius:12px;background:var(--shade);white-space:normal;overflow-wrap:anywhere}
+.body .post-topic{border-inline-start:4px solid var(--accent);text-decoration:none;color:var(--ink)}
+.body .post-topic strong{color:var(--accent)}
+.body .post-topic:is(:hover,:focus-visible) strong{text-decoration:underline}
+.body .post-topic small,.body .post-video small,.body .video-source{font-size:.84rem;color:var(--dim)}
+.body .post-video{justify-items:start}
+.body .post-video button{padding:.6rem .9rem;border-radius:8px;color:var(--ink);background:var(--paper);border:1px solid var(--line)}
+.body .post-video button:before{content:'▶';font-size:.8em;margin-inline-end:.5rem;color:var(--accent)}
+.body .post-video button[aria-expanded=true]:before{content:'×'}
+.body .post-video iframe{display:block;border:0;width:100%;min-width:0;aspect-ratio:16/9;min-height:200px;border-radius:8px}
 @container (max-width:710px) {
     .compose-tools{gap:6px;background:var(--shade);padding:8px 10px}
     .compose-modes{margin-right:auto}

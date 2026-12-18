@@ -96,6 +96,8 @@ CommunityEx • PHP forum software
   moderation-import [--apply]                         Stage private warning and report history
   polls-import [--apply]                              Stage historical poll results
   feedback-import [--apply]                           Stage comments and ratings
+  rss-refresh                     Poll due RSS subscriptions and publish new topics
+  download-history 4|5 FILE [PREFIX] [--apply]         Import UTC daily download totals
   achievements-import 4|5 FILE [PREFIX] [--apply]      Stage ranks and badges
   commerce-import 4|5 FILE [PREFIX] [--apply]          Stage private product catalog
   blog-import 4|5 FILE [PREFIX] [--apply]              Stage unpublished blogs
@@ -160,6 +162,16 @@ TXT;
             require_once __DIR__.'/Feedback.php';
             ensure(in_array(array_slice($args,2),[[],['--apply']],true),'Use feedback-import [--apply].');
             echo json_encode(importFeedback(isset($args[2])),JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
+            break;
+        case 'rss-refresh':
+            require_once __DIR__.'/RssSchedules.php';
+            $summary=rssRefresh();
+            echo json_encode($summary,JSON_THROW_ON_ERROR).PHP_EOL;
+            ensure(!$summary['failed'],'Some feeds could not be refreshed. Review Import RSS.');
+            return;
+        case 'download-history':
+            require_once __DIR__.'/DownloadHistory.php';
+            echo json_encode(downloadHistoryCommand(array_slice($args,2)),JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
             break;
         case 'cms-import':
             require_once __DIR__.'/CmsImport.php';

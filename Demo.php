@@ -48,6 +48,8 @@ function seedDemo(): void {
             $n++;
         }
     }
+    require_once __DIR__.'/DemoArt.php';
+    demoAlbums();
     configure('registration','open');
     configure('demo','1');
     verifyDatabase();

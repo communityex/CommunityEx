@@ -145,7 +145,11 @@ function nativeStorageHttpTests(string $origin,string $password,string $site): v
     $picture=(int)value("SELECT id FROM files WHERE name='photo.png'");
     $preview='?p=preview&id='.$picture;
     $guest->request($preview,null,404);
-    check($member->request($preview)===$image,'image preview follows the original audience');
+    if (str_contains($member->request('?p=topic&id='.$topic),'?p=preview&amp;id='.$picture.'&amp;size=thumb')) {
+        $rendered=$member->request($preview);
+        check($rendered!==$image && getimagesizefromstring($rendered)['mime']==='image/png','re-encoded image follows the original audience');
+    } else $member->request($preview,null,404);
+    check($member->request('?p=file&id='.$picture)===$image,'permitted attachment download preserves the original');
     $admin->action('storage',['attachment_store'=>'database']);
     $member->action('reply',['id'=>$topic,'body'=>'Back to SQLite','attachment'=>new CURLFile($site.'/test.txt','text/plain','inside.txt')]);
     $dbFile=one("SELECT * FROM files WHERE name='inside.txt'");

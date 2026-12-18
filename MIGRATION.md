@@ -1,6 +1,6 @@
 # Migrating a self-hosted forum to CommunityEx
 
-For CommunityEx 0.3.0, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in SQLite. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
+For CommunityEx 0.3.1, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in SQLite. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
 
 Choose **one core import method**. Use the separate [module review and import steps](#optional-module-imports) afterward. Each source has different coverage. A successful conversion can still leave unsupported records in the source backup.
 
@@ -20,7 +20,7 @@ Each import targets **one empty installation**. There is no incremental merge or
 
 ## 1. Prepare a private installation
 
-If you are already running CommunityEx, follow the [upgrade procedure](UPGRADE.md) instead. The first connection from 0.3.0 can upgrade the database to schema 16, including when running a check. Take a backup using the installed release first.
+If you are already running CommunityEx, follow the [upgrade procedure](UPGRADE.md) instead. The first connection from 0.3.1 upgrades earlier supported databases, including 0.3.0 at schema 16, to schema 17. Even a check opens this connection. Take a backup using the installed release first.
 
 Rehearse migrations in an isolated **standard** installation. Keep registration closed and outbound email disabled. The [restricted profile](SECURITY.md#standard-and-restricted-profiles) blocks browser setup and import routes and requires an enrolled second factor at sign-in. Prepare and verify the administrator’s access before selecting that profile.
 
@@ -288,11 +288,32 @@ php console.php status-import 5 /private/forum.sql.gz ibf_
 
 The blog and commerce transfers accept one source per destination. Restore the pre-module backup before trying another source. Keep the original SQL, media and approval evidence until review is complete. [Courses](COURSES.md) support native authoring, enrollment and quizzes. This release has no automatic course transfer.
 
+#### Daily download totals
+
+After importing Invision 4 or 5 download listings, you can supply the matching local `.sql` or `.sql.gz` file to populate [Top Downloads](BLOCKS.md) by UTC date. This separate CLI step also works on an upgraded installation with the original download mappings. It requires the source `downloads_downloads` log. A REST snapshot, a restored database connection or lifetime totals alone cannot supply this history.
+
+Preview first. Use the original major version and table prefix, omitting `ibf_` for unprefixed tables.
+
+```sh
+php console.php download-history 5 /private/forum.sql.gz ibf_
+```
+
+Compare `source_rows`, `invalid_rows`, `future_rows`, `unmapped_hits` and `mapped_hits` with the source. Review `mapped_downloads` and `daily_totals`. Missing listings, conflicting source mappings, invalid IDs and invalid or future timestamps do not contribute. The importer uses only the source file number (`dfid`) and Unix timestamp (`dtime`) for counts. It keeps one total per mapped listing and UTC day. Separate downloads in the same second count separately. No downloader identities or addresses are staged.
+
+After review, take a backup and apply the same input.
+
+```sh
+php console.php download-history 5 /private/forum.sql.gz ibf_ --apply
+php console.php check
+```
+
+The import adds the reviewed baseline to any daily counts already recorded by CommunityEx and leaves all-time counts unchanged. A retained log may cover only part of the listing's lifetime. Repeating an equivalent baseline adds nothing. A different baseline or changed mapping is refused after a successful import. Use the pre-import backup to rehearse corrections. There is no incremental synchronization.
+
 ### Private history and exclusions
 
 The private `legacy` table links source records to local IDs. `history` retains selected fields from supplemental tables, including warnings, reports, profile fields, poll votes, clubs, attachment associations, download versions and reviews, calendar records and event comments. This archive contains sensitive information and covers only selected columns. Keep the complete source backup.
 
-Plug-ins, dynamic CMS applications, payment processing, subscription billing, external sign-in and mail integrations require separate work. Review unsupported navigation targets manually. A successful validation only checks the converted data. Compare the source inventory with the destination and identify any missing tables, custom permissions, add-ons and media before accepting the result.
+Plug-ins, dynamic CMS applications, existing payment arrangements, subscription billing, external sign-in and mail integrations require separate work. Native [Stripe Checkout and Stripe Tax](COMMERCE.md) are optional for new orders. Leave real payment credentials and [scheduled RSS publication](RSS-SCHEDULES.md) disabled during rehearsals. Review unsupported navigation targets manually. A successful validation only checks the converted data. Compare the source inventory with the destination and identify any missing tables, custom permissions, add-ons and media before accepting the result.
 
 ## 6. Verify accounts and rehearse release
 

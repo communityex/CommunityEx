@@ -48,6 +48,8 @@ final class PrivacyExport {
     private static function sections(array $case): array {
         $allowed=accessible(['id'=>$case['user'],'role'=>$case['role']]);
         $boards=implode(',',array_map('intval',array_keys($allowed)))?:'0';
+        $collections=collectionsFor(['id'=>$case['user'],'role'=>$case['role']]);
+        $downloads=implode(',',array_map('intval',array_keys($collections)))?:'0';
         $topics="t.hidden=0 AND t.board IN ($boards)";
         $posts="p.author=:uid AND p.hidden=0 AND $topics";
         $edits=(bool)value("SELECT 1 FROM sqlite_master WHERE type='table' AND name='post_revisions'");
@@ -65,6 +67,8 @@ final class PrivacyExport {
                 WHERE b.user=:uid AND $topics ORDER BY b.topic",
             'topic_follows'=>"SELECT f.topic FROM follows f JOIN topics t ON t.id=f.topic
                 WHERE f.user=:uid AND $topics ORDER BY f.topic",
+            'download_follows'=>"SELECT f.download,f.followed FROM download_follows f JOIN downloads d ON d.id=f.download
+                WHERE f.user=:uid AND d.hidden=0 AND d.paid=0 AND d.collection IN ($downloads) ORDER BY f.download",
             'board_follows'=>"SELECT board FROM board_follows WHERE user=:uid AND board IN ($boards) ORDER BY board",
             'reactions'=>"SELECT r.post,r.label FROM reactions r JOIN posts p ON p.id=r.post JOIN topics t ON t.id=p.topic
                 WHERE r.user=:uid AND p.hidden=0 AND $topics ORDER BY r.post",

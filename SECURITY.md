@@ -1,6 +1,6 @@
 # Security and deployment
 
-CommunityEx 0.3.0 is an early self-hosted release. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
+CommunityEx 0.3.1 is an early self-hosted release using schema 17. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
 
 ## Deployment boundaries
 
@@ -16,6 +16,8 @@ CommunityEx 0.3.0 is an early self-hosted release. Rehearse on an isolated insta
 PHP considers a request secure when its server environment supplies HTTPS or when the operator sets `CX_HTTPS=1`. Set the override only on a backend that can accept traffic exclusively from a trusted TLS terminator. Redirect or reject cleartext requests at the edge. Block direct origin access and validate the requested host.
 
 Configure the web server to resolve client addresses from **only the known proxy addresses** and pass the result as `REMOTE_ADDR`. Strip untrusted forwarding headers before adding the edge’s own values. CommunityEx reads the server address variable directly. A proxy that supplies its own address for every visitor puts those visitors in the same traffic bucket. Test both a legitimate proxied request and a forged forwarding header in staging.
+
+Review [IP blocks and trusted country hints](SITE-CONTROLS.md) after changing proxy configuration. A CIDR block can affect shared connections, administrators and payment webhooks. It applies at the forum entry point and leaves directly served files unaffected. The private database contains blocked networks and staff notes. Define a retention period and remove obsolete rules.
 
 ### Traffic limits
 
@@ -40,6 +42,19 @@ Run `php console.php setup` privately or use `php console.php setup-web` on a fr
 Limit write access to the private import inbox to trusted operators. Check backup provenance and integrity, use a blank destination and keep registration closed. [Review the migration procedure](MIGRATION.md) before granting forum access or publishing staged content. Remove obsolete working copies according to your retention policy.
 
 Maintenance mode pauses ordinary forum access while allowing administrators to sign in and work. For an offline snapshot, also stop administrative writes, scheduled jobs and command-line changes.
+
+### External services and public content
+
+- Set the public HTTPS address only after reviewing guest access. The [sitemap and RSS feeds](SITE-CONTROLS.md) publish links and topic titles based on guest permissions. Test private parent forums and hidden topics from a signed-out browser. Search engines and feed readers can retain earlier copies.
+- Review [RSS uploads](RssImport.md) before publishing. Keep `CX_DATA/rss-sources.json` writable only by trusted operators. [Scheduled feeds](RSS-SCHEDULES.md) publish as the subscribing administrator without individual review. Restrict job network access and stop subscriptions if a source or its audience changes.
+- Optional YouTube players contact the provider after a reader requests playback. [Network advertising](BLOCKS.md) requires trusted per-request consent. Never set `CX_ADS_CONSENT=granted` site-wide or derive the signal directly from a request header. Keep any shared page cache from replaying consented responses. Restricted mode suppresses both features.
+- Review moderation and retention before [deleting a discussion](SITE-CONTROLS.md#moderation-and-deletion). Hiding an attachment preserves the original. Neither hiding nor deleting a post recalls downloaded copies, quotes or backups.
+
+### Hosted payments
+
+The store and hosted payment processing start disabled. Use [Stripe Checkout setup and recovery](COMMERCE.md) to rehearse with a sandbox. Keep `CX_STRIPE_SECRET` and `CX_STRIPE_WEBHOOK` in the protected server environment. Keep `CX_STRIPE_BASE` fixed to the installation's HTTPS address. Never put keys in the web directory, tests, forum fields or logs. Disable live credentials on clones.
+
+The webhook at `?p=stripe-webhook` accepts signed event bodies separately from browser forms. Preserve the raw POST body and `Stripe-Signature` header and keep the host clock synchronized. Avoid logging request bodies or hosted payment links. Browser returns never mark orders paid. Resolve delivery failures and compare the payment reference, currency, subtotal, tax and total with Stripe before staff fulfillment. The tests use synthetic events and simulated API responses. They establish no live payment or tax outcome.
 
 ## Standard and restricted profiles
 
@@ -93,7 +108,7 @@ Customize the [privacy notice and request workflow](PRIVACY.md) for the actual i
 
 ## Operational checks
 
-1. Before upgrading, take a recovery copy with the installed version. A connection from new code can migrate the schema. Follow the [upgrade guide](UPGRADE.md).
+1. Before upgrading, take a recovery copy with the installed version. The first connection from 0.3.1 can migrate 0.3.0 from schema 16 to 17. Follow the [upgrade guide](UPGRADE.md).
 2. Back up to a new protected file with `php console.php backup PATH`. Preserve linked libraries, native upload folders, path configuration, authenticator and audit keys, and applicable private operational keys separately. Test an isolated restore.
 3. Run `php console.php check` and compare source totals. Run `php tests.php` in an isolated checkout. Check denied access through search, direct links, private messages, profiles, files and notifications using separate roles.
 4. Measure a representative workload on the intended host. SQLite serializes writers. Keep the original system available for rollback until cutover is accepted.

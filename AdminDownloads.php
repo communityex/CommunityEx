@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/GroupAccess.php';
+
 const DOWNLOAD_AUDIENCES=['admin'=>'Administrators only','members'=>'Signed-in members','public'=>'Everyone'];
 
 // The operator approves a downloads root. A web administrator may link a
@@ -148,7 +150,7 @@ function manageDownload(string $action,int $id,int $uid): string {
         $rank=match($access) {'public'=>0,'members'=>1,default=>2};
         ensure($rank>=$minimum,'This parent has a narrower audience. Choose the same or a more private audience.');
         if ($current) {
-            if ($rank<downloadCategoryRank($categories,$id))
+            if ($rank<downloadCategoryRank($categories,$id) || groupGatePath((int)$current['parent'])!==groupGatePath($parent))
                 ensure(isset($_POST['reviewed']),'Confirm that you reviewed the wider audience for this category and its contents.');
             query('UPDATE collections SET name=?,description=?,parent=?,access=? WHERE id=?',
                 [$name,$description,$parent?:null,$access,$id]);
@@ -173,7 +175,8 @@ function manageDownload(string $action,int $id,int $uid): string {
         ensure($path!=='' || ($id && value("SELECT 1 FROM files f LEFT JOIN media m ON m.file=f.id
             WHERE f.download=? AND (f.digest IS NOT NULL OR m.root='downloads') LIMIT 1",[$id])),
             'Link a package before listing this download.');
-        if ($current && !$current['hidden'] && $rank<downloadCategoryRank($categories,$current['collection']))
+        if ($current && !$current['hidden'] && ($rank<downloadCategoryRank($categories,$current['collection'])
+            || groupGatePath($current['collection'])!==groupGatePath($collection)))
             ensure(isset($_POST['reviewed']),'Confirm the wider audience before moving this download.');
     }
     $now=time();
@@ -185,6 +188,11 @@ function manageDownload(string $action,int $id,int $uid): string {
             'author'=>$uid,'created'=>$now,'updated'=>$now,'hidden'=>$hidden]);
     }
     ManagedPackage::attach($id,$path);
+    if ($current) {
+        recordDownloadEdit($id,(string)$current['version']!==$version,
+            $current['title']!==$title || $current['description']!==$description || $current['collection']!==$collection,
+            $path!=='');
+    }
     audit($uid,"Saved download #$id in category #$collection ($visibility)".($path!==''?' with a verified package':''));
     $_SESSION['notice']='Download saved.';
     return '?p=admin-downloads&id='.$id;

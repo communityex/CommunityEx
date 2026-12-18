@@ -2,7 +2,8 @@
 declare(strict_types=1);
 
 const ADMIN_MEMBER_ROLES=['member'=>'Member','moderator'=>'Moderator','admin'=>'Administrator'];
-const ADMIN_MEMBER_STATES=['blocked'=>'Blocked','unblocked'=>'Unblocked','pending'=>'No password','unlisted'=>'Unlisted'];
+const ADMIN_MEMBER_STATES=['blocked'=>'Blocked','timed'=>'Timed bans','unblocked'=>'Unblocked','pending'=>'No password','unlisted'=>'Unlisted'];
+const BAN_UNITS=['minutes'=>60,'hours'=>3600,'days'=>86400,'weeks'=>604800];
 
 function memberAdminActor(): int {
     global $admin;
@@ -40,11 +41,11 @@ function manageMember(string $action,int $id,int $uid): string {
     ensure($db->inTransaction(),'Use the account transaction.',500);
     if ($action==='manage-member-search') return memberAdminSearch();
     ensure($id>0 && (string)$id===field('id',16),'Choose a member.');
-    $u=one('SELECT id,role,blocked,version FROM users WHERE id=?',[$id]);
+    $u=one('SELECT id,role,blocked,version,(SELECT expires FROM timed_bans WHERE user=users.id) AS ban_until FROM users WHERE id=?',[$id]);
     ensure($u,'Member not found.',404);
     ensure(!memberAdminProtected($u,$uid),'This account is protected.',403);
     ensure(field('member_version',20)===(string)$u['version'],'Account changed. Reload before continuing.',409);
-    $role=$u['role'];$blocked=$u['blocked'];
+    $role=$u['role'];$blocked=null;
     switch ($action) {
         case 'manage-member-role':
             $role=field('role',12);
@@ -56,8 +57,20 @@ function manageMember(string $action,int $id,int $uid): string {
             $choice=field('blocked',1);
             ensure($choice==='0' || $choice==='1','Choose whether to block this account.');
             $blocked=(int)$choice;
-            ensure($blocked!==$u['blocked'],'This access status is already set.',409);
-            $event=($blocked?'Blocked':'Unblocked')." account #$id";
+            ensure($blocked!==$u['blocked'] || ($blocked && $u['ban_until']),'This access status is already set.',409);
+            $event=($blocked && $u['ban_until']?'Made block permanent for':($blocked?'Blocked':'Unblocked'))." account #$id";
+            break;
+        case 'manage-member-ban':
+            ensure(!$u['blocked'] || $u['ban_until'],'A permanent block cannot be replaced by a timer.',409);
+            $unit=field('unit',8);
+            $duration=field('duration',6);
+            ensure(isset(BAN_UNITS[$unit]) && preg_match('/^[1-9][0-9]{0,5}$/D',$duration),'Choose a positive whole duration and a unit.');
+            $seconds=(int)$duration*BAN_UNITS[$unit];
+            ensure($seconds<=31536000,'The maximum timed ban is 365 days.');
+            $issued=time();
+            $expires=$issued+$seconds;
+            $blocked=1;
+            $event=($u['ban_until']?'Rescheduled':'Issued')." timed ban for account #$id until ".gmdate('Y-m-d H:i:s',$expires).' UTC';
             break;
         case 'manage-member-sessions':
             $event="Revoked sessions for account #$id";
@@ -78,10 +91,13 @@ function manageMember(string $action,int $id,int $uid): string {
             break;
         default: throw new Problem('Unknown member action.',400);
     }
-    // Every access change ends current sessions and invalidates pending claims.
-    ensure(query("UPDATE users SET role=?,blocked=?,version=version+1
+    // Only explicit access decisions write blocked. Editing roles, groups or
+    // sessions must not accidentally cancel an existing automatic expiry.
+    $fields=$blocked===null?'role=?':'blocked=?';
+    ensure(query("UPDATE users SET $fields,version=version+1
         WHERE id=? AND version=? AND role IN ('member','moderator') AND id<>1 AND id<>?",
-        [$role,$blocked,$id,$u['version'],$uid])->rowCount(),'Account changed. Reload before continuing.',409);
+        [$blocked??$role,$id,$u['version'],$uid])->rowCount(),'Account changed. Reload before continuing.',409);
+    if ($action==='manage-member-ban') add('timed_bans',['user'=>$id,'issued'=>$issued,'expires'=>$expires]);
     query('DELETE FROM activation_requests WHERE user=?',[$id]);
     audit($uid,$event);
     $_SESSION['notice']=$event.'. Existing sessions and pending activation codes were revoked.';
@@ -92,6 +108,7 @@ function manageMember(string $action,int $id,int $uid): string {
 }
 
 function memberAdminStatus(array $u): string {
+    if ($u['blocked'] && !empty($u['ban_until'])) return 'Timed ban';
     if ($u['blocked']) return 'Blocked';
     if (!usableLoginAddress($u['email'])) return 'Missing email';
     return $u['has_password']?'Active':'No password';
@@ -123,12 +140,14 @@ function memberAdminPage(int $id): void {
     }
     if ($role!=='') {$where[]='u.role=?';$args[]=$role;}
     $where[]=match($status) {
+        'timed'=>'u.blocked=1 AND EXISTS(SELECT 1 FROM timed_bans WHERE user=u.id)',
         'blocked'=>'u.blocked=1','unblocked'=>'u.blocked=0','pending'=>'u.password IS NULL','unlisted'=>'u.listed=0',default=>'1'
     };
     $sql=' FROM users u WHERE '.implode(' AND ',$where);
     $total=(int)value('SELECT COUNT(*)'.$sql,$args);
     $pages=pageCount($total);
-    $items=rows('SELECT u.id,u.name,u.email,u.role,u.blocked,u.listed,u.password IS NOT NULL AS has_password'.
+    $items=rows('SELECT u.id,u.name,u.email,u.role,u.blocked,u.listed,u.password IS NOT NULL AS has_password,
+        (SELECT expires FROM timed_bans WHERE user=u.id) AS ban_until'.
         $sql.' ORDER BY u.name COLLATE NOCASE,u.id LIMIT '.PAGE.' OFFSET '.$offset,$args);
     titleBar('Manage members','<a class="btn soft" href="?p=guard">Registration requests</a>');
     echo '<section class="card pad"><h2>Find accounts</h2>'.form('manage-member-search').
@@ -157,6 +176,7 @@ function memberAdminPage(int $id): void {
 function memberAdminDetail(int $id,int $actor,string $filter,string $suffix): void {
     global $page;
     $u=one("SELECT id,name,email,joined,seen,listed,role,blocked,version,password IS NOT NULL AS has_password,
+        (SELECT expires FROM timed_bans WHERE user=users.id) AS ban_until,
         EXISTS(SELECT 1 FROM two_step WHERE user=users.id) AS enrolled,
         EXISTS(SELECT 1 FROM legacy WHERE kind='members' AND local_id=users.id) AS imported
         FROM users WHERE id=?",[$id]);
@@ -177,6 +197,8 @@ function memberAdminDetail(int $id,int $actor,string $filter,string $suffix): vo
         'Last seen'=>$u['seen']?siteDate('j M Y H:i',$u['seen']):'No activity recorded'] as $label=>$value) {
         echo '<div class="row stat"><span>'.esc($label).'</span><b>'.esc($value).'</b></div>';
     }
+    if ($u['ban_until']) echo '<p class="notice">Timed ban ends <time datetime="'.gmdate('c',$u['ban_until']).'">'.
+        esc(siteDate('j M Y, H:i:s T',$u['ban_until'])).'</time>. A new sign-in will be required.</p>';
     if (!usableLoginAddress($u['email'])) echo '<p class="notice">A server operator must verify the missing login email before this account can sign in.</p>';
     elseif (!$u['has_password']) echo '<p class="notice">This account still needs a password before it can sign in.</p>';
     echo '</section><section class="card pad"><h2>Group memberships</h2>'.
@@ -204,9 +226,19 @@ function memberAdminDetail(int $id,int $actor,string $filter,string $suffix): vo
             $form('role').'<label>Role<select name="role">'.options(['member'=>'Member','moderator'=>'Moderator'],$u['role']).'</select></label>'.
             '<small>Moderators can review reports and manage discussions.</small><button class="soft">Save role</button></form>'.
             '<hr>'.$form('block').'<input type="hidden" name="blocked" value="'.($u['blocked']?'0':'1').'">'.
-            '<small>'.($u['blocked']?'Allow sign-in again if credentials are active.':'Prevent sign-in while keeping existing posts.').'</small>'.
-            '<button class="soft">'.($u['blocked']?'Unblock account':'Block account').'</button></form></section>'.
-            '<section class="card pad stack"><h2>Sessions</h2><p>Require a fresh sign-in on every device. The password and two-step settings stay unchanged.</p>'.
+            '<small>'.($u['blocked']?'Allow sign-in again if credentials are active.':'Block sign-in indefinitely while keeping existing posts.').'</small>'.
+            '<button class="soft">'.($u['blocked']?'Unblock account':'Block account').'</button></form></section>';
+        if (!$u['blocked'] || $u['ban_until']) {
+            echo '<section class="card pad stack"><h2>Timed ban</h2>'.
+                '<p class="muted">Prevent sign-in for up to 365 days. The duration starts when you save. Existing posts stay visible.</p>'.
+                $form('ban').'<label>Duration<input type="number" name="duration" min="1" max="525600" step="1" value="1" required></label>'.
+                '<label>Unit<select name="unit">'.options(array_map('ucfirst',array_combine(array_keys(BAN_UNITS),array_keys(BAN_UNITS))),'days').'</select></label>'.
+                '<button class="soft">'.($u['ban_until']?'Replace ban duration':'Apply timed ban').'</button></form>';
+            if ($u['ban_until']) echo '<hr>'.$form('block').'<input type="hidden" name="blocked" value="1">'.
+                '<small>Cancel the timer and keep this account blocked until manually unblocked.</small><button class="soft">Make block permanent</button></form>';
+            echo '</section>';
+        }
+        echo '<section class="card pad stack"><h2>Sessions</h2><p>Require a fresh sign-in on every device. The password and two-step settings stay unchanged.</p>'.
             $form('sessions').'<button class="soft">Revoke all sessions</button></form></section>';
     }
     echo '</aside></div>';

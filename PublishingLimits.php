@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/GroupLimits.php';
 
 // Label, first seven days, established account. A new topic includes its
 // first post and a new conversation includes its first private message.
@@ -81,9 +82,11 @@ function enforcePublishingLimits(string $action,int $target): void {
         ensure(setting('daily_new_pm_off')!=='1','Private messaging is unavailable during the first seven days.',403);
     }
     $midnight=(intdiv($now,86400)+1)*86400;
+    $groups=memberGroupLimits($uid);
     foreach ($kinds as $kind) {
-        $limit=publishingLimitValue($kind,$new);
-        if (!$limit) continue;
+        $limit=groupDailyLimit(publishingLimitValue($kind,$new),$groups[$kind]);
+        if ($limit===null) continue;
+        ensure($limit>0,'Your group does not permit '.strtolower(PUBLISHING_LIMITS[$kind][0]).'.',403);
         // Sessions and devices share one counter. The outer transaction rolls
         // back every increment if a second limit or the actual write fails.
         $key=hash('sha256','daily-publish:'.$uid.':'.$kind);

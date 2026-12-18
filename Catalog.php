@@ -3,23 +3,35 @@ declare(strict_types=1);
 
 // Every file link is checked again at download time, including message files.
 function attachments(string $kind,int $id): void {
+    global $staff;
     ensure(in_array($kind,['post','message','download','avatar'],true),'Unknown file context.');
-    $files=rows("SELECT f.id,f.name,f.bytes,f.digest,m.state,m.root,m.relative_path,m.expected,m.sha256,s.actual FROM files f LEFT JOIN media m ON m.file=f.id LEFT JOIN media_sizes s ON s.file=f.id WHERE f.$kind=? ORDER BY f.id",[$id]);
+    $hidden=$kind==='post' && !$staff?' AND COALESCE(pm.hidden,0)=0':'';
+    $files=rows("SELECT f.id,f.name,f.post,f.bytes,f.digest,m.state,m.root,m.relative_path,m.expected,m.sha256,s.actual,
+        COALESCE(pm.hidden,0) AS image_hidden,COALESCE(pm.revision,0) AS image_revision
+        FROM files f LEFT JOIN media m ON m.file=f.id LEFT JOIN media_sizes s ON s.file=f.id
+        LEFT JOIN post_image_moderation pm ON pm.file=f.id WHERE f.$kind=? $hidden ORDER BY f.id",[$id]);
     if (!$files) return;
     echo '<div class="filelist">';
     foreach ($files as $f) {
+        $image=$kind==='post' && postImageType($f['name']);
+        if ($f['image_hidden']) {
+            if ($staff) echo '<a class="btn soft" href="?p=post-images&amp;id='.$f['id'].'">Review hidden image</a>';
+            continue;
+        }
         $size=$f['digest']?$f['bytes']:($f['root']===null?nativeFileSize($f):linkedSize($f));
         $ok=$size!==null;
         $size??=0;
         $unit=match(true){$size>=1073741824=>3,$size>=1048576=>2,$size>=1024=>1,default=>0};
         $label=number_format($size/(1024**$unit),$unit?1:0).' '.['B','KiB','MiB','GiB'][$unit];
-        if ($ok && $size<=12*1024*1024 && $f['root']!=='downloads' && preg_match('/\.(jpg|jpeg|png|webp|gif)$/iD',$f['name'])) {
-            echo '<a class="thumbnail" href="?p=preview&amp;id='.$f['id'].'" target="_blank" rel="noopener"><img loading="lazy" alt="'.esc($f['name']).'" src="?p=preview&amp;id='.$f['id'].'"></a>';
+        if ($ok && $size<=GALLERY_IMPORT_LIMIT && $f['root']!=='downloads' && postImageType($f['name']) && (!$image || galleryGdReady())) {
+            $url='?p=preview&amp;id='.$f['id'];
+            echo '<a class="thumbnail" href="'.$url.'" target="_blank" rel="noopener"><img loading="lazy" decoding="async" alt="'.esc($f['name']).'" src="'.$url.($image?'&amp;size=thumb':'').'"></a>';
         }
         $body=icon('file',16).'<span>'.esc($f['name']).'</span><small>'.($ok?$label:'Unavailable').'</small>';
         if ($ok && $f['root']==='downloads') echo '<a class="btn primary" href="?p=file&amp;id='.$f['id'].'">Download '.$body.'</a>';
         elseif ($ok) echo '<a class="btn soft" href="?p=file&amp;id='.$f['id'].'">'.$body.'</a>';
         else echo '<span class="btn unavailable">'.$body.'</span>';
+        if ($image && $staff) echo postImageControl($f,'post');
     }
     echo '</div>';
 }
@@ -29,9 +41,21 @@ function catalogPage(int $id): void {
     $scope=implode(',',array_map('intval',array_keys($collections)))?:'0';
     $cat=(int)param('category','0');
     if ($id) {
-        $d=one("SELECT d.*,u.name username FROM downloads d LEFT JOIN users u ON u.id=d.author WHERE d.id=? AND collection IN ($scope)",[$id]);
+        $d=one("SELECT d.*,u.name username,f.seen,COALESCE(c.revision,0) revision,c.version_edit,c.package_edit,c.details_edit
+            FROM downloads d LEFT JOIN users u ON u.id=d.author
+            LEFT JOIN download_follows f ON f.download=d.id AND f.user=?
+            LEFT JOIN download_changes c ON c.download=d.id
+            WHERE d.id=? AND collection IN ($scope)",[$me['id']??null,$id]);
         ensure($d && ($admin || (!$d['hidden'] && !$d['paid'])),'Download not found.',404);
-        titleBar($d['title'],'<a class="btn soft" href="?p=downloads&amp;category='.$d['collection'].'">Back to category</a>');
+        $tools='<a class="btn soft" href="?p=downloads&amp;category='.$d['collection'].'">Back to category</a>';
+        if ($me && !$d['hidden'] && !$d['paid']) {
+            $following=$d['seen']!==null;
+            $tools.=actionBtn($following?'download-unfollow':'download-follow',$id,$following?'Unfollow download':'Follow download','bell');
+            $changes=downloadChangeLabels($d);
+            if ($changes!=='') echo '<p class="notice">Since your last visit · '.$changes.'</p>';
+            markDownloadSeen($d);
+        }
+        titleBar($d['title'],$tools.downloadFollowingLink($collections));
         echo '<article class="card pad"><div class="muted">'.personLink($d).' · Updated '.ago($d['updated']).' · '.number_format($d['hits']).' downloads</div>';
         if ($d['hidden'] || $d['paid']) echo '<p class="notice">Restricted listing. Review access before publishing.</p>';
         if ($d['version']) echo '<p class="badge">Version '.esc($d['version']).'</p>';
@@ -51,7 +75,7 @@ function catalogPage(int $id): void {
     $cond="collection IN ($scope) AND instr(lower(title),lower(?))";
     if (!$admin) $cond.=' AND hidden=0 AND paid=0';
     if ($cat) {$cond.=' AND collection=?';$params[]=$cat;}
-    titleBar($collections[$cat]['name']??'Downloads');
+    titleBar($collections[$cat]['name']??'Downloads',downloadFollowingLink($collections));
     echo '<form class="row filters"><input type="hidden" name="p" value="downloads"><select aria-label="Category" name="category">'.options([0=>'All categories']+array_column($collections,'name','id'),$cat).'</select><input type="search" placeholder="Find a download" aria-label="Find a download" name="q" value="'.esc($q).'"><button class="primary">Filter</button></form>';
     $pages=pageCount(value("SELECT COUNT(*) FROM downloads WHERE $cond",$params));
     pagination($pages,'Top');

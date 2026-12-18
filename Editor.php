@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/Embeds.php';
 
 /**
  * Parse plain user text, never generated markup. Bound nesting and per-token
@@ -58,8 +59,9 @@ PATTERN;
     return $html.esc(substr($text,$offset));
 }
 
-function bodyHtml(string $raw): string {
+function bodyHtml(string $raw,bool $forumPost=false): string {
     $lines=explode("\n",str_replace(["\r\n","\r"],"\n",$raw));
+    $embeds=$forumPost?new PostEmbeds():null;
     $blocks=[];$code=null;$group='';$items=[];
     $flush=static function() use(&$blocks,&$group,&$items): void {
         if (!$group) return;
@@ -89,21 +91,26 @@ function bodyHtml(string $raw): string {
         if (preg_match('/^(#{1,3})\s+(.+)$/D',$line,$match)) {
             $level=1+strlen($match[1]);
             $blocks[]='<h'.$level.'>'.editorInline($match[2]).'</h'.$level.'>';
-        } else $blocks[]=editorInline($line);
+        } else {
+            $embeds?->consider(count($blocks),$line);
+            $blocks[]=editorInline($line);
+        }
     }
     $flush();
     if ($code!==null) $blocks[]='<pre><code>'.esc(implode("\n",$code)).'</code></pre>';
+    $embeds?->render($blocks);
     return implode("\n",$blocks);
 }
 
 // Called after the standard POST, CSRF, session and rate checks. Never save a preview.
 function editorPreview(): never {
     member();
-    $body=field('body',field('context',16,false)==='message'?30000:50000,false);
+    $context=field('context',16,false);
+    $body=field('body',$context==='message'?30000:50000,false);
     session_write_close();
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: private, no-store');
-    echo json_encode(['html'=>bodyHtml($body)],JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
+    echo json_encode(['html'=>bodyHtml($body,$context==='post')],JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
     exit;
 }
 
@@ -166,7 +173,8 @@ function editor(string $label,string $text='',bool $file=true): void {
     ];
     $shortcuts=['bold'=>'B','italic'=>'I','underline'=>'U','strike'=>'Shift+S','link'=>'K','inline'=>'E','undo'=>'Z','redo'=>'Shift+Z'];
     $hint=$private?'Write a private message…':($label==='Publish topic'?'Start the discussion…':'Write your reply…');
-    ?><div class="composer" data-composer data-context="<?=$private?'message':'post'?>"<?=$draft?>>
+    $context=$private?'message':(in_array($route,['new','topic','edit'],true)?'post':'content');
+    ?><div class="composer" data-composer data-context="<?=$context?>"<?=$draft?>>
     <div class="compose-box">
         <div class="compose-tools" hidden>
             <div class="compose-modes" role="group" aria-label="Editor mode">

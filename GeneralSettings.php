@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/Seo.php';
 
 const TOPIC_SIZES=[10,20,30,50];
 const ONLINE_WINDOWS=[5,15,30,60];
@@ -51,6 +52,14 @@ function saveGeneralSettings(int $actor): string {
         'maintenance'=>isset($_POST['maintenance'])?'1':'0',
         'friendly_urls'=>isset($_POST['friendly_urls'])?'1':'0'
     ];
+    if (isset($_POST['seo_url'])) $values['seo_url']=seoBase(field('seo_url',512,false));
+    if (isset($_POST['seo_description'])) $values['seo_description']=field('seo_description',160,false);
+    if (isset($_POST['rss_title'])) $values['rss_title']=field('rss_title',100,false);
+    if (isset($_POST['rss_count'])) {
+        $count=field('rss_count',3);
+        ensure(preg_match('/^(?:[1-9][0-9]?|100)$/D',$count),'Choose between 1 and 100 topics per RSS feed.');
+        $values['rss_count']=$count;
+    }
     $changed=[];
     foreach ($values as $key=>$value) {
         if (setting($key)===$value) continue;
@@ -85,6 +94,32 @@ function generalSettingsPage(): void {
         <?=box('friendly_urls','Use readable links for forums and topics',setting('friendly_urls')==='1')?>
         <p>Check that your server routes <a href="./forums/" target="_blank" rel="noopener">the forums test page</a> to this site before enabling. See URLS.md for setup.</p>
         <small>Existing query links still work. To switch back, open <a href="?p=general">?p=general</a> at your forum root and clear this option.</small>
+    </section>
+    <section class="card pad stack">
+        <h2>Search engines</h2>
+        <?=input('seo_url','Public site address',setting('seo_url'),'url',512,false)?>
+        <small>Use the full HTTPS address including any installation folder, such as <code>https://community.example.org/forum/</code>. Leave blank to disable canonical links, the XML sitemap and RSS.</small>
+        <label>Home page description<textarea rows="3" name="seo_description" maxlength="160"><?=esc(setting('seo_description'))?></textarea></label>
+        <small>Up to 160 characters. Leave blank to use the welcome text.</small>
+        <p>The sitemap lists the home page, public forums, topics with visible posts and published public pages. Sitemaps and RSS feeds close during maintenance and in restricted mode.</p>
+        <?php if (($base=seoSiteUrl())!=='' && !Assurance::restricted() && !maintenanceActive()):?>
+            <a href="?p=sitemap" target="_blank" rel="noopener">View XML sitemap</a>
+            <small>Submit this address to your search engine after checking the links.</small>
+            <code><?=esc($base.'?p=sitemap')?></code>
+        <?php endif;?>
+    </section>
+    <section class="card pad stack">
+        <h2>RSS feeds</h2>
+        <?=input('rss_title','Feed title',setting('rss_title'),'text',100,false)?>
+        <small>Leave blank to use the community name. Each public forum has its own RSS link with the forum name added to this title.</small>
+        <label>Latest topics per feed<input name="rss_count" type="number" min="1" max="100" value="<?=seoFeedLimit()?>" required></label>
+        <small>Feeds include public topic titles, links and dates. Category feeds include the public forums beneath that category.</small>
+        <?php if ($base!=='' && !Assurance::restricted() && !maintenanceActive()):?>
+            <a href="?p=rss" target="_blank" rel="noopener">View RSS feed</a>
+            <code><?=esc($base.'?p=rss')?></code>
+        <?php elseif ($base===''):?>
+            <small>Set the public site address above to enable RSS feeds.</small>
+        <?php endif;?>
     </section>
     <section class="card pad stack">
         <h2>Maintenance</h2>

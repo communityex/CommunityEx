@@ -137,14 +137,16 @@ function downloadRange(int $size,?string $range): ?array {
     header('Content-Length: '.$remaining);
     return [$from,$remaining];
 }
-function sendStream($fp,int $from,int $remaining): void {
-    if (fseek($fp,$from)!==0) return;
+function sendStream($fp,int $from,int $remaining): bool {
+    if (fseek($fp,$from)!==0) return false;
     while ($remaining>0 && !connection_aborted()) {
         $block=fread($fp,min(1048576,$remaining));
         if ($block===false || $block==='') break;
         echo $block;
         $remaining-=strlen($block);
+        if ($remaining>0) ob_flush();
     }
+    return $remaining===0 && !connection_aborted();
 }
 
 // Inline previews are restricted to raster images. Use the same audience and
@@ -178,7 +180,7 @@ function previewImage(int $id): never {
     echo $data;
     exit;
 }
-function sendChunks(string $digest,int $from,int $remaining): void {
+function sendChunks(string $digest,int $from,int $remaining): bool {
     foreach (query('SELECT content FROM chunks WHERE digest=? ORDER BY seq',[$digest]) as $chunk) {
         $bytes=$chunk['content'];
         if ($from>=strlen($bytes)) {
@@ -190,5 +192,7 @@ function sendChunks(string $digest,int $from,int $remaining): void {
         $from=0;
         $remaining-=strlen($part);
         if (!$remaining || connection_aborted()) break;
+        ob_flush();
     }
+    return $remaining===0 && !connection_aborted();
 }

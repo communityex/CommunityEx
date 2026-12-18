@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/DownloadTrends.php';
 
 const EVENT_FREQUENCIES=['none'=>'Once','daily'=>'Daily','weekly'=>'Weekly','monthly'=>'Monthly','yearly'=>'Yearly'];
 
@@ -143,7 +144,10 @@ function saveEvent(int $id): string {
     foreach (['start_date','start_time','end_date','end_time','timezone','recurrence','repeat_every','until_date','all_day'] as $key) {
         $fields[$key]=field($key,80,false);
     }
-    $data=eventScheduleFields($fields)+['title'=>$title,'body'=>$body,'url'=>$url,'access'=>$access,'team'=>$team,
+    $venue=field('venue',240,false);
+    $place=field('place_id',255,false);
+    ensure($place==='' || ($venue!=='' && preg_match('/^[A-Za-z0-9_-]{1,255}$/D',$place)),'Use a venue and a valid Google Place ID.');
+    $data=eventScheduleFields($fields)+['title'=>$title,'body'=>$body,'url'=>$url,'venue'=>$venue,'place_id'=>$place,'access'=>$access,'team'=>$team,
         'hidden'=>(int)($state==='draft'),'updated'=>time()];
     if ($id) {
         $revision=(int)field('revision',16);
@@ -288,42 +292,36 @@ function eventRow(array $event,bool $compact=false): void {
     if ($admin && !$compact) echo '<a class="btn soft" href="?p=event-edit&amp;id='.$event['id'].'">Edit</a>';
     echo '</div>';
 }
-function eventPanel(): void {
+function eventPanel(?string $title=null): void {
     $items=eventSchedule(null,3);
-    echo '<section class="card pad highlights community-panel"><h2>'.eventGlyph().'<a href="?p=events">Upcoming Events</a></h2>';
+    echo '<section class="card pad highlights community-panel"><h2>'.eventGlyph().'<a href="?p=events">'.esc($title?:'Upcoming Events').'</a></h2>';
     if (!$items) echo '<p class="muted panel-empty">No upcoming events.</p>';
     foreach ($items as $item) eventRow($item,true);
     echo '<a class="more" href="?p=events&amp;view=month">View calendar '.icon('next',14).'</a></section>';
 }
-function topDownloadsPanel(): void {
+function topDownloadsPanel(?string $title=null): void {
     global $me;
     $collections=collectionsFor($me);
     if (!$collections) return;
-    $scope=implode(',',array_map('intval',array_keys($collections)));
-    // Trust the media scan for this summary. Never probe remote shares on the home page.
-    $states=allowDifferentSizes()?"'present','verified','image variant','size mismatch'":"'present','verified','image variant'";
-    $list=rows("SELECT d.id,d.title,d.hits,d.version,
-        (SELECT f.id FROM files f JOIN media m ON m.file=f.id WHERE f.download=d.id AND m.root='screenshots'
-            AND m.state IN ($states) AND f.bytes BETWEEN 1 AND 12582912 ORDER BY f.id LIMIT 1) preview
-        FROM downloads d WHERE d.hidden=0 AND d.paid=0 AND d.collection IN ($scope)
-        AND EXISTS (SELECT 1 FROM files f LEFT JOIN media m ON m.file=f.id
-            WHERE f.download=d.id AND ((m.root='downloads' AND m.state IN ($states)) OR (f.digest IS NOT NULL AND f.bytes>0)))
-        ORDER BY d.hits DESC,d.id LIMIT 5");
-    echo '<section class="card pad highlights community-panel"><h2>'.icon('trend').'<a href="?p=downloads">Top Downloads</a></h2>';
-    if (!$list) echo '<p class="muted panel-empty">No downloads available yet.</p>';
+    $period=downloadPeriod($_GET['period']??null);
+    $list=topDownloadItems($collections,$period,intdiv(time(),86400));
+    $title=$title?:'Top Downloads';
+    echo '<section id="top-downloads" class="card pad highlights community-panel"><h2>'.icon('trend').'<a href="?p=downloads">'.esc($title).'</a></h2>';
+    downloadPeriodLinks($period,$title);
+    if (!$list) echo '<p class="muted panel-empty">'.($period==='all'?'No downloads available yet.':'No downloads recorded for this period.').'</p>';
     foreach ($list as $item) {
         $pic=$item['preview']?'<img alt="" loading="lazy" width="48" height="48" src="?p=preview&amp;id='.$item['preview'].'">':icon('layers');
         echo '<a class="download-entry" href="?p=downloads&amp;id='.$item['id'].'"><span class="download-tile">'.$pic.'</span>';
-        echo '<span class="grow"><b>'.esc($item['title']).'</b><span class="muted">'.number_format($item['hits']).' downloads';
+        echo '<span class="grow"><b>'.esc($item['title']).'</b><span class="muted">'.number_format($item['hits']).($item['hits']===1?' download':' downloads');
         if ($item['version']) echo ' · '.esc($item['version']);
         echo '</span></span></a>';
     }
     echo '<a class="more" href="?p=downloads">All downloads '.icon('next',14).'</a></section>';
 }
-function memberStatsPanel(): void {
+function memberStatsPanel(?string $title=null): void {
     $stats=one('SELECT COUNT(*) total,COUNT(CASE WHEN seen>=? THEN 1 END) active FROM users WHERE listed=1 AND blocked=0 AND public_stats=1',[time()-86400]);
     $latest=one('SELECT id,name,joined FROM users WHERE listed=1 AND blocked=0 AND public_stats=1 ORDER BY joined DESC,id DESC LIMIT 1');
-    echo '<section class="card pad highlights community-panel"><h2>'.icon('members').'Member Statistics</h2>';
+    echo '<section class="card pad highlights community-panel"><h2>'.icon('members').esc($title?:'Member Statistics').'</h2>';
     echo '<div class="member-totals"><div><b>'.number_format($stats['total']).'</b><span class="muted">Total members</span></div>';
     echo '<div><b>'.number_format($stats['active']).'</b><span class="muted">Active in 24h</span></div></div>';
     if ($latest) {
@@ -335,6 +333,19 @@ function memberStatsPanel(): void {
     echo '</section>';
 }
 
+function eventMapLinks(string $venue,string $place): string {
+    if ($venue==='') return '';
+    $url='https://www.google.com/maps/';
+    $search=['api'=>1,'query'=>$venue];
+    $directions=['api'=>1,'destination'=>$venue];
+    if ($place!=='') {
+        $search['query_place_id']=$place;
+        $directions['destination_place_id']=$place;
+    }
+    return '<p><strong>Venue</strong> · '.esc($venue).'</p><div class="tools"><a class="btn soft" target="_blank" rel="noopener noreferrer nofollow" href="'.
+        esc($url.'search/?'.http_build_query($search)).'">Open in Google Maps</a><a class="btn soft" target="_blank" rel="noopener noreferrer nofollow" href="'.
+        esc($url.'dir/?'.http_build_query($directions)).'">Get directions</a></div>';
+}
 function eventDetail(int $id): void {
     global $admin;
     $row=eventRecord($id);
@@ -362,6 +373,7 @@ function eventDetail(int $id): void {
         echo '<div class="muted">By <a href="?p=member&amp;id='.$row['author'].'">'.esc($name).'</a></div>';
     }
     echo '</div></div><div class="body">'.bodyHtml($row['body']).'</div>';
+    echo eventMapLinks($row['venue'],$row['place_id']);
     if (eventLinkValid($row['url'])) echo '<a class="btn soft" rel="noreferrer nofollow" href="'.esc($row['url']).'">Event website '.icon('next',14).'</a>';
     echo '</article>';
     attendancePanel($event);
@@ -468,6 +480,9 @@ function editEventPage(int $id): void {
     echo box('all_day','All day · Includes the end date and ignores both times',!empty($row['all_day']));
     echo '<label>Time zone<select name="timezone">'.options(eventZones(),$zone->getName()).'</select></label>';
     echo '<label>Event details<textarea name="body" rows="9" maxlength="100000">'.esc($row['body']??'').'</textarea></label>';
+    echo input('venue','Venue or street address (optional)',$row['venue']??'','text',240,false);
+    echo input('place_id','Google Place ID (optional)',$row['place_id']??'','text',255,false);
+    echo '<small>A venue adds Google Maps and directions links. Enter a Place ID to pinpoint a specific listing. Use a location suitable for the selected audience.</small>';
     echo input('url','Event website (optional)',$row['url']??'','url',2048,false).'</section><aside class="stack">';
     echo '<section class="card pad stack"><h2>Schedule</h2><label>Repeats<select name="recurrence">'.options(EVENT_FREQUENCIES,$row['recurrence']??'none').'</select></label>';
     echo '<label>Repeat interval<input type="number" name="repeat_every" min="1" max="99" value="'.($row['repeat_every']??1).'"></label>';

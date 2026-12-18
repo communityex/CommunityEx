@@ -5,6 +5,7 @@ require __DIR__.'/Pages.php';
 require __DIR__.'/Catalog.php';
 require_once __DIR__.'/GalleryViews.php';
 require_once __DIR__.'/Administration.php';
+require_once __DIR__.'/Blocks.php';
 
 function esc(mixed $s): string {
     return htmlspecialchars((string)$s, ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8');
@@ -130,18 +131,18 @@ function newTopic(int $id=0): string {
     $href=$me?'?p=new&amp;id='.$id:'?p=login&amp;next=new&amp;id='.$id;
     return '<a class="btn primary" href="'.$href.'">'.icon('plus').'Start topic</a>';
 }
-function top(string $title,string $route): void {
-    global $site,$me,$staff,$admin,$scope;
+function top(string $title,string $route,int $id): void {
+    global $site,$me,$staff,$admin,$scope,$page;
     $open=!Assurance::restricted() && !maintenanceActive() && setting('registration')==='open';
     $midnight=themeValue('layout')==='midnight';
     $logo=artUrl('logo');
     ?><!doctype html>
 <html lang="en"<?=$midnight && !artUrl('banner')?' data-night':''?> data-layout="<?=$midnight?'midnight':'classic'?>" data-theme="<?=$midnight?'dark':'light'?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?=esc($title)?> · <?=esc($site)?></title>
-<?php if ($route==='home' && setting('intro')!==''):?><meta name="description" content="<?=esc(setting('intro'))?>"><?php endif;?>
-<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=8"><link rel="stylesheet" href="editor.css?v=3"><link rel="stylesheet" href="panels.css?v=1"><?php themeHead($route);
-if (in_array($route,['gallery','album','photo','gallery-review'],true)) echo '<link rel="stylesheet" href="gallery.css?v=1"><script src="gallery.js?v=1" defer></script>';
-if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css?v=1">';?><script src="app.js?v=6" defer></script><script src="editor.js?v=3" defer></script></head>
+<?php seoHead($route,$id,$page);?>
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=8"><link rel="stylesheet" href="editor.css?v=4"><link rel="stylesheet" href="panels.css?v=2"><?php themeHead($route);
+if (in_array($route,['gallery','album','photo','gallery-review','post-images'],true)) echo '<link rel="stylesheet" href="gallery.css?v=1"><script src="gallery.js?v=1" defer></script>';
+if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css?v=2">';?><script src="app.js?v=6" defer></script><script src="editor.js?v=4" defer></script></head>
 <body><a class="skip" href="#main">Skip to content</a>
 <?php themePreviewNotice(); supportBar();?>
 <header><div class="wrap row mast">
@@ -160,7 +161,7 @@ $dm=value('SELECT COUNT(*) FROM participants WHERE user=? AND seen=0',[$me['id']
 <div class="panel card"><strong><?=esc($me['name'])?></strong><a href="?p=member&amp;id=<?=$me['id']?>">Profile</a>
 <a href="?p=warnings">My notices<?php if ($n=moderationNoticeCount()) echo ' ('.$n.')';?></a>
 <a href="?p=saved">Saved topics</a><a href="?p=following">Following</a><a href="?p=settings">Account settings</a>
-<?php if($staff):?><a href="?p=reports">Reports</a><?php endif;if($admin):?><a href="?p=admin">Administration</a><?php endif;?>
+<?php if($staff):?><a href="?p=reports">Reports</a><a href="?p=post-images">Post images</a><?php endif;if($admin):?><a href="?p=admin">Administration</a><?php endif;?>
 <?=actionBtn('logout',0,'Sign out','','plain')?></div></details>
 <?php else:?><a class="signin" href="?p=login">Sign in</a><?php if ($open):?><a class="btn primary join" href="?p=register">Join now</a><?php endif;endif;?>
 </div></div></header>
@@ -174,6 +175,11 @@ $dm=value('SELECT COUNT(*) FROM participants WHERE user=? AND seen=0',[$me['id']
 function render(string $route,int $id): void {
     global $boards,$me,$staff,$admin,$scope;
     $title=match($route) {
+        'blocks'=>'Sidebar blocks',
+        'site-controls'=>'IP blocks & embeds',
+        'rss-import'=>'Import RSS','following-downloads'=>'Following downloads',
+        'group-limits'=>'Group limits','group-access'=>'Group access',
+        'post-images'=>'Post images',
         'page'=>($sitePage=pageRecord(param('slug')))['title'],'pages'=>'Pages','page-editor'=>'Edit page','menus'=>'Navigation menus',
         'home'=>'Forums','board'=>board($id)['name'],'topic'=>topic($id)['title'],'new'=>'New topic',
         'warnings'=>'My notices','moderation'=>'Moderation cases',
@@ -195,17 +201,20 @@ function render(string $route,int $id): void {
     };
     if (Assurance::restricted() && !$me) {
         echo '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'.
-            esc($title).'</title><link rel="stylesheet" href="theme.css"><main class="wrap narrow">';
+            esc($title).'</title><meta name="robots" content="noindex, nofollow"><link rel="stylesheet" href="theme.css"><main class="wrap narrow">';
         if ($route==='privacy') privacyCenter();
         elseif ($route==='second') verificationPage('second');
         else authPage('login');
         echo privacyFooter().'</main></html>';
         return;
     }
-    top($title,$route);
+    top($title,$route,$id);
     $panel=$admin && adminSection($route);
     if ($panel) adminNav($route);
     switch ($route) {
+        case 'blocks': blockAdminPage($id);break;
+        case 'site-controls': siteControlsPage();break;
+        case 'post-images': postImagesPage();break;
         case 'warnings': case 'moderation': moderationPage($route,$id);break;
         case 'status': case 'statuses': case 'status-review': statusPage($route,$id);break;
         case 'privacy': privacyCenter();break;
@@ -229,7 +238,8 @@ function render(string $route,int $id): void {
         case 'page-editor': pageEditor($id);break;
         case 'menus': menuEditor($id);break;
         case 'home': homePage();break;
-        case 'board': case 'activity': case 'search': case 'saved': case 'following': topicsPage($route,$id,$title);break;
+        case 'board': forumBoardPage($id,$title);break;
+        case 'activity': case 'search': case 'saved': case 'following': topicsPage($route,$id,$title);break;
         case 'topic': discussion($id);break;
         case 'new': case 'edit': editorPage($route,$id);break;
         case 'login': case 'register': authPage($route);break;
@@ -240,6 +250,10 @@ function render(string $route,int $id): void {
         case 'downloads': catalogPage($id);break;
         case 'migration': migrationPage();break;
         case 'imports': adminImportsPage();break;
+        case 'rss-import': rssImportPage();break;
+        case 'group-limits': groupLimitsPage();break;
+        case 'group-access': groupAccessPage();break;
+        case 'following-downloads': downloadFollowsPage();break;
         case 'general': generalSettingsPage();break;
         case 'email': emailSettingsPage();break;
         case 'events': eventsPage($id);break;

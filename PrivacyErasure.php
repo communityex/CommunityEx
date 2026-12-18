@@ -129,7 +129,7 @@ final class PrivacyErasure {
                 blocked=1,seen=0,joined=0,reputation=0,version=version+1
                 WHERE id=? AND id>1 AND role='member' AND version=? AND blocked=0",
                 [$alias,$uid,$case['version']])->rowCount()===1,'The account changed. Run a new preview.',409);
-            foreach (['activation_requests','recovery_codes','two_step'] as $table)
+            foreach (['activation_requests','recovery_codes','two_step','download_follows'] as $table)
                 query("DELETE FROM $table WHERE user=?",[$uid]);
             ensure(query("UPDATE privacy_cases SET updated=?,revision=revision+1 WHERE id=? AND user=? AND revision=?
                 AND verified=1 AND status='review' AND kind='deletion' AND legal_hold=0",

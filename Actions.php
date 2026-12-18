@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/DeleteReply.php';
 
 function field(string $k,int $max=100,bool $required=true): string {
     $v=$_POST[$k]??'';
@@ -108,6 +109,9 @@ function change(string $action,int $id): string {
     global $me,$staff,$admin;
     $uid=member();
     $now=time();
+    if (in_array($action,['download-follow','download-unfollow'],true)) return downloadFollowAction($action,$id);
+    if (str_starts_with($action,'block-')) return blockAction($action,$id);
+    if (in_array($action,['post-image-hide','post-image-restore'],true)) return postImageAction($action,$id);
     if (str_starts_with($action,'moderation-')) return moderationAction($action,$id);
     if (str_starts_with($action,'status-')) return statusAction($action,$id);
     if (str_starts_with($action,'privacy-')) return privacyAction($action,$id,$uid);
@@ -140,11 +144,11 @@ function change(string $action,int $id): string {
             if ($action==='create') {
                 $board=(int)field('board',16);
                 board($board,true);
-                $id=add('topics',['board'=>$board,'title'=>field('title',180),'tags'=>field('tags',150,false),'created'=>$now,'updated'=>$now,'author'=>$uid]);
+                $id=addForumRecord('topics',['board'=>$board,'title'=>field('title',180),'tags'=>field('tags',150,false),'created'=>$now,'updated'=>$now,'author'=>$uid]);
                 createPoll($id);
                 add('follows',['topic'=>$id,'user'=>$uid]);
             } else topic($id,true);
-            $pid=add('posts',['author'=>$uid,'topic'=>$id,'created'=>$now,'body'=>field('body',50000)]);
+            $pid=addForumRecord('posts',['author'=>$uid,'topic'=>$id,'created'=>$now,'body'=>field('body',50000)]);
             upload($pid);
             query('UPDATE topics SET updated=? WHERE id=?',[$now,$id]);
             query('INSERT INTO alerts(user,post) SELECT user,? FROM follows WHERE topic=? AND user!=?',[$pid,$id,$uid]);
@@ -219,7 +223,13 @@ function change(string $action,int $id): string {
     if (str_starts_with($action,'manage-member-')) return manageMember($action,$id,$uid);
     if (in_array($action,['manage-download-category','manage-download-listing'],true)) return manageDownload($action,$id,$uid);
     switch ($action) {
+        case 'delete-reply': case 'delete-topic': return deleteForumRecord($action==='delete-topic',$id);
+        case 'rss-import-preview': case 'rss-import-apply': case 'rss-import-cancel': return rssImportAction($action,$uid);
+        case 'group-limits-save': return saveGroupLimits($id,$uid);
+        case 'group-add': case 'group-access-save': return groupAccessAction($action,$id,$uid);
+        case 'rss-subscribe': case 'rss-unsubscribe': return rssScheduleAction($action,$id,$uid);
         case 'general-settings': return saveGeneralSettings($uid);
+        case 'ip-add': case 'ip-remove': case 'embed-settings': return controlAction($action,$id);
         case 'email-settings': return saveEmailSettings($uid);
         case 'settings':
             configure('title',field('title',60));
@@ -252,6 +262,9 @@ function change(string $action,int $id): string {
         case 'account':
             $role=field('role');
             ensure($id!==1 && $id!==$uid && in_array($role,['member','moderator'],true),'Invalid role.');
+            // The older combined form carries no account version. Never let a
+            // stale profile form remove or replace an administrator's timer.
+            ensure(!value('SELECT 1 FROM timed_bans WHERE user=?',[$id]),'Manage the timed ban in Members.',409);
             ensure(query("UPDATE users SET role=?,blocked=?,version=version+1 WHERE id=? AND role!='admin'",[$role,(int)isset($_POST['blocked']),$id])->rowCount(),'Administrator accounts cannot be changed here.');
             query('DELETE FROM activation_requests WHERE user=?',[$id]);
             audit($uid,"Changed access for account #$id");

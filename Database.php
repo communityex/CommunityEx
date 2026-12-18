@@ -4,10 +4,10 @@ declare(strict_types=1);
 require_once __DIR__.'/NativeStorage.php';
 require_once __DIR__.'/Assurance.php';
 
-const VERSION = '0.3.0';
+const VERSION = '0.3.1';
 const ICONS = ['chat','announce','help','code','rocket','layers','coffee','globe','heart','tool','book'];
 const PAGE = 20;
-const DATABASE_SCHEMA_VERSION = 16;
+const DATABASE_SCHEMA_VERSION = 17;
 
 class Problem extends RuntimeException {}
 
@@ -58,6 +58,11 @@ function connect(bool $new = false, ?string $path = null): PDO {
             if ($version<14) $db->exec(file_get_contents(__DIR__.'/Statuses.sql'));
             if ($version<15) $db->exec(file_get_contents(__DIR__.'/Assurance.sql'));
             if ($version<16) $db->exec(file_get_contents(__DIR__.'/Moderation.sql'));
+            if ($version<17) foreach (['DownloadsDaily','Payments','TimedBans','SiteControls','PostImages','RssImport','RssSchedules','DownloadFollows','GroupAccess','GroupLimits'] as $schema) {
+                $sql=file_get_contents(__DIR__.'/'.$schema.'.sql');
+                ensure(is_string($sql) && trim($sql)!=='','Missing schema file.',503);
+                $db->exec($sql);
+            }
             if ($version<DATABASE_SCHEMA_VERSION) $db->exec('PRAGMA user_version='.DATABASE_SCHEMA_VERSION);
             $db->exec('COMMIT');
         } catch (Throwable $error) {
@@ -162,11 +167,18 @@ function putFile(int $post,string $name,string $bytes): int {
 function collectionsFor(?array $user): array {
     $items=array_column(rows('SELECT * FROM collections ORDER BY name'),null,'id');
     $out=[];
+    $gates=[];
+    if (($user['role']??'')!=='admin') {
+        foreach (rows('SELECT collection,team FROM collection_groups') as $g) $gates[$g['collection']][]=$g['team'];
+    }
+    $groups=$user && $gates?array_column(rows('SELECT team FROM membership WHERE user=?',[$user['id']]),'team'):[];
     foreach ($items as $id=>$item) {
         $seen=[];
         while ($item) {
             if (isset($seen[$item['id']]) || !canSee($item,$user,[],[])) continue 2;
+            if (isset($gates[$item['id']]) && !array_intersect($groups,$gates[$item['id']])) continue 2;
             $seen[$item['id']]=1;
+            if ($item['parent']!==null && !isset($items[$item['parent']])) continue 2;
             $item=$item['parent'] ? ($items[$item['parent']]??null) : null;
         }
         $out[$id]=$items[$id];
@@ -227,4 +239,27 @@ function verifyDatabase(): void {
     ensure(value('PRAGMA integrity_check')==='ok' && !one('PRAGMA foreign_key_check'),'Database integrity check failed.');
     ensure(count(accessible(['role'=>'admin','id'=>0])) === count(boardTree()),'Forum hierarchy has a cycle or missing parent.');
     ensure(!one('SELECT t.id FROM topics t WHERE NOT EXISTS(SELECT 1 FROM posts p WHERE p.topic=t.id) LIMIT 1'),'A topic has no posts. Check the source export.');
+}
+
+// Run before resolving the viewer. The common case is an indexed read with no
+// writer lock. Check again under the writer lock so a renewal always wins.
+function expireTimedBans(): void {
+    $now=time();
+    if (!value('SELECT 1 FROM timed_bans WHERE expires<=? LIMIT 1',[$now])) return;
+    atomic(static function() use ($now): void {
+        foreach (rows('SELECT user FROM timed_bans WHERE expires<=? ORDER BY expires,user',[$now]) as $timer) {
+            $id=$timer['user'];
+            // The blocked-column trigger consumes this timer. Never grant
+            // access to the owner or to a newly promoted administrator.
+            $changed=query("UPDATE users SET blocked=0,version=version+1
+                WHERE id=? AND id>1 AND role IN ('member','moderator') AND blocked=1",[$id])->rowCount();
+            if (!$changed) {
+                query('DELETE FROM timed_bans WHERE user=?',[$id]);
+                continue;
+            }
+            query('DELETE FROM activation_requests WHERE user=?',[$id]);
+            $log=add('audit',['actor'=>null,'event'=>"Timed ban expired for account #$id",'created'=>$now]);
+            Assurance::event('admin-record',0,$log,'ok',Assurance::recordDigest('audit',$log));
+        }
+    });
 }

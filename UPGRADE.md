@@ -1,4 +1,4 @@
-# Upgrading CommunityEx to 0.3.0
+# Upgrading CommunityEx to 0.3.1
 
 **Take the recovery snapshot with the currently installed release.** The first database connection from newer code can upgrade the database, even during `check`, `backup` or an import preview. Keep traffic and jobs stopped until a single operator has completed the upgrade.
 
@@ -6,12 +6,15 @@
 
 | Starting point | SQLite `user_version` | Upgrade path |
 | --- | --- | --- |
-| 0.1.0 or 0.2.0 | 8 | Upgrade directly to 0.3.0 using the existing database. |
+| 0.1.0 or 0.2.0 | 8 | Upgrade directly to 0.3.1 using the existing database. |
 | Earlier development database | 1–7 or 9–15 | The migrator recognizes these numbers. Rehearse against a copy and check for divergent development schemas. |
-| 0.3.0 | 16 | Refresh code and assets. No migration is needed at schema 16. |
-| Unknown, zero or newer than 16 | Outside this build's range | Stop. Identify the originating release and check the supported range in its `Database.php`. |
+| 0.3.0 | 16 | Upgrade directly to schema 17 with 0.3.1. Existing manual orders remain manual. |
+| 0.3.1 | 17 | Refresh the matching code and public assets. No database migration is needed. |
+| Unknown, zero or newer than 17 | Outside this build's range | Stop. Identify the originating release and check the supported range in its `Database.php`. |
 
 The schema number is independent of the application version. Schemas 9–10 add the gallery and upload accounting. Schemas 11–12 add clubs, blogs, courses, feedback, commerce, achievements and participation. Schemas 13–16 add privacy cases, profile updates, assurance records and moderation cases respectively. An upgrade creates structures. Transferring optional legacy content is a separate decision.
+
+**Schema 17** adds daily download counts, hosted payment attempts, timed account bans, network blocks, event venues, post image moderation, RSS duplicate tracking, feed schedules, download subscriptions, download group permissions and [group usage limits](GROUP-LIMITS.md). It preserves existing lifetime download counts and permanent account blocks. Historical daily counts require the [optional log import](MIGRATION.md#daily-download-totals). No Stripe charges or external feed polling start during migration.
 
 ## Schedule the maintenance window
 
@@ -19,7 +22,7 @@ The schema number is independent of the application version. Schemas 9–10 add 
 - Use patched 64-bit PHP 8.5 or later with Argon2id, PDO SQLite, mbstring, DOM, fileinfo, session and zlib. Compare the CLI and web configurations. Preserve the crypto provider used for two-step sign-in. Enable GD for gallery processing and logo conversion.
 - Stage the full release in a fresh directory. Keep the old release intact. Record the web root, rewrite rules, job definitions, environment and filesystem permissions. Only `public/` should be web accessible.
 - Set `CX_DATA` explicitly for both PHP environments. Confirm the absolute path contains the intended `community.sqlite`, especially if the old installation used its source-relative `data/` folder. Keep active SQLite and session files on private, unsynchronized local storage. Allow free space for the snapshot, a restored copy, temporary files and WAL growth.
-- Announce the outage. For each consistent snapshot, serve a maintenance page at the web server, drain running PHP requests, stop schedulers including `activation-mail` and stop writes to associated media. The forum's maintenance setting still permits some requests.
+- Announce the outage. For each consistent snapshot, serve a maintenance page at the web server, drain running PHP requests, stop schedulers including `activation-mail` and `rss-refresh` and stop writes to associated media. The forum's maintenance setting still permits some requests. On installations already using Stripe, resolve outstanding hosted sessions and reconcile webhook delivery before taking the snapshot.
 
 ## Create a recovery set
 
@@ -55,7 +58,7 @@ php console.php build
 php console.php check
 ~~~
 
-4. Confirm schema 16 and compare users, boards, topics, posts, files, messages and reactions with the baseline. Review storage selections. Run `php console.php media --hash` only after verifying the paths. This scan updates media status and can take considerable time. Resolve unexpected missing files, size differences or hash failures. The local size exception does not carry over to a hosted installation.
+4. Confirm schema 17 and compare users, boards, topics, posts, files, messages and reactions with the baseline. Review storage selections. Run `php console.php media --hash` only after verifying the paths. This scan updates media status and can take considerable time. Resolve unexpected missing files, size differences or hash failures. The local size exception does not carry over to a hosted installation.
 5. Time the rollback procedure below on a separate restored copy. Adjust the maintenance window to the measured times. For production, repeat the freeze, create a **new** recovery set and perform the rehearsed upgrade on the production database. Keep rehearsal changes out of production.
 
 Never run `setup`, `setup-web`, `install`, `demo` or a fresh core `import` as an upgrade. Never force `user_version`, apply individual SQL files or allow mixed releases to access one database.
@@ -67,7 +70,7 @@ Use these only on a community already populated from the corresponding source. S
 | Input | Preview commands or arguments after `php console.php` |
 | --- | --- |
 | Preserved local import history | `clubs-import`, `polls-import`, `feedback-import` or `moderation-import` |
-| Matching private SQL dump | Use `blog-import`, `cms-import`, `status-import`, `achievements-import` or `commerce-import` followed by `VERSION FILE [PREFIX]` |
+| Matching private SQL dump | Use `blog-import`, `cms-import`, `status-import`, `achievements-import`, `commerce-import` or `download-history` followed by `VERSION FILE [PREFIX]` |
 | Theme settings and optional local artwork | `theme-backup VERSION FILE [PREFIX] [--logos DIRECTORY]` |
 | Gallery plus matching local media | `gallery-import VERSION FILE MEDIA_DIR [PREFIX]` |
 
@@ -76,6 +79,8 @@ Use source version `4` or `5` and a trusted `.sql` or `.sql.gz` file. Omit optio
 Review `STORAGE-BUDGETS.md` even when skipping optional imports. The upgrade counts stored media and starts a daily allowance of 50 MiB per account. Existing or imported objects can exceed the initial 10 GiB community allowance and prevent new uploads. Linked files are excluded. Set either allowance to zero to disable that limit.
 
 ## Reopen or roll back
+
+Review [site controls](SITE-CONTROLS.md) and [sidebar blocks](BLOCKS.md). Test the public site address, XML links, parent forum permissions, IP rules and post image access. Keep real Stripe keys, advertising consent and external feed schedules out of a test copy. If those services were already in use, preserve operator configuration including `CX_DATA/rss-sources.json` separately and reconcile payment and publication records before restarting jobs.
 
 Before reopening, switch the web root to the new `public/` and restart PHP workers behind the maintenance page. Test as a guest, member, moderator and administrator. Check two-step sign-in, blocked accounts, posting, private message pagination, attachments, navigation, theme assets and direct file requests. Confirm private, hidden and paid material stays restricted. Use synthetic writes in rehearsal. For sealed history, verify against the saved `SEQUENCE:SEAL` with `php console.php audit-verify SEQUENCE:SEAL`. For the restricted profile, require `php console.php security-check` to pass.
 

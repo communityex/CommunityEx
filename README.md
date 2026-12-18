@@ -1,12 +1,12 @@
 # CommunityEx
 
-**Self-hosted PHP forum software · 0.3.0**
+**Self-hosted PHP forum software · 0.3.1**
 
 [Try the public demo](https://communityex.org/) · [Install](#install-communityex) · [Upgrade](UPGRADE.md) · [Import a forum](#import-a-forum) · [Security](SECURITY.md) · [Review and testing](#what-was-reviewed-and-what-worked)
 
 CommunityEx brings discussions, private messages, events, downloads and publishing together on a site you host. It runs on PHP and SQLite, so you can rehearse a migration on a local PC with a MySQL backup and a copy of your uploads.
 
-CommunityEx is an independent project inspired by Invision Community. It was built from scratch and never reverse engineered. It has no affiliation with Invision Community.
+This is an early release of an independent project inspired by Invision Community. CommunityEx was built from scratch and never reverse engineered. It has no affiliation with Invision Community.
 
 **Vibe coded by Codex. Any developer can play.**
 
@@ -16,11 +16,13 @@ The public demo is a shared sandbox with sample content and limited features. Us
 
 | Area | Capabilities |
 | --- | --- |
-| Forums | Discussion boards, visual post editor, polls, accepted answers and search |
-| Members | Private messaging, notifications, [profile updates](STATUSES.md), [ranks and badges](ACHIEVEMENTS.md) |
-| Publishing | Pages, custom menus, [blogs](BLOGS.md), [clubs](CLUBS.md), events and [free courses](COURSES.md) |
-| Media and commerce | Galleries, versioned downloads, [reviews and comments](FEEDBACK.md) and an optional [store](COMMERCE.md) with manual payments and fulfillment |
-| Administration | Themes, member and group permissions, [publishing limits](PUBLISHING.md) and [moderation](MODERATION.md) |
+| Forums | Discussion boards, visual post editor, polls, accepted answers, search and optional topic and YouTube cards |
+| Members | Private messaging, forum and topic alerts, download subscriptions, [profile updates](STATUSES.md), [ranks and badges](ACHIEVEMENTS.md) |
+| Publishing | Pages, custom menus, [blogs](BLOGS.md), [clubs](CLUBS.md), events with venue links and [free courses](COURSES.md) |
+| Discovery | Public RSS feeds, XML sitemap, canonical links, [feed uploads](RssImport.md) and [scheduled feed refresh](RSS-SCHEDULES.md) |
+| Media | Galleries, moderated post images, versioned downloads, UTC download rankings, [reviews and comments](FEEDBACK.md) |
+| Store | [Manual orders and optional Stripe Checkout](COMMERCE.md), Stripe Tax and fixed-term memberships with staff fulfillment |
+| Administration | Themes, [sidebar blocks](BLOCKS.md), [site controls](SITE-CONTROLS.md), member permissions, [group limits](GROUP-LIMITS.md), [publishing limits](PUBLISHING.md) and [moderation](MODERATION.md) |
 
 ## Install CommunityEx
 
@@ -28,8 +30,8 @@ Use **64-bit PHP 8.5 or later** with current security updates, Argon2id, PDO SQL
 
 | Optional PHP support | Used for |
 | --- | --- |
-| cURL | REST capture, CAPTCHA checks and HTTP tests |
-| GD with JPEG and PNG | Gallery processing, previews and local logo conversion |
+| cURL | REST capture, CAPTCHA checks, Stripe Checkout, scheduled feed retrieval and HTTP tests |
+| GD with JPEG and PNG | Gallery processing, sample artwork, post image previews and local logo conversion |
 | Zip and XMLReader | ZIP and XML design imports. Zip also enables inspected ZIP attachments |
 | Sodium or OpenSSL | Two-step enrollment |
 | PDO MySQL | Reading a separately restored local Invision database |
@@ -71,7 +73,7 @@ Keep `CX_DATA` and sessions on private, unsynchronized local storage outside the
 
 ## Upgrade an existing installation
 
-**Back up with the installed release before connecting newer code.** Versions 0.1.0 and 0.2.0 use schema 8. Version 0.3.0 upgrades directly to schema 16 on the first connection, including `php console.php check`.
+**Back up with the installed release before connecting newer code.** CommunityEx 0.3.1 uses schema 17. Version 0.3.0 uses schema 16 and versions 0.1.0 and 0.2.0 use schema 8. All three upgrade directly on the first connection from 0.3.1, including `php console.php check`.
 
 Pause traffic and jobs. Run `php console.php backup /private/before.sqlite` with a new private filename. Save external media, configuration, keys and the matching code separately. Rehearse a restore, then run `php console.php build` and `php console.php check` from the new release with the intended `CX_DATA`. Skip setup and core import during upgrades. See [Upgrade and rollback](UPGRADE.md) for the full sequence and recovery checks.
 
@@ -120,10 +122,18 @@ New SQL imports stage supported clubs, feedback and historical poll results for 
 | Imported warning and report history | `moderation-import` | Private administrator cases without automatic penalties or notices |
 | Version, SQL file and optional prefix | `blog-import`, `cms-import`, `status-import` | Unpublished blog entries, [custom database articles](CMS-IMPORT.md) as draft pages and private profile updates |
 | Version, SQL file and optional prefix | `achievements-import`, `commerce-import` | Hidden ranks, badges and products. Customer transactions, active subscriptions and paid access stay outside the transfer. |
+| Version, SQL file and optional prefix | `download-history` | One baseline of daily UTC totals for mapped download listings. Lifetime counts stay intact. |
 | Version, SQL file, dedicated local image folder and optional prefix | `gallery-import` | [Experimental gallery transfer](GALLERY-IMPORT.md) into archived administrator-only albums. Re-encoded still images lose original metadata and animation. |
 | Version, SQL file, optional prefix and optional `--logos DIRECTORY` | `theme-backup` | [Supported design settings and local logos](THEME-BACKUP.md) for private review |
 
 Use `4` or `5` for the source version. Invision 5 ZIP, XML, JSON or CSS design exports can also be reviewed under **Administration → Appearance**. The converter maps recognized settings and artwork. Original templates, scripts, arbitrary stylesheets and exact layouts do not transfer.
+
+To populate the dated **Top Downloads** rankings, preview the matching log after the core import. Review the [daily download totals](MIGRATION.md#daily-download-totals), including skipped rows, before running the second command.
+
+```sh
+php console.php download-history 5 /private/forum.sql.gz ibf_
+php console.php download-history 5 /private/forum.sql.gz ibf_ --apply
+```
 
 ### Connect media and verify access
 
@@ -143,17 +153,26 @@ Imported members need a verified recovery process and a new password. Choose man
 ## Operate your site
 
 - Set the time zone, topic page size, announcement and maintenance message under **General settings**. Test [friendly URLs](URLS.md) before enabling them.
+- Configure [site controls](SITE-CONTROLS.md) and [sidebar blocks](BLOCKS.md). Set a public HTTPS address to publish a sitemap and RSS feeds. Use **Administration → Import RSS** for [feed uploads](RssImport.md). For trusted sources, configure [automatic refresh](RSS-SCHEDULES.md) and schedule `php console.php rss-refresh`.
+- The [store](COMMERCE.md) starts closed. Keep manual orders or configure Stripe Checkout and optional exclusive tax on the server. Test sandbox payments and signed webhook delivery before enabling live transactions.
 - Configure [email delivery](MAIL.md), registration approval, CAPTCHA, spam controls and two-step sign-in before admitting members.
 - Select permitted formats and [upload allowances](STORAGE-BUDGETS.md) under **File storage**. New attachments use SQLite by default. To use a separate writable folder, run `php console.php native-storage posts PATH` and select the alias in Administration.
+- Use [Group limits](GROUP-LIMITS.md) to restrict uploads, distinct download listings and publishing per member per UTC day. Leave fields blank to inherit existing limits.
 - Publish a [privacy notice](PRIVACY.md) and define who reviews requests. [Private exports](PRIVACY-EXPORT.md) need review before delivery. [Account anonymization](PRIVACY-ERASURE.md) retains historical content.
 
 ## What was reviewed and what worked
 
-A private migration rehearsal used a real Invision Community 5.1.1 backup. Other source adapters were exercised with synthetic fixtures. Local testing on Windows with PHP 8.5.14 covered setup, import previews and rollback, member and administrator workflows, private conversations, file permissions and moderation. The Windows test suite passed over 8,000 assertions with GD enabled. The separate HTTP security suite passed 430 checks. In-app Chromium layout checks used synthetic content across 25 pages at nine widths from 320 to 1440 pixels. Editor testing also included Brave. Other browser engines, assistive technologies and every combination of PHP build and source version remain unverified.
+A private migration rehearsal used an Invision Community 5.1.1 backup. Other source adapters were exercised with synthetic fixtures. Windows testing with PHP 8.5 covered installation, imports, rollback, member and administrator workflows, private conversations, file permissions and moderation. Earlier layout checks used Chromium at widths from 320 to 1440 pixels and included editor testing in Brave. Browser coverage varies by feature.
+
+Version 0.3.1 testing included a synthetic schema 16 upgrade, UTC download history, reader-specific topic cards, site controls and local HTTP checks. Stripe Checkout and Stripe Tax tests used simulated provider responses and signed test events. No live charges were made. Provider configuration, real webhook delivery and tax treatment still require operator verification.
 
 Limited hosted demos ran on PHP 8.3. Those demos exercised only part of the release. Verify your source tables, customizations and hosting environment independently.
 
 The [regulatory engineering review](REGULATORY-REVIEW.md) maps selected controls and gaps to FDA 21 CFR Part 11, EU GMP Annex 11, UK MHRA GxP guidance, US banking guidance, EU and UK GDPR and California CCPA/CPRA. It covers restricted access, selected audit records and privacy workflows. CommunityEx has no regulated electronic-signature workflow. The review provides no certification or assurance of compliance. No agency has validated the release as part of this work. Arrange independent security and deployment reviews before production use.
+
+## License
+
+CommunityEx is available under the [MIT License](LICENSE). You may use, modify and redistribute it, including commercially, subject to the license terms. Keep the copyright and permission notice with copies and substantial portions. The license applies to CommunityEx. You are responsible for the rights to any themes, feeds, member content, files or other material you import.
 
 ## Test and contribute
 

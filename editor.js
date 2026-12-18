@@ -1,5 +1,31 @@
 'use strict';
 
+// Defer every connection to the external player until the reader requests it.
+// A delegated listener also works for a newly rendered composer preview.
+document.addEventListener('click', event => {
+    const button = event.target.closest('.body .post-video > button[data-load-video]');
+    if (!button || !event.isTrusted) return;
+    const id = button.dataset.loadVideo;
+    if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return;
+    const box = button.parentElement;
+    const existing = box.querySelector('iframe');
+    if (existing) {
+        existing.remove();
+        button.setAttribute('aria-expanded','false');
+        button.textContent = 'Load YouTube video';
+        return;
+    }
+    const player = document.createElement('iframe');
+    player.title = 'YouTube video ' + id;
+    player.referrerPolicy = 'strict-origin-when-cross-origin';
+    player.allow = 'encrypted-media; picture-in-picture; fullscreen';
+    player.allowFullscreen = true;
+    player.src = 'https://www.youtube-nocookie.com/embed/' + id;
+    box.append(player);
+    button.setAttribute('aria-expanded','true');
+    button.textContent = 'Close YouTube player';
+});
+
 (() => {
     // The editable DOM is a view. Store lines and inline runs, never HTML, in
     // the draft and history. Untouched source lines retain their original spelling.
@@ -985,10 +1011,20 @@
                 const source = trigger.closest('article');
                 const content = source?.querySelector('.body');
                 if (!content) return;
+                // A card title can depend on the reader's permissions. Restore
+                // the original posted links before constructing a public quote.
+                const cards = content.querySelectorAll('[data-embed-source]');
+                function quotedBody() {
+                    if (!cards.length) return content.innerText.trim();
+                    const copy = content.cloneNode(true);
+                    copy.querySelectorAll('[data-embed-source]').forEach(node => node.replaceWith(node.dataset.embedSource));
+                    return copy.textContent.trim();
+                }
                 function selectedExcerpt() {
                     const selection = window.getSelection();
                     if (!selection || selection.isCollapsed ||
                         !content.contains(selection.anchorNode) || !content.contains(selection.focusNode)) return '';
+                    if (cards.length && Array.from(cards).some(node => selection.getRangeAt(0).intersectsNode(node))) return '';
                     return selection.toString().trim();
                 }
                 // Moving focus to the button can collapse an existing passage selection.
@@ -996,7 +1032,7 @@
                 trigger.addEventListener('pointerdown', () => { excerpt = selectedExcerpt(); });
                 trigger.addEventListener('click', event => {
                     event.preventDefault();
-                    const words = (event.detail && excerpt) || selectedExcerpt() || content.innerText.trim();
+                    const words = (event.detail && excerpt) || selectedExcerpt() || quotedBody();
                     excerpt = '';
                     if (!words) return;
                     const author = source.querySelector('.row strong,.row b')?.textContent.trim() || 'Guest';

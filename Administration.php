@@ -5,14 +5,14 @@ require_once __DIR__.'/AdminMembers.php';
 require_once __DIR__.'/AdminDownloads.php';
 
 const ADMIN_NAV=[
-    'Community'=>['admin'=>'Overview','admin-members'=>'Members','admin-forums'=>'Forums','admin-downloads'=>'Downloads',
-        'gallery-review'=>'Gallery review','reports'=>'Reports'],
-    'Publishing'=>['appearance'=>'Themes','pages'=>'Pages','menus'=>'Menus','events'=>'Events','gallery'=>'Albums',
+    'Community'=>['admin'=>'Overview','admin-members'=>'Members','group-access'=>'Group access','group-limits'=>'Group limits','admin-forums'=>'Forums','admin-downloads'=>'Downloads',
+        'gallery-review'=>'Gallery review','post-images'=>'Post images','reports'=>'Reports'],
+    'Publishing'=>['appearance'=>'Themes','blocks'=>'Blocks','pages'=>'Pages','menus'=>'Menus','events'=>'Events','gallery'=>'Albums',
         'clubs'=>'Clubs','blog-settings'=>'Blogs','blog-review'=>'Review entries','courses'=>'Courses'],
     'Moderation'=>['moderation'=>'Case history','polls'=>'Polls','status-review'=>'Member updates','feedback-review'=>'Comments & ratings','achievement-admin'=>'Achievements'],
     'Commerce'=>['commerce-admin'=>'Store settings','commerce-products'=>'Products','commerce-orders'=>'Orders'],
     'Configuration'=>['general'=>'General settings','security-review'=>'Security review','privacy-admin'=>'Privacy & requests','guard'=>'Registration & spam','email'=>'Email settings',
-        'storage'=>'File storage','imports'=>'Import forums','migration'=>'Migration review','admin-audit'=>'Activity log']
+        'site-controls'=>'IP blocks & embeds','storage'=>'File storage','imports'=>'Import forums','rss-import'=>'Import RSS','migration'=>'Migration review','admin-audit'=>'Activity log']
 ];
 
 function adminSection(string $route): bool {

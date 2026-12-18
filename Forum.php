@@ -10,10 +10,14 @@ require __DIR__.'/Views.php';
 require __DIR__.'/Appearance.php';
 require_once __DIR__.'/Themes.php';
 require_once __DIR__.'/AdminImports.php';
+require_once __DIR__.'/RssSchedules.php';
+require_once __DIR__.'/DownloadFollows.php';
+require_once __DIR__.'/GroupLimits.php';
 require_once __DIR__.'/ThemeImport.php';
 require_once __DIR__.'/Content.php';
 require_once __DIR__.'/Events.php';
 require_once __DIR__.'/Gallery.php';
+require_once __DIR__.'/PostImages.php';
 require_once __DIR__.'/Editor.php';
 require_once __DIR__.'/Accounts.php';
 require_once __DIR__.'/AccountActivation.php';
@@ -27,6 +31,8 @@ require_once __DIR__.'/Privacy.php';
 require_once __DIR__.'/Statuses.php';
 require_once __DIR__.'/Moderation.php';
 require_once __DIR__.'/Participation.php';
+require_once __DIR__.'/SiteControls.php';
+require_once __DIR__.'/Ads.php';
 
 header_remove('X-Powered-By');
 header('X-CommunityEx: ready');
@@ -127,6 +133,7 @@ function redirectTo(string $target): never {
 }
 function download(int $id): never {
     $f=fileFor($id);
+    if ($f['post']) requirePostImageVisible($id);
     session_write_close();
     $stream=null;
     $size=$f['bytes'];
@@ -135,18 +142,26 @@ function download(int $id): never {
         ensure($opened,'Media is not available on this installation.',404);
         [$stream,$size]=$opened;
     }
-    if ($f['download'] && !isset($_SERVER['HTTP_RANGE']) && $_SERVER['REQUEST_METHOD']==='GET'
-        && value("SELECT 1 FROM media WHERE file=? AND root='downloads'",[$id])) query('UPDATE downloads SET hits=hits+1 WHERE id=?',[$f['download']]);
     header("Content-Security-Policy: default-src 'none'; sandbox");
     header('Content-Type: application/octet-stream');
     header("Content-Disposition: attachment; filename=\"download\"; filename*=UTF-8''".rawurlencode($f['name']));
-    ob_end_clean();
+    // Reuse the response buffer for the final chunk so that a follow-up
+    // request immediately sees the new totals. Earlier chunks flush as we go.
+    ob_clean();
     $range=downloadRange($size,$_SERVER['HTTP_RANGE']??null);
-    if ($range!==null) {
-        if ($stream) sendStream($stream,...$range);
-        else sendChunks($f['digest'],...$range);
+    $complete=false;
+    if ($range!==null && $_SERVER['REQUEST_METHOD']==='GET') {
+        reserveGroupDownload($f);
+        $complete=$stream?sendStream($stream,...$range):sendChunks($f['digest'],...$range);
     }
     if ($stream) fclose($stream);
+    // Never hold a database write lock while transmitting a package. A failed
+    // statistics write must not append an error page to the completed response.
+    if ($complete && $size>0 && $f['download'] && !isset($_SERVER['HTTP_RANGE'])) {
+        try {recordDownload($f['download'],$id,intdiv(time(),86400));}
+        catch (Throwable) {error_log('CommunityEx: unable to save download statistics.');}
+    }
+    ob_end_flush();
     exit;
 }
 
@@ -164,6 +179,9 @@ try {
         setupWeb();
     }
     $db=connect();
+    checkClientNetwork();
+    expireTimedBans();
+    if ($requestPath==='' && ($_GET['p']??'')==='stripe-webhook') StripeCheckout::webhook($secure);
     $friendly=setting('friendly_urls','0')==='1';
     FriendlyUrls::dispatch($requestPath,$friendly);
     refreshViewer();
@@ -206,7 +224,7 @@ try {
         if (in_array($action,['import-preview','import-apply'],true)) redirectTo(adminImportAction($action));
         if ($action==='test-email') redirectTo(testAdminEmail());
         if ($action==='editor-preview') editorPreview();
-        if (str_starts_with($action,'two-step-') || $action==='password' ||
+        if (str_starts_with($action,'two-step-') || in_array($action,['password','delete-reply','delete-topic'],true) ||
             ($action==='privacy-case' && ($_POST['decision']??'')==='release')) throttle('security:'.$me['id'],10,300);
         screenPost($action);
         if (in_array($action,['create','reply','send','gallery-upload'],true)) throttle('publish:'.$me['id'],15,60);
@@ -221,14 +239,18 @@ try {
             Assurance::event($action,$actor,$target);
             return $next;
         });
+        if ($action==='commerce-pay') StripeCheckout::launch($target,member());
         redirectTo($dest);
     }
     ensure(in_array($_SERVER['REQUEST_METHOD'],['GET','HEAD'],true),'Method not allowed.',405);
     if ($me && $me['seen']<time()-300) query('UPDATE users SET seen=? WHERE id=?',[time(),$me['id']]);
+    if ($route==='sitemap') serveSeoSitemap();
+    if ($route==='rss') serveSeoRss();
+    if (in_array($route,['art','gallery-file','file','preview','theme-css'],true)) header('X-Robots-Tag: noindex, nofollow');
     if ($route==='art') serveArt(param('slot'));
     if ($route==='theme-css') themeStylesheet($id);
     if ($route==='gallery-file') serveGalleryFile($id,param('size','photo'));
-    if ($route==='preview') previewImage($id);
+    if ($route==='preview') postImageOrPreview($id);
     if ($route==='file') download($id);
     if ($route==='jump') redirectTo(postUrl($id));
     render($route,$id);
@@ -244,7 +266,8 @@ try {
     }
     if (Assurance::restricted() && isset($action) && $status>=500) sessionFor(null);
     http_response_code($status);
+    header('X-Robots-Tag: noindex, nofollow');
     $msg=$e instanceof Problem ? $e->getMessage() : 'Something went wrong. Please try again.';
     echo '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CommunityEx</title><link rel="stylesheet" href="theme.css"><main class="wrap narrow"><section class="card pad"><h1>'.esc($msg).'</h1><p><a href="./">Back to forums</a> &nbsp; <a href="?p=login">Sign in</a></p></section></main></html>';
 }
-echo FriendlyUrls::html(ob_get_clean());
+echo forumContentPolicy(FriendlyUrls::html(ob_get_clean()));

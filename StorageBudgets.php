@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/GroupLimits.php';
 
 const STORAGE_MIB=1048576;
 
@@ -77,8 +78,9 @@ function chargeMemberUpload(int $member,int $submitted,int $additional): void {
     ensure($member>0,'Sign in to upload files.',403);
     $day=intdiv(time(),86400);
     $used=(int)value('SELECT bytes FROM member_upload_usage WHERE member=? AND day=?',[$member,$day]);
-    $limit=$budget['daily_mib']*STORAGE_MIB;
-    ensure(!$limit || $submitted<=$limit-$used,
+    $limit=groupDailyLimit($budget['daily_mib'],memberGroupLimits($member)['upload_mib']);
+    ensure($limit!==0,'Uploads are unavailable for your group.',403);
+    ensure($limit===null || $submitted<=$limit*STORAGE_MIB-$used,
         'This upload would exceed your daily allowance. Try a smaller file or wait until midnight UTC.',429);
     // Keep only the last active UTC day per account. Count uploads while the
     // daily limit is off so re-enabling it cannot issue a second allowance.

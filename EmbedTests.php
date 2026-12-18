@@ -1,0 +1,125 @@
+<?php
+declare(strict_types=1);
+if (PHP_SAPI!=='cli') {http_response_code(404);exit;}
+require_once __DIR__.'/Views.php';
+require_once __DIR__.'/Editor.php';
+
+function embedTests(string $dir): void {
+    global $db,$boards;
+    $previous=[$db??null,$boards??[]];
+    $site=$dir.'/embeds-'.bin2hex(random_bytes(10));
+    ensure(mkdir($site,0700),'Cannot create embed fixture.');
+    $env=[];
+    foreach (['CX_DATA'=>$site,'CX_HTTPS'=>null,'CX_LOCAL_ONLY'=>'1','CX_SECURITY_PROFILE'=>'standard',
+        'CX_CAPTCHA_MODE'=>'off','CX_CHALLENGE_LOGIN'=>null,'CX_AUDIT_KEY'=>null] as $key=>$v) {
+        $env[$key]=getenv($key);
+        putenv($v===null?$key:$key.'='.$v);
+    }
+    try {
+        $db=connect(true);
+        $password=bin2hex(random_bytes(16));
+        $member=['name'=>'Writer','role'=>'member','joined'=>1,'email'=>'writer@example.test','password'=>passwordFor($password)];
+        $member['id']=add('users',$member);
+        add('boards',['name'=>'Public & open','access'=>'public']);
+        add('boards',['name'=>'Members','access'=>'members']);
+        add('boards',['name'=>'Inside','access'=>'public','parent'=>2]);
+        add('boards',['name'=>'Team','access'=>'groups']);
+        add('teams',['name'=>'Private team']);
+        add('grants',['board'=>4,'team'=>1]);
+        foreach ([1,2,3,4,1,1] as $i=>$board) {
+            $topic=add('topics',['board'=>$board,'title'=>$i===0?'Forum & <first>':'Discussion '.($i+1),
+                'created'=>1,'updated'=>1,'hidden'=>(int)($i===4)]);
+            add('posts',['topic'=>$topic,'body'=>'Never expand a post excerpt','created'=>1,'hidden'=>(int)($i===5)]);
+        }
+        $boards=accessible(null);
+        $url='https://board.example.test/community/';
+        $video='https://www.youtube.com/watch?v=Abc_dE-1234';
+        $topic=$url.'?p=topic&id=1';
+        $card=static fn(string $raw):string=>bodyHtml($raw,true);
+        $hasTopic=static fn(string $raw):bool=>str_contains($card($raw),'class="post-topic"');
+        $hasVideo=static fn(string $raw):bool=>str_contains($card($raw),'data-load-video=');
+        check(!$hasTopic($topic) && !$hasVideo($video),'absolute forum links need a site URL and YouTube defaults off');
+        configure('seo_url',$url);
+        $html=$card($topic);
+        check(str_contains($html,'Forum &amp; &lt;first&gt;') && str_contains($html,'Public &amp; open') &&
+            !str_contains($html,'Never expand'),'only escaped topic and board labels');
+        $lines="?p=topic&id=1\n./?p=topic&id=1&page=2\n/community/topic/1/\n".$url.'topic/1/page/2/';
+        check(substr_count($card($lines),'class="post-topic"')===4,'query links, root-relative mounts and friendly pagination');
+        check(substr_count($card(str_repeat("topic/1/\n",25)),'class="post-topic"')===4,'bounded previews in link-heavy posts');
+        foreach (['https://other.example.test/community/topic/1/','https://board.example.test/topic/1/',
+            '//board.example.test/community/topic/1/','?p=topic&id=1&id=2','?p=topic&id=01','?p=topic&id=1&token=unknown',
+            'topic/9223372036854775808/','/community/../topic/1/','https://board.example.test@external.example.test/community/topic/1/'] as $bad)
+            check(!$hasTopic($bad),'ignore unrecognized or off-site routes');
+        $restricted="?p=topic&id=2\ntopic/3/\ntopic/4/";
+        check(!$hasTopic($restricted) && !str_contains($card($restricted),'Discussion'),'guest cannot expand members, nested or team content');
+        $boards=accessible($member);
+        check(substr_count($card($restricted),'class="post-topic"')===2,'member sees only allowed topics');
+        add('membership',['user'=>1,'team'=>1]);
+        $boards=accessible($member);
+        check(substr_count($card($restricted),'class="post-topic"')===3,'team grant respects full board ancestry');
+        $boards=accessible(['id'=>1,'role'=>'admin']);
+        check(!$hasTopic("topic/5/\ntopic/6/\ntopic/99/"),'hidden topics and hidden-only discussions never expand');
+        $boards=accessible(null);
+        check(!$hasTopic($restricted),'no title reuse after switching readers');
+        configure('embed_forum','0');
+        check(!$hasTopic($topic) && str_contains($card($topic),'<a href='),'forum switch leaves ordinary links');
+        configure('embed_forum','1');
+        configure('embed_youtube','1');
+        foreach ([$video,$video.'&t=15s','https://youtu.be/Abc_dE-1234?si=abc','https://www.youtube.com/shorts/Abc_dE-1234',
+            'https://www.youtube.com/embed/Abc_dE-1234'] as $input) {
+            $html=$card($input);
+            check(str_contains($html,'data-load-video="Abc_dE-1234"') && !preg_match('/<(iframe|img|a |script)| src=/i',$html),
+                'video has a consent button, no preloaded third-party resource');
+        }
+        foreach (['https://www.youtube.com.example.test/watch?v=Abc_dE-1234','https://www.youtube.com@another.example.test/watch?v=Abc_dE-1234',
+            'http://youtu.be/Abc_dE-1234','https://youtu.be/a','https://youtu.be/Abc_dE-12345','https://youtube.com/watch?v=Abc_dE-1234',
+            $video.'&v=Abc_dE-1234',$video.'#invalid',$video.'/extra','https://www.youtube.com:443/watch?v=Abc_dE-1234'] as $input)
+            check(!$hasVideo($input),'accept only canonical HTTPS YouTube hosts and one valid video identifier');
+        $fence=str_repeat(chr(96),3);
+        foreach ([$topic,$video] as $input) {
+            $prose="Before $input\n> $input\n- $input\n# $input\n[caption]($input)\n$fence\n$input\n$fence";
+            check(!str_contains($card($prose),'data-embed-source=') && !str_contains(bodyHtml($input),'data-embed-source='),
+                'no expansions in prose, quotes, lists, headings, code, labelled links or other application content');
+        }
+        putenv('CX_SECURITY_PROFILE=restricted');
+        check(!$hasVideo($video),'restricted mode overrides external embeds');
+        putenv('CX_SECURITY_PROFILE=standard');
+        $body=$topic."\n".$video."\n".$url.'topic/2/';
+        query('UPDATE posts SET body=? WHERE id=1',[$body]);
+        if (is_file(__DIR__.'/public/index.php')) {
+            withServer($site,static function(string $base) use($password,$body) {
+                $guest=new TestClient($base);
+                $shown=$guest->request('?p=topic&id=1');
+                check(str_contains($shown,'class="post-topic"') && !str_contains($shown,'Discussion 2') &&
+                    str_contains($shown,'data-load-video='),'guest sees public card and video prompt only');
+                check(str_contains($guest->headers,'https://www.youtube-nocookie.com'),'topic policy allows the opt-in player');
+                $client=new TestClient($base);
+                $client->request('?p=login');
+                $client->action('login',['email'=>'writer@example.test','password'=>$password]);
+                $client->request('?p=topic&id=1');
+                foreach (['message','content','post'] as $context) {
+                    $result=json_decode($client->action('editor-preview',compact('context','body'),200),true,512,JSON_THROW_ON_ERROR);
+                    check(str_contains($result['html'],'Discussion 2')===($context==='post') &&
+                        str_contains($result['html'],'data-load-video=')===($context==='post'),'only forum preview resolves allowed links');
+                }
+                configure('embed_youtube','0');
+                $shown=$guest->request('?p=topic&id=1');
+                check(!str_contains($shown,'data-load-video=') && !str_contains($guest->headers,'www.youtube-nocookie.com'),
+                    'disabling videos removes player prompts and frame permission');
+            });
+        }
+        check(value('SELECT body FROM posts WHERE id=1')===$body,'previews preserve original text');
+        verifyDatabase();
+        echo "Forum link cards, board visibility, YouTube click-to-load and preview checks passed.\n";
+    } finally {
+        [$db,$boards]=$previous;
+        foreach ($env as $key=>$v) putenv($v===false?$key:$key.'='.$v);
+        clearTestDir($site);
+    }
+}
+
+if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
+    require_once __DIR__.'/tests.php';
+    embedTests(sys_get_temp_dir());
+    echo "PASS $checks assertions.\n";
+}

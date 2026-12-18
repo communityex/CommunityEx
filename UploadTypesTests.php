@@ -115,7 +115,11 @@ function uploadTypesTests(string $dir): void {
             check(!glob($site.'/files/*.blob') && value('SELECT count(*) FROM posts')===1,'disabled or mislabeled files roll back before writing any bytes');
             $member->action('reply',$reply+['attachment'=>$picture]);
             $pictureId=value("SELECT id FROM files WHERE name='pixel.gif'");
-            check(value('SELECT count(*) FROM native_files')===1 && $member->request('?p=preview&id='.$pictureId)===$gif,'allowed image and private store');
+            check(value('SELECT count(*) FROM native_files')===1 && $member->request('?p=file&id='.$pictureId)===$gif,'allowed image and private store');
+            if (str_contains($member->request('?p=topic&id='.$topicId),'?p=preview&amp;id='.$pictureId.'&amp;size=thumb')) {
+                $rendered=$member->request('?p=preview&id='.$pictureId);
+                check($rendered!==$gif && getimagesizefromstring($rendered)['mime']==='image/png','GIF becomes a static PNG preview');
+            } else $member->request('?p=preview&id='.$pictureId,null,404);
             $guest->request('?p=preview&id='.$pictureId,null,404);
             $policy([]);
             check(!postFormats() && setting('attachment_store')==='local','disable all without changing storage');

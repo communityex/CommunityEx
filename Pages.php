@@ -55,19 +55,17 @@ function boardList(?int $parent=null): void {
             </div><?php endforeach;?></section><?php
     }
 }
-function sideBar(): void {
+function latestActivityPanel(string $title): void {
     global $scope,$boards;
-    $latest=rows("SELECT t.id,t.title,t.updated,t.board,(SELECT COUNT(*) FROM posts WHERE topic=t.id AND hidden=0) n
+    $latest=rows("SELECT t.id,t.title,t.updated,t.board
         FROM topics t WHERE t.board IN ($scope) AND t.hidden=0 AND EXISTS(SELECT 1 FROM posts WHERE topic=t.id AND hidden=0) ORDER BY t.updated DESC,t.id DESC LIMIT 5");
-    ?><aside class="stack">
-    <section class="card pad highlights"><h2><?=icon('activity')?>Latest activity</h2>
+    ?><section class="card pad highlights"><h2><?=icon('activity')?><?=esc($title)?></h2>
     <?php if (!$latest) echo '<p class="muted">New topics will appear here.</p>';
     foreach ($latest as $t):?>
     <div class="highlight"><a href="?p=topic&amp;id=<?=$t['id']?>"><?=esc($t['title'])?></a>
     <div class="muted row"><span class="clip"><?=esc($boards[$t['board']]['name'])?></span><span>·</span><?=ago($t['updated'])?></div></div>
     <?php endforeach;?><a class="more" href="?p=activity">All activity <?=icon('next',14)?></a></section>
-    <?php eventPanel();topDownloadsPanel();memberStatsPanel();?>
-    </aside><?php
+    <?php
 }
 function homePage(): void {
     global $me,$admin,$boards;
@@ -79,11 +77,20 @@ function homePage(): void {
     <?php if ($admin):?><a href="?p=admin" class="btn soft"><?=icon('tool',16)?>Manage</a><?php endif;?>
     <?php if ($me):?><a href="?p=saved" class="btn soft"><?=icon('save',16)?>Saved</a><?php endif;?>
     <?php if (boardChoices()) echo newTopic();?></div></div>
-    <?php endif;?><div class="columns"><div class="stack"><?php
+    <?php endif;
+    $sidebar=sideBar('home');
+    if ($sidebar!=='') echo '<div class="columns">';
+    ?><div class="stack"><?php
     if ($midnight && !$sky) featureBanner();
     if ($boards) boardList();
     else echo '<section class="card pad"><h2>'.($admin?'Set up your community':'No visible forums yet').'</h2><p>'.($admin?'Create a category and a discussion forum, or use the command-line importer before adding any forums.':'Check back later or sign in to see member areas.').'</p><a class="btn primary" href="?p='.($admin?'admin':'login').'">'.($admin?'Manage forums':'Sign in').'</a></section>';
-    ?></div><?php sideBar();?></div><?php
+    ?></div><?php if ($sidebar!=='') echo $sidebar.'</div>';
+}
+function forumBoardPage(int $id,string $title): void {
+    $sidebar=sideBar('board');
+    if ($sidebar!=='') echo '<div class="columns"><div>';
+    topicsPage('board',$id,$title);
+    if ($sidebar!=='') echo '</div>'.$sidebar.'</div>';
 }
 function topicsPage(string $route,int $id,string $title): void {
     global $boards,$scope,$staff,$me,$offset;
@@ -95,9 +102,11 @@ function topicsPage(string $route,int $id,string $title): void {
         $params[]=$id;
         $extra=isset(boardChoices()[$id])?newTopic($id):'';
         if ($me) $extra.=actionBtn('watch',$id,value('SELECT 1 FROM board_follows WHERE board=? AND user=?',[$id,$me['id']])?'Following forum':'Follow forum','bell');
+        $extra.=seoBoardFeedLink($id);
         $order='t.pinned DESC,'.$order;
     } elseif (in_array($route,['saved','following'])) {
         $table=$route==='saved'?'bookmarks':'follows';
+        if ($route==='following') $extra=downloadFollowingLink();
         $cond.=" AND EXISTS(SELECT 1 FROM $table WHERE topic=t.id AND user=?)";
         $params[]=member();
     } elseif ($route==='search') {
@@ -115,6 +124,14 @@ function topicsPage(string $route,int $id,string $title): void {
         }
     }
     titleBar($title,$extra);
+    if ($route==='following') {
+        $watched=rows("SELECT b.id,b.name FROM board_follows f JOIN boards b ON b.id=f.board WHERE f.user=? AND b.id IN ($scope) ORDER BY b.name",[$me['id']]);
+        if ($watched) {
+            echo '<section class="card pad"><h2>Forums you follow</h2><div class="tools filters">';
+            foreach ($watched as $row) echo '<a class="btn soft" href="?p=board&amp;id='.$row['id'].'">'.esc($row['name']).'</a>';
+            echo '</div></section><h2>Topics you follow</h2>';
+        }
+    }
     if ($route==='board') {
         echo '<p class="muted">'.esc($b['description']).'</p>';
         boardList($id);
@@ -200,7 +217,7 @@ function discussion(int $id): void {
         if ($t['answer']===$pid) echo '<span class="badge">Solution</span>';?>
         <div class="muted"><?=ago($p['created'])?><?=$p['edited']?' · Edited':''?></div></div>
         <a class="muted" href="?p=jump&amp;id=<?=$pid?>">#<?=$offset+$idx+1?></a></div>
-        <div class="body"><?=bodyHtml($p['body'])?></div>
+        <div class="body"><?=bodyHtml($p['body'],true)?></div>
         <?php attachments('post',$pid);?>
         <div class="tools postbar">
         <?php foreach ($likes as $like) echo '<span class="badge">'.esc($like['label']).' '.$like['n'].'</span>';
@@ -210,7 +227,7 @@ function discussion(int $id): void {
             if ($write && ($staff || $p['author']===$me['id'])) echo '<a href="?p=edit&amp;id='.$pid.'">Edit</a>';
             if ($staff) echo actionBtn('moderate',$pid,$p['hidden']?'Restore':'Hide','','plain').actionBtn('answer',$pid,$t['answer']===$pid?'Unmark solution':'Mark solution','','plain');
             ?><details><summary>Report</summary><?=form('report',$pid).input('reason','Reason','','text',500)?><button class="soft">Submit report</button></form></details><?php endif;?>
-        </div></article><?php endforeach;
+        </div><?php if ($admin) replyRemovalControls($t,$p,$offset+$idx===0);?></article><?php endforeach;
     pagination($pages);
     if ($write) {
         echo '<section class="card pad" id="reply">'.form('reply',$id);
@@ -332,7 +349,7 @@ function reviewPage(string $route): void {
     $uid=member();
     $reports=$route==='reports';
     ensure(!$reports || $staff,'Staff only.',403);
-    titleBar($reports?'Reports':'Notifications',$reports?'':actionBtn('read',0,'Mark all read'));
+    titleBar($reports?'Reports':'Notifications',$reports?'':downloadFollowingLink().actionBtn('read',0,'Mark all read'));
     $sql=$reports?'SELECT f.post,f.reason,t.title FROM flags f JOIN posts p ON p.id=f.post JOIN topics t ON t.id=p.topic WHERE f.closed=0':
         "SELECT a.post,a.seen,t.title FROM alerts a JOIN posts p ON p.id=a.post JOIN topics t ON t.id=p.topic WHERE a.user=? AND t.hidden=0 AND p.hidden=0";
     $sql.=" AND t.board IN ($scope)";
