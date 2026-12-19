@@ -218,7 +218,7 @@ function menuUrl(array $r,int $homepage=0): ?string {
         return $d && isset($list[$d['collection']]) && ($admin || (!$d['paid'] && !$d['hidden']))?'?p=downloads&id='.$id:null;
     }
     return match($kind) {
-        'donate'=>donationVisible()?'?p=donate':null,
+        'donate'=>(donationVisible() || (empty($r['parent']) && importedDonationInfo()!==null))?'?p=donate':null,
         'store'=>commerceDirectoryVisible()?'?p=shop':null,
         'subscriptions'=>$me && (commerceDirectoryVisible() || value('SELECT 1 FROM billing_customers WHERE member=?',[$me['id']]))?'?p=subscriptions':null,
         'leaderboard'=>achievementDirectoryVisible()?'?p=leaderboard':null,
@@ -268,7 +268,15 @@ function siteNavigation(string $route,?array $homepage=null): void {
         }
         $links=$ordered;
     }
+    // Keep a leading imported Donate entry first even when stock links are appended.
+    $leading='';
+    if ($links && $mode==='append' && setting('imported_navigation')==='1'
+        && str_starts_with($links[0],'<a href="?p=donate"')) {
+        $leading=array_shift($links);
+        if ($moreSlot!==null) --$moreSlot;
+    }
     echo '<nav class="row tabs" aria-label="'.cxHtml('Main navigation').'">';
+    echo $leading;
     // An empty or entirely private custom menu must never strand visitors.
     if ($mode==='custom' && $links) {
         if ($homepage && !isset($forumLinks[0]))

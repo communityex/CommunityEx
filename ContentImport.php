@@ -80,7 +80,7 @@ final class ContentProjection {
             'forums/forums/topic'=>$id?['topic',(string)$id]:$unknown,
             'downloads/downloads/browse'=>$id?['category',(string)$id]:['downloads',''],
             'downloads/downloads/view'=>$id?['download',(string)$id]:$unknown,
-            'nexus/store/store'=>$cat===4?['support','4']:['store',$cat?(string)$cat:''],
+            'nexus/store/store'=>['store',$cat?(string)$cat:''],
             'core/discover/discover'=>['activity',''],
             'core/search/search'=>['search',''],
             'core/online/online'=>['online',''],
@@ -152,6 +152,9 @@ function projectMenuItems(iterable $menu,array $words,array $pageTitles): Genera
         $config=ContentProjection::json($row['config']??null);
         [$kind,$target]=ContentProjection::destination((string)($row['app']??''),(string)($row['extension']??''),$config);
         $label=trim($words['menu_item_'.$id]??'');
+        // Category numbers are chosen by each community. The label disambiguates
+        // a donation link from an ordinary store link with the same category ID.
+        if ($kind==='store' && preg_match('/^(?:donate|donations?|contribute|support us|spenden|donar|faire un don|dona|doneren|doar)$/iuD',$label)) $kind='donate';
         if ($label==='' && $kind==='page') $label=trim($pageTitles[$target]??'');
         if ($label==='') $label=match ($kind) {
             'dropdown'=>"Menu $id",'unmapped','external'=>"Link $id",'page'=>"Page $target",

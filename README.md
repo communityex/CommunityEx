@@ -1,6 +1,6 @@
 # CommunityEx
 
-**Self-hosted PHP forum software · 0.3.23**
+**Self-hosted PHP forum software · 0.3.24**
 
 [Administrator manual](ADMINISTRATOR.md) · [Developer manual](DEVELOPER.md) · [Try the public demo](https://communityex.org/) · [Languages](#languages) · [Install](#install-communityex) · [Upgrade](UPGRADE.md) · [Import a forum](#import-a-forum) · [Security](SECURITY.md) · [Review and testing](#what-was-reviewed-and-what-worked)
 
@@ -160,7 +160,7 @@ Sign in to the forum with an administrator account and select **Administration**
 
 **Moving from 0.3.18 or earlier?** Start with the [one-time upgrade procedure](UPGRADE.md#first-upgrade-from-older-releases). For subsequent releases, see [Update from GitHub or a ZIP](UPGRADE.md#update-from-github-or-a-zip).
 
-**Back up with the installed release before connecting newer code.** The 0.3.23 release retains schema 20 used by all four engines from 0.3.7 through 0.3.20. It also keeps SQLite schema 20 from 0.3.5 and 0.3.6. It upgrades 0.3.4 from schema 19 to 20. Direct upgrades also support 0.3.2 and 0.3.3 (schema 18), 0.3.1 (schema 17), 0.3.0 (schema 16) and 0.1.0 and 0.2.0 (schema 8). The first connection to an older database runs the migration, even during `php console.php check`. Changing `CX_DB_DRIVER` does not convert an installed database.
+**Back up with the installed release before connecting newer code.** The 0.3.24 release retains schema 20 used by all four engines from 0.3.7 through 0.3.20. It also keeps SQLite schema 20 from 0.3.5 and 0.3.6. It upgrades 0.3.4 from schema 19 to 20. Direct upgrades also support 0.3.2 and 0.3.3 (schema 18), 0.3.1 (schema 17), 0.3.0 (schema 16) and 0.1.0 and 0.2.0 (schema 8). The first connection to an older database runs the migration, even during `php console.php check`. Changing `CX_DB_DRIVER` does not convert an installed database.
 
 Pause traffic and jobs. For SQLite, run `php console.php backup /private/before.sqlite` with a new private filename. For a server database, use the [native backup and restore tools](UPGRADE.md#server-database-snapshot). Save external media, configuration, keys and the matching code separately. Rehearse a restore. With `CX_DATA` set to the intended installation, run `php console.php chat-setup` from the new release to prepare chat storage, then `php console.php build` and `php console.php check`. Skip the fresh installer and core import during upgrades. See [Upgrade and rollback](UPGRADE.md) for the full sequence and recovery checks.
 
@@ -292,6 +292,10 @@ Under **Administration → Publishing → Blocks**, use [Safe HTML](BLOCKS.md#sa
 A private migration rehearsal used an Invision Community 5.1.1 backup. Other source adapters were exercised with synthetic fixtures. Windows testing with PHP 8.5 covered installation, imports, rollback, member and administrator workflows, private conversations, file permissions and moderation. Earlier layout checks used Chromium at widths from 320 to 1440 pixels and included editor testing in Brave. Browser coverage varies by feature.
 
 The 0.3.2 suite included synthetic checks for forum search permissions, post validation, sign-in and publishing limits, administrator review queues, guest statistics caching and opt-in email delivery. Notification tests capture messages in memory. Earlier tests covered a schema 16 upgrade, UTC download history, reader-specific topic cards, site controls and local HTTP requests. Stripe Checkout and Stripe Tax tests used simulated provider responses and signed test events. No live charges were made. Provider configuration, real webhook delivery and tax treatment still require operator verification.
+
+### Import checks for 0.3.24
+
+Two full Invision 5 rehearsals checked the original submitter IDs for 2,375 downloads, guest permissions, one-time donation labels and calendar rendering. Both preserved 243 events, including nine administrator drafts. The player-enabled run rendered 164 YouTube references as click-to-load controls. The other kept the links. A missing discussion has no local destination. Check external video availability and custom menu entries on your own installation.
 
 ### Import checks for 0.3.23
 

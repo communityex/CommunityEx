@@ -1,6 +1,6 @@
 # Migrating a self-hosted forum to CommunityEx
 
-For the CommunityEx 0.3.23 release, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in your selected database. SQLite is the installer default. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
+For the CommunityEx 0.3.24 release, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in your selected database. SQLite is the installer default. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
 
 **Check quotas before opening the forum.** SQL import previews list recognized group limits and rules needing review. Compare units, time windows and memberships in [Group limits](GROUP-LIMITS.md#import-group-quotas). For a previous import, [regenerate the snapshot and preview only the quotas](GROUP-LIMITS.md#existing-imports).
 
@@ -102,6 +102,13 @@ If detection finds several matches, choose the platform and enter the exact pref
 On 64-bit PHP the default shared browser budget is 8 GiB. Set `CX_IMPORT_UPLOAD_BYTES` in the web service environment to a decimal byte count, for example `17179869184` for 16 GiB, or `0` to disable browser uploads. When free space can be measured, the upload check leaves at least 64 MiB free. Reserve additional space for conversion. Finished browser uploads count until removed from the inbox. Partial transfers reserve their full size. Up to 16 partial transfers can coexist. A new upload clears expired partials. Each administrator can make 24 start requests in ten minutes.
 
 Each request carries at most 4 MiB of file data, further limited by positive PHP `upload_max_filesize` and `post_max_size` settings with 8 KiB reserved for form overhead in the latter. HTTP 413 reduces the part size down to 4 KiB. Enable `file_uploads` and allow at least one file per request. Use the inbox if the proxy or PHP cannot accept even a small part. Keep public posting limits unchanged.
+
+### Preview events, downloads and donations
+
+- **Calendar** preserves recognized YouTube links. **Enable click-to-load YouTube players on this site** also affects posts and downloads. Local-only imports preselect it when there is no existing preference. Leaving it unchecked preserves the site setting. Loading a player sends the visitor’s IP address and site origin to YouTube.
+- **Discussion links** are rebuilt from imported topic IDs for the current reader. Page numbers are bounded by the available posts. A missing or inaccessible discussion receives no local link.
+- **Download authors** follow the original submitter through the member mapping, including a linked installer account. Anonymous submitters remain anonymous.
+- **Donate** can appear as the first imported public link even while checkout is closed. The SQL importer can display eligible public, one-time contribution names from a top-level store category. It does not activate billing, import subscriptions or reconnect a gateway. See [donations](DONATIONS.md) for campaign settings.
 
 ### Review Invision import options
 

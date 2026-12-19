@@ -149,9 +149,38 @@ function donationAdminPage(): void {
     echo '</aside></div>';
 }
 
+// Imported donation links may be public before checkout is configured. A
+// disabled link, a private menu or an edited campaign must never reopen it.
+function importedDonationInfo(): ?array {
+    if (setting('imported_navigation')!=='1' || setting('navigation','append')==='standard' ||
+        (int)donationSettings()['revision']!==1 || donationSettings()['enabled']) return null;
+    foreach (query("SELECT l.original FROM menu_items m JOIN legacy l ON l.local_id=m.id AND l.kind='menuItems'
+        WHERE m.kind='donate' AND m.enabled=1 AND m.access='public' AND m.parent IS NULL AND m.revision=2
+        ORDER BY m.position,m.id") as $row) {
+        $o=json_decode($row['original'],true,16);
+        if (($o['kind']??'')!=='donate' || ($o['audience']??null)!=='*' || !empty($o['parent'])) continue;
+        return ['options'=>is_array($o['contributions']??null)?array_slice($o['contributions'],0,24):[]];
+    }
+    return null;
+}
+
 function donatePage(): void {
     global $me;
-    ensure(donationVisible(),'Page unavailable.',404);
+    if (!donationVisible()) {
+        $info=importedDonationInfo();
+        ensure($info!==null,'Page unavailable.',404);
+        titleBar(cxText('Donate'));
+        echo '<section class="card pad stack"><h2>Support '.esc(setting('title','CommunityEx')).'</h2>';
+        if ($info['options']) {
+            echo '<ul>';
+            foreach ($info['options'] as $name) if (is_string($name)) echo '<li>'.esc($name).'</li>';
+            echo '</ul>';
+        }
+        echo '<p>Online donations are currently closed.</p>';
+        if (!empty($GLOBALS['admin'])) echo '<a class="btn soft" href="?p=commerce-donations">Donation settings</a>';
+        echo '</section>';
+        return;
+    }
     $s=donationSettings();
     $products=donationProducts();
     $plans=donationPlans();

@@ -60,7 +60,7 @@ function contentProjectionTests(string $dir): void {
         ['?app=downloads&module=downloads&controller=view&id=17','download','17'],
         ['/index.php?app=forums&module=forums&controller=topic&id=19&tracking=omit-marker','topic','19'],
         ['app=forums&module=forums&controller=forum&id=43','board','43'],
-        ['app=nexus&module=store&controller=store&cat=4','support','4'],
+        ['app=nexus&module=store&controller=store&cat=4','store','4'],
         ['https://example.org/guide','external','https://example.org/guide'],
         ['http://example.org/guide','unmapped',''],
         ['https://user:password@example.org','unmapped',''],
@@ -77,6 +77,13 @@ function contentProjectionTests(string $dir): void {
         $result=iterator_to_array(projectMenuItems([$raw],['menu_item_20'=>'Guide'],[]))[0];
         check($result['kind']===$kind && $result['target']===$target && !str_contains(json_encode($result),'omit-marker'),"custom destination $n");
         check($result['newTab'] && !$result['restricted'] && $result['label']==='Guide',"custom menu options $n");
+    }
+    foreach ([4,27] as $category) {
+        $row=['id'=>8,'app'=>'core','extension'=>'CustomItem','permissions'=>'*','config'=>json_encode([
+            'menu_custom_item_url'=>'app=nexus&module=store&controller=store&cat='.$category])];
+        $item=iterator_to_array(projectMenuItems([$row],['menu_item_8'=>'Donate'],[]))[0];
+        check($item['kind']==='donate' && $item['target']===(string)$category && $item['audience']==='*',
+            'Donation links follow the label and preserve the selected store category');
     }
     $language=getenv('CX_LANGUAGE_ID');
     putenv('CX_LANGUAGE_ID=1');

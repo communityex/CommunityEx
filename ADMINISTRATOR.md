@@ -1,4 +1,4 @@
-# CommunityEx 0.3.23 administrator guide
+# CommunityEx 0.3.24 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
@@ -28,7 +28,7 @@ The administrator controls community settings in the browser. The server operato
 
 **Software updates.** Under **Configuration → Software updates**, review the current stable release or choose **Check GitHub now**. Clear the daily check option to pause automatic checks. **Hide this release** suppresses just that version for your account. Visit Software updates to bring it back. Before installing from GitHub or a named ZIP, stop other jobs, verify a full backup and confirm the administrator password. Read [setup, offline verification and recovery](UPGRADE.md#update-from-github-or-a-zip) first. Updates can migrate your database. The notice alone never starts installation.
 
-**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). The 0.3.23 release retains schema 20 used by all four engines in 0.3.7 through 0.3.20. SQLite sites on 0.3.5 and 0.3.6 also use schema 20. The first connection to an older database can migrate it, including a connection made by `check`. Drain traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php chat-setup` to prepare chat storage, then `php console.php build` and `php console.php check`. Keep the existing installation and skip the fresh installer and core import.
+**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). The 0.3.24 release retains schema 20 used by all four engines in 0.3.7 through 0.3.20. SQLite sites on 0.3.5 and 0.3.6 also use schema 20. The first connection to an older database can migrate it, including a connection made by `check`. Drain traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php chat-setup` to prepare chat storage, then `php console.php build` and `php console.php check`. Keep the existing installation and skip the fresh installer and core import.
 
 **Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only. Invision add-ons cannot run here. The importer does not convert plugin code. Identify which functions you still need, find or commission a [native package](ADDONS.md) and arrange separate data mapping where necessary.
 
@@ -231,6 +231,14 @@ Open **Administration → Community → Chat**. Enable [voice notes](VOICE-NOTES
 4. **Disable** keeps stored data. To upgrade, disable dependent packages first, have the operator replace the package with a reviewed higher version and refresh PHP's cache, then select **Update**. Check the options and enable dependencies first. **Uninstall** permanently removes the package's managed settings and stored data. The files remain on disk.
 
 Use **Pause all add-ons** to suspend packages without changing their individual settings. For recovery, the operator can set `CX_ADDONS_OFF=1` and reload the web workers and apply the setting to scheduled tasks. The restricted profile also pauses packages. Consult [package recovery](ADDONS.md#recovery) before resuming.
+
+### Check an imported calendar and catalogue
+
+Open a public event while signed out. A discussion link appears only if its destination is available to that reader. Use **Administration → Embedded content** to offer click-to-load YouTube players. You can also choose this during an Invision import. A visitor must press the player button before the browser contacts YouTube.
+
+Look for **By** on download details, listings and Top Downloads. The displayed name belongs to the submitter. Profile links follow profile visibility. Anonymous files and blocked authors have no byline. The Listing only badge in Top Downloads means visitors can view the listing while package delivery remains restricted. The sidebar omits thumbnails for these listings. Approved screenshots can still appear on the detail page.
+
+Check the first navigation link if the original store had a Donate category. An imported public Donate entry can show a read-only list of eligible one-time contribution names. Disable its menu entry to hide the information page. Configure a campaign and review store access separately before accepting contributions.
 
 ## Set audiences and publish
 

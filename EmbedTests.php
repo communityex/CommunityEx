@@ -91,6 +91,23 @@ function embedTests(string $dir): void {
                 check(!$hasVideo($convert($markup)),'no auto-embeds from unrelated or quoted markup');
         }
         check($hasVideo(importedDownloadText('<ul><li>'.$frame.'</li></ul>')),'video-only item remains playable');
+        // An imported forum link may include a page, or be a topic iframe.
+        // The event keeps plain text. Only current readers may see the link.
+        $raw='<p>Cabinet</p><a href="<___base_url___>/topic/833-cab/?page=3">Build</a>'.
+            '<iframe src="<___base_url___>/topic/833-cab/?do=embed"></iframe>';
+        $ev=['id'=>734,'source_id'=>921,'body'=>importedEventText($raw),'revision'=>1];
+        add('legacy',['kind'=>'topics','source_id'=>'833','local_id'=>1,'original'=>'{}']);
+        add('history',['dataset'=>'calendar_events','item'=>'734','metadata'=>json_encode(['event_id'=>921,'event_content'=>$raw])]);
+        $html=eventBodyHtml($ev);
+        check(substr_count($html,'?p=topic&amp;id=1"')===2 && str_contains($html,'Forum &amp; &lt;first&gt;') &&
+            !str_contains($html,'<iframe') && !str_contains($html,'page=3'),'calendar topic embeds are escaped and missing pages clamp to the first page');
+        $saved=$boards;unset($boards[1]);
+        check(!str_contains(eventBodyHtml($ev),'<a ') && !str_contains(eventBodyHtml($ev),'first'),'calendar respects current board permissions');
+        $boards=$saved;
+        check(!str_contains(eventBodyHtml(array_replace($ev,['revision'=>2])),'?p=topic'),'calendar edits disable old source links');
+        query("DELETE FROM legacy WHERE kind='topics' AND source_id='833'");
+        query("DELETE FROM history WHERE dataset='calendar_events' AND item='734'");
+
         $only=bodyHtml($canonical."\n".$topic,videosOnly:true);
         check(str_contains($only,'data-load-video') && !str_contains($only,'post-topic'),'download and calendar rendering does not expand topic links');
         check(substr_count($card(str_repeat($canonical."\n",12)),'data-load-video')===4,'bound player prompts per body');

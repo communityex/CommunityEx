@@ -29,7 +29,8 @@ function downloadTrendsTests(string $dir): void {
             return $file;
         };
         file_put_contents($library.'/note.txt','sample');
-        $a=$listing('Sketch & map',1200);
+        $writer=add('users',['name'=>'Maker & Team','email'=>'maker@example.test','password'=>password_hash('Test-only password!',PASSWORD_DEFAULT),'joined'=>1,'listed'=>0]);
+        $a=$listing('Sketch & map',1200,['author'=>$writer]);
         $b=$listing('Paper fold',300);
         $body=str_repeat('x',1048576).'tail';
         $stream=fopen('php://temp','w+b');
@@ -81,13 +82,26 @@ function downloadTrendsTests(string $dir): void {
         } catch (PDOException) {
             check($ranked('all')[$b]===300,'a failed daily write rolls back the lifetime change');
         }
+        $catalog=$listing('Imported catalogue byline',800,['author'=>$writer]);
+        foreach ([$catalog,$restricted] as $id)
+            add('legacy',['kind'=>'downloads','local_id'=>$id,'source_id'=>(string)(130+$id),'original'=>'{}']);
+        configure('imported_catalog_'.$public,'listings');
+        configure('imported_catalog_'.$child,'listings');
+        $rankedCatalog=topDownloadItems($scope,'all',$today);
+        check(array_column($rankedCatalog,'id')===[$a,$catalog,$b] && $rankedCatalog[1]['listing_only']===1,
+            'catalogue mode ranks imported listings in the current audience');
+        check($rankedCatalog[2]['preview']===null && listingOnly($catalog),'catalogue mode withholds file previews');
+        configure('imported_catalog_'.$public,'reviewed');
+        check($ranked('all')===[$a=>1200,$b=>300],'reviewed listings require an available package');
+        query("DELETE FROM legacy WHERE kind='downloads' AND local_id IN (?,?)",[$catalog,$restricted]);
+        query('DELETE FROM downloads WHERE id=?',[$catalog]);
         configure('block_download_period','7');
         require_once __DIR__.'/Blocks.php';
         $layout=blockDefaults();
         foreach ($layout as $index=>$block) if ($block['kind']==='downloads') $layout[$index]['placement']='both';
         configure('sidebar_blocks',json_encode($layout,JSON_THROW_ON_ERROR));
         add('boards',['name'=>'Project notes','access'=>'public']);
-        withServer($site,function(string $base) use($a,$b,$native,$linked,$shot,$extra,$denied,$library,$body) {
+        withServer($site,function(string $base) use($writer,$a,$b,$native,$linked,$shot,$extra,$denied,$library,$body) {
             $guest=new TestClient($base);
             $home=$guest->request();
             check(str_contains($home,'id="top-downloads"') && str_contains($home,'Last 7 days · UTC')
@@ -101,6 +115,16 @@ function downloadTrendsTests(string $dir): void {
             $all=$guest->request('?p=home&period=all');
             check(str_contains($all,'Sketch &amp; map') && str_contains($all,'1,200 downloads')
                 && !str_contains($all,'Limited resource'),'visible lifetime totals include imported hits');
+            foreach ([$all,$guest->request('?p=downloads'),$guest->request('?p=downloads&id='.$a)] as $page) {
+                check(substr_count($page,'class="download-byline"')===1 && str_contains($page,'By Maker &amp; Team'),
+                    'only identified authors receive escaped bylines');
+                check(!str_contains($page,'maker@example.test') && !str_contains($page,'?p=member&amp;id='.$writer.'"'),
+                    'unlisted download authors have no profile or email link');
+            }
+            check(!str_contains($guest->request('?p=downloads&id='.$b),'download-byline'),'no guessed author on an anonymous file');
+            query('UPDATE users SET blocked=1 WHERE id=?',[$writer]);
+            check(!str_contains($guest->request('?p=downloads&id='.$a),'Maker &amp; Team'),'blocked download authors are omitted');
+            query('UPDATE users SET blocked=0 WHERE id=?',[$writer]);
             $url='?p=file&id=';
             foreach ($denied as $id) $guest->request($url.$id,null,404);
             foreach ([$linked,$native] as $id) {

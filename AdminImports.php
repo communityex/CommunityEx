@@ -254,6 +254,7 @@ final class AdminImport {
                 'navigation'=>($_POST['restore_navigation']??'')==='on',
                 'portraits'=>($_POST['show_portraits']??'')==='on',
                 'directory'=>($_POST['directory_names']??'')==='on','feedback'=>($_POST['approved_feedback']??'')==='on','activate'=>($_POST['activate_theme']??'')==='on',
+                'youtube'=>($_POST['load_youtube']??'')==='on',
                 'events'=>($_POST['public_events']??'')==='on','themes'=>!isset($_POST['skip_themes'])];
             $platform=field('platform',20);
             ensure($platform==='auto' || isset(self::PLATFORMS[$platform]),'Choose a supported forum platform.');
@@ -421,6 +422,9 @@ final class AdminImport {
                     $designs=$themes?->save(substr($platform,-1),$apply,!empty($options['activate']));
                     $public=str_starts_with($platform,'invision') && !empty($options['events'])?restorePublicCalendar():0;
                     $events=(int)value('SELECT COUNT(*) FROM events WHERE source_id IS NOT NULL');
+                    // This site setting is part of the previewed import transaction.
+                    // An unchecked option never turns off an existing player policy.
+                    if ($invision && !empty($options['youtube']) && !Assurance::restricted()) configure('embed_youtube','1');
                     $feedback=[];
                     if (str_starts_with($platform,'invision') && !empty($options['feedback'])) {
                         require_once __DIR__.'/Feedback.php';
@@ -567,6 +571,7 @@ function adminImportsPage(): void {
     <p><?=number_format($designs['themes'])?> themes · <?=number_format($designs['logos'])?> logos · <?=number_format($designs['unsupportedThemes'])?> unsupported.
     <?=!empty($designs['activated'])?'New default is '.esc($designs['defaultName']).'. Other designs stay in Administration → Themes until you offer them to members.':'Review private designs under Themes.'?></p>
     <?php endif; if (!empty($extra['events'])): ?>
+    <?php if (!empty($state['options']['youtube'])): ?><p>Click-to-load YouTube players will be enabled site-wide.</p><?php endif; ?>
     <h3>Calendar</h3><p><?=number_format($extra['public'])?> public events · <?=number_format($extra['events']-$extra['public'])?> administrator drafts.</p>
     <?php endif;?>
     <?php if (str_starts_with($state['platform'],'invision') && !empty($state['options']['directory'])): ?>
@@ -689,6 +694,8 @@ function adminImportsPage(): void {
     <?=box('skip_themes','Skip all theme imports',isset($state['options']) && empty($state['options']['themes']))?>
     <?=box('public_events','Show approved events on public calendars',$state['options']['events']??$local)?>
     <small>Club events, unknown permissions and schedules needing review stay in administrator drafts. Check the counts before applying.</small>
+    <?=box('load_youtube','Enable click-to-load YouTube players on this site',$state['options']['youtube']??($local && setting('embed_youtube','unset')==='unset'))?>
+    <small>Works in events, downloads and forum posts. YouTube receives the visitor’s IP address and site origin only when the player is loaded. Leave unchecked to keep the current setting.</small>
     <?=box('approved_feedback','Restore approved reviews, ratings and comments on available downloads',$state['options']['feedback']??$local)?>
     <small>Feedback follows each download’s audience. Hidden, paid and uncertain items stay in review.</small>
     </fieldset>

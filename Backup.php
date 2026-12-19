@@ -63,7 +63,7 @@ final class Backup {
     private function setup(): void {
         $lang=(int)(getenv('CX_LANGUAGE_ID')?:$this->s->all('SELECT lang_id FROM core_sys_lang_words GROUP BY lang_id ORDER BY count(*) DESC LIMIT 1')->fetchColumn());
         foreach ($this->s->all("SELECT word_key,word_default,word_custom FROM core_sys_lang_words WHERE lang_id='$lang'") as $row) {
-            if (!preg_match('/^(forums_forum_|downloads_category_|core_group_|reaction_|core_reaction_|calendar_calendar_|menu_item_[0-9]+$)/',$row['word_key'])) continue;
+            if (!preg_match('/^(forums_forum_|downloads_category_|core_group_|reaction_|core_reaction_|calendar_calendar_|nexus_package_[0-9]+$|menu_item_[0-9]+$)/',$row['word_key'])) continue;
             // Editor markup can leave a visually empty override, including a non-breaking space.
             $word=plain($row['word_custom']??'');
             if (!preg_match('/\S/u',$word)) $word=plain($row['word_default']??'');
@@ -426,6 +426,20 @@ final class Backup {
     private function menuItems(): Generator {
         $menu=$this->s->all('SELECT * FROM core_menu ORDER BY CAST(parent AS INTEGER),CAST(position AS INTEGER),CAST(id AS INTEGER)');
         foreach (projectMenuItems($menu,$this->words,$this->pageTitles) as $item) {
+            // A donation menu can provide an informational landing page before a
+            // campaign exists. No products, prices, payment endpoints or orders.
+            if ($item['kind']==='donate' && $item['audience']==='*' && !$item['parent']
+                && ctype_digit($item['target']) && $this->s->has('nexus_packages','p_renew_options')) {
+                $cat=(int)$item['target'];
+                $names=[];
+                foreach ($this->s->all("SELECT p.p_id FROM nexus_packages p JOIN nexus_package_groups g ON g.pg_id=p.p_group
+                    WHERE g.pg_id='$cat' AND g.pg_parent='0' AND p.p_store='1' AND p.p_member_groups='*' AND p.p_type='product'
+                    AND p.p_renew_options='0' AND COALESCE(p.p_subscription,'0')='0' ORDER BY CAST(p.p_position AS INTEGER) LIMIT 24") as $r) {
+                    $name=trim($this->words['nexus_package_'.$r['p_id']]??'');
+                    if ($name!=='' && mb_strlen($name)<=100 && !preg_match('~[<>{}@\p{C}]|://|recurring|subscription~iu',$name)) $names[]=$name;
+                }
+                if ($names) $item['contributions']=array_values(array_unique($names));
+            }
             if ($item['kind']==='unmapped') $this->review('menu items requiring a destination');
             if ($item['restricted']) $this->review('menu permissions requiring review');
             yield $item;

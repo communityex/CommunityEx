@@ -47,6 +47,18 @@ function donationTests(string $dir): void {
             atomic(fn()=>donationSave(1));
         };
         check(!donationVisible() && donationSettings()['enabled']===0,'disabled by default');
+        configure('imported_navigation','1');
+        $link=add('menu_items',['kind'=>'donate','label'=>'Donate','enabled'=>1,'access'=>'public','position'=>1,'revision'=>2]);
+        add('legacy',['kind'=>'menuItems','local_id'=>$link,'source_id'=>'31','original'=>json_encode([
+            'kind'=>'donate','parent'=>0,'audience'=>'*','contributions'=>['One-time gift']])]);
+        check(importedDonationInfo()===['options'=>['One-time gift']] && !donationVisible(),'an informational donation page never enables payments');
+        query("UPDATE menu_items SET access='admin' WHERE id=?",[$link]);
+        check(importedDonationInfo()===null,'restricted imported menu cannot open a public landing page');
+        query("UPDATE menu_items SET access='public',enabled=0 WHERE id=?",[$link]);
+        check(importedDonationInfo()===null,'disabling the imported link also removes direct access');
+        query("DELETE FROM legacy WHERE kind='menuItems' AND local_id=?",[$link]);
+        query("DELETE FROM menu_items WHERE id=?",[$link]);
+        configure('imported_navigation','0');
         rejects(fn()=>$save(['revision'=>'old']),'changed');
         rejects(fn()=>$save(['products'=>[]]),'Choose');
         rejects(fn()=>$save(['products'=>['1:1','1:1']]),'once');

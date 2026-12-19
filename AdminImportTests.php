@@ -291,7 +291,7 @@ SQL
             $_SERVER['REQUEST_METHOD']='POST';
             $_SESSION=['uid'=>1,'version'=>1,'csrf'=>bin2hex(random_bytes(32))];
             $preview=['csrf'=>$_SESSION['csrf'],'backup'=>'backup.sql','platform'=>$platform];
-            if ($platform==='invision5') $preview+=['public_events'=>'on','activate_theme'=>'on','directory_names'=>'on','approved_feedback'=>'on'];
+            if ($platform==='invision5') $preview+=['public_events'=>'on','load_youtube'=>'on','activate_theme'=>'on','directory_names'=>'on','approved_feedback'=>'on'];
             if ($platform==='mybb') $preview['prefix']='custom_';
             if ($platform==='phpbb') $preview['unprefixed']='on';
             $_POST=$preview;
@@ -438,7 +438,9 @@ SQL
                 check(str_contains($html,'Workshop') && str_contains($html,'5 administrator drafts'),'review explains changes');
                 check(!value("SELECT COUNT(*) FROM events") && !value("SELECT COUNT(*) FROM themes WHERE name='Workshop'"),'appearance and event preview rolls back');
             }
+            check(setting('embed_youtube','0')==='0','preview never modifies the current player policy');
             check($apply()==='?p=migration' && !AdminImport::preview(),"$platform approval consumed");
+            check(setting('embed_youtube','0')===($platform==='invision5'?'1':'0'),'apply preserves the explicit player choice');
             if ($platform==='invision5') {
                 check(setting('imported_directory')==='public' && $s['extras']['directory']==='public','confirmed guest search permission');
                 check($s['extras']['feedback']['review']===1 && value("SELECT COUNT(*) FROM feedback WHERE state='published' AND rating=5")===1 && value("SELECT COUNT(*) FROM feedback WHERE state='hidden' AND rating=1")===1,'source review decisions restored');

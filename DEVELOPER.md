@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.23 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.24 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 When changing [interface translations](LANGUAGES.md), keep catalog columns aligned with `UiLanguage::NAMES` and preserve interpolation tokens. Run `php tests.php` to check each picker choice, regional matching, translated editor labels and the unchanged member content. The regional identifier `pt-BR` must survive both the cookie and the HTML language attribute.
 
@@ -53,6 +53,14 @@ Follow the [operator setup](MIGRATION.md#2-import-from-administration) with an i
 - [ImportMediaHints.php](ImportMediaHints.php) extracts selected storage hints from database rows. [ForumRoot.php](ForumRoot.php) compares them and sampled files against operator-approved candidates, including [siblings and exported directory constants](FORUM-ROOT.md#media-outside-the-forum-root). An old host path cannot add filesystem permissions. Never read or execute the source application's PHP. Test missing samples, ties, approval removal and a changed plan between passes. The media configuration and imported records must commit together.
 
 Include the [single-root cases](ForumRootTests.php) alongside [transfer](ImportUploadTests.php), [archive](ImportArchiveTests.php), [queue](ImportJobsTests.php) and [administration](AdminImportTests.php) tests.
+
+### Verify import rendering
+
+Compare the download submitter ID to the original member ID through the two legacy mappings. Local IDs can differ after an owner merge. The catalogue resolves current display names in batches. Keep cards free of nested links and check the profile audience separately on detail pages.
+
+Use a calendar fixture with a paged topic, an embedded topic, a missing topic and a YouTube URL. Test permissions as a guest, change the event and check that the old markup stays inactive. Test the player option at preview and apply. A preview must roll back all setting changes.
+
+Use a store menu with a nonstandard category number and compare it with an ordinary category. Only a recognized donation label should map to Donate. The informational page uses approved labels and cannot create an order. Run the content projection, donation, download trends, embed and admin import tests after changes.
 
 ## Administrator diagnostics and server rules
 

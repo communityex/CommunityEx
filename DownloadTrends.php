@@ -54,13 +54,22 @@ function topDownloadItems(array $collections,string $period,int $today): array {
     // file and its audience without making the homepage probe a media share.
     $states=allowDifferentSizes()?"'present','verified','image variant','size mismatch'":"'present','verified','image variant'";
     $available="m.state IN ($states) AND (m.state<>'verified' OR length(m.sha256)=64)";
+    // Catalogue access is independent of permission to fetch a file. Rank
+    // visible imported listings without fetching or exposing a preview image.
+    $browse=[];
+    foreach (query("SELECT name FROM settings WHERE name LIKE 'imported_catalog_%' AND value='listings'") as $r) {
+        if (preg_match('/^imported_catalog_([1-9]\d*)$/D',$r['name'],$m) && isset($collections[(int)$m[1]])) $browse[]=(int)$m[1];
+    }
+    $catalog=implode(',',$browse)?:'0';
     $external=ExternalPackages::countSql();
     $items=rows("SELECT d.id,d.title,d.version,$hits AS hits,
-        (SELECT f.id FROM files f JOIN media m ON m.file=f.id WHERE f.download=d.id AND m.root='screenshots'
-            AND $available AND f.bytes BETWEEN 1 AND 12582912 ORDER BY f.id LIMIT 1) preview
+        CASE WHEN d.collection IN ($catalog) THEN 1 ELSE 0 END AS listing_only,
+        CASE WHEN d.collection IN ($catalog) THEN NULL ELSE (SELECT f.id FROM files f JOIN media m ON m.file=f.id WHERE f.download=d.id AND m.root='screenshots'
+            AND $available AND f.bytes BETWEEN 1 AND 12582912 ORDER BY f.id LIMIT 1) END AS preview
         FROM downloads d $join
         WHERE d.hidden=0 AND d.paid=0 AND d.collection IN ($scope)
-        AND ($external>0 OR EXISTS (SELECT 1 FROM files f LEFT JOIN media m ON m.file=f.id
+        AND ((d.collection IN ($catalog) AND EXISTS (SELECT 1 FROM legacy l WHERE l.kind='downloads' AND l.local_id=d.id))
+          OR $external>0 OR EXISTS (SELECT 1 FROM files f LEFT JOIN media m ON m.file=f.id
             WHERE f.download=d.id AND f.bytes>0 AND ((m.root='downloads' AND $available)
                 OR (m.file IS NULL AND f.digest IS NOT NULL))))
         ORDER BY $hits DESC,d.id LIMIT 5",$params);

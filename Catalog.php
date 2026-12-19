@@ -63,14 +63,29 @@ function renderAttachmentList(string $kind,array $files): void {
     }
     echo '</div>';
 }
+// Only enrich rows already selected for the current reader. The listing and
+// sidebar are links themselves, so only detail pages may link to a profile.
+function downloadBylines(array $items,bool $detail=false): array {
+    if (!$items) return [];
+    $ids=implode(',',array_map('intval',array_column($items,'id')));
+    $out=[];
+    foreach (rows("SELECT d.id,d.author,u.name username FROM downloads d JOIN users u ON u.id=d.author
+        WHERE d.id IN ($ids) AND u.blocked=0") as $row) {
+        if (trim($row['username'])==='') continue;
+        $label=$detail?personLink($row):esc($row['username']);
+        $out[$row['id']]='<span class="download-byline">'.cxHtml('By').' '.$label.'</span>';
+    }
+    return $out;
+}
+
 function catalogPage(int $id): void {
     global $me,$admin,$offset,$boards;
     $collections=collectionsFor($me);
     $scope=implode(',',array_map('intval',array_keys($collections)))?:'0';
     $cat=(int)param('category','0');
     if ($id) {
-        $d=one("SELECT d.*,u.name username,f.seen,COALESCE(c.revision,0) revision,c.version_edit,c.package_edit,c.details_edit
-            FROM downloads d LEFT JOIN users u ON u.id=d.author
+        $d=one("SELECT d.*,f.seen,COALESCE(c.revision,0) revision,c.version_edit,c.package_edit,c.details_edit
+            FROM downloads d
             LEFT JOIN download_follows f ON f.download=d.id AND f.user=?
             LEFT JOIN download_changes c ON c.download=d.id
             WHERE d.id=? AND collection IN ($scope)",[$me['id']??null,$id]);
@@ -86,7 +101,8 @@ function catalogPage(int $id): void {
         titleBar($d['title'],$tools.downloadFollowingLink($collections));
         if (!$d['hidden'] && !$d['paid']) echo addonRender('download.top',['download'=>
             array_intersect_key($d,array_flip(['id','title','collection','author','updated','hits']))]);
-        echo '<article class="card pad"><div class="muted">'.personLink($d).' · '.cxHtml('Updated').' '.ago($d['updated']).' · '.number_format($d['hits']).' '.cxHtml('downloads').'</div>';
+        $byline=downloadBylines([$d],true)[$id]??'';
+        echo '<article class="card pad"><div class="muted">'.($byline!==''?$byline.' · ':'').cxHtml('Updated').' '.ago($d['updated']).' · '.number_format($d['hits']).' '.cxHtml('downloads').'</div>';
         if ($d['hidden'] || $d['paid']) echo '<p class="notice">'.cxHtml('Restricted listing. Review access before publishing.').'</p>';
         if (!$d['hidden'] && !$d['paid']) {
             $stats=one("SELECT COUNT(*) total,COUNT(CASE WHEN kind='review' THEN 1 END) reviews,
@@ -129,11 +145,14 @@ function catalogPage(int $id): void {
     }
     echo '<div class="card list">';
     if (!$list) echo '<p class="empty">'.cxHtml('No downloads found.').'</p>';
-    foreach(array_slice($list,0,PAGE) as $d) {
+    $pageItems=array_slice($list,0,PAGE);
+    $bylines=downloadBylines($pageItems);
+    foreach($pageItems as $d) {
         echo '<a class="line row" href="?p=downloads&amp;id='.$d['id'].'"><span class="tile">'.icon('layers').'</span><div class="grow"><b>'.esc($d['title']).'</b> '.esc($d['version']);
         if (isset($ratings[$d['id']])) echo ' <span class="badge">★ '.number_format((float)$ratings[$d['id']],1).'/5</span>';
         if ($d['hidden'] || $d['paid']) echo '<span class="badge">'.cxHtml('Restricted').'</span>';
-        echo '<div class="muted">'.esc($collections[$d['collection']]['name']).' · '.number_format($d['hits']).' '.cxHtml('downloads').'</div></div><span class="muted">'.ago($d['updated']).'</span></a>';
+        $byline=$bylines[$d['id']]??'';
+        echo '<div class="muted">'.($byline!==''?$byline.' · ':'').esc($collections[$d['collection']]['name']).' · '.number_format($d['hits']).' '.cxHtml('downloads').'</div></div><span class="muted">'.ago($d['updated']).'</span></a>';
     }
     echo '</div>';pagination($pages);
 }

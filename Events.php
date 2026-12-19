@@ -348,6 +348,7 @@ function topDownloadsPanel(?string $title=null): void {
     if (!$collections) return;
     $period=downloadPeriod($_GET['period']??null);
     $list=topDownloadItems($collections,$period,intdiv(time(),86400));
+    $bylines=downloadBylines($list);
     $title=$title?:cxText('Top Downloads');
     echo '<section id="top-downloads" class="card pad highlights community-panel"><h2>'.icon('trend').'<a href="?p=downloads">'.esc($title).'</a></h2>';
     downloadPeriodLinks($period,$title);
@@ -357,7 +358,10 @@ function topDownloadsPanel(?string $title=null): void {
         echo '<a class="download-entry" href="?p=downloads&amp;id='.$item['id'].'"><span class="download-tile">'.$pic.'</span>';
         echo '<span class="grow"><b>'.esc($item['title']).'</b><span class="muted">'.number_format($item['hits']).' '.cxHtml($item['hits']===1?'download':'downloads');
         if ($item['version']) echo ' · '.esc($item['version']);
-        echo '</span></span></a>';
+        echo '</span>';
+        if (!empty($item['listing_only'])) echo '<span class="badge">Listing only</span>';
+        if (isset($bylines[$item['id']])) echo '<span class="muted">'.$bylines[$item['id']].'</span>';
+        echo '</span></a>';
     }
     echo '<a class="more" href="?p=downloads">'.cxHtml('All downloads').' '.icon('next',14).'</a></section>';
 }
@@ -396,10 +400,10 @@ function eventMapLinks(string $venue,string $place): string {
 // Link only the unedited caption, and resolve the topic against this reader's
 // boards on every request. A private or missing destination stays plain text.
 function eventBodyHtml(array $row): string {
-    global $boards,$admin;
+    global $boards;
     $body=$row['body'];
     $fallback=static fn()=>bodyHtml($body,videosOnly:true);
-    if (empty($row['source_id']) || $body==='' || strlen($body)>100000) return $fallback();
+    if (empty($row['source_id']) || (int)($row['revision']??1)!==1 || strlen($body)>100000) return $fallback();
     require_once __DIR__.'/Import.php';
     $match=static function(string $json) use($row): ?string {
         $data=json_decode($json,true,32);
@@ -412,18 +416,32 @@ function eventBodyHtml(array $row): string {
             if (($raw=$match($record['metadata']))!==null) break;
     }
     if (!$raw || strlen($raw)>500000 || !str_contains($raw,'<___base_url___>/topic/') || importedEventText($raw)!==$body) return $fallback();
+    // Read only a local topic number and an optional page. Never replay the
+    // source query string or iframe. Check the reader's access for every link.
     $replace=[];$token='LocalRef'.bin2hex(random_bytes(12));
-    $converted=preg_replace_callback('~<a\b[^>]*\bhref\s*=\s*(["\'])<___base_url___>/topic/([1-9][0-9]{0,17})(?:-[^/<>?#"\']*)?/?\1[^>]*>([^<>]{1,500})</a\s*>~iu',
-        static function(array $m) use(&$replace,$boards,$admin,$token): string {
-            $label=trim(html_entity_decode($m[3],ENT_QUOTES|ENT_HTML5,'UTF-8'));
-            if ($label==='' || count($replace)>=32) return $m[0];
-            $topic=one("SELECT t.id,t.board,t.hidden FROM legacy l JOIN topics t ON t.id=l.local_id
-                WHERE l.kind='topics' AND l.source_id=?",[$m[2]]);
-            if (!$topic || !isset($boards[$topic['board']]) || $topic['hidden']) return $m[0];
-            $key=$token.count($replace).'End';
-            $replace[$key]='<a href="?p=topic&amp;id='.(int)$topic['id'].'">'.esc($label).'</a>';
-            return $key;
-        },$raw);
+    $matchTopic=static function(array $m) use(&$replace,$boards,$token): string {
+        if (count($replace)>=32) return $m[0];
+        $topic=one("SELECT t.id,t.title,t.board,t.hidden FROM legacy l JOIN topics t ON t.id=l.local_id
+            WHERE l.kind='topics' AND l.source_id=?",[$m[2]]);
+        if (!$topic || !isset($boards[$topic['board']]) || $topic['hidden']) return $m[0];
+        $embed=!isset($m[4]);
+        $label=$embed?$topic['title']:trim(html_entity_decode($m[4],ENT_QUOTES|ENT_HTML5,'UTF-8'));
+        if ($label==='') return $m[0];
+        $page=min(1000000,(int)($m[3]??0));
+        if ($page>1) {
+            $last=(int)ceil((int)value('SELECT COUNT(*) FROM posts WHERE topic=? AND hidden=0',[$topic['id']])/PAGE);
+            $page=min($page,$last);
+        }
+        $key=$token.count($replace).'End';
+        $replace[$key]='<a href="?p=topic&amp;id='.(int)$topic['id'].($page>1?'&amp;page='.$page:'').'">'.esc($label).'</a>';
+        return $embed?"\n".$key."\n":$key;
+    };
+    $topicPath='(["\'])<___base_url___>/topic/([1-9][0-9]{0,17})(?:-[^/<>?#"\']*)?/?';
+    $converted=preg_replace_callback('~<a\b[^>]*?\shref\s*=\s*'.$topicPath.'(?:\?page=([1-9]\d{0,5}))?\1[^>]*>([^<>]{1,500})</a\s*>~iu',
+        $matchTopic,$raw);
+    if (!is_string($converted)) return $fallback();
+    $converted=preg_replace_callback('~<iframe\b[^>]*?\ssrc\s*=\s*'.$topicPath.'\?do=embed\1[^>]*>\s*</iframe\s*>~iu',
+        $matchTopic,$converted);
     return $replace && is_string($converted)?strtr(bodyHtml(importedEventText($converted),videosOnly:true),$replace):$fallback();
 }
 

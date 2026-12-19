@@ -10,6 +10,8 @@ final class Source {
     public const MAP=[
         'core_applications'=>'app_directory app_version app_long_version',
         'core_sys_lang_words'=>'lang_id word_key word_default word_custom',
+        'nexus_packages'=>'p_id p_group p_store p_member_groups p_type p_position p_renew_options p_subscription',
+        'nexus_package_groups'=>'pg_id pg_parent',
         'core_menu'=>'id app extension config position parent permissions is_menu_child',
         'cms_pages'=>'page_id page_name page_title page_seo_name page_full_path page_type page_content page_folder_id page_has_error',
         'cms_page_widget_areas'=>'area_page_id area_widgets',
@@ -131,6 +133,9 @@ final class Source {
                 $v=$r[$field]??null;
                 // Only retain whether an individual override exists.
                 if ($name==='core_permission_index' && $field==='authorized_users') $v=($v===null || $v==='')?'0':'1';
+                // Import no renewal details. These flags only exclude recurring packages.
+                if ($name==='nexus_packages' && in_array($field,['p_renew_options','p_subscription'],true))
+                    $v=in_array(strtolower(trim((string)$v)),['','0','[]','{}','null','false','a:0:{}'],true)?'0':'1';
                 // Even a one-character numeric password is a restriction.
                 if ($name==='forums_forums' && $field==='password') $v=($v===null || $v==='')?'0':'1';
                 if ($v!==null) ensure(mb_check_encoding((string)$v,'UTF-8'),"Invalid UTF-8 in $name.$field. Export as utf8mb4.");
