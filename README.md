@@ -1,6 +1,6 @@
 # CommunityEx
 
-**Self-hosted PHP forum software · 0.3.18**
+**Self-hosted PHP forum software · 0.3.19**
 
 [Administrator manual](ADMINISTRATOR.md) · [Developer manual](DEVELOPER.md) · [Try the public demo](https://communityex.org/) · [Languages](#languages) · [Install](#install-communityex) · [Upgrade](UPGRADE.md) · [Import a forum](#import-a-forum) · [Security](SECURITY.md) · [Review and testing](#what-was-reviewed-and-what-worked)
 
@@ -89,9 +89,9 @@ For SQLite, accept the default choice in either wizard. If you prefer a database
 
 | Optional PHP support | Used for |
 | --- | --- |
-| cURL | REST capture, CAPTCHA checks, Stripe and PayPal, scheduled feed retrieval, registration IP list updates and HTTP tests |
+| cURL | GitHub release checks, REST capture, CAPTCHA checks, Stripe and PayPal, scheduled feed retrieval, registration IP list updates and HTTP tests |
 | GD with JPEG and PNG | Avatar uploads, gallery processing, sample artwork, post image previews and local logo conversion |
-| Zip and XMLReader | ZIP and XML design imports. Zip also enables inspected ZIP attachments |
+| Zip and XMLReader | Release ZIP verification and ZIP and XML design imports. Zip also enables inspected ZIP attachments |
 | Sodium or OpenSSL | Two-step enrollment and [optional password migration](PASSWORD-IMPORT.md) |
 | PDO MySQL | Reading a separately restored local Invision database when using a different destination engine |
 
@@ -156,7 +156,11 @@ Sign in to the forum with an administrator account and select **Administration**
 
 ## Upgrade an existing installation
 
-**Back up with the installed release before connecting newer code.** CommunityEx 0.3.18 keeps schema 20 on all four engines from 0.3.7 through 0.3.17. It also keeps SQLite schema 20 from 0.3.5 and 0.3.6. It upgrades 0.3.4 from schema 19 to 20. Direct upgrades also support 0.3.2 and 0.3.3 (schema 18), 0.3.1 (schema 17), 0.3.0 (schema 16) and 0.1.0 and 0.2.0 (schema 8). The first connection to an older database runs the migration, even during `php console.php check`. Changing `CX_DB_DRIVER` does not convert an installed database.
+**Administration → Configuration → Software updates** shows the installed version and checks for a newer stable release. Hide a notice for your own account, install from GitHub or upload the named release ZIP. The installer verifies the download, prepares recovery files, runs database upgrades and checks core record counts. Only an unlocked administrator who confirms a backup and enters their password can start a web upgrade. Checks never install software automatically.
+
+**Moving from 0.3.18 or earlier?** Start with the [one-time upgrade procedure](UPGRADE.md#first-upgrade-from-older-releases). For subsequent releases, see [Update from GitHub or a ZIP](UPGRADE.md#update-from-github-or-a-zip).
+
+**Back up with the installed release before connecting newer code.** CommunityEx 0.3.19 keeps schema 20 on all four engines from 0.3.7 through 0.3.18. It also keeps SQLite schema 20 from 0.3.5 and 0.3.6. It upgrades 0.3.4 from schema 19 to 20. Direct upgrades also support 0.3.2 and 0.3.3 (schema 18), 0.3.1 (schema 17), 0.3.0 (schema 16) and 0.1.0 and 0.2.0 (schema 8). The first connection to an older database runs the migration, even during `php console.php check`. Changing `CX_DB_DRIVER` does not convert an installed database.
 
 Pause traffic and jobs. For SQLite, run `php console.php backup /private/before.sqlite` with a new private filename. For a server database, use the [native backup and restore tools](UPGRADE.md#server-database-snapshot). Save external media, configuration, keys and the matching code separately. Rehearse a restore. With `CX_DATA` set to the intended installation, run `php console.php chat-setup` from the new release to prepare chat storage, then `php console.php build` and `php console.php check`. Skip the fresh installer and core import during upgrades. See [Upgrade and rollback](UPGRADE.md) for the full sequence and recovery checks.
 
@@ -276,6 +280,10 @@ Under **Administration → Publishing → Blocks**, use [Safe HTML](BLOCKS.md#sa
 A private migration rehearsal used an Invision Community 5.1.1 backup. Other source adapters were exercised with synthetic fixtures. Windows testing with PHP 8.5 covered installation, imports, rollback, member and administrator workflows, private conversations, file permissions and moderation. Earlier layout checks used Chromium at widths from 320 to 1440 pixels and included editor testing in Brave. Browser coverage varies by feature.
 
 The 0.3.2 suite included synthetic checks for forum search permissions, post validation, sign-in and publishing limits, administrator review queues, guest statistics caching and opt-in email delivery. Notification tests capture messages in memory. Earlier tests covered a schema 16 upgrade, UTC download history, reader-specific topic cards, site controls and local HTTP requests. Stripe Checkout and Stripe Tax tests used simulated provider responses and signed test events. No live charges were made. Provider configuration, real webhook delivery and tax treatment still require operator verification.
+
+### Release checks for 0.3.19
+
+Isolated installations from 0.3.4, 0.3.17 and 0.3.18 passed the first-upgrade procedure. The updater tests covered archive verification, administrator permissions, backup confirmation, dismissal of a release notice, a simulated schema change and rollback after a failed migration. An administrator uploaded a pinned test build on SQLite, MySQL, MariaDB and PostgreSQL. Core record checks passed on all four. Server database restoration still depends on the operator’s snapshot. A separate read-only check fetched a real GitHub release and verified the asset and its checksum.
 
 ### Release checks for 0.3.18
 

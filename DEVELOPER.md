@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.18** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.19** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 When changing [interface translations](LANGUAGES.md), keep catalog columns aligned with `UiLanguage::NAMES` and preserve interpolation tokens. Run `php tests.php` to check each picker choice, regional matching, translated editor labels and the unchanged member content. The regional identifier `pt-BR` must survive both the cookie and the HTML language attribute.
 
@@ -130,14 +130,15 @@ Test query changes on each engine. Pay particular attention to generated IDs, Un
 
 Review [migration mapping](MIGRATION.md) and [password transfer](PASSWORD-IMPORT.md) before touching adapters. Use tiny synthetic fixtures for prefixed tables, special characters, deleted members, hidden content and unsupported records. Compare preview and apply counts. Reconcile rejected rows without publishing private identifiers. Verify historical commerce records remain separate from active orders, payment secrets and provider billing agreements. See [commerce imports](COMMERCE-IMPORT.md).
 
-## Planned administrator updater
+## Administrator updater
 
-This is a design proposal for a future release. CommunityEx currently provides [manual upgrades](UPGRADE.md) only. No automatic application upgrades run.
+[UpgradeAdmin.php](UpgradeAdmin.php) checks the unlocked administrator role, session form token, backup confirmation and password. It stores the latest version and check time independently of each administrator’s hidden version. No release action runs in the background. Network and archive operations run outside database transactions.
 
-1. Let an authenticated administrator select a published GitHub release. Stage the download outside the web root and verify its integrity and origin. Check PHP requirements, disk space, current data integrity and the migration path for SQLite, MySQL, MariaDB and PostgreSQL.
-2. Show the installed and target versions, migration steps and a prominent backup warning. Require a verified recovery set and explicit confirmation before changing code or data. Pause traffic and workers during cutover.
-3. Record each completed migration step in a durable journal. On MySQL and MariaDB, schema changes can commit independently. After interruption, check the actual schema against the journal and resume only at a verified boundary.
-4. Check database integrity, site identity, key record counts and administrator access before reopening. On failure, keep writes paused and restore matching code, configuration, database and media from the same recovery point. Verify the restored site before resuming traffic.
+[UpgradeRelease.php](UpgradeRelease.php) validates the official GitHub metadata, size limits, upload source, digest, archive members and file manifest before any staged PHP runs. Package the release at the archive root. Include `ReleaseFiles.json` as a JSON object mapping every managed relative path except the manifest itself to a lowercase SHA-256 digest. Generate the map from the exact release bytes. Preserve line endings. Do not include built assets, private data or generated site configuration. Attach the named ZIP and its SHA-256 file to the stable release.
+
+[UpgradeEngine.php](UpgradeEngine.php) coordinates maintenance, verifies the current installation, builds a private copy and checks core counts with the target release. It retains the previous managed files, a recovery plan and a SQLite snapshot when applicable. Review the [server database recovery procedure](UPGRADE.md#update-from-github-or-a-zip) before making changes to schema ownership or migrations.
+
+Run `php UpgradeReleaseTests.php`, `php UpgradeEngineTests.php` and `php UpgradeAdminTests.php` against disposable installations. Repeat the web upload with a pinned test package and test the upgrade command against a copy from the previous version. Use `CX_UPDATE_OFFLINE=1` for offline fixtures.
 
 ## Test and release
 

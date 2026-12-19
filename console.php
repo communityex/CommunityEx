@@ -2,6 +2,8 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 umask(0077);
+require_once __DIR__.'/UpgradeEngine.php';
+UpgradeEngine::guard();
 require __DIR__.'/Database.php';
 require __DIR__.'/Import.php';
 require __DIR__.'/Capture.php';
@@ -44,6 +46,37 @@ function command(array $args): void {
     ensure(PHP_VERSION_ID>=80500 && PHP_INT_SIZE===8,'Use PHP 8.5+ (64-bit).');
     foreach (['pdo','mbstring','dom'] as $ext) ensure(extension_loaded($ext),"Enable $ext.");
     ensure(defined('PASSWORD_ARGON2ID'),'Install PHP with Argon2 support.');
+    if ($cmd==='upgrade' || $cmd==='upgrade-github' || $cmd==='update-check') {
+        require_once __DIR__.'/UpgradeRelease.php';
+        if ($cmd==='update-check') {
+            $meta=UpgradeRelease::latest();
+            echo $meta['available']?'Available '.$meta['version'].' '.$meta['url']:"No newer stable release.",PHP_EOL;
+            return;
+        }
+        $local=$cmd==='upgrade';
+        $confirmed=count($args)===($local?5:4) && end($args)==='--backup-confirmed';
+        ensure($confirmed,'Back up and verify the forum, configuration, database and uploads. Pass --backup-confirmed last.');
+        $package=$local?UpgradeRelease::stageLocal($args[3],$args[2]):UpgradeRelease::stageGithub($args[2]);
+        try {
+            $result=UpgradeEngine::apply($package['stage'],$package['version'],$package['files'],true);
+            echo 'Installed CommunityEx '.$result['version'].'. Recovery folder upgrades/recovery-'.$result['recovery'].PHP_EOL;
+        } finally { UpgradeRelease::cleanup($package['stage']); }
+        return;
+    }
+    if ($cmd==='upgrade-existing') {
+        ensure(count($args)===3 && $args[2]==='--backup-confirmed','Verify an external backup and pause all workers. Use upgrade-existing --backup-confirmed.');
+        ensure(DatabaseConfig::installed(dataDir()),'Set CX_DATA to the existing site.');
+        // Bootstrap installations that predate the updater from an unpacked
+        // release. Keep the previous source tree available for recovery.
+        $db=connect();
+        require_once __DIR__.'/Chat.php';
+        chatInstall($db);
+        verifyDatabase();
+        ensure(chatInstalled(),'Chat storage verification failed.');
+        buildWeb();
+        echo 'Upgraded existing database and built CommunityEx '.VERSION.'. Verify the new web root before switching.'.PHP_EOL;
+        return;
+    }
     if ($cmd==='setup' || ($cmd==='install' && !isset($args[2]))) {
         require_once __DIR__.'/Installer.php';
         installerWizard();
@@ -136,6 +169,10 @@ CommunityEx • PHP forum software
   addon-build ID OUTPUT.zip       Package an add-on for distribution
   addon-inspect FILE.zip          Read package metadata without loading PHP
   addon-tasks                     Run scheduled add-on tasks that are due
+  update-check                    Check the latest stable GitHub release
+  upgrade VERSION ZIP --backup-confirmed   Install a verified official ZIP
+  upgrade-github VERSION --backup-confirmed   Install the latest stable release
+  upgrade-existing --backup-confirmed   Prepare older database in this fresh release tree
   chat-setup                      Prepare chat tables on an existing site
   chat-prune                      Remove expired chat messages
   social-setup                    Prepare optional sign-in provider storage

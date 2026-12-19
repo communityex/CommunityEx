@@ -71,7 +71,7 @@ function personLink(array $row): string {
     return !visibleProfile((int)($row['author']??0))?$name:'<a href="?p=member&amp;id='.(int)$row['author'].'">'.$name.'</a>';
 }
 function form(string $action,int $id=0,string $class='stack'): string {
-    return '<form method="post" action="./" class="'.esc($class).'"'.(in_array($action,['create','reply','identity-avatar','submit-download'],true)?' enctype="multipart/form-data"':'').'><input type="hidden" name="csrf" value="'.esc($_SESSION['csrf']).'"><input type="hidden" name="action" value="'.esc($action).'"><input type="hidden" name="id" value="'.$id.'">';
+    return '<form method="post" action="./" class="'.esc($class).'"'.(in_array($action,['create','reply','identity-avatar','submit-download','update-upload'],true)?' enctype="multipart/form-data"':'').'><input type="hidden" name="csrf" value="'.esc($_SESSION['csrf']).'"><input type="hidden" name="action" value="'.esc($action).'"><input type="hidden" name="id" value="'.$id.'">';
 }
 function actionBtn(string $action,int $id,string $label,string $icon='',string $style='soft'): string {
     return form($action,$id,'inline').'<button class="'.esc($style).'">'.($icon?icon($icon,16):'').cxHtml($label).'</button></form>';
@@ -201,7 +201,7 @@ function render(string $route,int $id): void {
     $title=match($route) {
         'chat'=>'Chat','chat-admin'=>'Chat settings','addons'=>'Add-ons','addon'=>addonPageTitle(),
         'blocks'=>'Sidebar blocks','languages'=>'Languages',
-        'site-controls'=>'IP blocks & embeds','site-cache'=>'Caching','posting-controls'=>'Posting controls',
+        'site-controls'=>'IP blocks & embeds','site-cache'=>'Caching','updates'=>'Software updates','posting-controls'=>'Posting controls',
         'rss-import'=>'Import RSS','following-downloads'=>'Following downloads',
         'group-limits'=>'Group limits','permission-analyzer'=>'Permission analyzer','promotions'=>'Group promotions','group-access'=>'Group access',
         'post-images'=>'Post images','submit-download'=>'Submit a download',
@@ -247,6 +247,7 @@ function render(string $route,int $id): void {
         case 'addon': addonPage();break;
         case 'blocks': blockAdminPage($id);break;
         case 'site-controls': siteControlsPage();break;
+        case 'updates': UpgradeAdmin::page();break;
         case 'site-cache': siteCachePage();break;
         case 'posting-controls': postingControlsPage();break;
         case 'post-images': postImagesPage();break;

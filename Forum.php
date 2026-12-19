@@ -1,8 +1,11 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/UpgradeEngine.php';
+UpgradeEngine::guard();
 require __DIR__.'/Database.php';
 require_once __DIR__.'/AdminSession.php';
+require_once __DIR__.'/UpgradeAdmin.php';
 require_once __DIR__.'/SimilarTopics.php';
 require_once __DIR__.'/UploadChunks.php';
 require_once __DIR__.'/Traffic.php';
@@ -286,6 +289,7 @@ try {
         member();
         if ($action==='attachment-chunk' || $action==='attachment-cancel') UploadChunks::handle($action);
         throttle('write:'.$me['id'],70,60);
+        if (str_starts_with($action,'update-')) UpgradeAdmin::action($action);
         if ($action==='similar-topics') similarTopicsEndpoint();
         if ($action==='chat-call') callEndpoint($target);
         if ($admin && $action==='manage-download-listing') prepareManagedDownload();

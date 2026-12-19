@@ -8,6 +8,7 @@ require __DIR__.'/Backup.php';
 require __DIR__.'/Media.php';
 require __DIR__.'/OtherForums.php';
 
+putenv('CX_UPDATE_OFFLINE=1');
 $checks=0;
 function check(bool $pass,string $what): void {
     global $checks;
@@ -693,6 +694,10 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         languageTests($dir);
         require_once __DIR__.'/NotificationMailTests.php';
         notificationMailTests($dir);
+        require_once __DIR__.'/UpgradeReleaseTests.php';
+        upgradeReleaseTests($dir);
+        require_once __DIR__.'/UpgradeAdminTests.php';
+        upgradeAdminTests($dir);
         echo "PASS $checks assertions.\n";
     } finally {
         $db=null;

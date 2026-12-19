@@ -1,6 +1,6 @@
 # CommunityEx add-ons
 
-CommunityEx 0.3.18 includes seven optional packages. New installations start with all seven off. They use the existing settings table and require no database schema change. See the [administrator manual](ADMINISTRATOR.md) and [developer manual](DEVELOPER.md) for installation and recovery.
+CommunityEx 0.3.19 includes seven optional packages. New installations start with all seven off. They use the existing settings table and require no database schema change. See the [administrator manual](ADMINISTRATOR.md) and [developer manual](DEVELOPER.md) for installation and recovery.
 
 ## Turn on a bundled package
 

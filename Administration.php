@@ -14,7 +14,7 @@ const ADMIN_NAV=[
     'Moderation'=>['approvals'=>'Publishing approvals','moderation'=>'Case history','polls'=>'Polls','status-review'=>'Member updates','feedback-review'=>'Comments & ratings','achievement-admin'=>'Achievements'],
     'Commerce'=>['commerce-admin'=>'Store settings','commerce-products'=>'Products','commerce-orders'=>'Orders','commerce-plans'=>'Manage plans','commerce-subscriptions'=>'Subscriptions','commerce-history'=>'Imported history','commerce-donations'=>'Donate'],
     'Configuration'=>['general'=>'General settings','addons'=>'Add-ons','languages'=>'Languages','security-review'=>'Security review','privacy-admin'=>'Privacy & requests','guard'=>'Registration & spam','email'=>'Email settings',
-        'posting-controls'=>'Search & flood control','site-cache'=>'Caching',
+        'posting-controls'=>'Search & flood control','site-cache'=>'Caching','updates'=>'Software updates',
         'site-controls'=>'IP blocks & embeds','storage'=>'File storage','imports'=>'Import forums','rss-import'=>'Import RSS','migration'=>'Migration review','admin-audit'=>'Activity log']
 ];
 
@@ -48,6 +48,7 @@ function adminPage(int $id): void {
     ensure($admin,'Administrator access required.',403);
     if ($id) {adminForums($id);return;}
     titleBar(cxText('Administration'),'<a class="btn soft" href="?p=appearance">'.cxHtml('Customize theme').'</a><a class="btn primary" href="?p=admin-forums&amp;edit=add">'.cxHtml('Add forum').'</a>');
+    UpgradeAdmin::notice();
     echo addonRender('admin.dashboard');
     echo '<div class="admin-counts">';
     foreach ([
