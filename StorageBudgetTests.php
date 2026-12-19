@@ -148,6 +148,10 @@ function storageBudgetTests(string $dir): void {
             }
             $owner->action($action,$limits);
             check(str_contains($owner->request('?p=storage'),'Uploads requiring more space are paused'),'lowered ceiling warns about exhausted budget');
+            // Batch validation checks the member's remaining bytes before
+            // inspecting files for possible storage deduplication.
+            $member->action('reply',$reply,429);
+            $owner->action($action,['daily_mib'=>'0','total_mib'=>'1']);
             $member->action('reply',$reply,422);
             $file=(int)value('SELECT id FROM files ORDER BY id LIMIT 1');
             check($member->request('?p=file&id='.$file)===$data,'existing downloads still work after limits are lowered');

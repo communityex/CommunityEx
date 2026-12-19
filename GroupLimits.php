@@ -63,6 +63,96 @@ function reserveGroupDownload(array $file): void {
     }
 }
 
+// Additional per-group settings use the same transaction and revision as the
+// daily limits. Existing installations need no schema change or data conversion.
+const POST_ATTACHMENT_FIELDS=[
+    'attachment_count'=>['Files per post',20,'5'],
+    'attachment_mib'=>['MiB per file',5,'5'],
+    'attachment_storage_mib'=>['Stored forum attachments per member in MiB',1000000,'No group cap']
+];
+
+function decodePostLimits(string $raw): array {
+    $values=json_decode($raw,true,4);
+    ensure(is_array($values) && !array_diff_key($values,POST_ATTACHMENT_FIELDS),'Invalid group attachment policy.',503);
+    foreach ($values as $key=>$value) {
+        ensure(is_int($value) && $value>=0 && $value<=POST_ATTACHMENT_FIELDS[$key][1],
+            'Review the group attachment limits.',503);
+    }
+    return $values;
+}
+
+function savePostLimits(int $team): void {
+    // Older admin forms cannot reset a newer policy by omitting its inputs.
+    if (!array_intersect_key($_POST,POST_ATTACHMENT_FIELDS)) return;
+    $policy=[];
+    foreach (POST_ATTACHMENT_FIELDS as $key=>[$label,$max]) {
+        ensure(array_key_exists($key,$_POST),'Incomplete attachment limits. Reload the form.');
+        $v=field($key,7,false);
+        if ($v==='') continue;
+        ensure(preg_match('/^(0|[1-9][0-9]{0,6})$/D',$v) && (int)$v<=$max,
+            "Use a whole number from 0 to $max for $label or leave it blank.");
+        $policy[$key]=(int)$v;
+    }
+    $setting='group_attachment_'.$team;
+    if ($policy) configure($setting,json_encode($policy,JSON_THROW_ON_ERROR));
+    else query('DELETE FROM settings WHERE name=?',[$setting]);
+}
+
+function groupPostLimitsForm(int $team): void {
+    $values=decodePostLimits(setting('group_attachment_'.$team,'{}'));
+    echo '<fieldset class="stack"><legend>Forum attachments</legend>'.
+        '<p>New topics and replies share these limits. A blank field inherits. Zero disables attachments. The smallest explicit limit across all groups wins.</p>';
+    foreach (POST_ATTACHMENT_FIELDS as $key=>[$label,$max,$placeholder]) {
+        echo '<label>'.esc($label).'<input name="'.$key.'" type="number" inputmode="numeric" min="0" max="'.$max.
+            '" step="1" placeholder="Inherit · '.esc($placeholder).'" value="'.esc($values[$key]??'').'"></label>';
+    }
+    echo '<small>Defaults are 5 files of 5 MiB each. A post can contain up to 25 MiB in total. PHP and the web server may impose smaller limits. Stored space counts each attachment on a member’s posts, including files awaiting approval. It does not reset daily.</small></fieldset>';
+}
+
+function postUploadLimits(int $uid): array {
+    $rules=[];
+    if ($uid>0) {
+        $keys=array_map(static fn($id)=>'group_attachment_'.$id,array_column(rows(
+            'SELECT g.team FROM membership m JOIN group_limits g ON g.team=m.team WHERE m.user=?',[$uid]),'team'));
+        foreach (array_chunk($keys,200) as $batch) {
+            $marks=implode(',',array_fill(0,count($batch),'?'));
+            foreach (rows("SELECT value FROM settings WHERE name IN ($marks)",$batch) as $row) {
+                foreach (decodePostLimits($row['value']) as $field=>$number) {
+                    $rules[$field]=min($rules[$field]??PHP_INT_MAX,$number);
+                }
+            }
+        }
+    }
+    $count=min($rules['attachment_count']??5,max(0,(int)ini_get('max_file_uploads')));
+    $bytes=($rules['attachment_mib']??5)*1048576;
+    $phpFile=ini_parse_quantity((string)ini_get('upload_max_filesize'));
+    $phpPost=ini_parse_quantity((string)ini_get('post_max_size'));
+    if ($phpFile>0) $bytes=min($bytes,$phpFile);
+    // Reserve room for title, text and multipart headers on smaller PHP installs.
+    $total=min(25*1048576,$phpPost>0?max(0,$phpPost-min(1048576,intdiv($phpPost,8))):PHP_INT_MAX);
+    $retained=$daily=null;
+    if (isset($rules['attachment_storage_mib'])) {
+        $used=(int)value('SELECT COALESCE(SUM(f.bytes),0) FROM files f JOIN posts p ON p.id=f.post WHERE p.author=?',[$uid]);
+        $retained=max(0,$rules['attachment_storage_mib']*1048576-$used);
+    }
+    if ($uid>0) {
+        $limit=groupDailyLimit((int)storageBudget()['daily_mib'],memberGroupLimits($uid)['upload_mib']);
+        if ($limit!==null) {
+            $used=(int)value('SELECT bytes FROM member_upload_usage WHERE member=? AND day=?',[$uid,intdiv(time(),86400)]);
+            $daily=max(0,$limit*1048576-$used);
+            if (!$limit) $count=0;
+        }
+    }
+    if (($rules['attachment_storage_mib']??null)===0 || !ini_get('file_uploads')) $count=0;
+    return compact('count','bytes','total','retained','daily');
+}
+
+function postUploadSize(int $bytes): string {
+    if ($bytes<1024) return $bytes.' B';
+    if ($bytes<1048576) return intdiv($bytes,1024).' KiB';
+    return rtrim(rtrim(number_format(floor($bytes/10485.76)/100,2,'.',''),'0'),'.').' MiB';
+}
+
 function saveGroupLimits(int $id,int $uid): string {
     global $admin,$db,$me;
     ensure($admin && ($me['id']??null)===$uid && $db->inTransaction() &&
@@ -85,7 +175,8 @@ function saveGroupLimits(int $id,int $uid): string {
             WHERE team=?',[$fields['revision'],$fields['upload_mib'],$fields['downloads'],$fields['topics'],$fields['posts'],
                 $fields['conversations'],$fields['messages'],$fields['reports'],$id]);
     } else add('group_limits',$fields);
-    audit($uid,"Changed daily usage limits for group #$id");
+    savePostLimits($id);
+    audit($uid,"Changed usage and attachment limits for group #$id");
     $_SESSION['notice']='Group limits saved.';
     return '?p=group-limits&id='.$id;
 }
@@ -104,12 +195,13 @@ function groupLimitsPage(): void {
     echo '<div class="stack"><form class="tools" method="get"><input type="hidden" name="p" value="group-limits">'.
         '<label>Member group<select name="id">'.options($groups,$id).'</select></label><button class="soft">View group</button></form>';
     echo '<section class="card pad"><h2>'.esc($groups[$id]).'</h2>'.
-        '<p>Allowances are per account and reset at midnight UTC. Leave a field blank to inherit. Enter 0 to block that activity. The strictest group or site limit applies.</p>'.
+        '<p>Daily allowances are per account and reset at midnight UTC. Leave a field blank to inherit. Enter 0 to block that activity. The strictest group or site limit applies.</p>'.
         '<p>Repeat requests for a download listing share one slot. Guest access follows the catalog audience. Publishing limits exempt moderators and administrators.</p>'.
         form('group-limits-save',$id).'<input type="hidden" name="group_revision" value="'.($row['revision']??0).'">';
     foreach (GROUP_LIMIT_FIELDS as $key=>$label) {
         echo '<label>'.$label.' per day<input name="'.$key.'" type="number" inputmode="numeric" min="0" max="'.
             ($key==='upload_mib'?1000000:10000).'" step="1" placeholder="Inherit" value="'.esc($row[$key]??'').'"></label>';
     }
+    groupPostLimitsForm($id);
     echo '<button class="primary">Save group limits</button></form></section>'.ApprovalPolicy::controls('group',$id).'</div>';
 }

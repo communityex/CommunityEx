@@ -67,14 +67,25 @@
 .compose-meta{flex-wrap:wrap;gap:6px 12px;padding:10px 14px;min-height:42px;border-top:1px solid var(--line);font-size:13px;color:var(--dim)}
 .compose-count{font-variant-numeric:tabular-nums;white-space:nowrap;margin-left:auto;font-size:12px}
 .compose-count.near-limit{color:var(--compose-error);font-weight:650}
-.compose-file{gap:6px;min-width:0;max-width:100%;cursor:pointer;font-size:13px;position:relative;flex-wrap:wrap}
-.composer.is-interactive .compose-file{color:var(--accent);padding:4px;flex:none}
-.compose-file:focus-within{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
-.composer.is-interactive .compose-file input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
-.composer.is-over .compose-box{outline:2px dashed var(--accent);outline-offset:3px}
-.compose-meta .compose-hint{max-width:100%;min-width:0;overflow-wrap:anywhere}
-.compose-meta button[data-remove]{min-height:26px;width:26px;color:var(--dim);background:var(--shade)}
-.compose-meta button[data-remove]:hover{color:var(--compose-error)}
+.compose-attachments{display:flex;align-items:center;flex-wrap:wrap;gap:10px 14px;flex:1 0 100%;min-width:0;box-sizing:border-box;padding:12px;border:1px dashed var(--line);border-radius:12px;background:var(--shade)}
+.compose-attachments .compose-file{gap:8px;min-width:0;max-width:100%;cursor:pointer;position:relative;flex-wrap:wrap;color:var(--ink);font-size:14px;font-weight:650;overflow-wrap:anywhere;margin:0}
+.compose-file svg{color:var(--compose-accent);flex:none}
+.compose-file input[type=file]{width:100%;min-width:0;max-width:100%;font:inherit;font-weight:400;cursor:pointer}
+.compose-file input::file-selector-button{min-height:40px;padding:6px 12px;border:1px solid var(--line);border-radius:8px;background:var(--paper);font:inherit;color:var(--ink);cursor:pointer}
+.compose-attachments.has-picker .compose-file{box-sizing:border-box;justify-content:center;min-height:44px;padding:8px 14px;background:var(--paper);border:1px solid var(--compose-accent);border-radius:8px}
+.compose-attachments.has-picker input[type=file]{position:absolute;inset:0;height:100%;margin:0;padding:0;opacity:0}
+.compose-attachments.has-picker .compose-file:hover,.composer.is-over .compose-attachments{background:var(--soft)}
+.compose-file:focus-within,.composer.is-over .compose-attachments,.composer .compose-files button:focus-visible{outline:2px solid var(--compose-accent);outline-offset:2px}
+.compose-meta .compose-hint{flex:1 1 225px;min-width:0;line-height:1.5;overflow-wrap:anywhere}
+.compose-file-error{flex-basis:100%;color:var(--compose-error);font-weight:600;overflow-wrap:anywhere}
+.compose-file-error:empty{display:none}
+.composer .compose-files{flex:1 0 100%;min-width:0;box-sizing:border-box;margin:0;padding:0;list-style:none;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:8px}
+.compose-files li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:8px;padding-inline-start:12px;margin:0}
+.compose-files li+li{border-top:1px solid var(--line)}
+.compose-files bdi{overflow-wrap:anywhere;font-weight:600}
+.compose-files li>span{color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap;font-size:12px}
+.composer .compose-files button{display:grid;place-items:center;width:44px;min-height:44px;padding:0;border:0;border-radius:7px;color:var(--dim);background:transparent;font-size:22px;line-height:1;cursor:pointer}
+.composer .compose-files button:hover{color:var(--compose-error);background:var(--shade)}
 .compose-actions{gap:6px 14px;flex-wrap:wrap;margin-top:13px}
 .compose-actions button[type=submit]{flex:none;margin-left:auto}
 .compose-note,.compose-drafts label,.compose-drafts button{font-size:13px;color:var(--dim)}
@@ -120,6 +131,8 @@
     .compose-actions{gap:7px}
     .compose-note{flex-basis:100%}
     .compose-meta{gap:6px 9px;padding:8px 10px}
+    .compose-attachments{gap:8px;padding:10px}
+    .compose-attachments .compose-file{width:100%}
     .compose-hint{font-size:12px}
     .compose-panel{padding:10px}
     .compose-panel label{flex-basis:100%}
@@ -130,5 +143,8 @@
     .compose-bar{gap:4px}
     .compose-group button{width:31px}
     .compose-drafts{width:100%}
+    .compose-files li{grid-template-columns:minmax(0,1fr) auto;gap:0 6px;padding-block:4px}
+    .compose-files li>span{grid-column:1}
+    .compose-files li>button{grid-column:2;grid-row:1/3}
     .compose-actions button[type=submit]{flex:1 1 auto}
 }

@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.11** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.12** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 When changing [interface translations](LANGUAGES.md), keep catalog columns aligned with `UiLanguage::NAMES` and preserve interpolation tokens. Run `php tests.php` to check each picker choice, regional matching, translated editor labels and the unchanged member content. The regional identifier `pt-BR` must survive both the cookie and the HTML language attribute.
 
@@ -138,3 +138,19 @@ Before tagging a build, update the README, both manuals and the applicable featu
 Build a clean source archive from reviewed files, check its contents for runtime data and secrets, extract it to a new directory and rerun the checks. Record the exact PHP version, extensions, test results and limitations. Publish a checksum alongside the archive. Include the [MIT license](LICENSE) and keep the deployment-specific configuration separate.
 
 Report security concerns using the [private reporting instructions](SECURITY.md#reporting). Use synthetic data in public reports and pull requests.
+
+## Attachment submissions
+
+The editor posts `attachment[]` as multipart form data. The server still accepts a scalar `attachment` from older clients. When supplied, `attachment_count` must match the complete selection. Never use the browser count, extension or MIME declaration as authorization. `Actions.php` validates PHP upload results and calculates sizes before `saveAttachment()` validates each file and charges usage inside the post transaction. Keep the post and all files in that transaction so a later failure rolls back earlier files and charges.
+
+`GroupLimits.php` reads `group_attachment_<id>` from settings for current memberships with group limits. The group revision protects concurrent edits. Missing keys inherit, zero blocks and the smallest configured value applies independently for each field. The retained allowance counts file bytes on the member's posts. Check [group limits](GROUP-LIMITS.md) and [storage budgets](STORAGE-BUDGETS.md) when changing quota accounting.
+
+Run the HTTP cases in `MysqlTests.php` on each engine. Verify successful topics and replies, an invalid second attachment, legacy submission, group changes, truncated input and downloads. Also test the actual web server and proxy at the configured request limit.
+
+## Writer directory
+
+[Blog writers](BLOGS.md) uses the existing blogs route with a writer filter or an author ID. The introduction setting stores an entry ID. Check current ownership, publication, category access and profile visibility before displaying its title or excerpt. Run `BlogTests.php` for revision, privacy and moderation cases and `MysqlTests.php` for cross-engine publication, search and comments.
+
+## Social sharing
+
+See [Seo.php](Seo.php) and [SeoTests.php](SeoTests.php). Keep preview metadata and sharing links behind the same guest visibility checks. Derive links from the configured HTTPS site address. A member session, request host or private upload must never supply a preview URL. Test a public installation with sharing on, then restrict the source and verify that both links and metadata disappear.

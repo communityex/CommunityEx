@@ -66,6 +66,7 @@ function saveGeneralSettings(int $actor): string {
         ensure(preg_match('/^(?:[1-9][0-9]?|100)$/D',$count),'Choose between 1 and 100 topics per RSS feed.');
         $values['rss_count']=$count;
     }
+    if (isset($_POST['social_form'])) $values['social_links']=SocialLinks::fromForm();
     $changed=[];
     foreach ($values as $key=>$value) {
         if (setting($key)===$value) continue;
@@ -134,6 +135,7 @@ function generalSettingsPage(): void {
             <code><?=esc($base.'?p=sitemap')?></code>
         <?php endif;?>
     </section>
+    <?php SocialLinks::settings();?>
     <section class="card pad stack">
         <h2><?=cxHtml('RSS feeds')?></h2>
         <?=input('rss_title','Feed title',setting('rss_title'),'text',100,false)?>

@@ -133,7 +133,7 @@ function newTopic(int $id=0): string {
     $href=$me?'?p=new&amp;id='.$id:'?p=login&amp;next=new&amp;id='.$id;
     return '<a class="btn primary" href="'.$href.'">'.icon('plus').cxHtml('Start topic').'</a>';
 }
-function top(string $title,string $route,int $id,?array $homepage=null): void {
+function top(string $title,string $route,int $id,?array $homepage=null): string {
     global $site,$me,$staff,$admin,$scope,$page;
     $open=!Assurance::restricted() && !maintenanceActive() && setting('registration')==='open';
     $midnight=themeValue('layout')==='midnight';
@@ -141,10 +141,10 @@ function top(string $title,string $route,int $id,?array $homepage=null): void {
     ?><!doctype html>
 <html lang="<?=cxLocale()?>"<?=cxScriptLabels()?><?=$midnight && !artUrl('banner')?' data-night':''?> data-layout="<?=$midnight?'midnight':'classic'?>" data-theme="<?=$midnight?'dark':'light'?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?=esc($title)?> · <?=esc($site)?></title>
-<?php seoHead($route,$id,$page,$homepage);?>
-<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=9"><link rel="stylesheet" href="editor.css?v=4"><link rel="stylesheet" href="panels.css?v=2"><?php themeHead($route);
+<?php $social=seoHead($route,$id,$page,$homepage,$title);?>
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=9"><link rel="stylesheet" href="editor.css?v=5"><link rel="stylesheet" href="panels.css?v=2"><?php themeHead($route);
 if (in_array($route,['gallery','album','photo','gallery-review','post-images'],true)) echo '<link rel="stylesheet" href="gallery.css?v=1"><script src="gallery.js?v=1" defer></script>';
-if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css?v=2">';?><script src="app.js?v=7" defer></script><script src="editor.js?v=5" defer></script></head>
+if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css?v=2">';?><script src="app.js?v=7" defer></script><script src="editor.js?v=6" defer></script></head>
 <body><a class="skip" href="#main"><?=cxHtml('Skip to content')?></a>
 <?php themePreviewNotice(); supportBar();?>
 <header><div class="wrap row mast">
@@ -180,6 +180,7 @@ $dm=value('SELECT COUNT(*) FROM participants WHERE user=? AND seen=0',[$me['id']
             echo icon('next',14).'<a href="?p=home">'.cxHtml('Forums').'</a>';
         echo icon('next',14).esc($title).'</div>';
     }
+    return $social;
 }
 function render(string $route,int $id): void {
     global $boards,$me,$staff,$admin,$scope;
@@ -226,7 +227,7 @@ function render(string $route,int $id): void {
         echo privacyFooter().'</main></html>';
         return;
     }
-    top($title,$route,$id,$homepage);
+    $social=top($title,$route,$id,$homepage);
     $panel=$admin && adminSection($route);
     if ($panel) adminNav($route);
     switch ($route) {
@@ -290,5 +291,6 @@ function render(string $route,int $id): void {
         case 'appearance': appearancePage($id);break;
     }
     if ($panel) echo '</div></div>';
+    echo $social;
     echo '</main><footer class="wrap row"><span>'.cxHtml('Powered by').' <b>CommunityEx</b> '.VERSION.'</span>';UiLanguage::picker();themePicker();echo privacyFooter();echo '<a href="#main">'.cxHtml('Back to top ↑').'</a></footer></body></html>';
 }

@@ -200,6 +200,28 @@ function blogDecisions(array $row): array {
         default=>[]
     };
 }
+
+// Store only the chosen entry ID. An introduction never gets its own copy of
+// the text, so editing, unpublishing or restricting the entry also affects it.
+function blogChooseIntroduction(int $id,int $uid): string {
+    global $staff;
+    $entry=blogEntry($id);
+    ensure(blogCanWrite() && $entry['author']===$uid && !$entry['source_id'] && $entry['state']==='published'
+        && (!$entry['locked'] || $staff),'Choose a published entry from your own blog.',403);
+    blogCheckRevision($entry);
+    $key='blog_intro_'.$uid;
+    $previous=setting($key,'0');
+    ensure(field('previous',20)===$previous,'Your blog introduction changed. Reload and try again.',409);
+    if ((int)$previous===$id) {
+        query('DELETE FROM settings WHERE name=?',[$key]);
+        $_SESSION['notice']='Introduction removed. Your entry is still published.';
+    } else {
+        configure($key,(string)$id);
+        $_SESSION['notice']='Blog introduction updated.';
+    }
+    return '?p=blogs&id='.$uid;
+}
+
 function blogModerate(int $id,int $uid): string {
     global $staff,$admin;
     ensure($staff,'Moderator access required.',403);
@@ -228,6 +250,7 @@ function blogAction(string $action,int $id): string {
     ensure(blogDirectoryVisible(),'Blogs are unavailable.',404);
     return match($action) {
         'blog-save'=>blogSaveEntry($id,$uid),
+        'blog-introduction'=>blogChooseIntroduction($id,$uid),
         'blog-comment','blog-edit-comment'=>blogSaveComment($id,$uid,$action==='blog-edit-comment'),
         'blog-moderate'=>blogModerate($id,$uid),
         default=>throw new Problem('Unknown blog action.',400)
@@ -349,7 +372,19 @@ function blogReadPage(int $id): void {
     echo '<a class="more" href="?p=blogs&amp;category='.$entry['category'].'">'.esc($entry['category_name']).'</a>';
     echo blogByline($entry).'<div class="body">'.bodyHtml($entry['body']).'</div>';
     if ($entry['state']==='staged') echo '<p class="notice">Imported privately. Verify the original audience, attribution and contents before approving this entry. Comments need separate review.</p>';
-    echo blogTools($entry,false,blogCanWrite() && (!$entry['locked'] || $staff)).'</article>';
+    $editable=blogCanWrite() && (!$entry['locked'] || $staff);
+    echo blogTools($entry,false,$editable);
+    if ($entry['state']==='published' && $entry['author'] && visibleProfile($entry['author'])) {
+        echo '<a class="more" href="?p=blogs&amp;id='.$entry['author'].'">'.cxHtml('Blog by {name}',['name'=>$entry['username']]).' '.icon('next',15).'</a>';
+        if ($editable && !$entry['source_id'] && $entry['author']===($me['id']??null)) {
+            $previous=(int)setting('blog_intro_'.$me['id'],'0');
+            echo form('blog-introduction',$id,'inline').blogRevision($entry)
+                .'<input type="hidden" name="previous" value="'.$previous.'">'
+                .'<button class="soft">'.cxHtml($previous===$id?'Remove introduction':'Use as my blog introduction').'</button></form>';
+            if ($previous!==$id) echo '<small>'.cxHtml('The title and opening lines will introduce your blog to anyone who can read this entry. This replaces any previous introduction.').'</small>';
+        }
+    }
+    echo '</article>';
     echo '<h2>'.number_format($count).' '.($count===1?cxHtml('comment'):cxHtml('comments')).'</h2>';
     pagination($pages,'Top');
     foreach (rows("SELECT b.*,u.name username FROM blog_comments b LEFT JOIN users u ON b.author=u.id
@@ -371,20 +406,107 @@ function blogReadPage(int $id): void {
     echo '</div>';
 }
 
+// Both the writer index and individual blog page count only readable entries.
+// Keep private profiles out of discovery even when an entry is public.
+function blogWriters(int $author=0,string $q=''): array {
+    global $offset;
+    $from=" FROM blog_entries e JOIN blog_categories c ON c.id=e.category JOIN users u ON u.id=e.author
+        WHERE e.state='published' AND u.blocked=0 AND ".blogScope();
+    $args=[];
+    if ($author) {
+        ensure(visibleProfile($author),'Blog not found.',404);
+        $from.=' AND u.id=?';
+        $args[]=$author;
+    } else {
+        $from.=' AND u.listed=1';
+        if ($q!=='') {
+            $from.=' AND instr(lower(u.name),lower(?))>0';
+            $args[]=$q;
+        }
+    }
+    $pages=$author?1:pageCount(value('SELECT count(DISTINCT e.author)'.$from,$args));
+    $writers=rows('SELECT e.author,u.name username,count(*) total,max(e.published) latest'.$from.
+        ' GROUP BY e.author,u.name ORDER BY latest DESC,e.author LIMIT '.PAGE.' OFFSET '.($author?0:$offset),$args);
+    ensure(!$author || $writers,'Blog not found.',404);
+    if (!$writers) return [[],1];
+
+    // Resolve selections for this page in two queries. Check the author as
+    // well as the entry ID before using any headline or excerpt.
+    $keys=array_map(static fn($id)=>'blog_intro_'.$id,array_column($writers,'author'));
+    $marks=implode(',',array_fill(0,count($keys),'?'));
+    $chosen=array_column(rows("SELECT name,value FROM settings WHERE name IN ($marks)",$keys),'value','name');
+    $intro=[];
+    if ($chosen) {
+        $marks=implode(',',array_fill(0,count($chosen),'?'));
+        $sql="SELECT e.id,e.author,e.title,substr(e.body,1,1800) opening FROM blog_entries e
+            JOIN blog_categories c ON c.id=e.category WHERE e.id IN ($marks)
+            AND e.source_id IS NULL AND e.state='published' AND ".blogScope();
+        foreach (rows($sql,array_map('intval',array_values($chosen))) as $row) {
+            if ((int)($chosen['blog_intro_'.$row['author']]??0)===$row['id']) $intro[$row['author']]=$row;
+        }
+    }
+    foreach ($writers as $i=>$writer) $writers[$i]['intro']=$intro[$writer['author']]??null;
+    return [$writers,$pages];
+}
+
+function blogWriterCard(array $writer,bool $directory): void {
+    $intro=$writer['intro'];
+    $url='?p=blogs&amp;id='.$writer['author'];
+    echo '<section class="card pad">';
+    if ($directory) echo '<h2><a href="'.$url.'">'.esc($intro['title']??cxText('Blog by {name}',['name'=>$writer['username']])).'</a></h2>';
+    echo '<div class="tools">'.avatar($writer['username'],$writer['author']).personLink($writer)
+        .'<span class="muted">'.number_format($writer['total']).' '.cxHtml($writer['total']===1?'entry':'entries').' · '.ago($writer['latest']).'</span></div>';
+    if ($intro) echo '<p>'.esc(seoSummary($intro['opening'])).'</p>';
+    if ($directory) echo '<p><a class="more" href="'.$url.'">'.cxHtml('Read blog').' '.icon('next',15).'</a></p>';
+    elseif ($intro) echo '<p><a class="more" href="?p=blog&amp;id='.$intro['id'].'">'.cxHtml('Read introduction').' '.icon('next',15).'</a></p>';
+    echo '</section>';
+}
+
+function blogWriterIndex(string $q,string $actions): void {
+    [$writers,$pages]=blogWriters(0,$q);
+    titleBar(cxText('Blog writers'),$actions);
+    echo '<form class="tools filters" method="get"><input type="hidden" name="p" value="blogs"><input type="hidden" name="filter" value="writers">'
+        .'<label class="grow">'.cxHtml('Writer name').'<input type="search" name="q" maxlength="250" value="'.esc($q).'"></label>'
+        .'<button class="primary">'.cxHtml('Search').'</button><a class="btn soft" href="?p=blogs&amp;filter=writers">'.cxHtml('Clear').'</a></form>';
+    if (!$writers) {echo '<p class="empty">'.cxHtml('No writers found.').'</p>';return;}
+    pagination($pages,'Top');
+    echo '<div class="stack">';
+    foreach ($writers as $writer) blogWriterCard($writer,true);
+    echo '</div>';
+    pagination($pages);
+}
+
 function blogDirectory(int $author): void {
     global $admin,$staff,$me,$offset;
     $categories=blogCategories();
     $selected=(int)param('category','0');
     ensure(!$selected || isset($categories[$selected]),'Category not found.',404);
     $mine=param('filter')==='mine';
+    $writers=param('filter')==='writers';
+    if ($mine) $author=0;
     $q=param('q');
     $actions='';
     if (blogCanWrite() && ($staff || array_filter($categories,static fn($c)=>!$c['locked'])))
         $actions.='<a class="btn primary" href="?p=blog-editor'.($selected?'&amp;category='.$selected:'').'">'.icon('plus').cxHtml('Write an entry').'</a>';
-    if ($me) $actions.=$mine?'<a class="btn soft" href="?p=blogs">'.cxHtml('All blogs').'</a>':'<a class="btn soft" href="?p=blogs&amp;filter=mine">'.cxHtml('My entries').'</a>';
+    if ($mine || $writers || $author) $actions.='<a class="btn soft" href="?p=blogs">'.cxHtml('All blogs').'</a>';
+    if (!$writers) $actions.='<a class="btn soft" href="?p=blogs&amp;filter=writers">'.cxHtml('Blog writers').'</a>';
+    if ($me && !$mine) $actions.='<a class="btn soft" href="?p=blogs&amp;filter=mine">'.cxHtml('My entries').'</a>';
     if ($staff) $actions.='<a class="btn soft" href="?p=blog-review">'.cxHtml('Review').'</a>';
     if ($admin) $actions.='<a class="btn soft" href="?p=blog-settings">Blog settings</a>';
-    titleBar($mine?cxText('My entries'):cxText('Blogs'),$actions);
+    if ($writers) {blogWriterIndex($q,$actions);return;}
+    $title=$mine?cxText('My entries'):cxText('Blogs');
+    if ($author) {
+        $writer=blogWriters($author)[0][0];
+        $title=$writer['intro']['title']??cxText('Blog by {name}',['name'=>$writer['username']]);
+    }
+    titleBar($title,$actions);
+    if ($author) blogWriterCard($writer,false);
+    if ($mine && blogCanWrite()) {
+        $uid=member();
+        echo '<p class="muted">'.cxHtml('Open one of your published entries to make its title and opening lines your blog introduction.').'</p>';
+        if (value("SELECT 1 FROM blog_entries e JOIN blog_categories c ON e.category=c.id WHERE e.author=? AND e.state='published' AND ".blogScope().' LIMIT 1',[$uid]))
+            echo '<p><a class="more" href="?p=blogs&amp;id='.$uid.'">'.cxHtml('View my blog').' '.icon('next',15).'</a></p>';
+    }
     if ($admin && setting('blogs_access','off')==='off') echo '<p class="notice">Blogs are disabled. Only administrators can preview this directory.</p>';
     $where=' FROM blog_entries e JOIN blog_categories c ON c.id=e.category LEFT JOIN users u ON u.id=e.author WHERE '.blogScope();
     $args=[];
@@ -405,8 +527,14 @@ function blogDirectory(int $author): void {
     elseif ($author) echo '<input type="hidden" name="id" value="'.$author.'">';
     echo '<label class="grow">'.cxHtml('Search entries').'<input type="search" name="q" maxlength="250" value="'.esc($q).'"></label>';
     echo '<label>'.cxHtml('Category').'<select name="category">'.options([0=>cxText('All categories')]+array_column($categories,'name','id'),$selected).'</select></label>';
-    echo '<button class="primary">'.cxHtml('Search').'</button><a class="btn soft" href="?p=blogs'.($mine?'&amp;filter=mine':'').'">'.cxHtml('Clear').'</a></form>';
+    echo '<button class="primary">'.cxHtml('Search').'</button><a class="btn soft" href="?p=blogs'.($mine?'&amp;filter=mine':($author?'&amp;id='.$author:'')).'">'.cxHtml('Clear').'</a></form>';
     if ($selected && $categories[$selected]['description']!=='') echo '<p>'.esc($categories[$selected]['description']).'</p>';
+    if ($author && $writer['intro'] && !$selected && $q==='') {
+        // The full introduction is already linked in the header.
+        $where.=' AND e.id<>?';
+        $args[]=$writer['intro']['id'];
+        if ($writer['total']===1) return;
+    }
     $count=value('SELECT count(*)'.$where,$args);
     $pages=pageCount($count);
     if (!$count) {

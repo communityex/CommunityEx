@@ -128,6 +128,11 @@ function blogTests(string $dir): void {
             $guest->request('?p=blogs&category=3',null,404);
             $mod->action('blog-save',['category'=>3,'title'=>'Team-only report']+$entry);
             $team=(int)value('SELECT max(id) FROM blog_entries');
+            $mod->action('blog-introduction',['id'=>$team,'revision'=>1,'previous'=>0]);
+            $guest->request('?p=blogs&id=4',null,404);
+            $guest->request('?p=blogs&id=3',null,404);
+            check(!str_contains($guest->request('?p=blogs&filter=writers'),'Team-only report')
+                && str_contains($mod->request('?p=blogs&filter=writers'),'Team-only report'),'writers index follows category visibility');
             $writer->request('?p=blog&id='.$team,null,404);
             check(!str_contains($guest->request('?p=blogs'),'Team-only report'),'staff category hidden');
             check(str_contains($writer->request('?p=blog-editor'),'data-tool="bold"'),'rich entry editor');
@@ -138,6 +143,8 @@ function blogTests(string $dir): void {
             $page='?p=blog&id='.$id;
             $edit='?p=blog-editor&id='.$id;
             $writer->request($edit);
+            $writer->action('blog-introduction',['id'=>$id,'revision'=>1,'previous'=>0],403);
+            $writer->action('blog-introduction',['id'=>$imported,'revision'=>2,'previous'=>0],403);
             check(str_contains($writer->request('?p=blogs&filter=mine'),'First &lt;entry&gt;'),'author has private draft');
             foreach ([$guest,$member,$mod,$admin] as $user) $user->request($page,null,404);
             $writer->action('blog-save',['id'=>$id,'revision'=>1]+$entry);
@@ -145,12 +152,46 @@ function blogTests(string $dir): void {
             $writer->action('blog-save',$entry,422);
             $member->request($page,null,404);
             $review($writer,$id,'entry','published',2,403);
+            $writer->action('blog-introduction',['id'=>$id,'revision'=>2,'previous'=>0],403);
             check(str_contains($mod->request('?p=blog-review'),'First &lt;entry&gt;'),'moderator can see pending entry');
             $review($mod,$id,'entry','published',2);
             $member->request($edit,null,403);
             $member->action('blog-save',['id'=>$id,'revision'=>3]+$entry,403);
             $html=$guest->request($page);
             check(str_contains($html,'<strong>A journal</strong>') && str_contains($html,'&lt;em&gt;text&lt;/em&gt;'),'entry uses safe rich formatting');
+            $authorBlog='?p=blogs&id=2';
+            $directory='?p=blogs&filter=writers';
+            $pin=['id'=>$id,'revision'=>3,'previous'=>0];
+            check(str_contains($html,'Blog by Writer') && !str_contains($html,'Use as my blog introduction')
+                && str_contains($writer->request($page),'Use as my blog introduction'),'only authors receive the introduction control');
+            $guest->action('blog-introduction',$pin,403);
+            $member->action('blog-introduction',$pin,403);
+            $admin->action('blog-introduction',$pin,403);
+            $writer->action('blog-introduction',['revision'=>2]+$pin,409);
+            $writer->request('',['action'=>'blog-introduction','csrf'=>$member->csrf]+$pin,403);
+            $writer->action('blog-introduction',$pin);
+            check($writer->location===$authorBlog && str_contains($writer->request($page),'Remove introduction')
+                && str_contains($writer->request('?p=blogs&filter=mine'),'View my blog'),'introduction controls and author shortcuts');
+            $writer->action('blog-introduction',$pin,409);
+            $intro=$guest->request($authorBlog);
+            check(str_contains($intro,'<h1>First &lt;entry&gt;</h1>') && str_contains($intro,'A journal and &lt;em&gt;text&lt;/em&gt;')
+                && str_contains($intro,'Read introduction') && substr_count($intro,'First &lt;entry&gt;')===1
+                && !str_contains($intro,'Team-only report'),'reader gets a safe, unduplicated introduction');
+            $writers=$guest->request($directory.'&q=writer');
+            check(str_contains($writers,'First &lt;entry&gt;') && str_contains($writers,'2 entries')
+                && !str_contains($guest->request($directory.'&q=reader'),'First &lt;entry&gt;'),'directory searches writers and counts readable entries');
+            check(str_contains($guest->request($authorBlog.'&q=First'),'Read entry')
+                && str_contains($guest->request($authorBlog.'&category=1'),'href="?p=blogs&amp;id=2">Clear'),'filtered results include a matching introduction and retain author');
+            query('UPDATE users SET listed=0 WHERE id=2');
+            $guest->request($authorBlog,null,404);
+            $member->request($authorBlog,null,404);
+            check(!str_contains($guest->request($directory),'First &lt;entry&gt;')
+                && !str_contains($guest->request($page),'Blog by Writer'),'unlisted accounts stay out of discovery');
+            query('UPDATE users SET listed=1 WHERE id=2');
+            $writer->action('blog-introduction',['previous'=>$id]+$pin);
+            check(!setting('blog_intro_2') && str_contains($guest->request($authorBlog),'<h1>Blog by Writer</h1>')
+                && str_contains($guest->request($page),'A journal'),'removing the introduction keeps the underlying entry');
+            $writer->action('blog-introduction',$pin);
             check(str_contains($guest->request('?p=blogs&q=Writer&category=1'),'First &lt;entry&gt;'),'author and category search');
             $guest->action('blog-comment',['id'=>$id,'body'=>'Guest'],403);
             $member->action('blog-comment',['id'=>$id,'body'=>'https://ignored.example.test/message'],422);
@@ -170,10 +211,15 @@ function blogTests(string $dir): void {
             $review($mod,$comment,'comment','hidden',3);
             $member->action('blog-edit-comment',['id'=>$comment,'revision'=>4,'body'=>'Bypass'],403);
             $review($mod,$id,'entry','hidden',3);
+            check(!str_contains($guest->request($authorBlog),'First &lt;entry&gt;')
+                && !str_contains($guest->request($directory),'A journal'),'hiding an entry also removes its introduction');
             $guest->request($page,null,404);
             $writer->request($edit,null,403);
             $review($mod,$id,'entry','published',4);
             $admin->action('blog-settings',['access'=>'members','writers'=>'staff','comments'=>'off']);
+            $guest->request($directory,null,404);
+            $guest->request($authorBlog,null,404);
+            $writer->action('blog-introduction',['id'=>$id,'revision'=>5,'previous'=>$id],403);
             $guest->request($page,null,404);
             $writer->action('blog-save',$entry,403);
             $member->action('blog-comment',compact('id','body'),403);
@@ -181,6 +227,13 @@ function blogTests(string $dir): void {
                 'state'=>'published','created'=>$i,'updated'=>$i,'published'=>$i]);
             check(str_contains($member->request('?p=blogs&q=Update&category=1'),'rel="next"')
                 && str_contains($member->request('?p=blogs&q=Update&category=1&page=2'),'Update 0'),'numbered directory paging');
+            for ($i=0;$i<=PAGE;$i++) {
+                $author=add('users',['name'=>'Blogger '.$i,'joined'=>1]);
+                add('blog_entries',['category'=>1,'author'=>$author,'title'=>'Record '.$i,'body'=>'Test blog',
+                    'state'=>'published','created'=>$i+1,'updated'=>$i+1,'published'=>$i+1]);
+            }
+            check(str_contains($member->request($directory.'&q=Blogger'),'rel="next"')
+                && str_contains($member->request($directory.'&q=Blogger&page=2'),'Blogger 0'),'writer search pages by most recent publication');
             $admin->action('blog-settings',$settings);
             $key=hash('sha256','publish:2');
             query('INSERT OR REPLACE INTO limits(bucket,hits,expires) VALUES(?,15,?)',[$key,time()+60]);
@@ -188,7 +241,7 @@ function blogTests(string $dir): void {
             check(!value("SELECT 1 FROM blog_entries WHERE body LIKE 'A fresh entry%'"),'rate-limited submission leaves no record');
         });
         verifyDatabase();
-        echo "Blog privacy, publication, comments, moderation, paging and offline import checks passed.\n";
+        echo "Blog authors, introductions, privacy, publication, comments, moderation, paging and offline import checks passed.\n";
     } finally {
         $db=$previous;
         foreach ($old as $key=>$val) putenv($val===false?$key:$key.'='.$val);

@@ -235,11 +235,27 @@ function editor(string $label,string $text='',bool $file=true): void {
         <textarea name="body" rows="7" aria-label="<?=cxHtml($label)?>" maxlength="<?=$limit?>" placeholder="<?=cxHtml($hint)?>"<?=$private?' autocomplete="off"':''?> required><?=esc($text)?></textarea>
         <div class="body compose-preview" role="region" aria-label="<?=cxHtml('Message preview')?>" tabindex="0" hidden></div>
         <div class="compose-meta">
-        <?php if ($formats):?>
-            <label class="compose-file"><?=icon('file',16)?><?=cxHtml('Attach a file')?><input name="attachment" type="file" accept=".<?=implode(',.',array_keys(postFileTypes($formats)))?>" aria-describedby="attachment-hint"></label>
-            <span id="attachment-hint" class="compose-hint"><?=implode(', ',array_column($formats,0))?> · 5 MiB<?=isset($formats['zip'])?' · '.cxHtml('ZIP contents must use these file types'):''?></span>
-            <button type="button" class="plain" data-remove title="<?=cxHtml('Remove file')?>" aria-label="<?=cxHtml('Remove file')?>" hidden><?=editorIcon('close')?></button>
+        <?php if ($file && !$private && $formats):
+            $limits=postUploadLimits((int)($GLOBALS['me']['id']??0));
+            $available=min($limits['total'],$limits['daily']??PHP_INT_MAX,$limits['retained']??PHP_INT_MAX);
+            $perFile=min($limits['bytes'],$available);
+            if ($limits['count'] && $perFile):?>
+            <div class="compose-attachments">
+                <label class="compose-file"><?=icon('file',16)?><?=cxHtml('Attach a file')?>
+                    <input name="attachment[]" type="file"<?=$limits['count']>1?' multiple':''?> accept=".<?=implode(',.',array_keys(postFileTypes($formats)))?>"
+                        data-count="<?=$limits['count']?>" data-bytes="<?=$perFile?>" data-total="<?=$available?>" aria-describedby="attachment-hint">
+                </label>
+                <input name="attachment_count" type="hidden" value="">
+                <span id="attachment-hint" class="compose-hint"><?=$limits['count']?> × <?=esc(postUploadSize($perFile))?> · <?=esc(implode(', ',array_column($formats,0)))?><?php
+                    if ($available<$limits['count']*$perFile) echo ' · '.esc(postUploadSize($available)).' total';
+                    if (isset($formats['zip'])) echo ' · '.cxHtml('ZIP contents must use these file types');?></span>
+                <ul class="compose-files" data-files data-remove-label="<?=cxHtml('Remove file')?>" hidden></ul>
+            </div>
+            <?php else:?>
+                <span class="compose-hint"><?=cxHtml(!$limits['count']?'Uploads are unavailable for your group.':($limits['daily']===0?'Daily upload allowance reached. Try again after midnight UTC.':'No attachment space available.'))?></span>
+            <?php endif;?>
         <?php elseif ($private):?><span class="compose-hint"><?=icon('lock',14)?> <?=cxHtml('Private conversation')?></span><?php endif;?>
+
             <span class="compose-count" hidden></span>
         </div>
     </div>

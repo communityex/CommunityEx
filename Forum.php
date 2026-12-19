@@ -61,6 +61,10 @@ $sessions=dataDir().'/sessions';
 if (!is_dir($sessions) && !@mkdir($sessions,0700) && !is_dir($sessions)) {
     http_response_code(503); exit('Private session storage unavailable. Run the installer first.');
 }
+if (($_SERVER['REQUEST_METHOD']??'')==='POST' && !$_POST && !$_FILES &&
+    ($bodyLimit=ini_parse_quantity((string)ini_get('post_max_size')))>0 && (int)($_SERVER['CONTENT_LENGTH']??0)>$bodyLimit) {
+    http_response_code(413);exit('The submitted files exceed the server request limit. Choose fewer or smaller files.');
+}
 Traffic::admit(dataDir(),$sessions);
 ini_set('session.save_handler','files');
 ini_set('session.gc_probability','1');

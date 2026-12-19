@@ -147,6 +147,124 @@ function sqlTestReactions(TestClient $owner,TestClient $reader,TestClient $guest
         && str_contains($response,'>&lt;Helpful&gt; 1</span>'),'withdrawing one reaction preserves another label');
 }
 
+function sqlTestWriters(TestClient $owner,TestClient $guest): void {
+    $owner->action('blog-settings',['access'=>'public','writers'=>'members','comments'=>'members']);
+    $email='writer-fixture@example.test';
+    $password=bin2hex(random_bytes(20));
+    $uid=add('users',['name'=>'Journalist','email'=>$email,'password'=>passwordFor($password),'joined'=>time()]);
+    $member=new TestClient($owner->origin,false);
+    $member->request('?p=login');
+    $member->action('login',compact('email','password'));
+    $member->request('?p=blog-editor');
+    $member->action('blog-save',['title'=>'City diary','body'=>'Field notes from the historic district.','intent'=>'submit','category'=>1,'comments_open'=>'on']);
+    $id=(int)value("SELECT id FROM blog_entries WHERE author=? AND state='published'",[$uid]);
+    check($id>0,'member published directly');
+    $member->action('blog-introduction',['id'=>$id,'revision'=>1,'previous'=>0]);
+    check(str_contains($guest->request('?p=blogs&filter=writers&q=journa'),'City diary'),'writer lookup and selected title');
+    check(str_contains($guest->request('?p=blogs&id='.$uid),'Field notes'),'published entry on writer page');
+    $member->action('blog-comment',['id'=>$id,'body'=>'Which neighborhood should we visit next?']);
+    check(str_contains($guest->request('?p=blog&id='.$id),'Which neighborhood'),'member comment published directly');
+    query('UPDATE users SET listed=0 WHERE id=?',[$uid]);
+    check(!str_contains($guest->request('?p=blogs&filter=writers'),'City diary'),'unlisted writer outside directory');
+    $guest->request('?p=blogs&id='.$uid,null,404);
+}
+
+function sqlTestAttachments(TestClient $owner,TestClient $guest,int $board): void {
+    require_once __DIR__.'/GroupLimits.php';
+    // A separate member keeps this exercise inside the normal posting window.
+    $email='upload-fixture@example.test';
+    $password=bin2hex(random_bytes(20));
+    $uid=add('users',['name'=>'Attachment tester','email'=>$email,'password'=>passwordFor($password),'joined'=>time()]);
+    $member=new TestClient($owner->origin,false);
+    $member->request('?p=login');
+    $member->action('login',compact('email','password'));
+    $hasPicker=static fn(string $html): bool=>(bool)preg_match('~<input\b(?=[^>]*name="attachment\[\]")(?=[^>]*\bmultiple\b)[^>]*>~i',$html);
+    check($hasPicker($member->request('?p=new')),'new topic accepts multiple files');
+    $batch=static function(array $files): array {
+        $data=['attachment_count'=>(string)count($files)];
+        $i=0;
+        foreach ($files as $name=>$bytes) {
+            $mime=str_ends_with($name,'.png')?'image/png':'text/plain';
+            $data['attachment['.$i++.']']=new CURLStringFile($bytes,$name,$mime);
+        }
+        return $data;
+    };
+    $usage=static fn()=>(int)value('SELECT bytes FROM member_upload_usage WHERE member=?',[$uid]);
+    $state=static function() use($usage): array {
+        $snapshot=[$usage(),one('SELECT database_bytes,folder_bytes FROM storage_budget WHERE id=1')];
+        foreach (['topics','posts','follows','alerts','files','objects','chunks'] as $table)
+            $snapshot[]=value("SELECT count(*) FROM $table");
+        return $snapshot;
+    };
+    $reject=static function(string $why,array $target,array $files,int $status=422) use($state,$member): void {
+        $before=$state();
+        $member->action(isset($target['board'])?'create':'reply',$target+['body'=>'Rejected submission for '.$why]+$files,$status);
+        check($state()===$before,$why.' leaves no partial post, file, notification or storage charge');
+    };
+    $topic=['board'=>$board,'title'=>'Observation reports'];
+    $six=[];
+    for ($i=1;$i<=6;$i++) $six["note-$i.txt"]="Observation number $i.\n";
+    $reject('default attachment count',$topic,$batch($six));
+
+    $primary=add('teams',['name'=>'Upload contributors']);
+    $secondary=add('teams',['name'=>'Limited contributors']);
+    add('membership',['user'=>$uid,'team'=>$primary,'main'=>1]);
+    add('membership',['user'=>$uid,'team'=>$secondary,'main'=>0]);
+    $save=static function(int $team,int $revision,array $values) use($owner): void {
+        $owner->action('group-limits-save',['id'=>$team,'group_revision'=>$revision]+$values+
+            array_fill_keys(array_keys(GROUP_LIMIT_FIELDS),'')+['attachment_count'=>'','attachment_mib'=>'','attachment_storage_mib'=>'']);
+    };
+    $save($primary,0,['attachment_count'=>4,'attachment_mib'=>3,'attachment_storage_mib'=>6,'upload_mib'=>8]);
+    $save($secondary,0,['attachment_count'=>2,'attachment_mib'=>1,'attachment_storage_mib'=>1]);
+    $text=static fn(string $name,int $bytes): string=>substr(str_repeat($name."\n",1+intdiv($bytes,strlen($name)+1)),0,$bytes);
+    $opening=['north.txt'=>"Northern sky details.\n",'south.txt'=>"Southern sky details.\n"];
+    $member->action('create',$topic+['body'=>'Attached two observation reports.']+$batch($opening));
+    $id=(int)value('SELECT id FROM topics WHERE board=? AND author=?',[$board,$uid]);
+    $url='?p=topic&id='.$id;
+    check($id>0 && $hasPicker($member->request($url)),'reply accepts multiple files');
+    $owner->action('follow',['id'=>$id]);
+    $reply=['id'=>$id];
+    $notes=['east.txt'=>$text('Eastern sky',262144),'west.txt'=>$text('Western sky',262144)];
+    $member->action('reply',$reply+['body'=>'The second pair covers the rest of the sky.']+$batch($notes));
+    $legacy=['extra.txt'=>"One final observation.\n"];
+    $member->action('reply',$reply+['body'=>'Older single attachment form.',
+        'attachment'=>new CURLStringFile($legacy['extra.txt'],'extra.txt','text/plain')]);
+    $posts=rows('SELECT id FROM posts WHERE topic=? ORDER BY id',[$id]);
+    check(count($posts)===3,'multiple topic and reply uploads and a legacy single file create exactly three posts');
+    $html=$guest->request($url);
+    $submitted=0;
+    foreach ([$opening,$notes,$legacy] as $i=>$expected) {
+        $saved=rows('SELECT id,name FROM files WHERE post=? ORDER BY id',[$posts[$i]['id']]);
+        check(array_column($saved,'name')===array_keys($expected),'each post retains its own files in submission order');
+        foreach ($saved as $row) {
+            $bytes=$expected[$row['name']];
+            $submitted+=strlen($bytes);
+            check(str_contains($html,$row['name']) && $guest->request('?p=file&id='.$row['id'])===$bytes,
+                'listed attachment round-trips without changes');
+        }
+    }
+    check($usage()===$submitted,'daily usage charges each successful attachment once');
+
+    // Every rejected batch has a valid first file. Neither the preceding
+    // bytes nor any associated content may survive the failed transaction.
+    $first=['valid.txt'=>"Valid first file in a rejected batch.\n"];
+    $reject('invalid image bytes',$topic+['tags'=>'validation'],$batch($first+['wrong.png'=>"This is plain text.\n"]));
+    $reject('unsupported type',$reply,$batch($first+['wrong.xyz'=>"Unsupported extension.\n"]));
+    $reject('secondary group count',$reply,$batch(array_slice($six,0,3,true)));
+    $reject('truncated multipart upload',$reply,['attachment_count'=>'2']+$batch($first));
+    $reject('secondary group file size',$reply,$batch($first+['large.txt'=>$text('Too large for this group',1048577)]));
+    // Each file fits separately. The first fits the remaining allowance,
+    // but counting it together with the second crosses one MiB.
+    $pair=$batch(['chart.txt'=>$text('Chart',307200),'key.txt'=>$text('Key',307200)]);
+    $reject('retained account allowance',$reply,$pair);
+    $save($secondary,1,['upload_mib'=>1]);
+    $reject('daily upload allowance',$reply,$pair,429);
+    $save($secondary,2,['attachment_count'=>0]);
+    $reject('zero attachment allowance',$reply,['attachment'=>new CURLStringFile("Legacy form.\n",'legacy.txt','text/plain')],403);
+    $member->action('reply',$reply+['body'=>'A note without files is still welcome.','attachment_count'=>'0']);
+    check($usage()===$submitted,'blocking attachments still permits plain replies without charging bytes');
+}
+
 function sqlTestDownloads(TestClient $owner,TestClient $reader,TestClient $guest): void {
     $collection=add('collections',['name'=>'Public files','access'=>'public']);
     $id=add('downloads',['collection'=>$collection,'title'=>'Sky chart','author'=>1,'description'=>'Printable map',
@@ -333,6 +451,8 @@ function sqlTestForum(string $base,#[SensitiveParameter] string $password): void
     }
     sqlTestDownloads($owner,$reader,$guest);
     sqlTestOrders($owner,$reader,$guest);
+    sqlTestAttachments($owner,$guest,$board);
+    sqlTestWriters($owner,$guest);
     $owner->action('admin-lock');
     $owner->request('?p=settings');
     check(str_contains($owner->request('?p=admin'),'admin-unlock'),'admin area locked independently');

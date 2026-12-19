@@ -1,20 +1,20 @@
-# Upgrading CommunityEx to 0.3.11
+# Upgrading CommunityEx to 0.3.12
 
 **Take the recovery snapshot with the currently installed release.** The first database connection from newer code can upgrade the database, even during `check`, `backup` or an import preview. Keep traffic and jobs stopped until a single operator has completed the upgrade.
 
 ## Compatibility
 
-**SQLite remains the default.** Version 0.3.11 keeps schema 20. MySQL, MariaDB and PostgreSQL are available for [new installations](README.md#install-communityex). Changing `CX_DB_DRIVER` or pointing setup at another directory does not convert an installed database. Preserve the original `CX_DATA` path during an upgrade.
+**SQLite remains the default.** Version 0.3.12 keeps schema 20. MySQL, MariaDB and PostgreSQL are available for [new installations](README.md#install-communityex). Changing `CX_DB_DRIVER` or pointing setup at another directory does not convert an installed database. Preserve the original `CX_DATA` path during an upgrade.
 
 | Starting point | SQLite `user_version` | Upgrade path |
 | --- | --- | --- |
-| 0.1.0 or 0.2.0 | 8 | Upgrade directly to 0.3.11 using the existing database. |
+| 0.1.0 or 0.2.0 | 8 | Upgrade directly to 0.3.12 using the existing database. |
 | Earlier development database | 1–7 or 9–15 | The migrator recognizes these numbers. Rehearse against a copy and check for divergent development schemas. |
-| 0.3.0 | 16 | Upgrade directly to schema 20 with 0.3.11. Existing manual orders remain manual. |
-| 0.3.1 | 17 | Upgrade directly to schema 20 with 0.3.11. Existing follows stay in place. |
-| 0.3.2 or 0.3.3 | 18 | Upgrade directly to schema 20 with 0.3.11. |
-| 0.3.4 | 19 | Upgrade directly to schema 20 with 0.3.11. Preserve existing keys and sign-in settings. |
-| 0.3.7 through 0.3.10 | 20 | Keep the existing database and private configuration on SQLite, MySQL, MariaDB or PostgreSQL. Replace all source files and rebuild assets. |
+| 0.3.0 | 16 | Upgrade directly to schema 20 with 0.3.12. Existing manual orders remain manual. |
+| 0.3.1 | 17 | Upgrade directly to schema 20 with 0.3.12. Existing follows stay in place. |
+| 0.3.2 or 0.3.3 | 18 | Upgrade directly to schema 20 with 0.3.12. |
+| 0.3.4 | 19 | Upgrade directly to schema 20 with 0.3.12. Preserve existing keys and sign-in settings. |
+| 0.3.7 through 0.3.11 | 20 | Keep the existing database and private configuration on SQLite, MySQL, MariaDB or PostgreSQL. Replace all source files and rebuild assets. |
 | 0.3.5 or 0.3.6 | 20 | Keep the database. Deploy all application files and rebuild public assets. Confirm the administrator password again on entering Administration. |
 | Unknown, zero or newer than 20 | Outside this build's range | Stop. Identify the originating release and check the supported range in its `Database.php`. |
 
@@ -28,7 +28,9 @@ The schema number is independent of the application version. Schemas 9–10 add 
 
 **Schema 20** adds member profile settings, Stripe subscription records, PayPal order processing, a private Commerce archive and donation campaigns. The migration keeps existing orders and sign-in credentials intact. It does not import purchases, enroll subscribers, initiate payments or publish signatures.
 
-## Review 0.3.11 defaults
+## Review 0.3.12 defaults
+
+The new topic and reply forms now allow five attachments of up to 5 MiB each by default. Check [group limits and PHP configuration](GROUP-LIMITS.md) before reopening the site. Set **Files per post** to 1 for groups that should keep the earlier single-file limit. Deploy both editor assets with the PHP files. Existing file permissions, allowed formats and daily allowances remain in effect.
 
 Signup starts with the existing collapsed privacy notice and no required responses. Terms remain hidden until configured. Publishing defaults to immediate and member package submissions are off. [Configure notices and approvals](ADMINISTRATOR.md#set-signup-notices-and-approval) before reopening registration. Do not mix old and new workers. Earlier builds do not understand pending publication states or versioned signup receipts. For rollback restore the matching private snapshot and source together.
 

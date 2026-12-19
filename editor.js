@@ -642,6 +642,128 @@ document.addEventListener('click', event => {
         ['✅','Done'], ['⚠️','Warning'], ['📌','Pin'], ['🎮','Gamepad'], ['🕹️','Joystick'], ['🏆','Trophy']
     ];
 
+    function attachmentPicker(box, form, t) {
+        const area = box.querySelector('.compose-attachments');
+        const input = area?.querySelector('input[type=file]');
+        const list = area?.querySelector('[data-files]');
+        const hint = area?.querySelector('.compose-hint');
+        const count = form?.querySelector('input[name=attachment_count]');
+        if (!input || !list || !hint || !count) return;
+        const max = Number(input.dataset.count), perFile = Number(input.dataset.bytes), total = Number(input.dataset.total);
+        if (![max,perFile,total].every(n => Number.isSafeInteger(n) && n > 0)) return;
+        const allowed = input.accept.toLowerCase().split(',').map(type => type.trim()).filter(Boolean);
+        const format = new Intl.NumberFormat(document.documentElement.lang || 'en',{maximumFractionDigits:1});
+        const size = bytes => bytes < 1024 ? format.format(bytes)+' B' :
+            bytes < 1048576 ? format.format(bytes/1024)+' KiB' : format.format(bytes/1048576)+' MiB';
+        const label = item => item.name.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,'�');
+        const error = document.createElement('span');
+        error.className = 'compose-file-error';
+        error.setAttribute('role','alert');
+        area.insertBefore(error,list);
+        list.setAttribute('aria-live','polite');
+        const choose = t('Choose a permitted file.')+' ';
+        const pick = t('Use “Attach a file” to choose this file.');
+        function problem(files) {
+            if (files.length > max) return choose + files.length+' / '+max+' · '+hint.textContent;
+            let bytes = 0;
+            for (const item of files) {
+                if (!item.size || item.size > perFile || (allowed.length &&
+                    !allowed.some(extension => item.name.toLowerCase().endsWith(extension)))) {
+                    return choose + label(item)+' ('+size(item.size)+') · '+hint.textContent;
+                }
+                bytes += item.size;
+            }
+            return bytes > total ? choose + size(bytes)+' / '+size(total)+' · '+hint.textContent : '';
+        }
+
+        // The real multipart input is authoritative, including on browsers that
+        // support picking several files but cannot rewrite the FileList.
+        let editable = false, selected = [];
+        try {
+            const probe = document.createElement('input');
+            probe.type = 'file';
+            probe.files = new DataTransfer().files;
+            editable = true;
+        } catch { /* Keep the native picker visible. */ }
+        function replace(files) {
+            try {
+                const transfer = new DataTransfer();
+                for (const item of files) transfer.items.add(item);
+                input.files = transfer.files;
+                if (input.files.length === files.length) return true;
+            } catch { /* Fall back to the browser's actual selection. */ }
+            editable = false;
+            return false;
+        }
+        function render(message = '') {
+            const warning = problem(input.files);
+            input.setCustomValidity(warning);
+            error.textContent = warning || message;
+            count.value = String(input.files.length);
+            area.classList.toggle('has-picker',editable);
+            list.replaceChildren();
+            selected = editable && input.files.length <= max ? Array.from(input.files) : [];
+            list.hidden = !selected.length;
+            selected.forEach((item,index) => {
+                const row = document.createElement('li');
+                const name = document.createElement('bdi');
+                const bytes = document.createElement('span');
+                const remove = document.createElement('button');
+                name.textContent = label(item);
+                bytes.textContent = size(item.size);
+                remove.type = 'button';
+                remove.textContent = '×';
+                remove.title = (list.dataset.removeLabel || t('Remove file'))+' · '+name.textContent;
+                remove.setAttribute('aria-label',remove.title);
+                remove.addEventListener('click',() => {
+                    const ok = replace(selected.filter((_,i) => i !== index));
+                    render(ok ? '' : pick);
+                    const buttons = list.querySelectorAll('button');
+                    (buttons[Math.min(index,buttons.length-1)] || input).focus();
+                });
+                row.append(name,bytes,remove);
+                list.append(row);
+            });
+        }
+        function add(files, picked) {
+            if (!editable) {
+                if (picked) render();
+                else error.textContent = pick;
+                return;
+            }
+            // Reject the entire batch on a limit error. A native pick has
+            // already replaced the selection, so restore it before submitting.
+            const length = selected.length + files.length;
+            const next = length > max ? null : selected.concat(Array.from(files));
+            const warning = next ? problem(next) : choose + length+' / '+max+' · '+hint.textContent;
+            const ok = warning ? !picked || replace(selected) : replace(next);
+            render(ok ? warning : pick);
+        }
+        input.addEventListener('change',() => add(input.files,true));
+        box.addEventListener('dragover',event => {
+            if (!Array.from(event.dataTransfer?.types || []).includes('Files')) return;
+            event.preventDefault();
+            if (editable) box.classList.add('is-over');
+        });
+        box.addEventListener('dragleave',event => {
+            if (!box.contains(event.relatedTarget)) box.classList.remove('is-over');
+        });
+        box.addEventListener('drop',event => {
+            box.classList.remove('is-over');
+            const files = event.dataTransfer?.files;
+            if (!files?.length) return;
+            event.preventDefault();
+            add(files,false);
+        });
+        form.addEventListener('reset',event => setTimeout(() => {
+            if (event.defaultPrevented) return;
+            render();
+            if (!input.files.length) count.value = '';
+        },0));
+        area.classList.toggle('has-picker',editable);
+        if (input.files.length) render();
+    }
+
     function composer(box) {
         const t = typeof cxLabelsFor === 'function' ? cxLabelsFor(box) : key => key;
         const find = selector => box.querySelector(selector);
@@ -1053,41 +1175,7 @@ document.addEventListener('click', event => {
                 });
             });
         }
-        const file = find('input[type=file]');
-        if (file) {
-            const clear = find('[data-remove]'), name = find('.compose-hint');
-            const hint = name.textContent;
-            function updateFile() {
-                const item = file.files[0];
-                file.setCustomValidity('');
-                clear.hidden = !item;
-                name.textContent = item ? item.name : hint;
-                const allowed = file.accept.toLowerCase().split(',').map(type => type.trim()).filter(Boolean);
-                if (item && (item.size > 5*1024*1024 || !allowed.some(type => item.name.toLowerCase().endsWith(type)))) {
-                    file.setCustomValidity(t('Choose a permitted file.') + ' ' + hint);
-                    status(file.validationMessage,true);
-                } else status();
-            }
-            file.addEventListener('change', updateFile);
-            clear.addEventListener('click', () => { file.value=''; updateFile(); file.focus(); });
-            box.addEventListener('dragover', event => {
-                if (!event.dataTransfer?.types.includes('Files')) return;
-                event.preventDefault();
-                box.classList.add('is-over');
-            });
-            box.addEventListener('dragleave', event => {
-                if (!box.contains(event.relatedTarget)) box.classList.remove('is-over');
-            });
-            box.addEventListener('drop', event => {
-                box.classList.remove('is-over');
-                const files = event.dataTransfer?.files;
-                if (!files?.length) return;
-                event.preventDefault();
-                if (files.length !== 1) { status('Drop one file at a time.',true); return; }
-                try { file.files = files; updateFile(); }
-                catch { status(t('Use “Attach a file” to choose this file.'),true); }
-            });
-        }
+        attachmentPicker(box,form,t);
 
         // Storage requires explicit consent on a public post. The server omits
         // these controls and the session-bound draft key from private forms.

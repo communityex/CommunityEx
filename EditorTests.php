@@ -49,7 +49,7 @@ function editorTestForms(TestClient $actor,TestClient $guest): void {
     }
     check(str_contains($new,'data-boards="1"') && str_contains($new,'data-save-key='),'only a writable public forum can save a tab draft');
     check(str_contains($new,'data-keep>') && !str_contains($new,'data-keep checked'),'tab drafts are opt-in');
-    check(str_contains($new,'aria-label="Publish topic"') && str_contains($new,'name="attachment"'),'new topic text and file inputs available without script');
+    check(str_contains($new,'aria-label="Publish topic"') && str_contains($new,'name="attachment[]"'),'new topic text and file inputs available without script');
     check(str_contains($new,'data-mode="source"') && str_contains($new,'class="compose-expand"'),'source and expanded writing modes');
     foreach (['bold','italic','underline','strike','heading','subhead','bullets','numbers','quote','inline','code','link','emoji','undo','redo','clear'] as $tool) {
         check((bool)preg_match('/<button type="button" data-tool="'.$tool.'" title="[^"]+" aria-label="[^"]+"/',$new),'accessible '.$tool.' control');
@@ -60,14 +60,14 @@ function editorTestForms(TestClient $actor,TestClient $guest): void {
     $topic=$actor->request($actor->location);
     check(str_contains($topic,'<div class="body">'.$preview.'</div>'),'published topic equals preview');
     check(str_contains($topic,'data-quote="1"') && str_contains($topic,'aria-label="Post reply"'),'quote action and reply editor');
-    check(str_contains($topic,'data-save-key=') && str_contains($topic,'name="attachment"'),'public reply has drafts and attachments');
+    check(str_contains($topic,'data-save-key=') && str_contains($topic,'name="attachment[]"'),'public reply has drafts and attachments');
     check(!str_contains($guest->request('?p=topic&id=1'),'data-composer'),'guest has no reply form');
     $reply="> Welcome\n\nThanks **again**";
     $actor->action('reply',['id'=>1,'body'=>$reply]);
     check(value('SELECT body FROM posts WHERE id=2')===$reply,'reply stores original markup');
     $edit=$actor->request('?p=edit&id=1');
     check(str_contains($edit,'aria-label="Save changes"') && str_contains($edit,htmlspecialchars($text,ENT_QUOTES,'UTF-8').'</textarea>'),'edit form retains escaped input');
-    check(!str_contains($edit,'data-save-key=') && !str_contains($edit,'name="attachment"'),'edits exclude drafts and new files');
+    check(!str_contains($edit,'data-save-key=') && !str_contains($edit,'name="attachment[]"'),'edits exclude drafts and new files');
     $actor->action('edit',['id'=>1,'body'=>'~~Changed~~']);
     check(str_contains($actor->request($actor->location),'<del>Changed</del>'),'edits use the same formatting');
     $actor->action('create',['board'=>3,'title'=>'Private category','body'=>'Hidden by parent category']);
@@ -86,7 +86,7 @@ function editorTestForms(TestClient $actor,TestClient $guest): void {
     foreach (['Send message'=>$compose,'Send reply'=>$thread] as $label=>$form) {
         check(str_contains($form,'aria-label="'.$label.'"') && str_contains($form,'data-context="message"'),'private composer for '.$label);
         check((bool)preg_match('/<textarea name="body"[^>]*maxlength="30000"[^>]*autocomplete="off"/',$form),'private body limit and autocomplete for '.$label);
-        check(!str_contains($form,'data-keep') && !str_contains($form,'data-save-key') && !str_contains($form,'name="attachment"'),'no private draft or file controls for '.$label);
+        check(!str_contains($form,'data-keep') && !str_contains($form,'data-save-key') && !str_contains($form,'name="attachment[]"'),'no private draft or file controls for '.$label);
     }
     $actor->action('send',['id'=>1,'body'=>'> Private note']);
     check(str_ends_with($actor->location,'#message-2') && str_contains($actor->request($actor->location),'<blockquote>Private note</blockquote>'),'private reply opens at its rendered quote');

@@ -1,6 +1,6 @@
 # Group usage limits
 
-Open **Administration → Group limits**, select a member group and choose **View group**. Enter only the daily allowances you want to restrict, then save. Review membership under **Administration → Members**. Limits apply to individual accounts across their sessions and devices. They reset at midnight UTC.
+Open **Administration → Group limits**, select a member group and choose **View group**. Enter only the allowances you want to restrict, then save. Review membership under **Administration → Members**. Limits apply to individual accounts across their sessions and devices. Daily limits reset at midnight UTC. Stored space remains charged while the files are attached.
 
 | Entry | Meaning |
 | --- | --- |
@@ -9,6 +9,23 @@ Open **Administration → Group limits**, select a member group and choose **Vie
 | Positive whole number | Set an upper bound. The smallest applicable limit wins, including any stricter site limit. |
 
 For example, with a site upload allowance of 50 MiB, a primary group allowance of 20 MiB and another group's allowance of 5 MiB, the member receives 5 MiB per UTC day. Removing the second membership restores the 20 MiB ceiling. Existing usage remains charged.
+
+## Attachments on new topics and replies
+
+Open **Administration → Group limits**, select a group and choose **View group**. In **Forum attachments**, set the limits below and save. A blank field inherits the other groups' choices. The smallest explicit value for each field applies. Enter zero to block new post attachments. Existing files remain accessible under their normal permissions.
+
+| Control | Inherited default | What it limits |
+| --- | --- | --- |
+| Files per post | 5 | Up to 20 files on a new topic or reply |
+| MiB per file | 5 | Up to 5 MiB for each attachment |
+| Stored forum attachments per member in MiB | No additional group cap | Total bytes on that member's posts, including posts awaiting approval |
+| Daily uploads | Site allowance | Per-account uploads across supported features until midnight UTC |
+
+Example — Allow a new member two files per reply, 1 MiB each, 4 MiB per day and 15 MiB retained. Enter 2, 1 and 15 in **Forum attachments** and 4 in the daily upload field. The next day restores the daily allowance. It leaves the stored files counted against the 15 MiB limit.
+
+Use **File storage** to select permitted formats, private storage and site budgets. A post accepts up to 25 MiB of files in total. If a file fails validation, the entire submission is rejected. Re-select the files before trying again. The same limits apply with JavaScript disabled.
+
+For the full default allowance, configure PHP with `file_uploads=On`, `upload_max_filesize=5M`, `post_max_size=26M` and `max_file_uploads=21`. The extra file slot lets the application detect selections above its 20-file ceiling. Give the server and proxy at least 26 MiB per request, keep the temporary upload directory private and writable by PHP, and verify the effective limits through a test post. Consider other forms such as theme imports before lowering shared server limits. Smaller host limits can restrict the picker or prevent a request from reaching PHP.
 
 ## What counts
 

@@ -2,6 +2,17 @@
 
 Open **Administration → Blog settings**. Blogs start disabled, with an administrator preview and a General category. Choose a readership, who can write and how comments should be reviewed. Staff can publish directly. The initial policy sends member entries and comments to review.
 
+## Start a personal blog
+
+1. Open **Blogs → Write an entry**. Choose a category that your intended readers can access. Use the title you want to appear on your blog and introduce the blog in the opening lines. Select **Publish** or **Submit for review** and save.
+2. After publication, open the entry and select **Use as my blog introduction**. Its title and a short excerpt appear at the top of your personal blog. The **Read introduction** link opens the complete entry and comments.
+3. Write further entries in any category available to you. Use **My entries → View my blog** to open your blog. Each reader sees only the categories and entries they can access.
+4. To replace the introduction, choose another published entry you wrote. **Remove introduction** restores the default heading and keeps the original entry. Imported entries cannot serve as introductions.
+
+Open **Blogs → Blog writers** to find a listed writer by name. Writers are sorted by their latest visible publication. The writer page combines published entries across readable categories and includes a search box and a category filter. An unlisted profile stays outside the writer directory. Unlisting the profile leaves its published entries in their original categories.
+
+An introduction follows the entry's permissions and moderation status. If the entry returns to review or becomes hidden, readers see the default heading until it is published again. A reader without permission to view the entry never sees its introductory text.
+
 ## Publishing
 
 * Use **Write an entry** to save a private draft or submit an entry. The shared editor supports formatting, links and preview. Entries and comments accept up to 50,000 characters of text. They do not accept attachments.

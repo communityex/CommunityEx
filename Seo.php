@@ -119,11 +119,11 @@ function seoPublicDocument(string $route,int $id,int $page,?array $homepage=null
     return [(string)$id,$page,trim($text)!==''?$text:$topic['title']];
 }
 
-function seoHead(string $route,int $id,int $page,?array $homepage=null): void {
+function seoHead(string $route,int $id,int $page,?array $homepage=null,string $title=''): string {
     $doc=seoPublicDocument($route,$id,$page,$homepage);
     if (!$doc) {
         echo '<meta name="robots" content="noindex, nofollow">';
-        return;
+        return $route==='blog'?SocialLinks::blog($id):'';
     }
     [$key,$number,$body]=$doc;
     // A saved page address remains usable after promotion. Consolidate that
@@ -144,8 +144,165 @@ function seoHead(string $route,int $id,int $page,?array $homepage=null): void {
             echo '<link rel="alternate" type="application/rss+xml" title="Latest topics in this forum" href="'.esc($base.'?p=rss&board='.$id).'">';
         echo '<link rel="alternate" type="application/rss+xml" title="Latest public topics" href="'.esc($base.'?p=rss').'">';
     }
-    if (($base!=='' || in_array($canonical,['home','forums'],true)) && ($summary=seoSummary($body))!=='')
-        echo '<meta name="description" content="'.esc($summary).'">';
+    $summary=($base!=='' || in_array($canonical,['home','forums'],true))?seoSummary($body):'';
+    if ($summary!=='') echo '<meta name="description" content="'.esc($summary).'">';
+    return SocialLinks::display($route,$address??'',$title,$summary);
+}
+
+// Render plain links only. Reading a discussion must never load a social SDK,
+// a tracking pixel, a provider frame or a provider's network resources.
+final class SocialLinks {
+    private const PROFILES=[
+        'facebook'=>['Facebook',['facebook.com']],
+        'instagram'=>['Instagram',['instagram.com']],
+        'youtube'=>['YouTube',['youtube.com']],
+        'linkedin'=>['LinkedIn',['linkedin.com']],
+        'x'=>['X',['x.com','twitter.com']],
+        'bluesky'=>['Bluesky',['bsky.app']],
+        'discord'=>['Discord',['discord.gg','discord.com']],
+        'reddit'=>['Reddit',['reddit.com']],
+        'github'=>['GitHub',['github.com']],
+        'custom'=>['Other HTTPS profile',[]],
+    ];
+    private const SHARE=[
+        'facebook'=>['Facebook','https://www.facebook.com/sharer/sharer.php?u='],
+        'linkedin'=>['LinkedIn','https://www.linkedin.com/sharing/share-offsite/?url='],
+        'bluesky'=>['Bluesky','https://bsky.app/intent/compose?text='],
+        'reddit'=>['Reddit','https://www.reddit.com/submit?url='],
+        'x'=>['X','https://twitter.com/intent/tweet?url='],
+        'whatsapp'=>['WhatsApp','https://wa.me/?text='],
+        'telegram'=>['Telegram','https://t.me/share/url?url='],
+    ];
+
+    private static function validate(array $data): array {
+        $profiles=$data['profiles']??[];
+        $share=$data['share']??[];
+        $label=$data['label']??'';
+        $cards=$data['cards']??false;
+        $image=$data['image']??'';
+        ensure(is_array($profiles) && !array_diff_key($profiles,self::PROFILES)
+            && is_array($share) && array_is_list($share) && count($share)<=count(self::SHARE)
+            && is_bool($cards),'Check the selected social options.');
+        foreach ($share as $provider)
+            ensure(is_string($provider) && isset(self::SHARE[$provider]),'Choose an available sharing service.');
+        ensure(count(array_unique($share))===count($share),'Choose each sharing service once.');
+        foreach ($profiles as $key=>$url) {
+            [$name,$hosts]=self::PROFILES[$key];
+            ensure(is_string($url) && strlen($url)<=512
+                && preg_match('~^https://([a-z0-9.-]+)((?:/[@a-z0-9_-][@a-z0-9_.-]*)*/?)$~iD',$url,$m)
+                && filter_var($m[1],FILTER_VALIDATE_DOMAIN,FILTER_FLAG_HOSTNAME)
+                && preg_match('/\.[a-z][a-z0-9-]+$/iD',$m[1])
+                && !preg_match('/\.(localhost|local|internal)$/iD',$m[1])
+                && (!$hosts || in_array(preg_replace('/^www\./','',strtolower($m[1])),$hosts,true)),
+                'Enter the public HTTPS profile address for '.$name.' without credentials, parameters or fragments.');
+        }
+        ensure(is_string($label) && mb_strlen($label)<=40 && !preg_match('/[<>\p{C}]/u',$label)
+            && isset($profiles['custom'])===($label!==''),'Provide both the custom profile name and URL or leave both blank.');
+        // Use a static, site-relative public file. Never copy a member upload
+        // or a signed media URL into a preview card.
+        ensure(is_string($image) && strlen($image)<=240 && ($image==='' ||
+            preg_match('~^(?:[a-z0-9_-]+/)*[a-z0-9_-][a-z0-9_.-]*\.(?:png|jpe?g|webp)$~iD',$image)),
+            'Choose a relative public image path such as images/share.jpg.');
+        return compact('profiles','label','share','cards','image');
+    }
+
+    public static function fromForm(): string {
+        $profiles=[];
+        foreach (self::PROFILES as $key=>$_) {
+            $url=field('profile_'.$key,512,false);
+            if ($url!=='') $profiles[$key]=$url;
+        }
+        $data=self::validate(['profiles'=>$profiles,'label'=>field('social_label',40,false),
+            'share'=>$_POST['social_share']??[],'cards'=>isset($_POST['social_cards']),
+            'image'=>field('social_image',240,false)]);
+        return json_encode($data,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+    }
+
+    private static function load(): array {
+        $data=json_decode(setting('social_links'),true,6);
+        if (is_array($data)) {
+            try {return self::validate($data);}
+            catch (Problem) {} // A malformed import cannot choose a link target.
+        }
+        return self::validate([]);
+    }
+
+    public static function settings(): void {
+        $data=self::load();
+        ?><section class="card pad stack" id="social">
+        <h2><?=cxHtml('Social links and sharing')?></h2>
+        <input type="hidden" name="social_form" value="1">
+        <p><?=cxHtml('Choose where readers can share a public link. Leave every service unchecked to hide sharing buttons.')?></p>
+        <div class="tools"><?php foreach (self::SHARE as $key=>[$name]):?>
+            <label class="check"><input type="checkbox" name="social_share[]" value="<?=$key?>"<?=in_array($key,$data['share'],true)?' checked':''?>><?=esc($name)?></label>
+        <?php endforeach;?></div>
+        <?=box('social_cards','Add rich link previews with Open Graph and social card metadata',$data['cards'])?>
+        <?=input('social_image','Optional preview image path',$data['image'],'text',240,false)?>
+        <small><?=cxHtml('Use a public JPG, PNG or WebP file relative to the public site address, for example images/share.jpg. Leave blank for text previews.')?></small>
+        <small><?=cxHtml('Sharing and rich previews require a public HTTPS site address. They stay off on local-only installations, password-protected previews and private pages. Providers may cache public previews.')?></small>
+        <details class="stack"><summary><?=cxHtml('Community profile links')?></summary>
+            <small><?=cxHtml('Add your public HTTPS profiles to the footer. Omit tracking parameters. Leave unused profiles blank.')?></small>
+            <?php foreach (self::PROFILES as $key=>[$name]) echo input('profile_'.$key,$name,$data['profiles'][$key]??'','url',512,false);?>
+            <?=input('social_label','Other profile name',$data['label'],'text',40,false)?>
+        </details>
+        </section><?php
+    }
+
+    private static function publicSite(): bool {
+        return !defined('HOSTED_GAME') && getenv('CX_LOCAL_ONLY')!=='1' && !getenv('REMOTE_USER')
+            && empty($_SERVER['REMOTE_USER']) && empty($_SERVER['AUTH_TYPE']) && !isset($_SERVER['PHP_AUTH_USER'])
+            && empty($_SERVER['HTTP_AUTHORIZATION']) && empty($_SERVER['REDIRECT_HTTP_AUTHORIZATION'])
+            && ((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS']!=='off') || getenv('CX_HTTPS')==='1');
+    }
+
+    // Return the matching footer with the head tags so both use precisely the
+    // same guest visibility decision and address, even for staff views.
+    public static function display(string $route,string $address,string $title,string $summary): string {
+        $data=self::load();
+        $links='';
+        if ($data['profiles']) {
+            $links='<div class="tools"><strong>'.cxHtml('Follow us').'</strong>';
+            foreach ($data['profiles'] as $key=>$url) {
+                $name=$key==='custom'?$data['label']:self::PROFILES[$key][0];
+                $links.='<a class="btn soft" target="_blank" rel="me noopener noreferrer" href="'.esc($url).'">'.esc($name).'</a>';
+            }
+            $links.='</div>';
+        }
+        if ($address!=='' && self::publicSite()) {
+            if ($data['cards']) {
+                $site=setting('title','CommunityEx');
+                $meta=['og:site_name'=>$site,'og:title'=>$title?:$site,'og:url'=>$address,
+                    'og:type'=>in_array($route,['topic','blog'],true)?'article':'website'];
+                if ($summary!=='') $meta['og:description']=$summary;
+                if ($data['image']!=='') $meta['og:image']=seoSiteUrl().$data['image'];
+                foreach ($meta as $name=>$value)
+                    echo '<meta property="'.$name.'" content="'.esc($value).'">';
+                echo '<meta name="twitter:card" content="'.(isset($meta['og:image'])?'summary_large_image':'summary').'">';
+            }
+            if ($data['share']) {
+                $links.='<div class="tools"><strong>'.cxHtml('Share this page').'</strong>';
+                foreach ($data['share'] as $provider) {
+                    [$label,$prefix]=self::SHARE[$provider];
+                    $links.='<a class="btn soft" target="_blank" rel="noopener noreferrer nofollow" href="'.
+                        esc($prefix.rawurlencode($address)).'">'.esc($label).'</a>';
+                }
+                $links.='</div>';
+            }
+        }
+        return $links===''?'':'<aside class="card pad stack" aria-label="'.cxHtml('Social links').'">'.$links.'</aside>';
+    }
+
+    // Blog readers can see different comments and revisions. Share only the
+    // published entry on page one, with no imported text or reader state.
+    public static function blog(int $id): string {
+        if ($id<=0 || Assurance::restricted() || maintenanceActive() || setting('blogs_access')!=='public') return '';
+        $entry=one("SELECT e.title,substr(e.body,1,1800) body FROM blog_entries e JOIN blog_categories c ON c.id=e.category
+            WHERE e.id=? AND e.state='published' AND e.source_id IS NULL AND e.published<=? AND c.access='public'",[$id,time()]);
+        if (!$entry) return '';
+        $base=seoSiteUrl();
+        $address=$base===''?'':$base.(setting('friendly_urls')==='1'?'blogs/'.$id.'/':'?p=blog&id='.$id);
+        return self::display('blog',$address,$entry['title'],seoSummary($entry['body']));
+    }
 }
 
 function seoXmlText(string $text): string {

@@ -61,7 +61,7 @@ function postFormatControls(): void {
         <?=$label?> <small>.<?=implode(', .',$extensions)?></small></label>
     <?php endforeach;?>
     <?php if (!$zip):?><small>Enable the PHP ZIP extension to allow archives.</small><?php endif;?>
-    <small>One file per post, up to 5 MiB. Your server may set a smaller limit. ZIP contents must use the formats selected above. Encrypted and nested archives are refused. ZIPs can hold up to 128 entries and 20 MiB of uncompressed data.</small>
+    <small>The default is five files per post, up to 5 MiB each. <a href="?p=group-limits">Group limits</a> control file count, size and allowances. Your server may set a smaller limit. ZIP contents must use the formats selected above. Encrypted and nested archives are refused. ZIPs can hold up to 128 entries and 20 MiB of uncompressed data.</small>
     <small>File checks verify format and size. Review uploads from unfamiliar sources before opening them.</small>
     <button class="primary">Save file types</button></form></section>
     <?php

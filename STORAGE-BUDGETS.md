@@ -25,3 +25,7 @@ The panel shows stored media bytes. Monitor free disk space separately for the S
 Back up the private database and all configured attachment folders together. Keep separate copies of linked media. Restoring the database also restores counters, daily usage and limits. After a restore, check the storage paths and run `php console.php media --hash` to validate file availability and checksums.
 
 Developers can run `php StorageBudgetTests.php` against disposable local fixtures. The suite exercises schema upgrades, staff access, rollback, daily rollover, duplicate files, private storage and gallery uploads when GD is available.
+
+## Forum attachments
+
+[Group limits](GROUP-LIMITS.md) can cap files per post, MiB per file and total attachment bytes per member. A pending post consumes space. Daily and shared budgets still apply. A rejected batch leaves no new post or charges.

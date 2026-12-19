@@ -106,7 +106,8 @@ function uploadTypesTests(string $dir): void {
             check(setting('attachment_types')==='gif','saving paths preserves upload policy');
             foreach ([$url,'?p=new&id=1'] as $page) {
                 $form=$member->request($page);
-                check(str_contains($form,'accept=".gif"') && str_contains($form,'GIF · 5 MiB') && !str_contains($form,'JPEG, WebP'),'current chooser and hint on '.$page);
+                check(str_contains($form,'accept=".gif"') && preg_match('/data-bytes="([0-9]+)"/',$form,$cap)
+                    && (int)$cap[1]>0 && (int)$cap[1]<=5*1048576 && str_contains($form,' × '.postUploadSize((int)$cap[1]).' · GIF') && !str_contains($form,'JPEG, WebP'),'current chooser and hint on '.$page);
             }
             $reply=['id'=>$topicId,'body'=>'New image'];
             $member->action('reply',$reply+['attachment'=>$txt],422);
@@ -125,7 +126,7 @@ function uploadTypesTests(string $dir): void {
             check(!postFormats() && setting('attachment_store')==='local','disable all without changing storage');
             foreach ([$url,'?p=new&id=1'] as $page) {
                 $form=$member->request($page);
-                check(!str_contains($form,'name="attachment"') && !str_contains($form,'data-remove'),'disabled control absent from '.$page);
+                check(!str_contains($form,'name="attachment[]"') && !str_contains($form,'data-remove'),'disabled control absent from '.$page);
             }
             $admin->action('reply',$reply+['attachment'=>$picture],422);
             $member->action('create',$topic+['attachment'=>$txt],422);

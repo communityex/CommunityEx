@@ -62,16 +62,55 @@ function authenticate(string $action): string {
     sessionFor($user);
     return $next;
 }
+// PHP sends one scalar file for older clients and parallel arrays for a
+// multiple picker. Reject partial batches before adding any file to the post.
 function upload(int $pid): void {
-    $f=$_FILES['attachment']??null;
-    if (!$f || ($f['error']??null)===UPLOAD_ERR_NO_FILE) return;
-    ensure(($f['error']??null)===UPLOAD_ERR_OK && is_string($f['name']) && is_string($f['tmp_name'])
-        && is_uploaded_file($f['tmp_name']) && $f['size']>0 && $f['size']<=NATIVE_LIMIT,
-        'Cannot accept this attachment. Choose one file up to 5 MiB.');
-    $bytes=file_get_contents($f['tmp_name'],false,null,0,NATIVE_LIMIT+1);
-    ensure(is_string($bytes) && strlen($bytes)===$f['size'],'Could not read the complete attachment.');
-    saveAttachment($pid,$f['name'],$bytes,$f['tmp_name']);
+    $input=$_FILES['attachment']??null;
+    $expected=$_POST['attachment_count']??'';
+    ensure(is_string($expected) && ($expected==='' || preg_match('/^(0|[1-9][0-9]?)$/D',$expected)),
+        'Invalid attachment count.');
+    $files=[];
+    if ($input!==null) {
+        ensure(is_array($input) && isset($input['error']),'Invalid attachment selection.');
+        $errors=$input['error'];
+        $multi=is_array($errors);
+        if ($multi) {
+            ensure(array_is_list($errors) && count($errors)<=20,'Select up to 20 files.');
+            foreach (['name','tmp_name','size'] as $key) {
+                ensure(is_array($input[$key]??null) && array_keys($input[$key])===array_keys($errors),
+                    'Incomplete file selection.');
+            }
+        }
+        foreach ($multi?$errors:[$errors] as $index=>$error) {
+            $f=[];
+            foreach (['name','tmp_name','size'] as $key) $f[$key]=$multi?$input[$key][$index]:($input[$key]??null);
+            ensure(is_string($f['name']) && is_string($f['tmp_name']) && is_int($f['size']),'Invalid attachment selection.');
+            if ($error===UPLOAD_ERR_NO_FILE && $f['name']==='' && $f['size']===0 && $f['tmp_name']==='') continue;
+            ensure($error===UPLOAD_ERR_OK && $f['size']>0 && is_uploaded_file($f['tmp_name']),
+                'Cannot accept this attachment. Choose a non-empty file within the allowed size.');
+            $files[]=$f;
+        }
+    }
+    ensure($expected==='' || (int)$expected===count($files),'Not all selected files arrived. Choose the files again.');
+    if (!$files) return;
+    $author=(int)value('SELECT author FROM posts WHERE id=?',[$pid]);
+    $limits=postUploadLimits($author);
+    ensure($limits['count'] && $limits['bytes'],'Uploads are unavailable for your group.',403);
+    ensure(count($files)<=$limits['count'],'Too many attachments. Choose up to '.$limits['count'].' files.');
+    $bytes=array_sum(array_column($files,'size'));
+    ensure($bytes<=$limits['total'],'The combined attachments are too large for one post.');
+    ensure($limits['retained']===null || $bytes<=$limits['retained'],'This upload would exceed your stored attachment allowance.');
+    ensure($limits['daily']===null || $bytes<=$limits['daily'],'This upload would exceed your daily allowance. Try a smaller file or wait until midnight UTC.',429);
+    foreach ($files as $f) {
+        ensure($f['size']<=$limits['bytes'],'Each attachment must fit within '.postUploadSize($limits['bytes']).'.');
+        $data=file_get_contents($f['tmp_name'],false,null,0,$limits['bytes']+1);
+        ensure(is_string($data) && strlen($data)===$f['size'],'Could not read the complete attachment.');
+        // All files share the post transaction, including quota accounting.
+        saveAttachment($pid,$f['name'],$data,$f['tmp_name']);
+        unset($data);
+    }
 }
+
 function saveBoard(int $id): string {
     $parent=(int)field('parent',16,false)?:null;
     $name=field('name',120);

@@ -198,6 +198,90 @@ function seoTests(string $dir): void {
             check(!str_contains($head($guest->request()),'canonical'),'invalid stored URL fails closed');
             configure('seo_url',$base);
         },__DIR__.'/router.php');
+        // Loopback fixtures can model a public HTTPS installation without
+        // contacting any of the selected social providers.
+        putenv('CX_LOCAL_ONLY');
+        putenv('CX_HTTPS=1');
+        configure('friendly_urls','0');
+        withServer($site,function(string $origin) use($base,$password,$main) {
+            $guest=new TestClient($origin);
+            $owner=new TestClient($origin);
+            $owner->request('?p=login');
+            $owner->action('login',['email'=>'owner@example.test','password'=>$password]);
+            $settings=$owner->request('?p=general');
+            check(str_contains($settings,'name="profile_facebook"') && str_contains($settings,'name="social_cards"')
+                && str_contains($settings,'name="social_share[]"'),'administrator social controls');
+            $path='?p=topic&id='.$main.'&discard=private';
+            $absent=static fn(string $html)=>!str_contains($html,'property="og:') &&
+                !str_contains($html,'name="twitter:card"') && !str_contains($html,'Share this page');
+            check($absent($guest->request($path)),'sharing starts off');
+            $form=['zone'=>'UTC','posts_per_page'=>'10','online_minutes'=>'15','seo_url'=>$base,'social_form'=>'1',
+                'social_cards'=>'on','social_image'=>'images/community.jpg','social_share[0]'=>'linkedin','social_share[1]'=>'bluesky',
+                'profile_custom'=>'https://social.example.test/@makers','social_label'=>'Arts & Crafts',
+                'profile_facebook'=>'https://www.facebook.com/creators'];
+            $guest->action('general-settings',$form,403);
+            $owner->request('',['action'=>'general-settings','csrf'=>str_repeat('f',64)]+$form,403);
+            foreach (['https://facebook.com.invalid/bad','https://owner@facebook.com/abc','http://facebook.com/user',
+                'https://facebook.com/share?token=x','https://www.facebook.com/../user','javascript:alert(1)'] as $url)
+                $owner->action('general-settings',['profile_facebook'=>$url]+$form,422);
+            foreach (['social_image'=>'//outside.example.test/logo.png','social_share[0]'=>'other','social_share[2][0]'=>'x',
+                'social_label'=>'<b>','profile_custom'=>'https://127.0.0.1/'] as $field=>$value)
+                $owner->action('general-settings',[$field=>$value]+$form,422);
+            $owner->action('general-settings',['social_share[0]'=>'bluesky']+$form,422);
+            check(setting('social_links')==='','invalid options and unauthorized saves have no effect');
+            $owner->action('general-settings',$form);
+            $content=$guest->request($path);
+            $url=$base.'?p=topic&id='.$main;
+            check(str_contains($content,'property="og:url" content="'.htmlspecialchars($url).'"')
+                && str_contains($content,'property="og:title" content="Fold &amp; &lt;share&gt; &quot;ideas&quot;"')
+                && str_contains($content,'property="og:description" content="Welcome &amp; &quot;hello&quot;"')
+                && str_contains($content,'property="og:image" content="'.$base.'images/community.jpg"')
+                && str_contains($content,'name="twitter:card" content="summary_large_image"'),'escaped guest-safe public preview');
+            check(str_contains($content,'href="https://www.linkedin.com/sharing/share-offsite/?url='.rawurlencode($url).'"')
+                && str_contains($content,'href="https://bsky.app/intent/compose?text='.rawurlencode($url).'"')
+                && !str_contains($content,'sharer/sharer.php') && !str_contains($content,'discard%3Dprivate'),
+                'selected share providers receive the canonical URL only');
+            check(str_contains($content,'rel="me noopener noreferrer" href="https://social.example.test/@makers">Arts &amp; Crafts</a>')
+                && !preg_match('~<(?:script|iframe|img)[^>]*src="https://(?:www[.])?(?:facebook|linkedin|bsky)[.]~',$content),
+                'plain profile links without network embeds');
+            foreach (['board&id=3','topic&id=2','topic&id=3','page&slug=internal','admin','inbox','member&id=1'] as $page)
+                check($absent($owner->request('?p='.$page)),'private view has no sharing '.$page);
+            check(!$absent($guest->request('?p=page&slug=guide')),'published public page offers sharing');
+            configure('friendly_urls','1');
+            check(str_contains($guest->request('topic/1/page/2/'),rawurlencode($base.'topic/1-fold-share-ideas/page/2/')),
+                'friendly paginated canonical link');
+            configure('blogs_access','public');
+            $entry=add('blog_entries',['title'=>'Public journal','author'=>1,'body'=>'Public entry','state'=>'published',
+                'category'=>1,'published'=>5,'created'=>5,'updated'=>5]);
+            check(str_contains($guest->request('?p=blog&id='.$entry),'property="og:url" content="'.$base.'blogs/'.$entry.'/"'),
+                'published blog uses its canonical entry link');
+            query("UPDATE blog_categories SET access='admin' WHERE id=1");
+            check($absent($owner->request('?p=blog&id='.$entry)),'staff-only blog category excluded');
+            query("UPDATE blog_categories SET access='public' WHERE id=1");
+            configure('blogs_access','members');
+            check($absent($owner->request('?p=blog&id='.$entry)),'private blog module excluded');
+            configure('maintenance','1');
+            check($absent($owner->request($path)),'no previews in maintenance');
+            configure('maintenance','0');
+            configure('seo_url','');
+            check($absent($guest->request($path)),'no canonical URL means no share buttons or cards');
+            configure('seo_url',$base);
+            $saved=setting('social_links');
+            configure('social_links','{"profiles":{"custom":"javascript:alert(1)"},"label":"bad","share":["x"]}');
+            $content=$guest->request($path);
+            check($absent($content) && !str_contains($content,'javascript:alert'),'invalid stored settings fail closed');
+            configure('social_links',$saved);
+            $owner->action('general-settings',['social_form'=>'1','zone'=>'UTC','posts_per_page'=>'10','online_minutes'=>'15']);
+            $content=$guest->request($path);
+            check($absent($content) && !str_contains($content,'social.example.test'),'administrator can clear all social settings');
+            configure('social_links',$saved);
+        },__DIR__.'/router.php');
+        putenv('CX_LOCAL_ONLY=1');
+        withServer($site,function(string $origin) {
+            $client=new TestClient($origin);
+            $page=$client->request();
+            check(!str_contains($page,'property="og:') && !str_contains($page,'Share this page'),'local-only sites never share');
+        });
         putenv('CX_SECURITY_PROFILE=restricted');
         putenv('CX_AUDIT_KEY='.bin2hex(random_bytes(32)));
         putenv('CX_HTTPS=1');

@@ -1,4 +1,4 @@
-# CommunityEx 0.3.11 administrator guide
+# CommunityEx 0.3.12 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
@@ -26,7 +26,7 @@ The administrator controls community settings in the browser. The server operato
 - For browser setup, run `php console.php setup-web` instead. Open `?p=setup`, enter the single-use key within 30 minutes and finish the database and owner form within 15 minutes. Supply the database password in that form. Keep the key and passwords out of URLs and logs.
 - For a migration, use an owner email distinct from imported addresses and leave the installation empty.
 
-**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Version 0.3.11 keeps schema 20 for all four database engines in 0.3.7 through 0.3.10. SQLite sites on 0.3.5 and 0.3.6 also use schema 20. The first connection to an older database can migrate it, including a connection made by `check`. Drain traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php build` and `php console.php check`. Skip setup and import.
+**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Version 0.3.12 keeps schema 20 for all four database engines in 0.3.7 through 0.3.11. SQLite sites on 0.3.5 and 0.3.6 also use schema 20. The first connection to an older database can migrate it, including a connection made by `check`. Drain traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php build` and `php console.php check`. Skip setup and import.
 
 **Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only.
 
@@ -84,6 +84,29 @@ In **Configuration → Registration & spam**, open **Signup notices**. The priva
 
 CommunityEx checks required responses when the form is submitted. Applicants who still have an older form open should reload it. A pending application keeps the version accepted when submitted. Changing a notice does not ask existing members to sign again. Keep private, dated copies of published notices. The activity log records required responses, time, revision numbers and a content fingerprint when membership is created. It does not keep a full copy of every notice. Acknowledging the privacy notice does not opt anyone into email or advertising.
 
+### Attachments on new topics and replies
+
+Open **Administration → Group limits**, select a group and choose **View group**. In **Forum attachments**, set the limits below and save. A blank field inherits the other groups' choices. The smallest explicit value for each field applies. Enter zero to block new post attachments. Existing files remain accessible under their normal permissions.
+
+| Control | Inherited default | What it limits |
+| --- | --- | --- |
+| Files per post | 5 | Up to 20 files on a new topic or reply |
+| MiB per file | 5 | Up to 5 MiB for each attachment |
+| Stored forum attachments per member in MiB | No additional group cap | Total bytes on that member's posts, including posts awaiting approval |
+| Daily uploads | Site allowance | Per-account uploads across supported features until midnight UTC |
+
+Example — Allow a new member two files per reply, 1 MiB each, 4 MiB per day and 15 MiB retained. Enter 2, 1 and 15 in **Forum attachments** and 4 in the daily upload field. The next day restores the daily allowance. It leaves the stored files counted against the 15 MiB limit.
+
+Use **File storage** to select permitted formats, private storage and site budgets. A post accepts up to 25 MiB of files in total. If a file fails validation, the entire submission is rejected. Re-select the files before trying again. The same limits apply with JavaScript disabled.
+
+For the full default allowance, configure PHP with `file_uploads=On`, `upload_max_filesize=5M`, `post_max_size=26M` and `max_file_uploads=21`. The extra file slot lets the application detect selections above its 20-file ceiling. Give the server and proxy at least 26 MiB per request, keep the temporary upload directory private and writable by PHP, and verify the effective limits through a test post. Consider other forms such as theme imports before lowering shared server limits. Smaller host limits can restrict the picker or prevent a request from reaching PHP.
+
+### Publish member blogs
+
+Open **Blog settings** and choose the readership, writers and comment policy. To let members publish immediately, allow member writers, turn off review for member entries and changes, and select **Publish member comments immediately**. Check category permissions before widening readership. Imported entries remain staged for administrator review.
+
+The built-in menu shows **More → Blogs**. With a custom menu, add a **Blogs** item in navigation. **Blog writers** lists writers with public profiles and entries the reader can see. A writer can open a published entry and choose **Use as my blog introduction**. Its title and opening lines appear on their blog. Returning the entry to draft removes the public introduction. See [Blogs](BLOGS.md).
+
 ### Review posts and downloads
 
 Open **Moderation → Publishing approvals** and choose **Approval settings**. New topics, replies, post edits and download submissions each default to **Publish immediately**. Change any of them to **Require approval**. Only an administrator with an unlocked administration session can decide. Administrators can publish their own forum posts directly. The downloads rule also applies when listing an item through download management.
@@ -103,6 +126,14 @@ Open **Moderation → Publishing approvals** and choose **Approval settings**. N
 ### Screen registrations by IP address
 
 Under **Configuration → Registration & spam**, optionally enable the [registration IP lists](ABUSE-LISTS.md). Both start off. The operator can provide `CX_DATA/signup-deny.txt` or schedule Spamhaus DROP updates. Verify the client address behind any proxy, save your choices and review the list status and refusal counts. Exceptions apply only to the two lists. Sign-in, site-wide IP blocks and the general spam filter retain their own settings.
+
+## Social links and sharing
+
+In **General settings → Social links and sharing**, expand **Community profile links**. Enter the public HTTPS address for each community account. Use **Other HTTPS profile** and **Other profile name** for a service such as Mastodon. Omit tracking parameters. Clear a field to remove the link.
+
+1. Under **Search engines**, set **Public site address** to the HTTPS address including its installation folder. Enable the sharing services you want. A visitor opens the service by clicking a link. CommunityEx sends only the canonical page address in the link and loads no social scripts.
+2. Enable rich previews to include Open Graph and social card metadata. For an image, place a public JPG, PNG or WebP in your site's public files and enter a relative path such as `images/share.jpg`. Check it in a signed-out browser. External services may cache previews after a page changes.
+3. Check a public topic, a published page and a private discussion. Only public home, forum, topic, page and published native blog entry views qualify. Member profiles, private areas, hidden topics and administrative screens do not offer sharing. Sharing and preview tags stay off in maintenance, restricted mode, local-only installations and authenticated previews.
 
 ## Set audiences and publish
 

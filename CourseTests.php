@@ -64,7 +64,7 @@ function courseTests(string $dir): void {
             $save($owner,'module',['module'=>0,'title'=>'Private practice','position'=>5]);
             $save($owner,'module',['module'=>1,'revision'=>1,'title'=>'Stale edit','position'=>1],409);
             $editor=$owner->request($adminPage.'&part=lesson&module=1');
-            check(str_contains($editor,'data-composer') && !str_contains($editor,'name="attachment"'),'Lesson uses the rich editor without attachments');
+            check(str_contains($editor,'data-composer') && !str_contains($editor,'name="attachment[]"'),'Lesson uses the rich editor without attachments');
             $first=['module'=>1,'lesson'=>0,'title'=>'The square','body'=>"## Shapes\n**Four** sides. <diagram>",'position'=>10,'pass_mark'=>80,'enabled'=>'on'];
             $save($owner,'lesson',$first);
             $save($owner,'lesson',['title'=>'The circle','body'=>'A round shape.','position'=>20]+$first);
