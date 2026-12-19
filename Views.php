@@ -51,8 +51,10 @@ function ago(int $stamp): string {
 function visibleProfile(int $id): bool {
     global $me,$admin;
     static $listed=[];
-    if (!$id) return false;
+    if ($id<=0) return false;
     if ($admin || $id===($me['id']??0)) return true;
+    // CLI jobs can render multiple viewers and edits in a single process.
+    if (PHP_SAPI==='cli') $listed=[];
     return $listed[$id]??=(bool)value('SELECT 1 FROM users WHERE id=? AND listed=1 AND blocked=0',[$id]);
 }
 function avatar(string $name,int $id=0): string {
@@ -66,10 +68,15 @@ function avatar(string $name,int $id=0): string {
     if (str_contains($name,' ')) $initials.=mb_substr($name,mb_strrpos($name,' ')+1,1);
     return '<span aria-hidden="true" class="avatar a'.(($id?:crc32($name))%8).'">'.esc(mb_strtoupper($initials)).$image.'</span>';
 }
+// Link only by a known account ID. A matching label alone never identifies a member.
+function profileName(int $id,string $name): string {
+    $label=esc($name);
+    if ($id<1 || trim($name)==='' || (!visibleProfile($id) && !importedPortraitVisible($id))) return $label;
+    return '<a href="?p=member&amp;id='.$id.'">'.$label.'</a>';
+}
 function personLink(array $row): string {
-    $name=esc($row['username']??$row['guest']??cxText('Guest'));
-    $id=(int)($row['author']??0);
-    return visibleProfile($id) || importedPortraitVisible($id)?'<a href="?p=member&amp;id='.$id.'">'.$name.'</a>':$name;
+    if (!isset($row['username'])) return esc($row['guest']??cxText('Guest'));
+    return profileName((int)($row['author']??0),$row['username']);
 }
 function form(string $action,int $id=0,string $class='stack'): string {
     return '<form method="post" action="./" class="'.esc($class).'"'.(in_array($action,['create','reply','identity-avatar','submit-download','update-upload'],true)?' enctype="multipart/form-data"':'').'><input type="hidden" name="csrf" value="'.esc($_SESSION['csrf']).'"><input type="hidden" name="action" value="'.esc($action).'"><input type="hidden" name="id" value="'.$id.'">';
@@ -134,6 +141,75 @@ function newTopic(int $id=0): string {
     $href=$me?'?p=new&amp;id='.$id:'?p=login&amp;next=new&amp;id='.$id;
     return '<a class="btn primary" href="'.$href.'">'.icon('plus').cxHtml('Start topic').'</a>';
 }
+// Category paths are built only from boards in this reader's permitted tree.
+function sectionTrail(string $route,int $id,string $title): string {
+    global $boards;
+    $sep=icon('next',14);
+    $current=static fn(string $text)=>'<span class="trail-file" aria-current="page">'.esc($text).'</span>';
+    if ($route==='downloads') return downloadTrail($id);
+    if (in_array($route,['board','topic','new','edit'],true)) {
+        $path=$sep.'<a href="?p=home">'.cxHtml('Forums').'</a>';
+        if ($route==='edit') {
+            $post=post($id);
+            $thread=topic((int)$post['topic']);
+        } elseif ($route==='topic') $thread=topic($id);
+        $parent=(int)($thread['board']??$id);
+        $chain=[];
+        while ($parent && isset($boards[$parent]) && !isset($chain[$parent])) {
+            $chain[$parent]=$boards[$parent]['name'];
+            $parent=(int)$boards[$parent]['parent'];
+        }
+        foreach (array_reverse($chain,true) as $board=>$name) {
+            $path.=$sep.($route==='board' && $board===$id?$current($name):
+                '<a class="trail-category" href="?p=board&amp;id='.$board.'">'.esc($name).'</a>');
+        }
+        if ($route==='edit') $path.=$sep.'<a class="trail-category" href="?p=topic&amp;id='.(int)$thread['id'].'">'.esc($thread['title']).'</a>';
+        return $path.($route==='board' && $chain?'':$sep.$current($title));
+    }
+    $section=match($route) {
+        'member'=>['members','Members'],'album','photo'=>['gallery','Gallery'],
+        'blog'=>['blogs','Blogs'],'club','club-topic'=>['clubs','Clubs'],
+        'course','lesson','course-certificate'=>['courses','Courses'],
+        'status'=>['statuses','Status updates'],'achievements'=>['leaderboard','Leaderboard'],
+        'compose'=>['inbox','Private messages'],
+        'product','cart','orders','memberships','subscriptions'=>['shop','Store'],'page'=>['pages','Pages'],'event-edit'=>['events','Events'],
+        'events'=>$id?['events','Events']:null,
+        'following-downloads','submit-download'=>['downloads','Downloads'],default=>null
+    };
+    $path=$section?$sep.'<a href="?p='.$section[0].'">'.cxHtml($section[1]).'</a>':'';
+    if ($route==='club') $title=clubRecord($id)['name'];
+    if ($route==='club-topic') {
+        [$thread,$club]=clubDiscussion($id);
+        $path.=$sep.'<a class="trail-category" href="?p=club&amp;id='.(int)$club['id'].'">'.esc($club['name']).'</a>';
+        $title=$thread['title'];
+    }
+    if ($route==='blog') {
+        $entry=blogEntry($id);
+        $path.=$sep.'<a class="trail-category" href="?p=blogs&amp;category='.(int)$entry['category'].'">'.esc($entry['category_name']).'</a>';
+        $title=$entry['title'];
+    }
+    if ($route==='course') $title=courseRecord($id)['title'];
+    if ($route==='product') $title=shopProduct($id)['name'];
+    if ($route==='lesson') {
+        global $admin;
+        $lesson=one('SELECT l.title,m.course,m.title module_title FROM course_lessons l
+            JOIN course_modules m ON m.id=l.module JOIN courses c ON c.id=m.course
+            WHERE l.id=? AND l.enabled=1 AND m.enabled=1 AND '.courseScope(),[$id]);
+        if ($lesson && ($admin || courseEnrolled((int)$lesson['course']))) {
+            $course=courseRecord((int)$lesson['course']);
+            $path.=$sep.'<a class="trail-category" href="?p=course&amp;id='.(int)$course['id'].'">'.esc($course['title']).'</a>'.
+                $sep.'<span class="trail-category">'.esc($lesson['module_title']).'</span>';
+            $title=$lesson['title'];
+        }
+    }
+    if ($route==='photo' && function_exists('galleryImage')) {
+        $photo=galleryImage($id);
+        if (isset($photo['album_title'])) $path.=$sep.'<a class="trail-category" href="?p=album&amp;id='.(int)$photo['album'].'">'.esc($photo['album_title']).'</a>';
+    }
+    if ($route==='events' && $id && function_exists('eventRecord')) $title=eventRecord($id)['title'];
+    return $path.$sep.$current($title);
+}
+
 function top(string $title,string $route,int $id,?array $homepage=null): string {
     global $site,$me,$staff,$admin,$scope,$page;
     $open=!Assurance::restricted() && !maintenanceActive() && setting('registration')==='open';
@@ -170,8 +246,8 @@ $dm=value('SELECT COUNT(*) FROM participants WHERE user=? AND seen=0',[$me['id']
 <a aria-label="<?=cxHtml('Inbox ({count} unread)',['count'=>$dm])?>" class="glyph <?=$dm?'dot':''?>" href="?p=inbox"><?=icon('mail')?></a>
 <a aria-label="<?=cxHtml('Notifications ({count} unread)',['count'=>$unread])?>" class="glyph <?=$unread?'dot':''?>" href="?p=alerts"><?=icon('bell')?></a>
 <?php if ($admin) echo adminNoticeBadge();?>
-<details class="menu"><summary aria-label="<?=cxHtml('Account menu')?>"><?=avatar($me['name'],$me['id'])?><?php if ($midnight) echo '<span class="viewer-name">'.esc($me['name']).'</span>';?><?=icon('down',14)?></summary>
-<div class="panel card"><strong><?=esc($me['name'])?></strong><a href="?p=member&amp;id=<?=$me['id']?>"><?=cxHtml('Profile')?></a>
+<details class="menu"><summary aria-label="<?=cxHtml('Account menu')?>"><?=avatar($me['name'],$me['id'])?><?php if ($midnight) echo '<span class="viewer-name">'.profileName((int)$me['id'],$me['name']).'</span>';?><?=icon('down',14)?></summary>
+<div class="panel card"><a href="?p=member&amp;id=<?=$me['id']?>"><strong><?=esc($me['name'])?></strong> · <?=cxHtml('Profile')?></a>
 <?php if ($hasChat):?><a href="?p=chat"><?=cxHtml('Chat')?><?=$freshChat?' ('.$freshChat.')':''?></a><?php endif;?>
 <a href="?p=warnings"><?=cxHtml('My notices')?><?php if ($n=moderationNoticeCount()) echo ' ('.$n.')';?></a>
 <a href="?p=saved"><?=cxHtml('Saved topics')?></a><a href="?p=following"><?=cxHtml('Following')?></a><a href="?p=settings"><?=cxHtml('Account settings')?></a>
@@ -179,16 +255,13 @@ $dm=value('SELECT COUNT(*) FROM participants WHERE user=? AND seen=0',[$me['id']
 <?=actionBtn('logout',0,'Sign out','','plain')?></div></details>
 <?php else:?><a class="signin" href="?p=login"><?=cxHtml('Sign in')?></a><?php if ($open):?><a class="btn primary join" href="?p=register"><?=cxHtml('Join now')?></a><?php endif;endif;?>
 </div></div></header>
-<?php if ($midnight):?><div class="trail"><div class="wrap row"><a href="./"><?=icon('layers',16)?> <?=cxHtml('Home')?></a><?php if ($route!==($homepage?'homepage':'home')) echo icon('next',14).esc($title);echo $search;?></div></div><?php endif;?>
+<?php if ($midnight):?><div class="trail" role="navigation" aria-label="Breadcrumb"><div class="wrap row"><a href="./"><?=icon('layers',16)?> <?=cxHtml('Home')?></a><?php if ($route!==($homepage?'homepage':'home')) echo sectionTrail($route,$id,$title);echo $search;?></div></div><?php endif;?>
 <main class="wrap" id="main">
 <?php if ($admin && maintenanceActive()):?><p class="notice">Maintenance mode is on. <a href="?p=general">Reopen the forum</a></p><?php endif;?>
 <?php if (!maintenanceActive() && ($announcement=setting('announcement'))!==''):?><p class="notice"><?=esc($announcement)?></p><?php endif;?>
 <?php if (!empty($_SESSION['notice'])) { echo '<p class="notice">'.cxHtml($_SESSION['notice']).'</p>'; unset($_SESSION['notice']); }
     if (!$midnight && $route!==($homepage?'homepage':'home')) {
-        echo '<div class="crumb"><a href="./">'.cxHtml($homepage?'Home':'Forums').'</a>';
-        if ($homepage && in_array($route,['board','topic','new'],true))
-            echo icon('next',14).'<a href="?p=home">'.cxHtml('Forums').'</a>';
-        echo icon('next',14).esc($title).'</div>';
+        echo '<div class="crumb" role="navigation" aria-label="Breadcrumb"><a href="./">'.cxHtml('Home').'</a>'.sectionTrail($route,$id,$title).'</div>';
     }
     return $social;
 }

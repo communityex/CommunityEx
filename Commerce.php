@@ -522,7 +522,7 @@ function shopOrdersPage(int $uid,bool $manage,int $id): void {
         $order=shopOrder($id,$uid,$manage);
         titleBar(cxText('Order').' #'.$id,shopNavigation($manage));
         echo '<section class="card pad stack"><div class="row"><b>'.cxHtml(SHOP_STATES[$order['state']]).'</b>'.ago($order['created']).'</div>';
-        if ($manage) echo '<p>Requested by '.esc($order['username']).'</p>';
+        if ($manage) echo '<p>Requested by '.profileName((int)$order['member'],$order['username']).'</p>';
         foreach (rows('SELECT * FROM shop_items WHERE order_id=? ORDER BY id',[$id]) as $item) {
             echo '<div class="row stat"><div class="grow"><b>'.esc($item['name']).'</b><br><small>'.shopPlan($item['days'])
                 .' · '.$item['quantity'].' × '.shopMoney($item['price'],$order['currency']).'</small></div>';
@@ -562,15 +562,15 @@ function shopOrdersPage(int $uid,bool $manage,int $id): void {
     foreach (rows('SELECT o.*,u.name username'.$where.' ORDER BY o.id DESC LIMIT '.PAGE.' OFFSET '.$offset,$args) as $row) {
         $payment=StripeCheckout::payment($row['id']);
         $paypal=PayPalCheckout::payment($row['id']);
-        echo '<a class="line row" href="?p='.$route.'&amp;id='.$row['id'].'"><div class="grow"><b>'.cxHtml('Order').' #'.$row['id'].'</b>';
-        echo ' <span class="badge">'.cxHtml(SHOP_STATES[$row['state']]).'</span><div class="muted">'.($manage?esc($row['username']).' · ':'').ago($row['created']).'</div>';
+        echo '<div class="line row"><div class="grow"><b><a href="?p='.$route.'&amp;id='.$row['id'].'">'.cxHtml('Order').' #'.$row['id'].'</a></b>';
+        echo ' <span class="badge">'.cxHtml(SHOP_STATES[$row['state']]).'</span><div class="muted">'.($manage?profileName((int)$row['member'],$row['username']).' · ':'').ago($row['created']).'</div>';
         if ($paypal) echo '<small>PayPal · '.esc($paypal['state']).'</small>';
         if ($payment) {
             echo '<small>'.shopPaymentLabel($payment,$row['state']);
             if ($payment['state']==='paid' && $payment['tax_enabled']) echo ' · '.cxHtml('Tax').' '.shopMoney($payment['tax'],$row['currency']);
             echo '</small>';
         }
-        echo '</div><b>'.shopMoney($payment['paid_total']??$row['total'],$row['currency']).'</b></a>';
+        echo '</div><b>'.shopMoney($payment['paid_total']??$row['total'],$row['currency']).'</b></div>';
     }
     echo '</div>';
     pagination($pages);
@@ -589,7 +589,7 @@ function shopMembershipsPage(int $uid,bool $manage): void {
     foreach (rows('SELECT m.*,i.order_id,i.name,u.name username'.$where.' ORDER BY m.expires DESC,m.item DESC LIMIT '.PAGE.' OFFSET '.$offset,$args) as $row) {
         $state=$row['ended']?'Ended':($row['expires']<=$now?'Expired':'Active');
         echo '<section class="card pad stack"><div class="row"><b>'.esc($row['name']).'</b><span class="badge">'.cxHtml($state).'</span></div>';
-        if ($manage) echo '<p>'.esc($row['username']).'</p>';
+        if ($manage) echo '<p>'.profileName((int)$row['member'],$row['username']).'</p>';
         echo '<small>'.esc(siteDate('M j, Y H:i',$row['starts'])).' – '.esc(siteDate('M j, Y H:i e',$row['ended']??$row['expires'])).'</small>';
         echo '<a class="more" href="?p='.($manage?'commerce-orders':'orders').'&amp;id='.$row['order_id'].'">'.cxHtml('Order').' #'.$row['order_id'].'</a>';
         if ($manage && $state==='Active') echo form('commerce-end',$row['item']).box('confirmed','Confirm early expiry',false).'<button class="soft">End membership</button></form>';

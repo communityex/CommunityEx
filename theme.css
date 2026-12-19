@@ -569,3 +569,34 @@ header .mast[data-nav=compact] #site-navigation .drop>.card a{font-size:14px;fon
   .member-tabs a{padding:7px 9px}
   .member-context time{margin-left:0}
 }
+
+/* Keep the whole file row clickable without nesting the author link. */
+.download-row,.download-entry{position:relative;isolation:isolate}
+.file-title::after{content:"";position:absolute;inset:0;z-index:1}
+.download-byline a{position:relative;z-index:2}
+.download-byline a,.cx-meta a,.post strong>a,.member-entry a,.viewer-name a,.boardrow .muted a{ text-decoration:underline;text-decoration-color:currentColor;text-underline-offset:.18em }
+.download-byline a:hover,.viewer-name a:hover,.post strong>a:hover,.boardrow .muted a:hover{color:var(--accent)}
+.file-title:focus-visible::after,.download-byline a:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+
+.crumb,.trail .row{flex-wrap:wrap}
+.trail .row{padding-block:8px}
+.trail .row>svg{flex:none}
+.trail .trail-category,.crumb .trail-category,.trail-file{min-width:0;max-width:100%;overflow-wrap:anywhere;white-space:normal}
+.trail-file{flex:1 1 12em;font-weight:500}
+.trail .row a:hover,.crumb a:hover{text-decoration:underline}
+.file-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(16rem,28%);align-items:start;gap:20px;margin-block:16px}
+.file-layout>.card{margin:0;min-width:0;overflow-wrap:anywhere}
+.file-description>.body{margin-top:20px;line-height:1.65}
+.file-summary h2{margin:0 0 16px;display:flex;align-items:center;gap:8px}
+.file-summary dl,.file-summary dd{margin:0}
+.file-summary .download-counts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.file-summary .download-counts div{border-radius:10px;padding:14px 10px;background:var(--soft)}
+.file-summary dt{color:var(--dim);font-size:.84rem;font-weight:500}
+.file-summary .download-counts dd{font-size:clamp(1rem,1.4vw,1.4rem);font-weight:700;letter-spacing:-.03em;color:var(--accent);font-variant-numeric:tabular-nums}
+.file-details div{margin-top:16px;display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:baseline}
+.file-details dd{font-size:.9rem}
+.file-readers,.file-readers>div{border-top:1px solid var(--line);margin-top:14px;padding-top:12px}
+.file-readers summary{font-weight:600;cursor:pointer}
+.file-readers small{display:block;margin-top:5px}
+.file-readers .more{margin-top:12px}
+@media(max-width:800px){.file-layout{grid-template-columns:minmax(0,1fr);gap:14px}.trail .trail-file{flex-basis:50%}.trail .search{flex:1 1 150px}}

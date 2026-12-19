@@ -105,6 +105,20 @@ function connect(bool $new = false, ?string $path = null, bool $importPoll = fal
             if ($version<21) {
                 $db->exec('ALTER TABLE users ADD COLUMN last_login INTEGER NOT NULL DEFAULT 0');
                 $db->exec('ALTER TABLE downloads ADD COLUMN views INTEGER NOT NULL DEFAULT 0');
+                $db->exec(<<<'SQL'
+CREATE TABLE download_receipts (
+    id INTEGER PRIMARY KEY,
+    listing BIGINT NOT NULL,
+    reader_id BIGINT NOT NULL,
+    recorded BIGINT NOT NULL,
+    handoff INTEGER NOT NULL CHECK (handoff IN (0,1)),
+    FOREIGN KEY (listing) REFERENCES downloads(id) ON DELETE CASCADE,
+    FOREIGN KEY (reader_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX receipts_by_listing ON download_receipts(listing,recorded);
+CREATE INDEX receipts_by_date ON download_receipts(recorded);
+CREATE INDEX receipts_by_member ON download_receipts(reader_id);
+SQL);
             }
             if ($version<DATABASE_SCHEMA_VERSION) $db->exec('PRAGMA user_version='.DATABASE_SCHEMA_VERSION);
             $db->exec('COMMIT');

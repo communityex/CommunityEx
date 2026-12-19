@@ -169,11 +169,11 @@ function memberAdminPage(int $id): void {
     if (!$items) echo '<p class="empty">'.cxHtml('No accounts match this search. Try a different name, role or status.').'</p>';
     foreach ($items as $u) {
         $href='?p=admin-members&amp;id='.$u['id'].$suffix.($page>1?'&amp;page='.$page:'');
-        echo '<a class="line row" href="'.$href.'">'.avatar($u['name'],$u['id']).
-            '<div class="grow"><b>'.esc($u['name']).'</b> <span class="muted">#'.$u['id'].'</span>'.
+        echo '<div class="line row">'.avatar($u['name'],$u['id']).
+            '<div class="grow"><b>'.profileName((int)$u['id'],$u['name']).'</b> <span class="muted">#'.$u['id'].'</span>'.
             '<div class="muted">'.esc($u['email']?:cxText('No email address')).'</div>'.
             '<small>'.cxHtml(ADMIN_MEMBER_ROLES[$u['role']]).(!$u['listed']?' · '.cxHtml('Unlisted'):'').'</small></div>'.
-            '<span class="badge">'.cxHtml(memberAdminStatus($u)).'</span>'.icon('next',16).'</a>';
+            '<span class="badge">'.cxHtml(memberAdminStatus($u)).'</span><a class="more" href="'.$href.'">'.cxHtml('Manage account').icon('next',16).'</a></div>';
     }
     echo '</section>';
     pagination($pages);
@@ -195,7 +195,7 @@ function memberAdminDetail(int $id,int $actor,string $filter,string $suffix): vo
     titleBar($u['name'],'<a class="btn soft" href="?p=permission-analyzer&amp;id='.$id.'">'.cxHtml('Permission analyzer').'</a>'.'<a class="btn soft" href="?p=admin-members'.$suffix.'">'.cxHtml('Back to members').'</a>'.
         '<a class="btn soft" href="?p=member&amp;id='.$id.'">'.cxHtml('View profile').'</a>');
     echo '<div class="columns admin"><div class="stack"><section class="card pad"><h2>'.cxHtml('Account #{id}',['id'=>$id]).'</h2>'.
-        '<p>'.avatar($u['name'],$id).' <b>'.esc($u['name']).'</b> <span class="badge">'.cxHtml(memberAdminStatus($u)).'</span></p>'.
+        '<p>'.avatar($u['name'],$id).' <b>'.profileName((int)$u['id'],$u['name']).'</b> <span class="badge">'.cxHtml(memberAdminStatus($u)).'</span></p>'.
         '<p>'.esc($u['email']?:cxText('No email address')).'</p>';
     foreach (['Role'=>cxText(ADMIN_MEMBER_ROLES[$u['role']]),'Source'=>cxText($u['imported']?'Imported':'Local'),
         'Directory'=>cxText($u['listed']?'Listed':'Unlisted'),'Two-step sign-in'=>cxText($u['enrolled']?'Enabled':'Off'),

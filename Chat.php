@@ -189,7 +189,7 @@ function chatState(int $id=0,int $before=0,string $q=''): array {
     $people=chatActivePeople($room);
     $reports=[];
     if ($staff && $room['kind']!=='direct')
-        $reports=rows('SELECT r.id,r.message_id AS message,r.reason,u.name,a.name AS username,m.body
+        $reports=rows('SELECT r.id,r.message_id AS message,r.reason,r.uid,u.name,m.author,a.name AS username,m.body
             FROM chat_reports r JOIN chat_messages m ON m.id=r.message_id
             JOIN users u ON u.id=r.uid JOIN users a ON a.id=m.author
             WHERE m.room=? AND m.created>=? ORDER BY r.id LIMIT 50',[$room['id'],$cutoff]);

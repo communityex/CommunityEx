@@ -123,7 +123,7 @@ function billingDetails(int $uid,bool $manage,int $id): void {
     $entry=one('SELECT s.*,u.name username FROM billing_subscriptions s JOIN users u ON u.id=s.member WHERE s.id=?'.($manage?'':' AND member=?'),$manage?[$id]:[$id,$uid]);
     ensure($entry,'Subscription not found.',404);
     echo '<section class="card pad stack"><h2>'.esc($entry['name']).'</h2><p>'.billingTerms($entry).' · '.esc($entry['mode']).' · '.esc($entry['state']).'</p>';
-    if ($manage) echo '<p>'.esc($entry['username']).' · Customer '.esc($entry['customer']).' · '.esc($entry['subscription']??'Awaiting confirmation').'</p>';
+    if ($manage) echo '<p>'.profileName((int)$entry['member'],$entry['username']).' · Customer '.esc($entry['customer']).' · '.esc($entry['subscription']??'Awaiting confirmation').'</p>';
     if ($entry['paid_until']) echo '<p>Paid through '.esc(siteDate('M j, Y H:i e',$entry['paid_until'])).'</p>';
     if ($entry['cancel_at_period_end']) echo '<p>Cancellation scheduled at the end of this period.</p>';
     if ($entry['state']==='review') echo '<p class="notice">This subscription needs staff review. Contact the store before making another payment.</p>';
@@ -191,8 +191,8 @@ function billingPage(int $uid,bool $manage,int $id): void {
     if (!$count) echo '<p class="muted">No subscription history yet.</p>';
     foreach (rows('SELECT s.*,u.name username'.$where.' ORDER BY s.id DESC LIMIT '.PAGE.' OFFSET '.$offset,$args) as $row) {
         $state=billingCurrent($row)?'Active':($row['state']==='active'?'Awaiting renewal':str_replace('_',' ',$row['state']));
-        echo '<a class="row stat" href="?p='.$route.'&amp;id='.$row['id'].'"><div class="grow"><b>'.esc($row['name']).'</b><br>';
-        echo '<small>'.($manage?esc($row['username']).' · ':'').billingTerms($row).'</small></div><span class="badge">'.esc($row['mode'].' · '.$state).'</span></a>';
+        echo '<div class="row stat"><div class="grow"><b><a href="?p='.$route.'&amp;id='.$row['id'].'">'.esc($row['name']).'</a></b><br>';
+        echo '<small>'.($manage?profileName((int)$row['member'],$row['username']).' · ':'').billingTerms($row).'</small></div><span class="badge">'.esc($row['mode'].' · '.$state).'</span></div>';
     }
     echo '</section>';
     pagination($pages);

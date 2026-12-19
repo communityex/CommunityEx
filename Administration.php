@@ -76,9 +76,9 @@ function adminPage(int $id): void {
 }
 
 function adminHistory(int $count,int $start): void {
-    $events=rows("SELECT a.event,a.created,u.name FROM audit a LEFT JOIN users u ON u.id=a.actor ORDER BY a.id DESC LIMIT $count OFFSET $start");
+    $events=rows("SELECT a.event,a.created,u.id,u.name FROM audit a LEFT JOIN users u ON u.id=a.actor ORDER BY a.id DESC LIMIT $count OFFSET $start");
     if (!$events) echo '<p class="muted">'.cxHtml('No changes recorded.').'</p>';
-    foreach ($events as $a) echo '<div class="admin-event">'.esc($a['event']).'<br><small>'.esc($a['name']??cxText('System')).' · '.
+    foreach ($events as $a) echo '<div class="admin-event">'.esc($a['event']).'<br><small>'.profileName((int)$a['id'],$a['name']??cxText('System')).' · '.
         esc(siteDate('j M Y, H:i',$a['created'])).'</small></div>';
 }
 

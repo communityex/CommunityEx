@@ -149,7 +149,7 @@ function statusProfile(int $id): void {
     if ($id===$me['id']) statusComposer();
     foreach ($items as $row) {
         echo '<p class="postbar"><a class="more" href="?p=status&amp;id='.$row['id'].'">'.esc(mb_strimwidth($row['body'],0,160,'…')).
-            '</a><br>'.esc($row['username']).' · '.ago((int)$row['created']).'</p>';
+            '</a><br>'.personLink($row).' · '.ago((int)$row['created']).'</p>';
     }
     echo '</section>';
 }
@@ -163,7 +163,7 @@ function statusCard(array $row,string $kind='update',bool $review=false,bool $de
     $manage=$admin || $uid===$row['author'] || $uid===$row['profile'];
     echo '<article class="card pad" id="status-'.$kind.'-'.$id.'"><div class="tools">';
     echo '<strong class="grow">'.personLink($row);
-    if (!$reply && $row['profile']!==$row['author']) echo ' → '.esc($row['owner_name']);
+    if (!$reply && $row['profile']!==$row['author']) echo ' → '.profileName((int)$row['profile'],$row['owner_name']);
     echo '</strong><span class="muted">'.ago((int)$row['created']).'</span>';
     if (!$published) echo '<span class="badge">'.ucfirst($row['state']).'</span>';
     if (!empty($row['source_id']) && $review) echo '<span class="badge">Imported</span>';

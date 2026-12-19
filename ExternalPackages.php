@@ -129,6 +129,7 @@ final class ExternalPackages {
             // remote response and cannot measure completed transfers.
             query('UPDATE downloads SET hits=hits+1 WHERE id=?',[$id]);
             recordDownloadDay($id,intdiv(time(),86400));
+            recordMemberTransfer($id,true);
             return $item['url'];
         });
         header('X-Robots-Tag: noindex, nofollow');

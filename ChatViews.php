@@ -74,7 +74,7 @@ function chatStartView(array $s): void {
 function chatBlocksView(array $s): void {
     if (!$s['blocks']) return;
     echo '<details class="cx-blocks"><summary>'.cxHtml('Blocked members').' ('.count($s['blocks']).')</summary>';
-    foreach ($s['blocks'] as $b) echo '<div>'.esc($b['name']).actionBtn('chat-block',(int)$b['uid'],'Unblock','','plain').'</div>';
+    foreach ($s['blocks'] as $b) echo '<div>'.profileName((int)$b['uid'],$b['name']).actionBtn('chat-block',(int)$b['uid'],'Unblock','','plain').'</div>';
     echo '</details>';
 }
 
@@ -104,7 +104,7 @@ function chatHeading(array $room): void {
     global $staff;
     $private=$room['kind']==='direct';
     echo '<div class="cx-subject"><div><span class="cx-eyebrow">'.cxHtml(chatAudience($room['kind'])).'</span>'.
-        '<h2>'.esc($room['name']).'</h2></div>';
+        '<h2>'.($private?profileName((int)$room['peer'],$room['name']):esc($room['name'])).'</h2></div>';
     if ($room['locked']) echo '<span class="badge">'.icon('lock',14).' '.cxHtml('Locked').'</span>';
     if ($private) {
         echo '<details><summary>'.cxHtml('Block').'</summary>'.
@@ -124,14 +124,14 @@ function chatPeople(array $state): void {
     echo '<details><summary><span class="cx-light"></span>'.count($people).' '.cxHtml('online here').'</summary>'.
         '<div class="cx-roster">';
     foreach ($people as $person) {
-        if ($person['typing'] && $person['id']!==member()) $typing[]=$person['name'];
-        echo '<span>'.esc($person['name']).'</span>';
+        if ($person['typing'] && $person['id']!==member()) $typing[]=profileName((int)$person['id'],$person['name']);
+        echo '<span>'.profileName((int)$person['id'],$person['name']).'</span>';
     }
     if (!$people) echo '<span>'.cxHtml('No active members yet.').'</span>';
     echo '</div></details>';
     if ($typing) {
         $label=count($typing)>1?'{names} are typing…':'{names} is typing…';
-        echo '<span class="cx-typing">'.cxHtml($label,['names'=>implode(', ',array_slice($typing,0,3))]).'</span>';
+        echo '<span class="cx-typing">'.str_replace('{names}',implode(', ',array_slice($typing,0,3)),cxHtml($label)).'</span>';
     }
 }
 
@@ -140,8 +140,8 @@ function chatReports(array $state): void {
     if (!$staff || !$state['reports']) return;
     echo '<details class="cx-flagged"><summary>'.cxHtml('Reports').' ('.count($state['reports']).')</summary>';
     foreach ($state['reports'] as $r) {
-        echo '<div class="cx-report"><strong>'.esc($r['username']).'</strong><blockquote>'.esc($r['body']).
-            '</blockquote><span>'.cxHtml('Reported by').' '.esc($r['name']).' · '.esc($r['reason']).'</span><div class="tools">'.
+        echo '<div class="cx-report"><strong>'.personLink($r).'</strong><blockquote>'.esc($r['body']).
+            '</blockquote><span>'.cxHtml('Reported by').' '.profileName((int)$r['uid'],$r['name']).' · '.esc($r['reason']).'</span><div class="tools">'.
             actionBtn('chat-resolve',(int)$r['id'],'Resolve report').
             '<details><summary>'.cxHtml('Delete message').'</summary>'.
             actionBtn('chat-delete',(int)$r['message'],'Confirm deletion').'</details></div></div>';
@@ -160,7 +160,7 @@ function chatMessage(array $s,array $m): void {
     $pinned=(int)($s['pin']['id']??0)===$id;
     echo '<article class="cx-message'.($mine?' cx-mine':'').'" id="chat-message-'.$id.'" data-mid="'.$id.'">'.
         avatar($m['username'],(int)$m['author']).'<div class="cx-content"><div class="cx-meta"><strong>'.
-        esc($m['username']).'</strong>'.chatWhen((int)$m['created']);
+        personLink($m).'</strong>'.chatWhen((int)$m['created']);
     if ($m['edited']) echo '<small>'.cxHtml('Edited').' '.chatWhen((int)$m['edited']).'</small>';
     if ($pinned) echo '<span class="cx-pinned">'.icon('pin',13).' '.cxHtml('Pinned').'</span>';
     echo '</div>';
@@ -253,7 +253,7 @@ function chatFragment(string $part,array $s,int $before=0,string $search=''): vo
         case 'reports': chatReports($s); break;
         case 'pin':
             if ($pin=$s['pin']) echo '<details class="cx-pin"><summary>'.icon('pin',16).' '.cxHtml('Pinned').' · '.
-                esc($pin['username']).' · '.esc(mb_strimwidth($pin['body'],0,72,'…')).'</summary>'.
+                personLink($pin).' · '.esc(mb_strimwidth($pin['body'],0,72,'…')).'</summary>'.
                 '<div class="cx-text">'.esc($pin['body']).'</div></details>';
             break;
         case 'feed': chatFeed($s,$before,$search); break;
@@ -432,7 +432,7 @@ function chatAdminPage(): void {
             <section class="card pad"><h2><?=cxHtml('Active mutes')?></h2>
                 <small><?=cxHtml('A mute stops a member from sending messages across chat.')?></small>
                 <?php if (!$s['mutes']) echo '<p>'.cxHtml('No active mutes.').'</p>';
-                foreach ($s['mutes'] as $mute) echo '<div class="cx-mute"><b>'.esc($mute['name']).'</b> · '.
+                foreach ($s['mutes'] as $mute) echo '<div class="cx-mute"><b>'.profileName((int)$mute['uid'],$mute['name']).'</b> · '.
                     chatWhen((int)$mute['until'],'D, j M Y H:i T').form('chat-mute',(int)$mute['uid'],'inline').
                     chatHidden('minutes',0).chatHidden('from','admin').'<button class="soft">'.cxHtml('Lift mute').'</button></form></div>'; ?>
             </section>

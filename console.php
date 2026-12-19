@@ -181,6 +181,7 @@ CommunityEx • PHP forum software
   upgrade-existing --backup-confirmed   Prepare older database in this fresh release tree
   chat-setup                      Prepare chat tables on an existing site
   chat-prune                      Remove expired chat messages
+  download-prune                  Erase transfer records older than 30 days
   social-setup                    Prepare optional sign-in provider storage
   activation-mail                 Process imported account activation requests
   recover-email ID                Assign CX_VERIFIED_EMAIL to an import missing an address
@@ -205,6 +206,11 @@ TXT;
             ensure(count($args)===2,'No extra arguments expected.');
             require_once __DIR__.'/Addons.php';
             echo addonTasks()." add-on tasks completed.\n";
+            break;
+        case 'download-prune':
+            ensure(count($args)===2,'No extra arguments expected.');
+            require_once __DIR__.'/DownloadTrends.php';
+            echo pruneMemberTransfers()." expired download records removed.\n";
             break;
         case 'chat-setup':
         case 'chat-prune':

@@ -65,6 +65,12 @@ try {
     foreach (['draft','published'] as $state) add('blog_entries',$stamp+['category'=>$cat,'author'=>2,
         'title'=>'A '.$state.' entry','body'=>'Story','state'=>$state]);
     $guest=asVisitor();
+    $boards[1]['parent']=19;
+    $boards[19]=['name'=>'Parent & board','parent'=>null];
+    $trail=sectionTrail('board',1,'Public');
+    check(str_contains($trail,'href="?p=home"') && str_contains($trail,'id=19">Parent &amp; board</a>')
+        && str_contains($trail,'aria-current="page">Public</span>'),'Board ancestors and current section');
+    $boards=accessible(null);
     foreach (['Example &lt;bio&gt;',gmdate('Y-m-d',$date),'Exact reply','Public item','Visible file','A published entry','?p=jump&amp;id=5'] as $part)
         check(str_contains($guest,$part),'Visible profile '.$part);
     foreach (['@example.test',gmdate('H:i:s',$login),'Suppressed reply','Concealed','Archived','Restricted','A draft entry','<bio>'] as $part)
@@ -94,7 +100,53 @@ try {
     $_GET=['p'=>'downloads','id'=>'1'];
     $route='downloads';
     $html=capturedPage(fn()=>catalogPage(1));
-    check(str_contains($html,'55 views') && str_contains($html,'12 downloads'),'Distinct totals');
+    check(str_contains($html,'<dt>Views</dt><dd>55</dd>') && str_contains($html,'<dt>Downloads</dt><dd>12</dd>'),'Distinct totals');
+    $link='href="?p=member&amp;id=2"';
+    check(str_contains($html,$link) && !str_contains($html,'file-readers'),'Guest gets file byline only');
+    $listing=capturedPage(fn()=>catalogPage(0));
+    check(str_contains($listing,$link) && str_contains($listing,'class="file-title" href="?p=downloads&amp;id=1"')
+        && !str_contains($listing,'Catalog · ') && !preg_match('~<a [^>]+>(?:(?!</a>).)*<a ~s',$listing),'Separate file and author links, no category in list');
+    check(str_contains(downloadTrail(1),'href="?p=downloads"') && str_contains(downloadTrail(1),'category=1">Catalog</a>')
+        && str_contains(downloadTrail(1),'Visible file'),'Download trail');
+    check(!str_contains(downloadTrail(2),'Concealed'),'No hidden download title in trail');
+    $parent=add('collections',['name'=>'Parent & folder','access'=>'public']);
+    query('UPDATE collections SET parent=? WHERE id=1',[$parent]);
+    check(strpos(downloadTrail(1),'Parent &amp; folder')<strpos(downloadTrail(1),'Catalog'),'Parent before category');
+    query("UPDATE collections SET access='admin' WHERE id=?",[$parent]);
+    check(!str_contains(downloadTrail(1),'Catalog'),'Restricted ancestor suppresses file trail');
+    query("UPDATE collections SET access='public' WHERE id=?",[$parent]);
+    check(personLink(['guest'=>'Tester 2'])==='Tester 2' && !str_contains(personLink(['author'=>2,'guest'=>'Tester 2']),'<a'),'No guessed account links');
+    check(str_contains(profileName(2,'A <B>'),'A &lt;B&gt;</a>'),'Escape link text');
+    query('UPDATE users SET listed=0 WHERE id=2');
+    check(profileName(2,'Tester 2')==='Tester 2' && !str_contains(downloadBylines([['id'=>1]])[1],$link),'Unlisted byline stays private');
+    query('UPDATE users SET listed=1,blocked=1 WHERE id=2');
+    check(!str_contains(profileName(2,'Tester 2'),'<a'),'Blocked author');
+    query('UPDATE users SET blocked=0 WHERE id=2');
+    recordMemberTransfer(1);
+    check(!value('SELECT count(*) FROM download_receipts'),'No guest history');
+    asVisitor(4);
+    recordMemberTransfer(1);
+    recordMemberTransfer(1,true);
+    query('INSERT INTO download_receipts(listing,reader_id,recorded,handoff) VALUES(1,2,1,0)');
+    rejects(fn()=>fileReaders(1),'Administrator access');
+    asVisitor(1);
+    rejects(fn()=>fileReaders(1),'Administrator access');
+    asVisitor(1,true);
+    $readers=capturedPage(fn()=>fileReaders(1));
+    check(str_contains($readers,'Tester 4') && str_contains($readers,'1 download · 1 external')
+        && !str_contains($readers,'Tester 2') && !str_contains($readers,'@'),'Recent member receipts only');
+    check(pruneMemberTransfers()===1 && value('SELECT count(*) FROM download_receipts')===2,'Thirty day cleanup');
+    asVisitor(4);
+    require_once __DIR__.'/ChatViews.php';
+    $people=capturedPage(fn()=>chatPeople(['people'=>[['name'=>'A & B','id'=>2,'typing'=>true]]]));
+    check(substr_count($people,$link)===2 && !str_contains($people,'A & B'),'Chat roster and typing names');
+    $message=capturedPage(fn()=>chatMessage(['room'=>['kind'=>'members','id'=>1],'canSend'=>false],
+        ['id'=>20,'author'=>2,'username'=>'Author','created'=>$date,'edited'=>0,'reply'=>0,
+        'body'=>'Chat body','reactions'=>[],'canEdit'=>false,'canMute'=>false,'canDelete'=>false]));
+    check(str_contains($message,$link.'>Author</a>'),'Chat author links to member');
+    asVisitor();
+    $_GET=['p'=>'downloads','id'=>'1'];
+    $route='downloads';
     $_SERVER['REQUEST_METHOD']='HEAD';
     capturedPage(fn()=>catalogPage(1));
     $_SERVER['REQUEST_METHOD']='GET';

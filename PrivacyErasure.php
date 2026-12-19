@@ -156,6 +156,7 @@ final class PrivacyErasure {
             query('DELETE FROM settings WHERE name=?',['blog_intro_'.$uid]);
             query('DELETE FROM settings WHERE name=?',['download_transfer_'.$uid]);
             query('DELETE FROM group_download_usage WHERE member=?',[$uid]);
+            query('DELETE FROM download_receipts WHERE reader_id=?',[$uid]);
             foreach (['topics','replies','edits','downloads'] as $kind) query('DELETE FROM settings WHERE name=?',["review_{$kind}_member_$uid"]);
             foreach (['activation_requests','recovery_codes','two_step','download_follows'] as $table)
                 query("DELETE FROM $table WHERE user=?",[$uid]);

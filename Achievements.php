@@ -245,7 +245,7 @@ function achievementLeaderboard(): void {
     foreach ($leaders as $user) {
         $id=(int)$user['id'];
         echo '<div class="line tools"><strong>#'.number_format($user['place']).'</strong>';
-        if ($user['listed']) echo avatar($user['name'],$id).'<div class="grow"><a class="subject" href="?p=achievements&amp;id='.$id.'">'.esc($user['name']).'</a>';
+        if ($user['listed']) echo avatar($user['name'],$id).'<div class="grow"><strong class="subject">'.profileName($id,$user['name']).'</strong> <a class="more" href="?p=achievements&amp;id='.$id.'">'.cxHtml('Achievements').'</a>';
         else echo '<div class="grow"><strong>'.esc($user['name']).'</strong>';
         if ($period==='all') echo '<span class="badge">'.esc(achievementLevel($ranks,$user['points'])[0]).'</span>';
         echo '<div class="muted">'.number_format($user['posts']).' posts · '.number_format($user['answers']).' answers · '.
@@ -266,9 +266,9 @@ function achievementAdminPage(): void {
     if (value('SELECT 1 FROM achievement_legacy_points LIMIT 1')) {
         echo '<details class="card pad"><summary>Imported leaderboard · administrators only</summary>';
         echo '<p>Top 25 imported point totals, including historical activity. These scores are separate from the current leaderboard.</p><ol>';
-        foreach (rows('SELECT u.name,h.points FROM achievement_legacy_points h JOIN users u ON u.id=h.recipient
+        foreach (rows('SELECT u.id,u.name,h.points FROM achievement_legacy_points h JOIN users u ON u.id=h.recipient
             WHERE h.points>0 AND u.blocked=0 ORDER BY h.points DESC,h.recipient LIMIT 25') as $row)
-            echo '<li>'.esc($row['name']).' · '.number_format($row['points']).' points</li>';
+            echo '<li>'.profileName((int)$row['id'],$row['name']).' · '.number_format($row['points']).' points</li>';
         echo '</ol></details>';
     }
     ?>

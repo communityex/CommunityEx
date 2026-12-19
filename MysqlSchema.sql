@@ -1,4 +1,4 @@
--- CommunityEx schema 20 for MySQL 8.4 and MariaDB 11.4.
+-- CommunityEx schema 21 for MySQL 8.4 and MariaDB 11.4.
 -- Each statement is executed separately by the installer, including compound triggers.
 -- Keep private content, account credentials and payment configuration out of this file.
 CREATE TABLE `settings` (
@@ -2042,3 +2042,18 @@ BEGIN
         UPDATE `storage_budget` SET `gallery_bytes`=`gallery_bytes`+(NEW.`bytes`+OCTET_LENGTH(NEW.`thumb`))-(OLD.`bytes`+OCTET_LENGTH(OLD.`thumb`)) WHERE `id`=1;
     END IF;
 END;
+
+-- cx-statement
+-- download receipts for schema 21
+CREATE TABLE download_receipts (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    listing BIGINT NOT NULL,
+    reader_id BIGINT NOT NULL,
+    recorded BIGINT NOT NULL,
+    handoff INTEGER NOT NULL CHECK (handoff IN (0,1)),
+    FOREIGN KEY (listing) REFERENCES downloads(id) ON DELETE CASCADE,
+    FOREIGN KEY (reader_id) REFERENCES users(id) ON DELETE CASCADE,
+    KEY receipts_by_listing (listing,recorded),
+    KEY receipts_by_date (recorded),
+    KEY receipts_by_member (reader_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

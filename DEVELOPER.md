@@ -56,7 +56,7 @@ Include the [single-root cases](ForumRootTests.php) alongside [transfer](ImportU
 
 ### Verify import rendering
 
-Compare the download submitter ID to the original member ID through the two legacy mappings. Local IDs can differ after an owner merge. The catalogue resolves current display names in batches. Keep cards free of nested links and check the profile audience separately on detail pages.
+Compare the download submitter ID to the original member ID through the two legacy mappings. Local IDs can differ after an owner merge. The catalogue resolves current display names in batches. Render author IDs with `profileName()` or `personLink()`. File cards use separate links for titles and authors. Never infer identity from a display name.
 
 Use a calendar fixture with a paged topic, an embedded topic, a missing topic and a YouTube URL. Test permissions as a guest, change the event and check that the old markup stays inactive. Test the player option at preview and apply. A preview must roll back all setting changes.
 
@@ -242,4 +242,4 @@ Run `php ProviderClientTests.php` and `php SocialLoginTests.php` against the rel
 
 Run `php MemberActivityTests.php` for isolated SQLite tests of profile visibility, administrator identity, filtered activity, pagination, login timestamps and file counters. Run `php tests.php` for the full suite including loopback HTTP sign-in. The password fixtures cover both Invision SQL versions and all four other adapters. Only the operator’s separate password pass reads eligible credentials. Keep new adapters out of that pass until their source identity and account restrictions are verified.
 
-Schema 21 adds two counters with zero defaults. Keep the SQLite transition in `Database.php`, both server DDL files and the operator-only server upgrade in `DatabaseConfig.php` aligned. Ordinary web requests must never run server DDL.
+Schema 21 adds two counters with zero defaults and the private download_receipts table. The receipt writer distinguishes a complete file response from an external redirect. The separate admin session gates the reader list. Schedule `php console.php download-prune` daily. Keep the SQLite transition in `Database.php`, both server DDL files and the operator-only server upgrade in `DatabaseConfig.php` aligned. Ordinary web requests must never run server DDL.

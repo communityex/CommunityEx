@@ -216,9 +216,9 @@ function attendancePanel(array $event): void {
     if ($admin) {
         $page=min(100000,max(1,(int)param('attendees','1')));
         $start=($page-1)*50;
-        $rows=rows('SELECT u.name,r.response FROM event_responses r JOIN users u ON u.id=r.member WHERE r.event=? AND r.occurrence=? ORDER BY r.updated,r.member LIMIT 51 OFFSET '.$start,[$id,$stamp]);
+        $rows=rows('SELECT u.id,u.name,r.response FROM event_responses r JOIN users u ON u.id=r.member WHERE r.event=? AND r.occurrence=? ORDER BY r.updated,r.member LIMIT 51 OFFSET '.$start,[$id,$stamp]);
         echo '<details><summary>Attendee list</summary>';
-        foreach (array_slice($rows,0,50) as $record) echo '<p>'.esc($record['name']).' · '.esc($record['response']).'</p>';
+        foreach (array_slice($rows,0,50) as $record) echo '<p>'.profileName((int)$record['id'],$record['name']).' · '.esc($record['response']).'</p>';
         echo '</details>';
         $url='?p=events&amp;id='.$id.'&amp;date='.$event['start']->format('Y-m-d').'&amp;attendees=';
         if ($page>1) echo '<a href="'.$url.($page-1).'#attendance">Previous attendees</a> ';

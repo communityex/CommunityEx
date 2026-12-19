@@ -355,14 +355,14 @@ function topDownloadsPanel(?string $title=null): void {
     if (!$list) echo '<p class="muted panel-empty">'.($period==='all'?cxHtml('No downloads available yet.'):cxHtml('No downloads recorded for this period.')).'</p>';
     foreach ($list as $item) {
         $pic=$item['preview']?'<img alt="" loading="lazy" width="48" height="48" src="?p=preview&amp;id='.$item['preview'].'">':icon('layers');
-        echo '<a class="download-entry" href="?p=downloads&amp;id='.$item['id'].'"><span class="download-tile">'.$pic.'</span>';
-        echo '<span class="grow"><b>'.esc($item['title']).'</b><span class="muted">'.number_format($item['hits']).' '.cxHtml($item['hits']===1?'download':'downloads');
+        echo '<div class="download-entry"><span class="download-tile">'.$pic.'</span>';
+        echo '<span class="grow"><b><a class="file-title" href="?p=downloads&amp;id='.$item['id'].'">'.esc($item['title']).'</a></b><span class="muted">'.number_format($item['hits']).' '.cxHtml($item['hits']===1?'download':'downloads');
         if ($period==='all') echo ' · '.number_format($item['views']).' '.cxHtml((int)$item['views']===1?'view':'views');
         if ($item['version']) echo ' · '.esc($item['version']);
         echo '</span>';
         if (!empty($item['listing_only'])) echo '<span class="badge">Listing only</span>';
         if (isset($bylines[$item['id']])) echo '<span class="muted">'.$bylines[$item['id']].'</span>';
-        echo '</span></a>';
+        echo '</span></div>';
     }
     echo '<a class="more" href="?p=downloads">'.cxHtml('All downloads').' '.icon('next',14).'</a></section>';
 }

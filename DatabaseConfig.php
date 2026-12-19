@@ -134,6 +134,13 @@ final class DatabaseConfig {
                         && (string)$field[2]==='0','Unexpected column in the database upgrade.',503);
                 }
             }
+            // Reuse the exact receipt DDL from the installer for both engines.
+            $schemaSql=file_get_contents(__DIR__.($pg?'/PgSchema.sql':'/MysqlSchema.sql'));
+            $parts=explode('-- download receipts for schema 21',$schemaSql);
+            ensure(count($parts)===2,'Missing download receipt schema.',503);
+            foreach (preg_split('/^-- cx-statement\s*$/m',$parts[1]) as $statement) {
+                if (trim($statement)!=='') $db->exec($statement);
+            }
             $change=$db->prepare('UPDATE cx_install SET schema_version=21 WHERE id=1 AND site=? AND schema_version=20');
             $change->execute([$site]);
             ensure($change->rowCount()===1,'Database upgrade conflict.',503);

@@ -64,15 +64,15 @@ function renderAttachmentList(string $kind,array $files): void {
     echo '</div>';
 }
 // Only enrich rows already selected for the current reader. The listing and
-// sidebar are links themselves, so only detail pages may link to a profile.
-function downloadBylines(array $items,bool $detail=false): array {
+// sidebar keep the file and author as independent keyboard targets.
+function downloadBylines(array $items): array {
     if (!$items) return [];
     $ids=implode(',',array_map('intval',array_column($items,'id')));
     $out=[];
     foreach (rows("SELECT d.id,d.author,u.name username FROM downloads d JOIN users u ON u.id=d.author
         WHERE d.id IN ($ids) AND u.blocked=0") as $row) {
         if (trim($row['username'])==='') continue;
-        $label=$detail?personLink($row):esc($row['username']);
+        $label=personLink($row);
         $out[$row['id']]='<span class="download-byline">'.cxHtml('By').' '.$label.'</span>';
     }
     return $out;
@@ -83,6 +83,70 @@ function downloadTotals(array $item): string {
     $hits=(int)$item['hits'];
     return '<span class="download-counts">'.number_format($views).' '.cxHtml($views===1?'view':'views').
         ' · '.number_format($hits).' '.cxHtml($hits===1?'download':'downloads').'</span>';
+}
+
+// Resolve the trail through the same category and listing checks as the page.
+// Never show the title of an inaccessible listing in a breadcrumb or error.
+function downloadTrail(int $id): string {
+    global $me,$admin;
+    $all=collectionsFor($me);
+    $path=icon('next',14).'<a href="?p=downloads">'.cxHtml('Downloads').'</a>';
+    $file=null;
+    if ($id) {
+        $file=one('SELECT collection,title,hidden,paid FROM downloads WHERE id=?',[$id]);
+        if (!$file || (!$admin && ($file['hidden'] || $file['paid']))) return $path;
+    }
+    $parent=(int)($file['collection']??param('category','0'));
+    $categories=[];
+    while ($parent) {
+        if (!isset($all[$parent]) || isset($categories[$parent])) return $path;
+        $categories[$parent]=$all[$parent]['name'];
+        $parent=(int)$all[$parent]['parent'];
+    }
+    foreach (array_reverse($categories,true) as $key=>$name) {
+        $path.=icon('next',14).'<a class="trail-category" href="?p=downloads&amp;category='.$key.'">'.esc($name).'</a>';
+    }
+    if ($file) $path.=icon('next',14).'<span class="trail-file" aria-current="page">'.esc($file['title']).'</span>';
+    return $path;
+}
+
+function fileSummary(array $item): void {
+    global $admin;
+    $views=(int)$item['views'];
+    $hits=(int)$item['hits'];
+    echo '<aside class="file-summary card pad"><h2>'.icon('file',20).cxHtml('File information').'</h2>'.
+        '<dl class="download-counts"><div><dt>'.cxHtml('Views').'</dt><dd>'.number_format($views).'</dd></div>'.
+        '<div><dt>'.cxHtml('Downloads').'</dt><dd>'.number_format($hits).'</dd></div></dl>';
+    echo '<dl class="file-details">';
+    if ($item['version']) echo '<div><dt>'.cxHtml('Version').'</dt><dd>'.esc($item['version']).'</dd></div>';
+    echo '<div><dt>'.cxHtml('Updated').'</dt><dd>'.ago((int)$item['updated']).'</dd></div></dl>';
+    if ($admin) fileReaders((int)$item['id']);
+    echo '</aside>';
+}
+
+function fileReaders(int $id): void {
+    global $admin;
+    ensure($admin,'Administrator access required.',403);
+    $page=min(100000,max(1,(int)param('readers','1')));
+    $start=($page-1)*10;
+    $list=rows('SELECT u.id,u.name,MAX(r.recorded) latest,COUNT(*) total,SUM(r.handoff) redirects
+        FROM download_receipts r JOIN users u ON u.id=r.reader_id
+        WHERE r.listing=? AND r.recorded>=? GROUP BY u.id,u.name
+        ORDER BY latest DESC,u.id LIMIT 11 OFFSET '.$start,[$id,time()-30*86400]);
+    echo '<details class="file-readers" id="readers"'.($page>1?' open':'').'><summary>'.icon('lock',15).
+        cxHtml('Download history').'</summary><small>Signed-in members · Last 30 days</small>';
+    if (!$list) echo '<p class="muted">No recorded members on this page.</p>';
+    foreach (array_slice($list,0,10) as $row) {
+        $external=(int)$row['redirects'];
+        $local=(int)$row['total']-$external;
+        echo '<div><b>'.profileName((int)$row['id'],$row['name']).'</b>'.
+            '<small>'.number_format($local).' '.cxHtml($local===1?'download':'downloads').
+            ($external?' · '.number_format($external).' external redirects':'').' · '.ago((int)$row['latest']).'</small></div>';
+    }
+    $href='?p=downloads&amp;id='.$id.'&amp;readers=';
+    if ($page>1) echo '<a class="more" href="'.$href.($page-1).'#readers">'.cxHtml('Previous').'</a> ';
+    if (count($list)>10) echo '<a class="more" href="'.$href.($page+1).'#readers">'.cxHtml('Next').'</a>';
+    echo '</details>';
 }
 
 function catalogPage(int $id): void {
@@ -100,7 +164,7 @@ function catalogPage(int $id): void {
         // Count a visible listing page, independently of package transfers.
         // Feedback paging, category searches, HEAD and staff previews do not count.
         if (!$d['hidden'] && !$d['paid'] && ($_SERVER['REQUEST_METHOD']??'')==='GET'
-            && !isset($_GET['filter']) && (int)($GLOBALS['page']??1)===1) {
+            && !isset($_GET['filter']) && !isset($_GET['readers']) && (int)($GLOBALS['page']??1)===1) {
             $changed=query('UPDATE downloads SET views=views+1 WHERE id=? AND hidden=0 AND paid=0 AND views<9223372036854775807',[$id]);
             if ($changed->rowCount()) $d['views']++;
         }
@@ -115,8 +179,9 @@ function catalogPage(int $id): void {
         titleBar($d['title'],$tools.downloadFollowingLink($collections));
         if (!$d['hidden'] && !$d['paid']) echo addonRender('download.top',['download'=>
             array_intersect_key($d,array_flip(['id','title','collection','author','updated','hits']))]);
-        $byline=downloadBylines([$d],true)[$id]??'';
-        echo '<article class="card pad"><div class="muted">'.($byline!==''?$byline.' · ':'').cxHtml('Updated').' '.ago($d['updated']).' · '.downloadTotals($d).'</div>';
+        $byline=downloadBylines([$d])[$id]??'';
+        echo '<div class="file-layout"><article class="card pad file-description">';
+        if ($byline!=='') echo '<div class="muted">'.$byline.'</div>';
         if ($d['hidden'] || $d['paid']) echo '<p class="notice">'.cxHtml('Restricted listing. Review access before publishing.').'</p>';
         if (!$d['hidden'] && !$d['paid']) {
             $stats=one("SELECT COUNT(*) total,COUNT(CASE WHEN kind='review' THEN 1 END) reviews,
@@ -128,7 +193,7 @@ function catalogPage(int $id): void {
                     '<a href="?p=downloads&amp;id='.$id.'&amp;filter=comment#feedback">'.cxHtml('Comments').' · '.number_format($stats['total']-$stats['reviews']).'</a></div>';
             }
         }
-        if ($d['version']) echo '<p class="badge">'.cxHtml('Version').' '.esc($d['version']).'</p>';
+        if ($me) echo '<small>Administrators can see signed-in downloads and external redirects for 30 days.</small>';
         attachments('download',$id);
         ExternalPackages::render($d);
         echo '<div class="body">'.bodyHtml($d['description'],videosOnly:true).'</div>';
@@ -137,6 +202,8 @@ function catalogPage(int $id): void {
             if ($topic && isset($boards[$topic['board']]) && !$topic['hidden']) echo '<p><a class="more" href="?p=topic&amp;id='.$d['topic'].'">'.cxHtml('Join the discussion').' →</a></p>';
         }
         echo '</article>';
+        fileSummary($d);
+        echo '</div>';
         feedbackPanel('download',$id);
         return;
     }
@@ -162,11 +229,11 @@ function catalogPage(int $id): void {
     $pageItems=array_slice($list,0,PAGE);
     $bylines=downloadBylines($pageItems);
     foreach($pageItems as $d) {
-        echo '<a class="line row" href="?p=downloads&amp;id='.$d['id'].'"><span class="tile">'.icon('layers').'</span><div class="grow"><b>'.esc($d['title']).'</b> '.esc($d['version']);
+        echo '<div class="line row download-row"><span class="tile">'.icon('layers').'</span><div class="grow"><b><a class="file-title" href="?p=downloads&amp;id='.$d['id'].'">'.esc($d['title']).'</a></b> '.esc($d['version']);
         if (isset($ratings[$d['id']])) echo ' <span class="badge">★ '.number_format((float)$ratings[$d['id']],1).'/5</span>';
         if ($d['hidden'] || $d['paid']) echo '<span class="badge">'.cxHtml('Restricted').'</span>';
         $byline=$bylines[$d['id']]??'';
-        echo '<div class="muted">'.($byline!==''?$byline.' · ':'').esc($collections[$d['collection']]['name']).' · '.downloadTotals($d).'</div></div><span class="muted">'.ago($d['updated']).'</span></a>';
+        echo '<div class="muted">'.($byline!==''?$byline.' · ':'').downloadTotals($d).'</div></div><span class="muted">'.ago($d['updated']).'</span></div>';
     }
     echo '</div>';pagination($pages);
 }

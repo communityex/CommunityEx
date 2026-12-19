@@ -15,8 +15,20 @@ function downloadPeriod(mixed $requested): string {
     return isset($choices[$default])?$default:'all';
 }
 
-// Count one complete package response. No request, account or network identifiers
-// are retained. Keep the imported lifetime total independent of dated history.
+// Lifetime counts include guests. This separate, short-lived record never
+// stores an address, browser ID, file path, remote URL or guest identity.
+function recordMemberTransfer(int $listing,bool $handoff=false): void {
+    global $me;
+    if (empty($me['id'])) return;
+    query('INSERT INTO download_receipts(listing,reader_id,recorded,handoff)
+        SELECT ?,id,?,? FROM users WHERE id=? AND blocked=0',
+        [$listing,time(),(int)$handoff,(int)$me['id']]);
+}
+function pruneMemberTransfers(): int {
+    return query('DELETE FROM download_receipts WHERE recorded<?',[time()-30*86400])->rowCount();
+}
+
+// Count only complete package responses. Imported totals remain independent.
 function recordDownload(int $listing,int $file,int $day): void {
     atomic(static function() use($listing,$file,$day) {
         $changed=query("UPDATE downloads SET hits=hits+1
@@ -26,6 +38,7 @@ function recordDownload(int $listing,int $file,int $day): void {
                 AND ((m.file IS NULL AND f.digest IS NOT NULL) OR m.root='downloads'))",[$listing,$file]);
         if (!$changed->rowCount()) return;
         recordDownloadDay($listing,$day);
+        recordMemberTransfer($listing);
     });
 }
 
