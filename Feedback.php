@@ -6,13 +6,16 @@ require_once __DIR__.'/PublishingLimits.php';
 const FEEDBACK_STATES=['pending'=>'Awaiting review','published'=>'Published','hidden'=>'Hidden','rejected'=>'Rejected'];
 const FEEDBACK_TYPES=['download'=>'Downloads','event'=>'Events'];
 
-function feedbackSourceText(string $input,int $limit,array &$notes): string {
+function feedbackSourceText(string $input,int $limit,array &$notes,bool $downloadBody=false): string {
     $safe=preg_replace('~<(script|style|iframe|object|template)\b[^>]*>.*?(?:</\1\s*>|\z)~is','',$input)??'';
     if (preg_match('~<\?|\{\{|\{%|\{\$|\{(?:template|expression|include|plugin)\b~i',$safe)) {
         $notes[]='A template or code fragment was omitted.';
         return '';
     }
-    $text=str_replace("\0",'',plain($safe));
+    // HTML indentation is not a user-entered line break. Use the same bounded
+    // formatting as the download description, but keep version labels plain.
+    $safe=str_replace("\0",'',$safe);
+    $text=$downloadBody?importedDownloadText($safe):plain($safe);
     if (mb_strlen($text)>$limit) $notes[]='Long text was shortened. Check the source archive.';
     return mb_substr($text,0,$limit);
 }
@@ -45,13 +48,13 @@ function stageImportedFeedback(): array {
             :"SELECT d.id FROM legacy l JOIN downloads d ON d.id=l.local_id WHERE l.kind='downloads' AND l.source_id=?",[$ref]):null;
         if (!$target) {$counts['unmapped_targets']++;continue;}
         $notes=[];
-        $body=feedbackSourceText($get($prefix.'text'),100000,$notes);
+        $body=feedbackSourceText($get($prefix.'text'),100000,$notes,!$event);
         $rating=$response=$version=null;
         if ($review) {
             $stars=$get('review_rating');
             if (preg_match('/^[1-5]$/D',$stars)) $rating=(int)$stars;
             else $notes[]='Rating unavailable or outside the five-star scale.';
-            $response=feedbackSourceText($get('review_author_response'),100000,$notes);
+            $response=feedbackSourceText($get('review_author_response'),100000,$notes,true);
             $version=feedbackSourceText($get('review_version'),80,$notes);
         }
         if ($body==='' && !$rating && !$response) {$counts['invalid']++;continue;}
@@ -82,12 +85,70 @@ function stageImportedFeedback(): array {
     return $counts;
 }
 
+// Only carry a verified source decision forward once. Later moderator decisions,
+// native submissions, closed downloads and uncertain records stay untouched.
+function restoreApprovedDownloads(): array {
+    global $db;
+    ensure($db->inTransaction(),'Restore feedback inside the import transaction.',500);
+    $counts=[];
+    foreach (['comment'=>'downloads_comments','review'=>'downloads_reviews'] as $kind=>$source) {
+        $counts[$kind]=query("UPDATE feedback SET state='published',revision=revision+1
+            WHERE state='pending' AND revision=1 AND source_id IS NOT NULL AND source_state=1 AND source_note=''
+            AND kind=? AND source_dataset=? AND download IN (SELECT id FROM downloads WHERE hidden=0 AND paid=0)",
+            [$kind,$source])->rowCount();
+    }
+    return $counts;
+}
+
 function importFeedback(bool $apply=false): array {
     ensure(PHP_SAPI==='cli','Use the command line to stage feedback.',403);
     return atomic(function() use($apply) {
         $counts=stageImportedFeedback();
         $total=$counts['downloads_comments']+$counts['downloads_reviews']+$counts['calendar_event_comments'];
         if ($apply && $total) add('audit',['actor'=>null,'created'=>time(),'event'=>'Staged '.$total.' feedback entries for review']);
+        return ['status'=>$apply?'applied':'preview']+$counts;
+    },!$apply);
+}
+
+// Repair an older import only if the current text still equals the old
+// conversion. This leaves later edits, erased content and moderation intact.
+function reformatImportedFeedback(bool $apply=false): array {
+    ensure(PHP_SAPI==='cli','Use the command line to reformat feedback.',403);
+    require_once __DIR__.'/Import.php';
+    return atomic(static function() use($apply): array {
+        $counts=['changed'=>0,'unchanged'=>0,'skipped'=>0];
+        foreach (query("SELECT dataset,metadata FROM history WHERE dataset IN ('downloads_reviews','downloads_comments')") as $row) {
+            $source=json_decode($row['metadata'],true,32,JSON_THROW_ON_ERROR);
+            $get=static fn(string $k): string=>is_scalar($source[$k]??null)?trim((string)$source[$k]):'';
+            $review=$row['dataset']==='downloads_reviews';
+            $prefix=$review?'review_':'comment_';
+            $id=$get($prefix.'id');
+            $fid=$get($prefix.'fid');
+            if (!preg_match('/^[1-9][0-9]*$/D',$id) || !preg_match('/^[1-9][0-9]*$/D',$fid)) {
+                $counts['skipped']++;
+                continue;
+            }
+            $item=one("SELECT f.id,f.revision,f.body,f.response FROM feedback f JOIN legacy l
+                ON l.local_id=f.download AND l.kind='downloads' WHERE f.source_dataset=? AND f.source_id=?
+                AND l.source_id=? AND f.source_note=''",[$row['dataset'],$id,$fid]);
+            if (!$item) {$counts['skipped']++;continue;}
+            $notes=[];
+            $body=$get($prefix.'text');
+            $response=$review?$get('review_author_response'):'';
+            $new=feedbackSourceText($body,100000,$notes,true);
+            $reply=feedbackSourceText($response,100000,$notes,true);
+            if ($item['body']===$new && $item['response']===$reply) {$counts['unchanged']++;continue;}
+            if ($item['body']!==feedbackSourceText($body,100000,$notes)
+                || $item['response']!==feedbackSourceText($response,100000,$notes)
+                || $notes || ($item['body']!=='' && $new==='') || ($item['response']!=='' && $reply==='')) {
+                $counts['skipped']++;
+                continue;
+            }
+            ensure(query('UPDATE feedback SET body=?,response=?,revision=revision+1 WHERE id=? AND revision=?',
+                [$new,$reply,$item['id'],$item['revision']])->rowCount()===1,'Feedback changed. Retry after edits finish.',409);
+            $counts['changed']++;
+        }
+        if ($apply && $counts['changed']) add('audit',['actor'=>null,'created'=>time(),'event'=>'Reformatted '.$counts['changed'].' imported download feedback entries']);
         return ['status'=>$apply?'applied':'preview']+$counts;
     },!$apply);
 }
@@ -203,9 +264,10 @@ function feedbackEntry(array $item): void {
         if ($item['version']!=='') echo '<small>'.cxHtml('Version').' '.esc($item['version']).'</small>';
     }
     echo '</div>';
-    if ($item['body']!=='') echo '<div class="body">'.($item['source_id']?nl2br(esc($item['body'])):bodyHtml($item['body'])).'</div>';
-    if ($item['response']!=='') echo '<blockquote class="body"><strong>'.cxHtml('Response from the download author').'</strong><p>'.
-        nl2br(esc($item['response'])).'</p></blockquote>';
+    $plainEvent=$item['source_id'] && !empty($item['event']);
+    if ($item['body']!=='') echo '<div class="body">'.($plainEvent?esc($item['body']):bodyHtml($item['body'])).'</div>';
+    if ($item['response']!=='') echo '<blockquote class="body"><strong>'.cxHtml('Response from the download author').'</strong><div>'.
+        bodyHtml($item['response']).'</div></blockquote>';
 }
 
 function feedbackPanel(string $type,int $id): void {
@@ -220,9 +282,22 @@ function feedbackPanel(string $type,int $id): void {
     }
     if (!$download && $target['record']['recurrence']!=='none') echo '<small>'.cxHtml('Comments apply to all occurrences of this event.').'</small>';
     $where="$type=? AND state='published'";
-    $stats=one("SELECT count(*) total,count(rating) ratings,avg(rating) average FROM feedback WHERE $where",[$id]);
+    $stats=one("SELECT count(*) total,count(CASE WHEN kind='review' THEN 1 END) reviews,count(rating) ratings,avg(rating) average FROM feedback WHERE $where",[$id]);
     if ($stats['ratings']) echo '<strong>'.number_format((float)$stats['average'],1).' out of 5 based on '.number_format($stats['ratings']).
         ($stats['ratings']===1?' rating':' ratings').'</strong>';
+    if ($download && $stats['total']) {
+        $filter=param('filter');
+        if (!in_array($filter,['review','comment'],true)) $filter='';
+        $counts=[''=>$stats['total'],'review'=>$stats['reviews'],'comment'=>$stats['total']-$stats['reviews']];
+        echo '<nav class="row tools" aria-label="Download feedback">';
+        foreach ([''=>'All','review'=>'Reviews','comment'=>'Comments'] as $key=>$label) {
+            echo '<a class="btn '.($filter===$key?'primary':'soft').'" '.($filter===$key?'aria-current="page" ':'').
+                'href="?p=downloads&amp;id='.$id.($key?'&amp;filter='.$key:'').'#feedback">'.cxHtml($label).' · '.number_format($counts[$key]).'</a>';
+        }
+        echo '</nav>';
+        if ($filter!=='') $where.=" AND kind='$filter'";
+        $stats['total']=$counts[$filter];
+    }
     $pages=pageCount($stats['total']);
     pagination($pages,'Top');
     if (!$stats['total']) echo '<p class="muted">'.cxHtml('No feedback has been published yet.').'</p>';

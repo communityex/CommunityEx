@@ -19,23 +19,40 @@ function mediaRoot(string $kind): ?string {
     }
     return $roots[$path]=$root?:null;
 }
+// Earlier SMF snapshots and backups without a version setting omit the
+// 2.1 .dat suffix. Never infer a filename from a member's display name.
+function smfStoredName(string $kind,string $path): ?string {
+    return $kind==='uploads' && preg_match('~^(?:[0-9]{1,10}/)?[1-9][0-9]{0,9}_[0-9a-f]{40}$~iD',$path)?$path.'.dat':null;
+}
 function mediaPath(string $kind,string $path): ?string {
     $root=mediaRoot($kind);
     if (!$root || !$path || preg_match('~[\x00-\x1f:\\\\]|(^|/)\.{0,2}(/|$)~',$path)) return null;
-    $full=realpath($root.DIRECTORY_SEPARATOR.$path);
+    $candidate=$root.DIRECTORY_SEPARATOR.$path;
+    $full=realpath($candidate);
+    if (!$full && !is_link($candidate) && ($native=smfStoredName($kind,$path)))
+        $full=realpath($root.DIRECTORY_SEPARATOR.$native);
     if (!$full || !is_file($full)) return null;
     $prefix=$root.DIRECTORY_SEPARATOR;
     if (PHP_OS_FAMILY==='Windows' ? strncasecmp($full,$prefix,strlen($prefix))!==0 : !str_starts_with($full,$prefix)) return null;
     return $full;
 }
-function checkMedia(bool $hash=false): array {
+function checkMedia(bool $hash=false,bool $pendingAvatarsOnly=false): array {
     global $db;
-    $q=$db->prepare('UPDATE media SET state=?,sha256=? WHERE file=?');
+    // Imported avatars often lack a size. Discover it without forcing an
+    // automatic scan of every post, private message and downloadable file.
+    $filter='';$selection=null;
+    if ($pendingAvatarsOnly) {
+        if (!chosenRoot('uploads')) return [];
+        $selection=setting('path_uploads');
+        $filter=" AND state='pending' AND root='uploads'
+            AND EXISTS (SELECT 1 FROM files f WHERE f.id=media.file AND f.avatar IS NOT NULL)";
+    }
+    $q=$db->prepare('UPDATE media SET state=?,sha256=? WHERE file=?'.($pendingAvatarsOnly?" AND state='pending'":''));
     $bytes=$db->prepare('UPDATE files SET bytes=? WHERE id=?');
     $sizes=$db->prepare('INSERT OR REPLACE INTO media_sizes(file,actual) VALUES(?,?)');
     $allowDifferent=allowDifferentSizes();
     $last=0;$stats=[];
-    while ($items=rows("SELECT file,root,relative_path,expected,sha256 FROM media WHERE file>? ORDER BY file LIMIT 300",[$last])) {
+    while ($items=rows("SELECT file,root,relative_path,expected,sha256 FROM media WHERE file>?$filter ORDER BY file LIMIT 300",[$last])) {
         $changes=[];
         foreach ($items as $item) {
             $last=$item['file'];
@@ -62,9 +79,12 @@ function checkMedia(bool $hash=false): array {
             $stats[$root][$state]=1+($stats[$root][$state]??0);
         }
         // Do not hold the SQLite write lock while waiting on network storage.
-        atomic(function() use($changes,$q,$bytes,$sizes) {
+        atomic(function() use($changes,$q,$bytes,$sizes,$pendingAvatarsOnly,$selection) {
+            // A path change or concurrent manual scan wins over stale results.
+            if ($pendingAvatarsOnly) ensure(setting('path_uploads')===$selection,'Upload folder changed during avatar checks.');
             foreach ($changes as [$state,$sum,$id,$size]) {
                 $q->execute([$state,$sum,$id]);
+                if ($pendingAvatarsOnly && !$q->rowCount()) continue;
                 if ($state==='size mismatch') $sizes->execute([$id,$size]);
                 if (in_array($state,['present','verified'],true)) $bytes->execute([$size,$id]);
             }
@@ -173,6 +193,29 @@ function previewImage(int $id): never {
     $info=@getimagesizefromstring($data);
     $types=[IMAGETYPE_JPEG=>'image/jpeg',IMAGETYPE_PNG=>'image/png',IMAGETYPE_GIF=>'image/gif',IMAGETYPE_WEBP=>'image/webp'];
     ensure($info && isset($types[$info[2]]) && $info[0]*$info[1]<=40000000,'Preview unavailable.',404);
+    if ($f['avatar'] && !$f['digest'] && !visibleProfile((int)$f['avatar'])) {
+        // Limited author cards show pixels only. Do not send original EXIF,
+        // comments, trailing data or the full-resolution file to this audience.
+        ensure(extension_loaded('gd') && $info[0]*$info[1]<=8000000,'Preview unavailable.',404);
+        $source=@imagecreatefromstring($data);
+        ensure($source,'Preview unavailable.',404);
+        $scale=min(1,320/max($info[0],$info[1]));
+        $w=max(1,(int)round($info[0]*$scale));
+        $h=max(1,(int)round($info[1]*$scale));
+        $copy=imagecreatetruecolor($w,$h);
+        imagealphablending($copy,false);
+        imagesavealpha($copy,true);
+        ensure(imagecopyresampled($copy,$source,0,0,0,0,$w,$h,$info[0],$info[1]),'Preview unavailable.',404);
+        ob_start();
+        try {
+            $info[2]=$info[2]===IMAGETYPE_JPEG?IMAGETYPE_JPEG:IMAGETYPE_PNG;
+            $ok=$info[2]===IMAGETYPE_JPEG?imagejpeg($copy,null,90):imagepng($copy);
+            $data=ob_get_contents();
+        } finally {ob_end_clean();}
+        ensure($ok && $data,'Preview unavailable.',404);
+        $size=strlen($data);
+        header('Cache-Control: private, no-store');
+    }
     header("Content-Security-Policy: default-src 'none'; sandbox");
     header('Content-Type: '.$types[$info[2]]);
     header('Content-Length: '.$size);

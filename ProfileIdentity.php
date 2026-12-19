@@ -219,6 +219,71 @@ function profileSignatureHtml(string $text): string {
     return '<div class="profile-signature" dir="auto" role="note" aria-label="'.cxHtml('Signature').'">'.esc($text).'</div>';
 }
 
+// A remote signature image must not cause visitors to contact its host.
+// Only a locally reviewed raster copy is eligible, and only its owner can see it.
+function signatureImageSource(int $member): ?array {
+    $row=one("SELECT l.original FROM legacy l JOIN users u ON u.id=l.local_id
+        LEFT JOIN profile_identity pi ON pi.member=u.id WHERE l.kind='members' AND u.id=?
+        AND u.blocked=0 AND COALESCE(pi.legacy_reviewed,0)=0 AND length(l.original)<=131072",[$member]);
+    $html=json_decode($row['original']??'{}',true,32)['profile']['signature']??'';
+    if (!is_string($html) || stripos($html,'<img')===false || !class_exists(DOMDocument::class)) return null;
+    $dom=new DOMDocument();
+    if (!@$dom->loadHTML($html,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING)) return null;
+    $images=$dom->getElementsByTagName('img');
+    if ($images->length!==1) return null;
+    $image=$images->item(0);
+    $href='';
+    for ($node=$image->parentNode;$node instanceof DOMElement;$node=$node->parentNode) {
+        if ($node->tagName==='a') {$href=$node->getAttribute('href');break;}
+    }
+    $source=preg_match('~^<___base_url___>/files/file/([1-9][0-9]{0,17})(?:-[^/?#]*)?/?$~D',$href,$m)?$m[1]:null;
+    $key=hash('sha256',$member."\0".$html);
+    return ['path'=>dataDir().'/signature-previews/'.$key.'.png','download'=>$source];
+}
+
+function stageSignatureImage(int $member,string $file): void {
+    ensure(PHP_SAPI==='cli' && extension_loaded('gd') && $member>0,'Use the CLI with GD enabled.');
+    $source=signatureImageSource($member);
+    ensure($source && is_file($file) && !is_link($file) && !str_contains($file,'://'),'Provide a reviewed local image for a pending imported signature.');
+    $bytes=file_get_contents($file,false,null,0,2097153);
+    $info=is_string($bytes)?@getimagesizefromstring($bytes):false;
+    ensure($info && strlen($bytes)<=2097152 && $info[0]<=4096 && $info[1]<=2048 && $info[0]*$info[1]<=4000000
+        && in_array($info[2],[IMAGETYPE_PNG,IMAGETYPE_JPEG,IMAGETYPE_GIF,IMAGETYPE_WEBP],true),'Choose a smaller valid raster image.');
+    $image=@imagecreatefromstring($bytes);
+    ensure($image && imagesx($image)===$info[0] && imagesy($image)===$info[1],'Cannot decode signature image.');
+    imagesavealpha($image,true);
+    $dir=dirname($source['path']);
+    ensure(!is_link($dir) && (is_dir($dir) || mkdir($dir,0700)),'Cannot prepare private signature storage.');
+    $temp=$dir.'/'.bin2hex(random_bytes(16)).'.tmp';
+    try {
+        ensure(imagepng($image,$temp,6) && filesize($temp)<=4194304 && rename($temp,$source['path']),'Cannot store this signature image.');
+    } finally {if (is_file($temp)) unlink($temp);}
+}
+
+function privateSignatureImage(int $member,bool $serve=false): string {
+    global $me,$admin;
+    if (!$member || ($me['id']??0)!==$member || !profileSignatureEnabled() || !is_dir(dataDir().'/signature-previews')) return '';
+    $source=signatureImageSource($member);
+    if (!$source || !is_file($source['path']) || is_link($source['path']) || is_link(dirname($source['path']))) return '';
+    if ($serve) {
+        session_write_close();
+        header('Cache-Control: private, no-store');
+        header('Content-Security-Policy: default-src \'none\'; sandbox');
+        header('Content-Type: image/png');
+        header('X-Content-Type-Options: nosniff');
+        readfile($source['path']);
+        exit;
+    }
+    $image='<img loading="lazy" src="?p=signature-image&amp;id='.$member.'" alt="'.cxHtml('Signature').'">';
+    if ($source['download']) {
+        $d=one("SELECT d.id,d.collection,d.hidden,d.paid FROM downloads d JOIN legacy l ON l.local_id=d.id
+            WHERE l.kind='downloads' AND l.source_id=?",[$source['download']]);
+        if ($d && ($admin || (!$d['hidden'] && !$d['paid'])) && isset(collectionsFor($me)[$d['collection']]))
+            $image='<a href="?p=downloads&amp;id='.$d['id'].'">'.$image.'</a>';
+    }
+    return '<div class="profile-signature private-signature" aria-label="Private signature preview">'.$image.'</div>';
+}
+
 function profileIdentityForm(string $action,array $identity,int $target=0): string {
     return form('identity-'.$action,$target).'<input type="hidden" name="profile_revision" value="'.$identity['revision'].'">';
 }
@@ -259,6 +324,9 @@ function profileIdentityControls(): void {
     <section class="card pad stack" id="profile-signature">
         <h2><?=cxHtml('Forum signature')?></h2>
         <?php if ($signatures):?>
+            <?php if ($image=privateSignatureImage($member)):?>
+            <?=$image?><small>Only you can see this imported signature image. Saving a new signature replaces it.</small>
+            <?php endif;?>
             <?=profileSignatureForm($identity)?>
             <?php if (!$identity['legacy_reviewed'] && ($draft=profileLegacySignature($member))!==''):?>
                 <details><summary><?=cxHtml('Review imported signature')?></summary>

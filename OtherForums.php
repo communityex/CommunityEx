@@ -15,7 +15,9 @@ final class OtherForums {
         'topics'=>'topic_id forum_id topic_title topic_poster topic_time topic_status topic_type topic_visibility topic_approved topic_views topic_moved_id',
         'posts'=>'post_id topic_id poster_id post_username post_time post_text post_visibility post_approved post_edit_time',
         'attachments'=>'attach_id post_msg_id in_message is_orphan physical_filename real_filename filesize',
+        'bots'=>'user_id',
         'topics_watch'=>'topic_id user_id',
+        'forums_watch'=>'forum_id user_id',
         'bookmarks'=>'topic_id user_id'
     ];
     private const XF=[
@@ -29,6 +31,7 @@ final class OtherForums {
         'thread_watch'=>'thread_id user_id'
     ];
     private const SMF=[
+        'calendar'=>'id_event start_date end_date start_time end_time timezone title location id_member id_board id_topic',
         'membergroups'=>'id_group group_name max_messages',
         'members'=>'id_member member_name real_name email_address date_registered last_login id_group additional_groups id_post_group is_activated',
         'ban_items'=>'id_member',
@@ -40,6 +43,7 @@ final class OtherForums {
         'attachments'=>'id_attach id_msg id_folder attachment_type filename file_hash size approved'
     ];
     private const MYBB=[
+        'events'=>'eid uid name description visible private starttime endtime timezone usingtime repeats',
         'usergroups'=>'gid title isbannedgroup maxposts attachquota pmquota maxpmrecipients canpostattachments',
         'users'=>'uid username email usergroup additionalgroups regdate lastactive reputation',
         'banned'=>'uid',
@@ -74,8 +78,9 @@ final class OtherForums {
     ];
     private array $options=[];
     private bool $sharedAttachmentLimits=false;
+    private bool $smfDat=false;
     private string $prefix;
-    public function __construct(private readonly string $family,?string $prefix=null) {
+    public function __construct(private readonly string $family,?string $prefix=null,private readonly ?ImportMediaHints $hints=null) {
         $this->map=match ($family) {
             'phpbb'=>self::PHPBB,'xenforo'=>self::XF,'smf'=>self::SMF,'mybb'=>self::MYBB,
             default=>throw new Problem('Choose phpbb, xenforo, smf or mybb.')
@@ -97,6 +102,9 @@ final class OtherForums {
             if (array_diff([$key,$value],$fields)) return null;
             return function(array $r) use($key,$value,$allowed): void {
                 $option=$r[$key]??null;
+                if ($this->hints && is_string($option)) $this->hints->setting($this->family,$option,$r[$value]??null);
+                if ($this->family==='smf' && $option==='smfVersion')
+                    $this->smfDat=(bool)preg_match('/^2\.1(?:\.|$)/D',(string)($r[$value]??''));
                 if (!in_array($option,$allowed,true)) return;
                 // Reject duplicate keys rather than taking the last row.
                 $this->options[$option]=array_key_exists($option,$this->options)?null:self::quantity($r[$value]);
@@ -114,6 +122,77 @@ final class OtherForums {
         };
     }
     private function scan(string $sql): PDOStatement {return $this->db->query($sql);}
+    /** Convert the source's text syntax, never run a source formatter or fetch media. */
+    private static function postText(string $raw,bool $phpbb=false): string {
+        $raw=str_replace(["\r\n","\r"],"\n",$raw);
+        $s9e=$phpbb && preg_match('~^\s*<[rt]>~',$raw);
+        // s9e stores the original opening/closing BBCode in <s>/<e> text.
+        // A <br/> followed by its source newline is one break. Ignore all XML
+        // attributes and never expand a document type or an external entity.
+        if ($s9e) {
+            $raw=preg_replace('~<br\s*/?>\n?~i',"\n",$raw);
+            $raw=preg_replace('~<(script|style)\b[^>]*>.*?</\1\s*>~is','',$raw)??$raw;
+            $text=html_entity_decode(strip_tags($raw),ENT_QUOTES|ENT_HTML5,'UTF-8');
+        } else $text=plain($raw);
+        if (str_contains($text,'[') && !($s9e && str_starts_with(ltrim($raw),'<t>'))) {
+            // Older phpBB versions suffix tag names with a per-post UID.
+            if ($phpbb) $text=preg_replace('~\[(/?(?:[bius*]|url|quote|list|code|img)(?:=[^\]\n]{1,2048})?):[a-z0-9]{5,12}\]~i','[$1]',$text)??$text;
+            $text=self::bbText($text);
+        }
+        // Standalone remote URLs must stay links even when video cards are on.
+        if (stripos($text,'http')!==false) {
+            $fenced=false;
+            $blocks='~^[ \t]*(?:(?:\x60{3}|‵‵‵)[a-z0-9_+.-]{0,24}|(https?://[^\s<>]{1,2048}))[ \t]*$~im';
+            $text=preg_replace_callback($blocks,static function(array $m) use (&$fenced):string {
+                if (!isset($m[1])) $fenced=!$fenced;
+                return !$fenced && isset($m[1])?'Link: '.$m[1]:$m[0];
+            },$text)??$text;
+        }
+        // Snapshot content is passed through importedPostText once more.
+        return htmlspecialchars($text,ENT_QUOTES|ENT_SUBSTITUTE|ENT_HTML5,'UTF-8');
+    }
+    private static function bbText(string $text): string {
+        $pattern='~\[(/?)(b|i|u|s|strike|del|list|li|\*|quote|code|url|img|media|video|youtube|size|color|font|center)([ =][^\]\n]{0,2048})?\]~i';
+        $marks=['b'=>'**','i'=>'*','u'=>'++','s'=>'~~','strike'=>'~~','del'=>'~~'];
+        $out='';$cursor=0;$number=0;$quoteDepth=0;
+        $fence=str_repeat(chr(96),3);
+        while (preg_match($pattern,$text,$m,PREG_OFFSET_CAPTURE,$cursor)) {
+            [$literal,$pos]=$m[0];
+            $part=substr($text,$cursor,$pos-$cursor);
+            $out.=$quoteDepth?str_replace("\n","\n> ",$part):$part;
+            $cursor=$pos+strlen($literal);
+            $tag=strtolower($m[2][0]);$end=$m[1][0]==='/';
+            $option=trim($m[3][0]??''," =\"'");
+            if (isset($marks[$tag])) $out.=$marks[$tag];
+            elseif ($tag==='code' && !$end) {
+                $stop=stripos($text,'[/code]',$cursor);
+                if ($stop===false) return $out.$literal.substr($text,$cursor);
+                $out.="\n".$fence."\n".substr($text,$cursor,$stop-$cursor)."\n".$fence."\n";
+                $cursor=$stop+7;
+            } elseif ($tag==='url' && !$end) {
+                if (!preg_match('~\G([^\[\]\n]{1,2048})\[/url\]~i',$text,$url,0,$cursor)) continue;
+                $cursor+=strlen($url[0]);
+                $label=trim($url[1]);$href=$option?:$label;
+                $out.=strlen($label)<=300 && strlen($href)<=2048 && preg_match('~^https?://[^\s<>"()\\\\]+$~iD',$href)
+                    && filter_var($href,FILTER_VALIDATE_URL) && parse_url($href,PHP_URL_USER)===null
+                    ?'['.$label.']('.$href.')':$label;
+            } elseif ($tag==='list') {
+                $number=!$end && in_array(strtolower($option),['1','a','decimal','type=decimal'],true)?1:0;
+                if ($end && isset($text[$cursor]) && $text[$cursor]!=="\n") $out.="\n";
+            } elseif (($tag==='li' || $tag==='*') && !$end) {
+                if ($out!=='' && !str_ends_with($out,"\n")) $out.="\n";
+                $out.=$number?$number++.'. ':'- ';
+            } elseif ($tag==='quote') {
+                if (!$end && ++$quoteDepth===1) {
+                    if ($out!=='' && !str_ends_with($out,"\n")) $out.="\n";
+                    $out.='> ';
+                } elseif ($end && $quoteDepth>0 && --$quoteDepth===0) {
+                    if (isset($text[$cursor]) && $text[$cursor]!=="\n") $out.="\n";
+                }
+            }
+        }
+        return $out.substr($text,$cursor);
+    }
     private static function quantity(?string $raw): ?int {
         return $raw!==null && preg_match('/^(?:0|[1-9][0-9]{0,9})$/D',$raw)?(int)$raw:null;
     }
@@ -221,6 +300,12 @@ final class OtherForums {
             $this->skipped['draft posts']=(int)$this->scan("SELECT count(*) FROM src_posts WHERE visible='-2'")->fetchColumn();
             $this->skipped['unlinked posts']=(int)$this->scan("SELECT count(*) FROM src_posts p LEFT JOIN src_threads t ON p.tid=t.tid WHERE t.tid IS NULL AND COALESCE(p.visible,'0')<>'-2'")->fetchColumn();
         } elseif ($this->family==='phpbb') {
+            // Exclude only known crawler accounts, never members whose name looks like a bot.
+            $this->db->exec('CREATE INDEX bot_accounts ON src_bots(user_id)');
+            $this->db->exec("CREATE TEMP VIEW transfer_users AS SELECT u.* FROM src_users u
+                WHERE u.user_id<>'1' AND NOT EXISTS (SELECT 1 FROM src_bots b WHERE b.user_id=u.user_id)");
+            $bots=(int)$this->scan('SELECT COUNT(*) FROM src_users WHERE user_id IN (SELECT user_id FROM src_bots)')->fetchColumn();
+            if ($bots) $this->skipped['phpBB bot accounts']=$bots;
             $this->db->exec("CREATE TEMP VIEW transfer_posts AS SELECT p.* FROM src_posts p LEFT JOIN src_topics t ON t.topic_id=p.topic_id
                 WHERE COALESCE(t.topic_moved_id,'0')='0'");
         } else {
@@ -256,35 +341,35 @@ final class OtherForums {
             $excluded--;
             if (!self::quantity($r['id']) || !self::quantity($r['parent']) ||
                 (int)$r['bytes']<1 || (string)(int)$r['bytes']!==$r['bytes']) {
-                $this->skipFile('invalid attachment IDs or sizes');
+                $this->recordSkip('invalid attachment IDs or sizes');
                 continue;
             }
             $path=$r['path']??'';
             $extra=[];
             if ($this->family==='smf') {
                 if (!preg_match('/^[a-f0-9]{40}$/iD',$r['file_hash']??'')) {
-                    $this->skipFile('legacy filenames');
+                    $this->recordSkip('legacy filenames');
                     continue;
                 }
                 $folder=$r['id_folder'];
                 if (($multi || $folder!==null) && self::quantity($folder)===null) {
-                    $this->skipFile('invalid SMF attachment folders');
+                    $this->recordSkip('invalid SMF attachment folders');
                     continue;
                 }
-                $path=($multi?$folder.'/':'').$r['id'].'_'.$r['file_hash'];
+                $path=($multi?$folder.'/':'').$r['id'].'_'.$r['file_hash'].($this->smfDat?'.dat':'');
                 $extra=['sourceFolder'=>$folder];
             } elseif ($this->family==='xenforo') {
                 // Native originals live under internal_data/attachments.
                 // Never use an add-on's file_path or a thumbnail as the original.
                 if (($r['file_path']??'')!=='') {
-                    $this->skipFile('custom XenForo attachment storage');
+                    $this->recordSkip('custom XenForo attachment storage');
                     continue;
                 }
                 $dataId=self::quantity($r['data_id']);
                 $hasKey=in_array('file_key',$this->found['attachment_data']??[],true);
                 $key=$hasKey?$r['file_key']:$r['file_hash'];
                 if (!$dataId || !preg_match($hasKey?'/^[a-zA-Z0-9_-]{1,128}$/D':'/^[a-f0-9]{32}$/iD',$key??'')) {
-                    $this->skipFile('invalid XenForo attachment keys');
+                    $this->recordSkip('invalid XenForo attachment keys');
                     continue;
                 }
                 $path=intdiv($dataId,1000).'/'.$dataId.'-'.$key.'.data';
@@ -293,7 +378,7 @@ final class OtherForums {
             // These adapters use generated physical names. The display name
             // is never a fallback path, even when the backup omits a column.
             if (!self::validPath($path)) {
-                $this->skipFile('invalid paths');
+                $this->recordSkip('invalid paths');
                 continue;
             }
             yield ['id'=>$r['id'],'kind'=>'post','parent'=>$r['parent'],'root'=>'uploads','path'=>$path,
@@ -301,7 +386,7 @@ final class OtherForums {
         }
         $this->skipped['unlinked or excluded attachments']=$excluded;
     }
-    private function skipFile(string $reason): void {
+    private function recordSkip(string $reason): void {
         $this->skipped[$reason]=1+($this->skipped[$reason]??0);
     }
     private static function validPath(string $path): bool {
@@ -312,9 +397,52 @@ final class OtherForums {
         }
         return true;
     }
+    // Use the same private, hidden event projection as the other importers.
+    // MyBB's serialized repetition settings must never be deserialized.
+    private function calendar(bool $smf): Generator {
+        $table=$smf?'src_calendar':'src_events';
+        foreach ($this->scan("SELECT * FROM $table") as $r) {
+            if (!$smf && $r['private']!=='0') {
+                $this->recordSkip('private or unclassified calendar events');
+                continue;
+            }
+            $id=filter_var($smf?$r['id_event']:$r['eid'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            if (!$id) {
+                $this->recordSkip('invalid calendar event IDs');
+                continue;
+            }
+            if ($smf) {
+                $allDay=($r['start_time']??'')==='';
+                $start=trim($r['start_date'].' '.$r['start_time']);
+                $end=$r['end_date']?trim($r['end_date'].' '.$r['end_time']):'';
+                $info=['event_timezone'=>$r['timezone']?:'UTC','event_member_id'=>$r['id_member'],
+                    'event_title'=>$r['title'],'event_content'=>$r['location'],
+                    'source_board_id'=>$r['id_board'],'source_topic_id'=>$r['id_topic']];
+            } else {
+                $allDay=$r['usingtime']!=='1';
+                // Timed values are Unix timestamps. Restore the calendar day
+                // for date-only values using the original numeric UTC offset.
+                $offset=is_numeric($r['timezone']) && abs((float)$r['timezone'])<=14?(int)round((float)$r['timezone']*3600):0;
+                $date=static fn(?string $stamp):string=>preg_match('/^[1-9]\d{8,9}$/D',$stamp??'')
+                    ?($allDay?gmdate('Y-m-d',(int)$stamp+$offset):$stamp):'';
+                $start=$date($r['starttime']);$end=$date($r['endtime']);
+                $repeating=!in_array($r['repeats'],[null,'','0','a:0:{}'],true);
+                if ($repeating) $end=''; // End of the series is not the end of the first occurrence.
+                $info=['event_timezone'=>'UTC','event_member_id'=>$r['uid'],'event_title'=>$r['name'],
+                    'event_content'=>self::postText((string)$r['description']),'event_approved'=>$r['visible']==='1'?1:0,
+                    'event_recurring'=>$repeating?'review':'','source_offset_seconds'=>$offset];
+            }
+            $info+=['event_id'=>$id,'event_start_date'=>$start,'event_end_date'=>$end,
+                'event_all_day'=>(int)$allDay,'event_is_anon'=>0];
+            yield ['id'=>$id,'item'=>$id,'dataset'=>'calendar_events','data'=>$info];
+        }
+    }
     private function smfAndMybb(string $kind): Generator {
         $smf=$this->family==='smf';
         switch ($kind) {
+            case 'history':
+                yield from $this->calendar($smf);
+                return;
             case 'groups':
                 $q=$smf?'SELECT id_group id,group_name name,max_messages FROM src_membergroups':
                     'SELECT gid id,title name,maxposts,attachquota,pmquota,maxpmrecipients,canpostattachments FROM src_usergroups';
@@ -398,7 +526,7 @@ final class OtherForums {
                      FROM transfer_posts p LEFT JOIN src_users u ON u.uid=p.uid';
                 foreach ($this->scan($q) as $r)
                     yield ['id'=>$r['id'],'item_id'=>$r['topic'],'author'=>['id'=>(int)$r['author'],'name'=>$r['name']],
-                        'date'=>(int)$r['created'],'edited'=>(int)$r['edited']?:null,'content'=>$r['body'],'hidden'=>$r['visible']!=='1'];
+                        'date'=>(int)$r['created'],'edited'=>(int)$r['edited']?:null,'content'=>self::postText((string)$r['body']),'hidden'=>$r['visible']!=='1'];
                 return;
             case 'follows':
                 yield from $this->scan($smf?
@@ -430,10 +558,9 @@ final class OtherForums {
                 return;
             case 'members':
                 $q=$bb?
-                    "SELECT u.*,group_concat(g.group_id) secondary FROM src_users u LEFT JOIN src_user_group g ON u.user_id=g.user_id AND g.user_pending='0' GROUP BY u.user_id":
+                    "SELECT u.*,group_concat(g.group_id) secondary FROM transfer_users u LEFT JOIN src_user_group g ON u.user_id=g.user_id AND g.user_pending='0' GROUP BY u.user_id":
                     "SELECT *,secondary_group_ids secondary FROM src_user";
                 foreach ($this->scan($q) as $r) {
-                    if ($bb && (int)$r['user_id']===1) continue;
                     $blocked=$bb?!in_array($r['user_type'],['0','3'],true):($r['user_state']!=='valid' || !empty($r['is_banned']));
                     yield ['id'=>(int)$r['user_id'],'name'=>$r['username'],'email'=>$bb?$r['user_email']:$r['email'],
                         'joined'=>(int)($bb?$r['user_regdate']:$r['register_date']),'lastActivity'=>(int)($bb?$r['user_lastvisit']:$r['last_activity']),
@@ -455,7 +582,7 @@ final class OtherForums {
                 }
                 return;
             case 'topics':
-                $q=$bb?"SELECT t.*,u.user_id uid FROM src_topics t LEFT JOIN src_users u ON u.user_id=t.topic_poster":
+                $q=$bb?"SELECT t.*,u.user_id uid FROM src_topics t LEFT JOIN transfer_users u ON u.user_id=t.topic_poster":
                     "SELECT t.*,u.user_id uid FROM src_thread t LEFT JOIN src_user u ON u.user_id=t.user_id";
                 foreach ($this->scan($q) as $r) {
                     if (($bb && !empty($r['topic_moved_id'])) || (!$bb && $r['discussion_type']==='redirect')) {
@@ -472,20 +599,24 @@ final class OtherForums {
                 }
                 return;
             case 'posts':
-                $q=$bb?'SELECT p.*,u.user_id uid FROM transfer_posts p LEFT JOIN src_users u ON u.user_id=p.poster_id':
+                $q=$bb?'SELECT p.*,u.user_id uid FROM transfer_posts p LEFT JOIN transfer_users u ON u.user_id=p.poster_id':
                     'SELECT p.*,u.user_id uid FROM transfer_posts p LEFT JOIN src_user u ON u.user_id=p.user_id';
                 foreach ($this->scan($q) as $r) {
                     $author=(int)$r['uid'];
                     yield ['id'=>$r['post_id'],'item_id'=>$bb?$r['topic_id']:$r['thread_id'],'date'=>(int)($bb?$r['post_time']:$r['post_date']),
                         'author'=>['id'=>$bb && $author===1?0:$author,'name'=>$bb?$r['post_username']:$r['username']],
-                        'content'=>$bb?$r['post_text']:$r['message'],'edited'=>(int)($bb?$r['post_edit_time']:$r['last_edit_date'])?:null,
+                        'content'=>self::postText((string)($bb?$r['post_text']:$r['message']),$bb),'edited'=>(int)($bb?$r['post_edit_time']:$r['last_edit_date'])?:null,
                         'hidden'=>$bb?($r['post_visibility']??$r['post_approved'])!=='1':$r['message_state']!=='visible'];
                 }
+                return;
+            case 'boardFollows':
+                if ($bb) yield from $this->scan('SELECT DISTINCT w.user_id member,w.forum_id forum FROM src_forums_watch w
+                    JOIN transfer_users u ON u.user_id=w.user_id JOIN src_forums f ON f.forum_id=w.forum_id');
                 return;
             case 'follows':case 'bookmarks':
                 if (!$bb && $kind==='bookmarks') return;
                 $table=$kind==='bookmarks'?'bookmarks':($bb?'topics_watch':'thread_watch');
-                $q=$bb?"SELECT w.user_id member,w.topic_id topic FROM src_$table w JOIN src_users u ON u.user_id=w.user_id JOIN src_topics t ON t.topic_id=w.topic_id WHERE u.user_id!='1' AND COALESCE(t.topic_moved_id,'0')='0'":
+                $q=$bb?"SELECT DISTINCT w.user_id member,w.topic_id topic FROM src_$table w JOIN transfer_users u ON u.user_id=w.user_id JOIN src_topics t ON t.topic_id=w.topic_id WHERE COALESCE(t.topic_moved_id,'0')='0'":
                     "SELECT w.user_id member,w.thread_id topic FROM src_thread_watch w JOIN src_user u ON u.user_id=w.user_id JOIN src_thread t ON w.thread_id=t.thread_id WHERE COALESCE(t.discussion_type,'')!='redirect'";
                 foreach ($this->scan($q) as $r) yield $r;
                 return;
@@ -500,7 +631,8 @@ final class OtherForums {
         $version=match($this->family){'phpbb'=>3,'mybb'=>1,default=>2};
         $m=['format'=>1,'source'=>$this->family,'version'=>$version,'inputSha256'=>$digest,'prefix'=>$this->prefix,'files'=>[]];
         $kinds=['groups','members','forums','topics','posts','follows','bookmarks','media'];
-        if (in_array($this->family,['smf','mybb'],true)) $kinds[]='boardFollows';
+        if (in_array($this->family,['smf','mybb','phpbb'],true)) $kinds[]='boardFollows';
+        if (in_array($this->family,['smf','mybb'],true)) $kinds[]='history';
         foreach ($kinds as $kind)
             $m['files'][$kind]=snapshotFile($dest,$kind,$this->records($kind));
         if ($this->options) {

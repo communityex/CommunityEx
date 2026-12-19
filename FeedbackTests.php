@@ -33,15 +33,37 @@ function feedbackHistoryTests(): void {
         value("SELECT count(*) FROM feedback WHERE state='hidden'")===3 &&
         !value("SELECT count(*) FROM feedback WHERE state='published'"),'no feedback automatically published');
     $first=one("SELECT * FROM feedback WHERE source_dataset='downloads_comments' AND source_id=9");
-    check($first['download']===1 && $first['author']===4 && !$first['anonymous'] && $first['body']==="Original note\nSecond line",
+    check($first['download']===1 && $first['author']===4 && !$first['anonymous'] && $first['body']==="Original note\n\nSecond line",
         'download and member mapped via legacy with safe paragraphs');
     $review=one("SELECT * FROM feedback WHERE source_dataset='downloads_reviews' AND source_id=9");
-    check($review['rating']===5 && $review['version']==='3.1' && $review['response']==='Thanks' &&
+    check($review['rating']===5 && $review['version']==='3.1' && $review['response']==='**Thanks**' &&
         $review['author']===4 && $review['anonymous']===1,'response, rating, version and unknown anonymity');
     check(value('SELECT count(*) FROM feedback WHERE event=1 AND author IS NULL AND anonymous=1')===1 &&
         value('SELECT count(*) FROM feedback WHERE source_state=-3 AND author IS NULL')===1,'explicit anonymity removes author association');
     check(value("SELECT rating FROM feedback WHERE body='Rating unknown'")===null,'invalid source rating excluded from average');
+    atomic(static function(){
+        check(restoreApprovedDownloads()===['comment'=>1,'review'=>1],'Only approved download feedback');
+        check(value("SELECT COUNT(*) FROM feedback WHERE state='published' AND event IS NULL AND source_state=1")===2,'imported approved scope');
+        check(restoreApprovedDownloads()===['comment'=>0,'review'=>0],'never repeat a decision');
+        check(!value("SELECT COUNT(*) FROM feedback WHERE state='published' AND event IS NOT NULL"),'event comments unaffected');
+        query("UPDATE feedback SET state='pending',revision=3 WHERE state='published'");
+        check(array_sum(restoreApprovedDownloads())===0,'preserve moderator decisions');
+    },true);
     check(importFeedback(true)['already_staged']===6 && value('SELECT count(*) FROM audit')===1,'repeat import leaves reviewed entries alone');
+    try {
+        query("UPDATE feedback SET body=?,state='published' WHERE id=?",["Original note\nSecond line",$first['id']]);
+        query("UPDATE feedback SET body='Edited review',response='Thanks' WHERE id=?",[$review['id']]);
+        check(reformatImportedFeedback()['changed']===1 && value('SELECT body FROM feedback WHERE id=?',[$first['id']])==="Original note\nSecond line",'format preview rolls back');
+        check(reformatImportedFeedback(true)['changed']===1 && reformatImportedFeedback(true)['changed']===0,'format repair is repeatable');
+        check(value("SELECT body FROM feedback WHERE id=? AND state='published'",[$first['id']])===$first['body'],'format repair preserves approval');
+        check(value("SELECT body FROM feedback WHERE id=? AND response='Thanks'",[$review['id']])==='Edited review','preserve edited reviews and responses together');
+    } finally {
+        foreach ([$first,$review] as $item) query('UPDATE feedback SET body=?,response=?,revision=?,state=? WHERE id=?',
+            [$item['body'],$item['response'],$item['revision'],$item['state'],$item['id']]);
+    }
+    $notes=[];
+    $pretty="<p>\r\n\tCafé &amp; 雪\r\n\t<br />\n\tNext line\n</p>\n\t<p>&nbsp;</p>\n\t<p>\n\tLast <strong>paragraph</strong>.\n</p>";
+    check(feedbackSourceText($pretty,100000,$notes,true)==="Café & 雪\nNext line\n\nLast **paragraph**.",'remove indentation, retain paragraphs and hard breaks');
 }
 
 function feedbackTests(string $dir): void {
@@ -106,7 +128,7 @@ function feedbackTests(string $dir): void {
             $owner->action('feedback-moderate',$approve);
             $owner->action('feedback-moderate',$approve,409);
             $visible=$guest->request($download);
-            check(str_contains($visible,'5.0 out of 5 based on 1 rating') && str_contains($visible,'Thanks') &&
+            check(str_contains($visible,'5.0 out of 5 based on 1 rating') && str_contains($visible,'<strong>Thanks</strong>') &&
                 str_contains($visible,'Anonymous') && !str_contains($visible,'OriginalAuthor') && !str_contains($visible,'Suppressed'),
                 'published ratings, responses and anonymous attribution');
             $owner->action('feedback-moderate',['revision'=>2,'decision'=>'hide']+$approve);
@@ -157,6 +179,8 @@ function feedbackTests(string $dir): void {
             check(value('SELECT count(*) FROM feedback WHERE author=2')===3,'feedback uses daily posting quota atomically');
             for ($i=1;$i<=PAGE;$i++) add('feedback',['download'=>1,'author'=>2,'body'=>'Additional note '.$i,
                 'kind'=>'comment','state'=>'published','created'=>time()+$i]);
+            $reviewTab=$guest->request($download.'&filter=review');
+            check(str_contains($reviewTab,'Five stars') && str_contains($reviewTab,'★ 4.5/5') && !str_contains($guest->request($download.'&filter=comment'),'Five stars'),'rating summary and filtered feedback tabs');
             check(str_contains($guest->request($download.'&page=2'),'Five stars') && str_contains($guest->request($download),'Next'),
                 'feedback pager uses the owning record');
             $published=$queue.'&category=download&id=1&filter=published';

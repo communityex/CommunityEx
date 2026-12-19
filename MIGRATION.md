@@ -1,15 +1,15 @@
 # Migrating a self-hosted forum to CommunityEx
 
-For CommunityEx 0.3.20, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in your selected database. SQLite is the installer default. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
+For the CommunityEx 0.3.23 release, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in your selected database. SQLite is the installer default. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
 
 **Check quotas before opening the forum.** SQL import previews list recognized group limits and rules needing review. Compare units, time windows and memberships in [Group limits](GROUP-LIMITS.md#import-group-quotas). For a previous import, [regenerate the snapshot and preview only the quotas](GROUP-LIMITS.md#existing-imports).
 
 Choose **one core import method**. Use the separate [module review and import steps](#optional-module-imports) afterward. Each source has different coverage. A successful conversion can still leave unsupported records in the source backup.
 
-- **Administration → Import forums** in the standard profile previews a trusted backup placed on the server. It works for all six sources below. Follow steps 1 and 2, then continue at step 4.
+- **Administration → Import forums** in the standard profile accepts resumable browser uploads and server files, with a background worker for preview and apply. It works for all six sources below. Follow steps 1 and 2, then continue at step 4.
 - **The command line** keeps a private snapshot and gives more detailed diagnostics. Use it for large forums, long conversions, REST capture or a restored Invision database. Follow steps 1 and 3, then continue at step 4.
 
-| Source platform | Default table prefix | Scope in this release |
+| Source platform | Default table prefix | Import coverage |
 |---|---|---|
 | Invision Community 4 | None | Forum data plus supported community applications, messages and file references |
 | Invision Community 5 | None | Core forum data and selected community applications, messages and file references |
@@ -44,7 +44,7 @@ $env:CX_LOCAL_ONLY = '1'
 php console.php setup
 ```
 
-In the wizard, enter the site title, owner display name and an owner email address different from any imported address. Confirm the private directory and review the settings before typing `yes`. Save the generated password privately. If you provide a password through the temporary environment variable `CX_PASSWORD`, clear it before starting the server. If you change the directory in the wizard, follow the printed instructions to update `CX_DATA` in the parent shell.
+In the wizard, enter the site title, owner display name and an email address you control. Confirm the private directory and review the settings before typing `yes`. Save the generated password privately. If you provide a password through the temporary environment variable `CX_PASSWORD`, clear it before starting the server. If you change the directory in the wizard, follow the printed instructions to update `CX_DATA` in the parent shell.
 
 For an unattended installation, replace the setup command with the following command.
 
@@ -60,7 +60,7 @@ Keep SQL dumps, snapshots, database files and media outside the repository and t
 
 ### Prepare the source backup
 
-Use a UTF-8 (`utf8mb4`) logical database dump with ordinary `INSERT` statements and either table definitions or explicit column names. Plain `.sql` and gzip `.sql.gz` are supported. Extract a ZIP or multi-database archive privately and select the forum SQL file. Keep the calendar tables if you want events. Omit database routines, triggers, scheduled database jobs and custom delimiters.
+Use a UTF-8 (`utf8mb4`) logical database dump with ordinary `INSERT` statements and either table definitions or explicit column names. Plain `.sql` and gzip `.sql.gz` are supported. Administration also accepts a tar.gz archive of SQL dumps. Keep the calendar tables if you want events. Omit database routines, triggers, scheduled database jobs and custom delimiters.
 
 A source administrator can create a dump with a command like this.
 
@@ -72,24 +72,60 @@ Check the actual table names in the export. A table named `ibf_core_members` use
 
 ## 2. Import from Administration
 
-1. On the server, create a folder named `import-inbox` inside `CX_DATA`. Grant write access only to the operator. Place a **copy** of the backup directly inside it. Give PHP read access. The form lists server files and accepts no arbitrary paths or browser database uploads.
-2. Choose a short filename such as `forum.sql` or `forum.sql.gz`. Start with an ASCII letter or digit and use letters, numbers, spaces, dots, underscores or hyphens. Use a regular nonempty file. Links and nested directories are excluded. The extension must match the file contents.
-3. For local use, run the server command below in the configured shell. Open [the local installation](http://127.0.0.1:8080/), sign in as the owner and choose **Administration → Import forums**. On a private HTTPS host, use the installed site's address.
+### Start the import worker
 
-   ```sh
-   php -S 127.0.0.1:8080 -t public router.php
-   ```
+Use the **standard** profile on an empty installation with only the installer administrator. Keep registration closed. In a separate terminal, run the following from the application directory. Leave it running through preview and apply.
 
-4. Select **Source platform** and **Backup file**. Leave **Custom table prefix** blank for the default above. Enter a different prefix exactly as stored. For an unprefixed export from a platform that normally uses a prefix, leave the field blank and select **Use no prefix when blank**.
-5. Choose **Run preview**. The importer validates relationships and rolls back imported records. Compare the counts with the source. Review **Skipped or needing review** and **SHA-256 checksums**. The backup hash covers the original bytes. The snapshot hash covers the manifest, which includes the collection hashes. Keep a separate record of this review.
-6. In the same signed-in browser session, check the backup confirmation and choose **Apply private import** within 15 minutes. Applying rebuilds the snapshot and verifies both hashes before saving. A new preview replaces the old one. If the backup changed, the session expired or confirmation failed, start a new preview.
-7. On success, review **Administration → Migration review**. Run the consistency check below from a second shell configured with the same `CX_DATA`. Remove the working backup from `import-inbox` once it is no longer needed. Keep the protected original separately. Continue at step 4.
+```sh
+php import-worker.php --watch
+```
 
-   ```sh
-   php console.php check
-   ```
+Use the same build, `CX_DATA`, database configuration and filesystem permissions as the web process. Run as the same unprivileged service account. Check the CLI PHP configuration for the destination driver, `pdo_sqlite` for staging and `zlib` for compressed backups. Keep `CX_DATA` private and writable on local disk. Allow space for the backup, expanded data, snapshot, database and transaction files. Give both processes read access to any approved media.
 
-**If the backup is missing**, check the web server's `CX_DATA`, file permissions, filename and folder. **If validation fails**, check the platform, prefix, export format and required tables. The server needs enough time and space to stage a private copy and run the converter twice across preview and apply. After a timeout, inspect Migration review and the database counts before retrying. Use the CLI for detailed diagnostics or a conversion that exceeds web server timeouts.
+The worker takes one job at a time. For a scheduled worker, run `php import-worker.php --once` every minute instead. It handles one pending job and exits. A queued job must start within 15 minutes. Running jobs can take longer. AJAX requests submit work and report progress while the CLI handles conversion, validation and the final transaction. Host memory, disk, database and process limits still apply. If you cannot run a worker, use the [command-line workflow](#3-import-from-the-command-line) on a private machine.
+
+### Select a backup
+
+In **Administration → Import forums**, keep **Source platform** on **Detect automatically** and leave **Table prefix** blank for the first attempt. Use a trusted UTF-8 MySQL or MariaDB dump. There are two ways to supply it.
+
+- **Browser upload.** Use JavaScript over HTTPS or loopback. Selecting a file starts a local fingerprint check and transfer in small pieces. Keep the tab open until the completed file appears under **Backup file**. **Pause** and **Resume** keep the accepted pieces. **Cancel upload** discards a partial transfer. After a disconnect, sign back in as the same administrator in the same browser profile on the same site. Select the unchanged file with the same name within 24 hours of the last accepted piece. Resuming across reloads needs browser storage. If the saved transfer expired, start again.
+- **Server inbox.** Place a copy directly in `CX_DATA/import-inbox/` outside the web root. Grant the service account read access. Use a regular file such as `forum.sql.gz` with a short name beginning with an ASCII letter or digit. Use letters, digits, spaces, dots, underscores or hyphens. Reload the form and choose **Backup file**. This also works for backups larger than the browser budget. Without JavaScript, select an inbox file, submit preview or apply and refresh **Import forums** for status. Both forms use the same worker.
+
+Both methods accept `.sql` and `.sql.gz`. For several complete database dumps, supply **one** `.tar.gz` or `.tgz` containing plain `.sql` files and optional directories. Use ordinary tar entries with relative paths. Exclude links, media, nested archives and split dump fragments. Keep within 256 SQL files and 32 GiB expanded. For ZIP or other layouts, privately extract and select the intended SQL file. The command-line converters take one dump at a time.
+
+The worker looks for one set of forum tables with a common prefix in a single SQL file. It checks each archive member separately. The table names identify Invision, SMF, MyBB, phpBB or XenForo. For Invision, include the `core_applications` table so the worker can identify version 4 or 5 from the forums application record. When it cannot establish a single version, check your source records and select the correct Invision version manually.
+
+If detection finds several matches, choose the platform and enter the exact prefix, or select **Use no prefix when blank** for unprefixed tables. If two dumps still match, supply only the intended file. For no matches, verify that the export contains the forum tables and their data. A table prefix can include the trailing underscore, as in `ibf_`. Verify the detected source on the review screen before applying.
+
+### Browser upload limits
+
+On 64-bit PHP the default shared browser budget is 8 GiB. Set `CX_IMPORT_UPLOAD_BYTES` in the web service environment to a decimal byte count, for example `17179869184` for 16 GiB, or `0` to disable browser uploads. When free space can be measured, the upload check leaves at least 64 MiB free. Reserve additional space for conversion. Finished browser uploads count until removed from the inbox. Partial transfers reserve their full size. Up to 16 partial transfers can coexist. A new upload clears expired partials. Each administrator can make 24 start requests in ten minutes.
+
+Each request carries at most 4 MiB of file data, further limited by positive PHP `upload_max_filesize` and `post_max_size` settings with 8 KiB reserved for form overhead in the latter. HTTP 413 reduces the part size down to 4 KiB. Enable `file_uploads` and allow at least one file per request. Use the inbox if the proxy or PHP cannot accept even a small part. Keep public posting limits unchanged.
+
+### Review Invision import options
+
+Open **Advanced settings** only if you want to override the defaults. Choose whether to activate the [converted default design](THEME-BACKUP.md), restore [approved reviews and comments](FEEDBACK.md) and publish approved events from open calendars. Local-only rehearsals also preselect supported forum rights, navigation, public pages, directory names and author cards. Review each option before applying. Restored listings can be browsed separately from downloading their files. Public author cards require readable posts and show a metadata-free image of at most 320 pixels when GD is available. Confirm the display-name audience separately. With **Match display names** selected, CommunityEx checks view and search permissions on standard Invision guest group 2 and member group 3. Review the proposed audience carefully if you customized those groups or restricted search modules. Only unclaimed, unblocked names with visible primary groups and no @ sign qualify. Profiles and contact information remain private. Check the counts before you apply. A public calendar needs both global read permissions, a confirmed non-club calendar, an approved event and a recognized schedule. Ambiguous data stays in drafts. Private forums and download categories retain their access checks.
+
+Imported download descriptions use HTML paragraphs, explicit breaks, lists, supported emphasis and safe web links. Source indentation does not add blank lines. Compare embedded media separately with the [media guide](MEDIA-IMPORT.md). Source images and embedded frames are never executed as HTML.
+
+### Preview, apply and verify
+
+1. Under **File source**, choose automatic detection, one [approved original forum root](FORUM-ROOT.md), remote profiles or database only. For a mounted folder, choose to keep the files in place or make a copy. The worker compares database storage hints and file samples with approved folders. For media outside that directory, have the operator [approve sibling names or export directory constants](FORUM-ROOT.md#media-outside-the-forum-root) before previewing. Source PHP files are never read.
+2. Choose **Run preview**. The worker builds a private snapshot, tests relationships and rolls back the rehearsal. Once queued, you can leave the page and return to **Import forums** with the same administrator account. A matching administrator email requires a choice. With one eligible Invision match, linking keeps your login, password and administrator privileges and attaches the original name, posts, groups and private conversations. If you keep the accounts separate, the imported profile loses the duplicate email and has no login. Ambiguous, ineligible and unsupported matches cannot be linked. The worker repeats the preview before accepting the final approval.
+3. Compare the software, version, prefix, counts, skipped records, group rules, media paths and SHA-256 checksums against your source. Keep a private record. The source hash covers the supplied backup. The snapshot hash covers the manifest and its collection hashes.
+4. Confirm your backup and choose **Apply private import** within one hour of preview completion. A new preview replaces the previous one. The worker rebuilds the snapshot and checks both hashes and the media plan before saving. Rehearse again if anything changed.
+5. Open **Administration → Migration review** and run `php console.php check`. Remove verified working copies from the private inbox when no longer needed. Retain a separate recovery backup. Continue at [step 4](#4-connect-uploads-and-downloads).
+
+### Recover an interrupted job
+
+An administration unlock lasts 20 minutes. If it expires, choose **Reopen Import forums** or visit `?p=imports` from the site root. Enter your administrator password to return directly to the import screen. Opening `?p=migration` and unlocking returns to **Migration review**. If the forum session has also ended, sign in as the same administrator first.
+
+For a partial upload, [select the same file again](#select-a-backup). For an already submitted preview or import, choose **Refresh status** and check the result before sending anything again. A background tab or temporary database lock can delay progress updates while the worker continues. A completed import offers **Review imported content**. After the one-hour review window, run a new preview before applying.
+
+If a job stays queued, check **Worker connected**, CLI permissions, the service environment and available space. Restart the worker after an interruption. It checks the saved import digest to recognize an already committed apply. Otherwise it marks interrupted work failed and requires a fresh preview. Check **Migration review**, database counts and `php console.php check` before retrying. Restore a verified empty installation if the destination is inconsistent. Keep queue files intact during recovery.
+
+Before changing builds, let work finish and stop the worker. Creating an empty `CX_DATA/import-jobs/stop` file asks it to exit between jobs. Remove the marker before restarting. Inspect leftover staging directories only after confirming that no job is active.
 
 ## 3. Import from the command line
 
@@ -140,9 +176,9 @@ All four map members, groups, nested forums, topics, posts, moderation flags and
 
 | Source | Additional coverage | What to check |
 |---|---|---|
-| Simple Machines Forum 2.x | Categories, opening-message subjects, additional groups, board subscriptions and approved post attachments | Category IDs in the snapshot start above the largest board ID. Group zero has no separate membership. Use an uploads folder containing files named `<id_attach>_<file_hash>` with a 40-character hexadecimal hash. For multiple storage folders, preserve each numbered folder under the uploads root. The snapshot retains the source folder number. Older filename formats are skipped. |
+| Simple Machines Forum 2.x | Categories, opening-message subjects, additional groups, board subscriptions and approved post attachments | Category IDs in the snapshot start above the largest board ID. Group zero has no separate membership. Use an uploads folder containing files named `<id_attach>_<file_hash>.dat` on SMF 2.1 or `<id_attach>_<file_hash>` on older versions with a 40-character hexadecimal hash. For multiple storage folders, preserve each numbered folder under the uploads root. The snapshot retains the source folder number. Older filename formats are skipped. |
 | MyBB 1.8 | Additional groups, reputation, forum subscriptions and approved post attachments | Use the original uploads tree so relative `attachname` paths resolve. Private drafts and moved-thread stubs are omitted. Unapproved and soft-deleted content stays hidden. |
-| phpBB 3.x | Bookmarks, global announcements and non-orphaned post attachments | Point the uploads root at the folder containing the physical filenames. Verify guest attribution and the read-only global announcements forum. |
+| phpBB 3.x | Bookmarks, subscriptions, global announcements and non-orphaned post attachments. Bot accounts are skipped. | Point the uploads root at the folder containing the physical filenames. Verify guest attribution and the read-only global announcements forum. |
 | XenForo 2.x | Node hierarchy and secondary groups | Review non-forum nodes converted to categories. Use a private copy of the standard attachment tree, including numeric subfolders. Check custom paths manually. |
 
 For SMF and MyBB, check unactivated accounts, custom groups and bans. Account-specific ban records can keep a member blocked after the source ban has expired.
@@ -171,6 +207,8 @@ For imported HTML posts, check paragraph spacing, code blocks and links against 
 Imported [clubs](CLUBS.md) start archived. Check the directory as an administrator, review memberships and reopen individual clubs with the intended audience. Under **Manage achievements**, the [historical leaderboard](ACHIEVEMENTS.md) lists imported totals privately. Public rankings recalculate from eligible public activity. The local preview option does not publish member profiles.
 
 ## 4. Connect uploads and downloads
+
+If you supplied [one forum root](FORUM-ROOT.md) in Administration, verify the linked folders before configuring any manual overrides. The files stay in place. Use the steps below for missing or separately located libraries.
 
 Start with [Media import](MEDIA-IMPORT.md) for platform-specific layouts, private read-only mounts, local copies, remote transfer profiles and a file-by-file report. Older imports retain their existing links. Rehearse a fresh import to compare mappings before replacing anything.
 
@@ -249,7 +287,7 @@ Sign in as the installer administrator. **Administration → Migration review** 
 
 1. **Administration → Pages** shows administrator-only drafts. The converter extracts titles, addresses and readable text from supported page and widget fields. Dynamic templates and executable blocks are omitted. Complete any empty drafts, verify links, choose the audience and publish. Editing a page preserves earlier revisions. To use a page as the homepage, choose it under **Pages → Homepage** after publishing it to everyone. The forum directory remains available through **Forums**.
 2. **Administration → Menus** lists disabled items with their original order and supported dropdown links. Review each label, parent and audience. Recognized destinations include pages, forums, topics, activity, members, Events, downloads and valid external HTTPS links. Replace entries marked **Needs a destination**. Enable the parent and its children, then choose the header navigation mode. Links to draft pages, inaccessible destinations and empty dropdowns stay hidden. Only one dropdown level is supported.
-3. **Events → Drafts** lists imported events with usable start dates. Review time zones, all-day end dates, approval and audiences before publishing. Simple daily, weekly, monthly and yearly repeats support intervals and a final date. Unsupported rules produce a single draft occurrence with a review notice. Unknown time zones use UTC. Invalid start dates remain in private history only. Cover filenames are private review metadata. Check the calendar and **Upcoming Events** after publishing.
+3. **Events → Drafts** lists unpublished events with usable start dates. **Past events** lists completed events and series. Supported SMF and non-private MyBB events begin as drafts. Review time zones, all-day end dates, approval and audiences before publishing. Simple daily, weekly, monthly and yearly repeats support intervals and a final date. Unsupported rules produce a single draft occurrence with a review notice. Unknown time zones use UTC. Invalid start dates remain in private history only. Cover filenames are private review metadata. Check the calendar and **Upcoming Events** after publishing.
 
 Recreate custom sidebar content under **Administration → Publishing → Blocks**. [Safe HTML](BLOCKS.md#safe-html) accepts a limited set of tags. Review [Raw HTML](BLOCKS.md#raw-html) separately for external resources. Source templates and scripts stay outside the migration.
 

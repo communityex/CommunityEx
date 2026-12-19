@@ -25,6 +25,14 @@ final class UpgradeEngine {
     private string $snapshot='';
     private int $dbMode=0600;
 
+    // A sleeping CLI worker must not prevent an operator from upgrading.
+    public static function releaseWorker(): void {
+        if (PHP_SAPI==='cli' && is_resource(self::$shared)) {
+            fclose(self::$shared);
+            self::$shared=null;
+        }
+    }
+
     private static function root(): string {
         return rtrim(getenv('CX_DATA')?:__DIR__.'/data',"/\\");
     }

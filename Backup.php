@@ -18,15 +18,21 @@ final class Backup {
     private string $dir;
     private Source $s;
 
-    public function convert(string $version,string $backup,string $dir,string $prefix=''): array {
-        ensure(in_array($version,['4','5'],true),'Choose Invision version 4 or 5.');
+    public const NEED_VERSION='An Invision forum was found. Choose Invision Community 4 or 5 to confirm its version.';
+    public function convert(string $version,string $backup,string $dir,string $prefix='',?ImportMediaHints $hints=null,?ThemeBackup $themes=null): array {
+        ensure(in_array($version,['4','5','auto'],true),'Choose Invision version 4 or 5.');
         ensure($dir!=='' && !file_exists($dir),'Choose a new private output directory.');
         ensure(mkdir($dir,0700,true),'Cannot create output directory.');
         $this->dir=realpath($dir);
         ensure(!str_starts_with(strtolower($this->dir.DIRECTORY_SEPARATOR),strtolower(__DIR__.DIRECTORY_SEPARATOR.'public'.DIRECTORY_SEPARATOR)),'Never store exports in the public web directory.');
         echo "Reading backup into private staging tables…\n";
-        $this->s=Source::open($backup,$prefix);
+        $this->s=Source::open($backup,$prefix,$hints,$themes);
         $actual=$this->s->all("SELECT app_version FROM core_applications WHERE app_directory='forums'")->fetchColumn();
+        if ($version==='auto') {
+            $versions=$this->s->all("SELECT DISTINCT app_version FROM core_applications WHERE app_directory='forums'")->fetchAll(PDO::FETCH_COLUMN);
+            ensure(count($versions)===1 && preg_match('/^([45])(?:\.|$)/',(string)$actual,$detected),self::NEED_VERSION);
+            $version=$detected[1];
+        }
         if ($actual && preg_match('/^([45])\./',$actual,$matches)) ensure($matches[1]===$version,'Backup version does not match selected version.');
         $this->report=$this->s->inventory();
         $m=['format'=>1,'version'=>(int)$version,'source'=>'mysql-backup','detected'=>$actual?:null,'files'=>[]];
@@ -41,6 +47,7 @@ final class Backup {
         if ($this->s->has('core_menu','id')) $kinds[]='menuItems';
         $kinds[]='history';
         foreach ($kinds as $kind) {
+            if (class_exists('ImportJobs',false)) ImportJobs::progress('Preparing '.$kind);
             $m['files'][$kind]=snapshotFile($dir,$kind,$this->$kind());
             echo $kind.': '.$m['files'][$kind]['rows']."\n";
         }
@@ -57,7 +64,10 @@ final class Backup {
         $lang=(int)(getenv('CX_LANGUAGE_ID')?:$this->s->all('SELECT lang_id FROM core_sys_lang_words GROUP BY lang_id ORDER BY count(*) DESC LIMIT 1')->fetchColumn());
         foreach ($this->s->all("SELECT word_key,word_default,word_custom FROM core_sys_lang_words WHERE lang_id='$lang'") as $row) {
             if (!preg_match('/^(forums_forum_|downloads_category_|core_group_|reaction_|core_reaction_|calendar_calendar_|menu_item_[0-9]+$)/',$row['word_key'])) continue;
-            $this->words[$row['word_key']]=plain($row['word_custom']?:($row['word_default']??''));
+            // Editor markup can leave a visually empty override, including a non-breaking space.
+            $word=plain($row['word_custom']??'');
+            if (!preg_match('/\S/u',$word)) $word=plain($row['word_default']??'');
+            if (preg_match('/\S/u',$word)) $this->words[$row['word_key']]=$word;
         }
         foreach (['core_polls','forums_polls'] as $table)
             foreach ($this->s->all("SELECT * FROM $table") as $poll) $this->polls[$poll['pid']]=$poll;
@@ -94,7 +104,16 @@ final class Backup {
         }
     }
     private function forums(): Generator {
-        $sql="SELECT f.*,p.perm_view,p.perm_2,p.perm_3,p.perm_4 FROM forums_forums f LEFT JOIN core_permission_index p ON p.app='forums' AND p.perm_type='forum' AND p.perm_type_id=f.id";
+        // A duplicate or missing ACL must not become a grant, even if one
+        // of its rows would have been public in isolation.
+        $sql="SELECT f.*,p.perm_view,p.perm_2,p.perm_3,p.perm_4 FROM forums_forums f LEFT JOIN (
+            SELECT perm_type_id,perm_view,perm_2,perm_3,perm_4 FROM core_permission_index
+            WHERE app='forums' AND perm_type='forum' GROUP BY perm_type_id HAVING COUNT(*)=1
+                AND COALESCE(owner_only,'0')='0' AND COALESCE(friend_only,'0')='0' AND COALESCE(authorized_users,'0')='0'
+        ) p ON p.perm_type_id=f.id";
+        $guests=$this->s->all("SELECT g_view_board FROM core_groups WHERE g_id='2'")->fetchColumn()==='1';
+        $protected=$this->s->has('forums_forums','password_protected');
+        $typed=$this->s->has('forums_forums','forum_type');
         foreach ($this->s->all($sql) as $f) {
             $id=(int)$f['id'];
             $type=match(true) {
@@ -103,11 +122,25 @@ final class Backup {
                 $f['forum_type']==='questions'=>'questions',default=>'discussions'
             };
             $restricted=!empty($f['password']) || !empty($f['club_id']) || $f['can_view_others']==='0' || !empty($f['password_protected']);
+            $acl=['visible'=>$f['perm_view'],'readable'=>$f['perm_2'],'topics'=>$f['perm_3'],'replies'=>$f['perm_4'],'restricted'=>(int)$restricted];
+            // Only a root category can act as a label without seeing other
+            // members' topics. All discussions need explicit read permissions.
+            $label=$type==='category' && in_array($f['parent_id'],['-1','0'],true)
+                && in_array($f['can_view_others'],['0','1'],true);
+            $discussion=$type==='discussions' && $f['sub_can_post']==='1' && $f['can_view_others']==='1'
+                && $f['perm_2']!==null && $f['perm_2']!=='';
+            if (($label || $discussion) && $f['perm_view']!==null && $f['perm_view']!==''
+                && $id>0 && (string)$id===$f['id'] && preg_match('/^(?:-1|0|[1-9][0-9]*)$/D',$f['parent_id']??'')
+                && $f['redirect_on']==='0' && $f['hide_last_info']==='0' && $f['password']==='0'
+                && (!$protected || $f['password_protected']==='0') && in_array($f['club_id'],[null,'0'],true)
+                && (!$typed || in_array($f['forum_type'],['traditional','discussion','discussions','forum'],true))) {
+                $acl['safeBranch']=true;
+                if ($guests && $f['perm_view']==='*' && ($label || $f['perm_2']==='*')) $acl['guest']=true;
+            }
             yield ['id'=>$id,'name'=>$this->words["forums_forum_$id"]??$f['name']??$f['name_seo']??"Forum $id",
                 'description'=>$this->words["forums_forum_{$id}_desc"]??$f['description']??'','parentId'=>max(0,(int)$f['parent_id']),
                 'position'=>(int)$f['position'],'type'=>$type,'redirectUrl'=>$f['redirect_url']??$f['forum_redirect_url'],
-                'acl'=>['visible'=>$f['perm_view'],'readable'=>$f['perm_2'],'topics'=>$f['perm_3'],'replies'=>$f['perm_4'],'restricted'=>(int)$restricted],
-                'clubId'=>(int)$f['club_id']];
+                'acl'=>$acl,'clubId'=>(int)$f['club_id']];
         }
     }
     private function topics(): Generator {
@@ -220,7 +253,9 @@ final class Backup {
         $labels=[];
         foreach ($this->s->all('SELECT * FROM core_reactions') as $r) {
             $id=$r['reaction_id'];
-            $labels[$id]=$this->words["reaction_$id"]??$this->words["core_reaction_$id"]??$r['reaction_title']??"Reaction $id";
+            $title=$this->words["reaction_title_$id"]??$this->words["reaction_$id"]??
+                $this->words["core_reaction_$id"]??plain($r['reaction_title']??'');
+            $labels[$id]=preg_match('/\S/u',$title)?$title:"Reaction $id";
         }
         foreach ($this->s->all("SELECT r.*,m.member_id uid,p.pid FROM core_reputation_index r LEFT JOIN core_members m ON m.member_id=r.member_id LEFT JOIN forums_posts p ON p.pid=r.type_id WHERE r.app='forums' AND r.type='pid' ORDER BY CAST(r.rep_date AS INTEGER),CAST(r.id AS INTEGER)") as $r) {
             if (!$r['pid'] || !$r['uid']) {$this->review('unattached reactions');continue;}
@@ -264,7 +299,8 @@ final class Backup {
         foreach ($this->s->all('SELECT * FROM downloads_categories') as $r) {
             $id=(int)$r['cid'];
             yield ['id'=>$id,'name'=>$this->words["downloads_category_$id"]??$r['cname']??"Category $id",
-                'description'=>$this->words["downloads_category_{$id}_desc"]??$r['cdesc']??'','parent'=>max(0,(int)$r['cparent'])];
+                'description'=>$this->words["downloads_category_{$id}_desc"]??$r['cdesc']??'','parent'=>max(0,(int)$r['cparent']),
+                'openCategory'=>$this->s->has('downloads_categories','cclub_id') && in_array($r['cclub_id'],[null,'0'],true) && $r['copen']==='1'];
         }
     }
     private function downloads(): Generator {
@@ -410,4 +446,58 @@ final class Backup {
                 yield ['id'=>++$id,'dataset'=>$table,'item'=>++$row,'data'=>$r];
         }
     }
+}
+
+// Use only a new SQL import's explicit guest evidence. A visible category
+// is a label, and is needed only when at least one safe discussion uses it.
+function restorePublicImportedBoards(): int {
+    global $db;
+    ensure($db->inTransaction(),'Restore forum access during import.',500);
+    if (!value("SELECT 1 FROM imports WHERE source='mysql-backup' AND version IN (4,5)")) return 0;
+    $eligible=[];
+    foreach (query("SELECT b.id,b.parent,b.kind,l.source_id,l.original,a.visible,a.readable,a.restricted
+        FROM boards b JOIN source_acl a ON a.board=b.id
+        JOIN legacy l ON l.kind='forums' AND l.local_id=b.id WHERE b.access='admin'") as $row) {
+        $source=json_decode($row['original'],true,32,JSON_THROW_ON_ERROR);
+        $acl=$source['acl']??[];
+        if (($acl['guest']??false)!==true || ($acl['safeBranch']??false)!==true ||
+            ($source['id']??null)!==(int)$row['source_id'] || ($source['type']??null)!==$row['kind'] ||
+            ($source['clubId']??null)!==0 || !is_int($source['parentId']??null) ||
+            $row['visible']!=='*' || ($acl['visible']??null)!==$row['visible'] ||
+            ($acl['readable']??null)!==$row['readable'] || ($acl['restricted']??null)!==$row['restricted']) continue;
+        if ($row['kind']==='category') {
+            if ($row['parent']!==null || $source['parentId']!==0) continue;
+        } elseif ($row['kind']!=='discussions' || $row['readable']!=='*' || $row['restricted']) continue;
+        $eligible[$row['id']]=['parent'=>$row['parent'],'source'=>$source['id'],
+            'sourceParent'=>$source['parentId'],'kind'=>$row['kind']];
+    }
+    $allowed=[];
+    foreach ($eligible as $id=>$board) {
+        if ($board['kind']!=='discussions') continue;
+        $path=[];
+        for ($key=$id;;$key=$parent) {
+            if (isset($path[$key])) continue 2;
+            $path[$key]=true;
+            $parent=$eligible[$key]['parent'];
+            $expected=$eligible[$key]['sourceParent'];
+            if ($parent===null) {
+                if ($expected!==0) continue 2;
+                break;
+            }
+            if (($eligible[$parent]['source']??null)!==$expected) continue 2;
+        }
+        $allowed+=$path;
+    }
+    $now=time();
+    foreach (array_chunk(array_keys($allowed),300) as $ids) {
+        $slots=implode(',',array_fill(0,count($ids),'?'));
+        // Keep unpublishable content out of search, file routes and direct links.
+        query("UPDATE topics SET hidden=1 WHERE board IN ($slots) AND hidden=0
+            AND (archived=1 OR created<=0 OR created>? OR board IN (SELECT id FROM boards WHERE kind='category'))",
+            [...$ids,$now]);
+        query("UPDATE posts SET hidden=1 WHERE topic IN (SELECT id FROM topics WHERE board IN ($slots))
+            AND hidden=0 AND (created<=0 OR created>?)",[...$ids,$now]);
+        query("UPDATE boards SET access='public',readonly=1 WHERE id IN ($slots) AND access='admin'",$ids);
+    }
+    return count($allowed);
 }

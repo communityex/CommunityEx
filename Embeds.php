@@ -12,13 +12,14 @@ final class PostEmbeds {
     private ?bool $forum=null;
     private ?string $base=null;
 
-    private static function video(string $url): string {
+    public static function video(string $url): string {
         // Discard share and start-time parameters. Never forward the original
         // query, playlist, tracking values or a host from the supplied link.
-        if (preg_match('~^https://(?:youtu\.be/|www\.youtube\.com/(?:shorts/|embed/|live/))([A-Za-z0-9_-]{11})/?(?:\?([A-Za-z0-9_=&.-]+))?$~D',$url,$m)) {
+        if (strlen($url)>2048) return '';
+        if (preg_match('~^https://(?:youtu\.be/|(?:(?:www|m)\.)?youtube\.com/(?:shorts/|embed/|live/|v/)|(?:www\.)?youtube-nocookie\.com/embed/)([A-Za-z0-9_-]{11})/?(?:\?([A-Za-z0-9_=&.%:-]+))?$~D',$url,$m)) {
             return preg_match('/(?:^|&)v=/',$m[2]??'')?'':$m[1];
         }
-        if (!preg_match('~^https://www\.youtube\.com/watch\?([A-Za-z0-9_=&.-]+)$~D',$url,$m)) return '';
+        if (!preg_match('~^https://(?:(?:www|m)\.)?youtube\.com/watch\?([A-Za-z0-9_=&.%:-]+)$~D',$url,$m)) return '';
         $ids=[];
         foreach (explode('&',$m[1]) as $part) if (str_starts_with($part,'v=')) $ids[]=substr($part,2);
         return count($ids)===1 && preg_match('/^[A-Za-z0-9_-]{11}$/D',$ids[0])?$ids[0]:'';
@@ -46,7 +47,7 @@ final class PostEmbeds {
         return [$id,$page];
     }
 
-    public function consider(int $index,string $line): void {
+    public function consider(int $index,string $line,bool $videosOnly=false): void {
         if (count($this->cards)>=self::MAX_CARDS || strlen($line)>2048) return;
         $url=trim($line," \t");
         if ($url==='' || !preg_match('~^(?:https://|/|\./|\?p=topic|index\.php\?|topic/)~D',$url)) return;
@@ -56,7 +57,7 @@ final class PostEmbeds {
                 $this->cards[$index]=['url'=>$url,'video'=>$video];
             return;
         }
-        if (self::$batches>=16 || (!str_contains($url,'topic/') && !str_contains($url,'?p=topic&'))) return;
+        if ($videosOnly || self::$batches>=16 || (!str_contains($url,'topic/') && !str_contains($url,'?p=topic&'))) return;
         if (!($this->forum??=setting('embed_forum','1')==='1')) return;
         $topic=$this->topic($url);
         if ($topic) $this->cards[$index]=['url'=>$url,'id'=>$topic[0],'page'=>$topic[1]];

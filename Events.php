@@ -197,6 +197,13 @@ function eventCoverPath(string $path): string {
     if (strlen($path)>512 || !preg_match('~^(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-][A-Za-z0-9_. -]*\.(?:png|jpe?g|webp|gif)$~iD',$path)) return '';
     return $path;
 }
+function importedEventText(string $raw,bool $videos=true): string {
+    $source=$videos?importedVideoMarkup($raw):$raw;
+    $prose=preg_replace('~<(script|style|iframe|object|template)\b[^>]*>.*?(?:</\1\s*>|\z)~is','',$source)??'';
+    if (preg_match('~<\?|\{\{|\{%|\{\$|\{(?:template|expression|include|plugin)\b~i',$prose)) return '';
+    return $source!==$raw?importedVideoSpacing(plain($prose)):plain($prose);
+}
+
 function importEvent(array $r): ?int {
     // This projection reads allowlisted data fields only. Keep unfamiliar schedules
     // in history for review rather than executing expressions from the backup.
@@ -234,17 +241,46 @@ function importEvent(array $r): ?int {
         $author=value("SELECT u.id FROM legacy l JOIN users u ON u.id=l.local_id WHERE l.kind='members' AND l.source_id=?",[$get('event_member_id')])?:null;
     }
     $url=$get('event_url');
-    $clean=static function(string $raw):string {
-        $prose=preg_replace('~<(script|style|iframe|object|template)\b[^>]*>.*?(?:</\1\s*>|\z)~is','',$raw)??'';
-        return preg_match('~<\?|\{\{|\{%|\{\$|\{(?:template|expression|include|plugin)\b~i',$prose)?'':plain($prose);
-    };
     return add('events',$recurring+[
-        'source_id'=>$id,'author'=>$author,'title'=>mb_substr($clean($get('event_title')),0,180)?:'Event #'.$id,
-        'body'=>mb_substr($clean($get('event_content')),0,100000),'url'=>eventLinkValid($url)?$url:'',
+        'source_id'=>$id,'author'=>$author,'title'=>mb_substr(importedEventText($get('event_title'),false),0,180)?:'Event #'.$id,
+        'body'=>mb_substr(importedEventText($get('event_content')),0,100000),'url'=>eventLinkValid($url)?$url:'',
         'timezone'=>$tz,'starts'=>$start->getTimestamp(),'ends'=>$end->getTimestamp(),'all_day'=>(int)$allDay,
         'review'=>implode(' ',$review),'cover_path'=>eventCoverPath($get('event_cover_photo')),
         'hidden'=>1,'access'=>'admin','updated'=>time(),
     ]);
+}
+
+// Only restore an original public audience when both read permissions and
+// the absence of a club are explicit. Ambiguous or duplicate rows fail closed.
+function restorePublicCalendar(): int {
+    $calendars=$perms=$sources=[];
+    foreach (query("SELECT dataset,metadata FROM history WHERE dataset IN ('calendar_calendars','core_permission_index','calendar_events')") as $row) {
+        $r=json_decode($row['metadata'],true,32,JSON_THROW_ON_ERROR);
+        if ($row['dataset']==='calendar_calendars') {
+            $id=$r['cal_id']??'';
+            if (!is_scalar($id) || !ctype_digit((string)$id)) continue;
+            $calendars[$id]=!isset($calendars[$id]) && array_key_exists('cal_club_id',$r)
+                && in_array($r['cal_club_id'],[null,'0',0],true);
+        } elseif ($row['dataset']==='core_permission_index') {
+            if (($r['app']??'')!=='calendar' || ($r['perm_type']??'')!=='calendar') continue;
+            $id=$r['perm_type_id']??'';
+            if (!is_scalar($id) || !ctype_digit((string)$id)) continue;
+            $perms[$id]=!isset($perms[$id]) && ($r['perm_view']??'')==='*' && ($r['perm_2']??'')==='*';
+        } else {
+            $id=$r['event_id']??'';
+            $calendar=$r['event_calendar_id']??'';
+            if (!is_scalar($id) || !preg_match('/^[1-9][0-9]*$/D',(string)$id)) continue;
+            $sources[$id]=!isset($sources[$id]) && is_scalar($calendar) && (int)$calendar>0 &&
+                in_array($r['event_approved']??null,['1',1],true)?$calendar:0;
+        }
+    }
+    $count=0;
+    foreach ($sources as $id=>$cal) {
+        if (!$cal || empty($calendars[$cal]) || empty($perms[$cal])) continue;
+        $count+=query("UPDATE events SET access='public',hidden=0 WHERE source_id=? AND hidden=1
+            AND access='admin' AND revision=1 AND review=''",[$id])->rowCount();
+    }
+    return $count;
 }
 
 function eventGlyph(): string {
@@ -331,7 +367,8 @@ function memberStatsPanel(?string $title=null): void {
     $latest=one('SELECT id,name,joined FROM users WHERE listed=1 AND blocked=0 AND public_stats=1 ORDER BY joined DESC,id DESC LIMIT 1');
     echo '<section class="card pad highlights community-panel"><h2>'.icon('members').esc($title?:cxText('Member Statistics')).'</h2>';
     echo '<div class="member-totals"><div><b>'.number_format($stats['total']).'</b><span class="muted">'.cxHtml('Total members').'</span></div>';
-    echo '<div><b>'.number_format($stats['active']).'</b><span class="muted">'.cxHtml('Active in 24h').'</span></div></div>';
+    if (onlinePolicy()!=='off') echo '<div><b>'.number_format($stats['active']).'</b><span class="muted">'.cxHtml('Active in 24h').'</span></div>';
+    echo '</div>';
     if ($latest) {
         echo '<a class="newest-member" href="?p=member&amp;id='.$latest['id'].'">'.avatar($latest['name'],$latest['id']);
         echo '<span><span class="muted">'.cxHtml('Newest member').'</span><b>'.esc($latest['name']).'</b>';
@@ -355,6 +392,42 @@ function eventMapLinks(string $venue,string $place): string {
         esc($url.'search/?'.http_build_query($search)).'">'.cxHtml('Open in Google Maps').'</a><a class="btn soft" target="_blank" rel="noopener noreferrer nofollow" href="'.
         esc($url.'dir/?'.http_build_query($directions)).'">'.cxHtml('Get directions').'</a></div>';
 }
+// Calendar imports often contain an editor link with a source-site placeholder.
+// Link only the unedited caption, and resolve the topic against this reader's
+// boards on every request. A private or missing destination stays plain text.
+function eventBodyHtml(array $row): string {
+    global $boards,$admin;
+    $body=$row['body'];
+    $fallback=static fn()=>bodyHtml($body,videosOnly:true);
+    if (empty($row['source_id']) || $body==='' || strlen($body)>100000) return $fallback();
+    require_once __DIR__.'/Import.php';
+    $match=static function(string $json) use($row): ?string {
+        $data=json_decode($json,true,32);
+        if ((int)($data['event_id']??0)!==(int)$row['source_id']) return null;
+        return is_string($data['event_content']??null)?trim($data['event_content']):'';
+    };
+    $raw=$match((string)value("SELECT metadata FROM history WHERE dataset='calendar_events' AND item=?",[(string)$row['id']]));
+    if ($raw===null) {
+        foreach (query("SELECT metadata FROM history WHERE dataset='calendar_events'") as $record)
+            if (($raw=$match($record['metadata']))!==null) break;
+    }
+    if (!$raw || strlen($raw)>500000 || !str_contains($raw,'<___base_url___>/topic/') || importedEventText($raw)!==$body) return $fallback();
+    $replace=[];$token='LocalRef'.bin2hex(random_bytes(12));
+    $converted=preg_replace_callback('~<a\b[^>]*\bhref\s*=\s*(["\'])<___base_url___>/topic/([1-9][0-9]{0,17})(?:-[^/<>?#"\']*)?/?\1[^>]*>([^<>]{1,500})</a\s*>~iu',
+        static function(array $m) use(&$replace,$boards,$admin,$token): string {
+            $label=trim(html_entity_decode($m[3],ENT_QUOTES|ENT_HTML5,'UTF-8'));
+            if ($label==='' || count($replace)>=32) return $m[0];
+            $topic=one("SELECT t.id,t.board,t.hidden FROM legacy l JOIN topics t ON t.id=l.local_id
+                WHERE l.kind='topics' AND l.source_id=?",[$m[2]]);
+            if (!$topic || !isset($boards[$topic['board']]) || $topic['hidden']) return $m[0];
+            $key=$token.count($replace).'End';
+            $replace[$key]='<a href="?p=topic&amp;id='.(int)$topic['id'].'">'.esc($label).'</a>';
+            return $key;
+        },$raw);
+    return $replace && is_string($converted)?strtr(bodyHtml(importedEventText($converted),videosOnly:true),$replace):$fallback();
+}
+
+
 function eventDetail(int $id): void {
     global $admin;
     $row=eventRecord($id);
@@ -381,7 +454,7 @@ function eventDetail(int $id): void {
     if ($row['author'] && ($name=value('SELECT name FROM users WHERE id=? AND blocked=0 AND listed=1',[$row['author']]))) {
         echo '<div class="muted">'.cxHtml('By').' <a href="?p=member&amp;id='.$row['author'].'">'.esc($name).'</a></div>';
     }
-    echo '</div></div><div class="body">'.bodyHtml($row['body']).'</div>';
+    echo '</div></div><div class="body">'.eventBodyHtml($row).'</div>';
     echo eventMapLinks($row['venue'],$row['place_id']);
     if (eventLinkValid($row['url'])) echo '<a class="btn soft" rel="noreferrer nofollow" href="'.esc($row['url']).'">'.cxHtml('Event website').' '.icon('next',14).'</a>';
     echo '</article>';
@@ -437,12 +510,13 @@ function eventsPage(int $id): void {
     $management=in_array($filter,['drafts','all'],true);
     if ($management) ensure($admin,'Administrator access required.',403);
     $actions='<a class="btn soft" href="?p=events">'.cxHtml('Upcoming').'</a><a class="btn soft" href="?p=events&amp;view=month">'.eventGlyph().cxHtml('Month').'</a>';
+    $actions.='<a class="btn soft" href="?p=events&amp;filter=past">Past events</a>';
     if ($admin) {
         $drafts=value('SELECT COUNT(*) FROM events WHERE hidden=1');
         $actions.='<a class="btn soft" href="?p=events&amp;filter=all">'.cxHtml('Manage').'</a><a class="btn soft" href="?p=events&amp;filter=drafts">'.cxHtml('Drafts').' ('.number_format($drafts).')</a>';
         $actions.='<a class="btn primary" href="?p=event-edit">'.icon('plus',16).cxHtml('Create event').'</a>';
     }
-    titleBar(match($filter) {'drafts'=>cxText('Event drafts'),'all'=>cxText('Manage events'),default=>cxText('Events')},$actions);
+    titleBar(match($filter) {'past'=>'Past events','drafts'=>cxText('Event drafts'),'all'=>cxText('Manage events'),default=>cxText('Events')},$actions);
     if (!$management && param('view')==='month') {eventMonth(param('month',siteDate('Y-m')));return;}
     if ($management) {
         $where=$filter==='drafts'?' WHERE hidden=1':'';
@@ -453,6 +527,17 @@ function eventsPage(int $id): void {
             $events[]=['start'=>eventDate($row['starts'],$zone),'end'=>eventDate($row['ends'],$zone)]+$row;
         }
         echo '<p class="muted">Each series is listed once with its original date. Drafts are visible to administrators only.</p>';
+    } elseif ($filter==='past') {
+        $events=[];
+        $now=time();
+        foreach (query("SELECT * FROM events WHERE hidden=0 AND ends<? AND ".eventScope()." ORDER BY starts DESC,id DESC",[$now]) as $row) {
+            if ($row['recurrence']!=='none' && nextEventSlot($row,$now)) continue;
+            $zone=new DateTimeZone($row['timezone']);
+            $events[]=['start'=>eventDate($row['starts'],$zone),'end'=>eventDate($row['ends'],$zone)]+$row;
+        }
+        $pages=pageCount(count($events));
+        $events=array_slice($events,$offset,PAGE);
+        echo '<p class="muted">Completed events and series, shown by their original date.</p>';
     } else {
         $events=eventSchedule();
         $pages=pageCount(count($events));
@@ -461,7 +546,7 @@ function eventsPage(int $id): void {
     }
     pagination($pages,'Top');
     echo '<div class="card event-list">';
-    if (!$events) echo '<p class="empty">'.($management?'No events to review.':cxHtml('No upcoming events.')).'</p>';
+    if (!$events) echo '<p class="empty">'.($management?'No events to review.':($filter==='past'?'No past events.':cxHtml('No upcoming events.'))).'</p>';
     foreach ($events as $event) eventRow($event);
     echo '</div>';
     pagination($pages);

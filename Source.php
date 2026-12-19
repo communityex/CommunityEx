@@ -11,9 +11,9 @@ final class Source {
         'core_applications'=>'app_directory app_version app_long_version',
         'core_sys_lang_words'=>'lang_id word_key word_default word_custom',
         'core_menu'=>'id app extension config position parent permissions is_menu_child',
-        'cms_pages'=>'page_id page_name page_title page_seo_name page_full_path page_type page_content',
+        'cms_pages'=>'page_id page_name page_title page_seo_name page_full_path page_type page_content page_folder_id page_has_error',
         'cms_page_widget_areas'=>'area_page_id area_widgets',
-        'core_groups'=>'g_id g_name g_title g_view_board g_access_cp g_hide_from_list g_post_new_topics g_reply_own_topics g_reply_other_topics g_ppd_limit g_ppd_unit g_use_pm g_pm_perday g_pm_flood_mins g_attach_max g_attach_per_post idm_restrictions idm_wait_period idm_throttling',
+        'core_groups'=>'g_id g_name g_title g_view_board g_use_search g_access_cp g_hide_from_list g_post_new_topics g_reply_own_topics g_reply_other_topics g_ppd_limit g_ppd_unit g_use_pm g_pm_perday g_pm_flood_mins g_attach_max g_attach_per_post idm_restrictions idm_wait_period idm_throttling',
         'core_members'=>'member_id name email joined member_group_id mgroup_others last_activity last_visit member_last_post temp_ban members_bitoptions members_bitoptions2 member_posts pp_reputation_points pp_main_photo pp_thumb_photo pp_photo_type signature member_title restrict_post',
         'core_validating'=>'member_id new_reg',
         'core_pfields_content'=>'member_id',
@@ -33,7 +33,7 @@ final class Source {
         'forums_posts'=>'pid topic_id author_id author_name post_date post queued edit_time edit_name post_htmlstate new_topic is_anon post_is_anon',
         'forums_archive_posts'=>'archive_id archive_topic_id archive_author_id archive_author_name archive_content_date archive_content archive_queued archive_edit_time archive_original_pid archive_is_anon archive_post_is_anon is_anon',
         'core_tags'=>'tag_id tag_meta_app tag_meta_area tag_meta_id tag_text tag_prefix',
-        'core_permission_index'=>'perm_type perm_type_id app perm_view perm_2 perm_3 perm_4 perm_5 perm_6 perm_7',
+        'core_permission_index'=>'perm_type perm_type_id app perm_view perm_2 perm_3 perm_4 perm_5 perm_6 perm_7 owner_only friend_only authorized_users',
         'core_reactions'=>'reaction_id reaction_title reaction_value',
         'core_reputation_index'=>'id app type type_id member_id reaction rep_rating rep_date member_received',
         'core_follow'=>'follow_app follow_area follow_rel_id follow_member_id follow_added follow_notify_do',
@@ -44,7 +44,7 @@ final class Source {
         'core_message_topic_user_map'=>'map_topic_id map_user_id map_user_active map_user_banned map_has_unread map_user_left map_left_time',
         'core_polls'=>'pid tid choices start_date votes poll_question poll_only',
         'forums_polls'=>'pid tid choices start_date votes poll_question poll_only',
-        'downloads_categories'=>'cid cparent cposition cname cdesc',
+        'downloads_categories'=>'cid cparent cposition cname cdesc cclub_id copen',
         'downloads_files'=>'file_id file_name file_desc file_cat file_submitter file_submitted file_updated file_version file_open file_downloads file_topicid file_pinned file_cost file_is_anon file_purchasable',
         'downloads_files_records'=>'record_id record_file_id record_type record_location record_realname record_size record_backup record_hidden',
         'core_clubs'=>'id name type created about owner',
@@ -63,7 +63,7 @@ final class Source {
     private array $unknown=[];
     private ?string $inputDigest=null;
     private string $prefix;
-    private function __construct(string $prefix) {
+    private function __construct(string $prefix, private readonly ?ImportMediaHints $hints=null, private readonly ?ThemeBackup $themes=null) {
         ensure(preg_match('/^[a-zA-Z0-9_]*$/D',$prefix),'Table prefix must be alphanumeric or underscores.');
         $this->prefix=$prefix;
         // SQLite creates a temporary on-disk database and removes it when closed.
@@ -72,6 +72,10 @@ final class Source {
         $this->stage->beginTransaction();
         foreach (self::MAP as $name=>$fields) {
             $cols=implode(' TEXT, ',explode(' ',$fields)).' TEXT';
+            // An omitted nullable forum field is not proof of a public forum.
+            // SQLite applies these defaults to missing columns in each INSERT
+            // independently, even when a dump mixes different column lists.
+            if ($name==='forums_forums') $cols=str_replace('club_id TEXT',"club_id TEXT DEFAULT 'unknown'",$cols);
             $this->stage->exec("CREATE TABLE $name ($cols)");
         }
     }
@@ -83,6 +87,16 @@ final class Source {
         return null;
     }
     private function writer(string $table,array $names): ?Closure {
+        // Feed the same SQL stream to the optional theme reader. Templates, scripts
+        // and unrelated columns are never projected into the target database.
+        if ($this->themes && $table!==$this->prefix.'core_applications') {
+            $reader=$this->themes->reader($table,$this->prefix);
+            if ($reader) return $reader;
+        }
+        if ($this->hints && str_starts_with($table,$this->prefix)) {
+            $handler=$this->hints->invision(substr($table,strlen($this->prefix)),$names);
+            if ($handler) return $handler;
+        }
         $name=$this->table($table);
         if (!$name) return null;
         $fields=explode(' ',self::MAP[$name]);
@@ -94,19 +108,31 @@ final class Source {
                 $fields[]=$candidate;
             }
         }
+        // An absent club column must never be mistaken for an explicit SQL NULL.
+        $club=match($name) {
+            'calendar_calendars'=>'cal_club_id','downloads_categories'=>'cclub_id','forums_forums'=>'club_id',default=>null
+        };
+        $missingClub=$club && !in_array($club,$names,true);
+        if ($missingClub) $names[]=$club;
         $columns=array_intersect($fields,$names);
         $this->seen[$name]=array_values(array_unique(array_merge($this->seen[$name]??[],$columns)));
         if (!$columns) return null;
-        $key=$name.':'.implode(',',$columns);
+        $key=$name.($missingClub?':unknown':'').':'.implode(',',$columns);
         if (isset($this->writers[$key])) return $this->writers[$key];
         $fields=implode(',',$columns);
         $slots=implode(',',array_fill(0,count($columns),'?'));
         $stmt=$this->stage->prepare("INSERT INTO $name ($fields) VALUES ($slots)");
-        return $this->writers[$key]=static function(array $r) use($stmt,$columns,$name){
+        $themeWords=$name==='core_sys_lang_words'?$this->themes:null;
+        return $this->writers[$key]=static function(array $r) use($stmt,$columns,$name,$missingClub,$themeWords,$club){
+            if ($themeWords) $themeWords->languageWord($r);
+            if ($missingClub) $r[$club]='unknown';
             $values=[];
             foreach ($columns as $field) {
                 $v=$r[$field]??null;
-                if ($name==='forums_forums' && $field==='password') $v=empty($v)?'0':'1';
+                // Only retain whether an individual override exists.
+                if ($name==='core_permission_index' && $field==='authorized_users') $v=($v===null || $v==='')?'0':'1';
+                // Even a one-character numeric password is a restriction.
+                if ($name==='forums_forums' && $field==='password') $v=($v===null || $v==='')?'0':'1';
                 if ($v!==null) ensure(mb_check_encoding((string)$v,'UTF-8'),"Invalid UTF-8 in $name.$field. Export as utf8mb4.");
                 $values[]=$v;
             }
@@ -130,8 +156,8 @@ final class Source {
         $this->stage->commit();
         $this->writers=[];
     }
-    public static function open(string $path,string $prefix): self {
-        $src=new self($prefix);
+    public static function open(string $path,string $prefix,?ImportMediaHints $hints=null,?ThemeBackup $themes=null): self {
+        $src=new self($prefix,$hints,$themes);
         if ($path==='@mysql') $src->mysql();
         else $src->inputDigest=(new DumpReader())->read($path,$src->writer(...));
         $src->finish();
@@ -163,7 +189,8 @@ final class Source {
                 $write=$this->writer($table,$columns);
                 if (!$write) continue;
                 $fields=$q.implode($q.','.$q,$this->seen[$name]).$q;
-                if ($name==='forums_forums') $fields=str_replace($q.'password'.$q,"(COALESCE(password,'')<>'') AS ".$q.'password'.$q,$fields);
+                if ($name==='forums_forums') $fields=str_replace($q.'password'.$q,
+                    "CASE WHEN COALESCE(OCTET_LENGTH(password),0)=0 THEN NULL ELSE 1 END AS ".$q.'password'.$q,$fields);
                 foreach ($pdo->query("SELECT $fields FROM $q$table$q",PDO::FETCH_ASSOC) as $row) $write($row);
             }
         } finally {$pdo->exec('ROLLBACK');}

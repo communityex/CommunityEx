@@ -59,9 +59,9 @@ PATTERN;
     return $html.esc(substr($text,$offset));
 }
 
-function bodyHtml(string $raw,bool $forumPost=false): string {
+function bodyHtml(string $raw,bool $forumPost=false,bool $videosOnly=false): string {
     $lines=explode("\n",str_replace(["\r\n","\r"],"\n",$raw));
-    $embeds=$forumPost?new PostEmbeds():null;
+    $embeds=$forumPost || $videosOnly?new PostEmbeds():null;
     $blocks=[];$code=null;$group='';$items=[];
     $flush=static function() use(&$blocks,&$group,&$items): void {
         if (!$group) return;
@@ -92,7 +92,7 @@ function bodyHtml(string $raw,bool $forumPost=false): string {
             $level=1+strlen($match[1]);
             $blocks[]='<h'.$level.'>'.editorInline($match[2]).'</h'.$level.'>';
         } else {
-            $embeds?->consider(count($blocks),$line);
+            $embeds?->consider(count($blocks),$line,$videosOnly);
             $blocks[]=editorInline($line);
         }
     }

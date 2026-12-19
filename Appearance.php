@@ -144,18 +144,12 @@ function nightBanner(): void {
 
 function featureBanner(): void {
     global $me,$admin;
-    if (onlinePolicy()!=='off') {
-    echo '<div class="presence card row"><a href="?p=members&amp;filter=online"><b>'.cxHtml('Who’s online').'</b></a>';
-    $active=rows('SELECT name FROM users WHERE listed=1 AND blocked=0 AND public_stats=1 AND seen>? ORDER BY seen DESC LIMIT 6',[time()-60*onlineMinutes()]);
-    echo '<span class="muted">'.($active?esc(implode(', ',array_column($active,'name'))):'No publicly listed members online').'</span>';
-    if ($admin) echo '<a class="more" href="?p=admin">'.cxHtml('Manage').'</a>';
-    echo '</div>';
-    }
     echo '<section class="spotlight card">';
     if ($url=artUrl('banner')) echo '<img alt="" src="'.$url.'">';
     echo '<div><b>'.esc(themeValue('eyebrow')).'</b><h1>'.cxHtml('Forums').'</h1>';
     if (($intro=setting('intro'))!=='') echo '<p>'.esc($intro).'</p>';
     if (boardChoices()) echo newTopic();
     elseif (!$me) echo '<a class="btn primary" href="?p=login">'.cxHtml('Sign in').'</a>';
+    if ($admin) echo ' <a class="btn soft" href="?p=admin">'.cxHtml('Manage').'</a>';
     echo '</div></section>';
 }

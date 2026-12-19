@@ -87,6 +87,15 @@ INSERT INTO content_cms_pages (page_id,page_name,page_type,page_seo_name,page_co
 INSERT INTO content_cms_page_widget_areas (area_page_id,area_widgets) VALUES (5,'[{"options":{"content":"<p>Nested</p>","other":"omit-marker"}}]');
 INSERT INTO content_core_menu (id,app,extension,config,position,parent,permissions,is_menu_child) VALUES (3,'core','Menu','{}',4,0,'*',0),(4,'cms','Pages','{"menu_content_page":5}',1,3,',7,',1),(7,'other','Unsupported','{"private":"omit-marker"}',2,3,NULL,1);
 INSERT INTO content_core_sys_lang_words (lang_id,word_key,word_default,word_custom) VALUES (1,'menu_item_3','Main','<b>Resources</b>'),(2,'menu_item_3','omit-marker',NULL),(1,'unknown','omit-marker',NULL);
+INSERT INTO content_core_sys_lang_words (lang_id,word_key,word_default,word_custom) VALUES
+(1,'reaction_title_1','Like','<b>Me gusta</b>'),(2,'reaction_title_1','Wrong language',NULL),
+(1,'reaction_1','Old label',NULL),(1,'reaction_title_2','Gracias','<span>&nbsp;</span>'),
+(1,'reaction_title_3','','  '),(1,'reaction_3','Haha',NULL),(1,'core_reaction_4','Confused',NULL);
+INSERT INTO content_core_reactions (reaction_id,reaction_title) VALUES
+(1,NULL),(2,'Other'),(3,NULL),(4,NULL),(5,'<b>Sad</b>'),(6,'  ');
+INSERT INTO content_core_reputation_index (id,app,type,type_id,member_id,reaction,rep_date) VALUES
+(1,'forums','pid',80,15,1,101),(2,'forums','pid',82,12,2,102),(3,'forums','pid',80,12,3,103),
+(4,'forums','pid',82,15,4,104),(5,'forums','pid',80,12,5,105),(6,'forums','pid',82,15,6,106);
 SQL;
             $dest="$dir/content-$version";
             file_put_contents("$dest.sql",$sql);
@@ -95,6 +104,8 @@ SQL;
             check(array_slice(array_keys($manifest['files']),-3)===['sitePages','menuItems','history'],"$version content order");
             $items=iterator_to_array(readLines("$dest/menuItems.jsonl"),false);
             $site=iterator_to_array(readLines("$dest/sitePages.jsonl"),false);
+            $labels=array_column(iterator_to_array(readLines("$dest/reactions.jsonl"),false),'title');
+            check($labels===['Me gusta','Gracias','Haha','Confused','Sad','Reaction 6'],"$version localized reaction titles and fallbacks");
             check($site[0]['body']==='Nested' && $site[1]['body']==='Intro',"$version SQL page text");
             check($items[0]['label']==='Resources' && $items[1]['label']==='Help',"$version language override and page fallback");
             check($items[2]['kind']==='unmapped' && $items[2]['restricted'],"$version unknown destination stays restricted");

@@ -152,9 +152,20 @@ function setupWebTests(string $dir): void {
             check(str_contains($success,'Step 3 of 3') && str_contains($success,'?p=imports') && !str_contains($success,$password),'success and next steps');
             check(!is_file($marker) && !is_file($root.'/database.json') && !glob($root.'/.install-*')
                 && !is_file($root.'/.database-install'),'SQLite ignores server fields and removes installer state');
-            check(str_contains($user->request('?p=imports'),'value="admin-unlock"'),'setup owner needs separate administrator sign-in');
-            $user->unlockAdmin($password);
-            check(str_contains($user->request('?p=imports'),'Import forums'),'setup owner can open import tool');
+            check(str_contains($user->request(),'href="?p=imports"'),'new owner can resume import from the empty forum');
+            $prompt=$user->request('?p=imports');
+            check(str_contains($prompt,'value="admin-unlock"') && str_contains($prompt,'name="destination" value="imports"'),
+                'setup owner needs separate administrator sign-in with import destination');
+            $originalCookie=$user->cookie;
+            $user->action('admin-unlock',['password'=>$password,'destination'=>'imports']);
+            check($user->location==='?p=imports' && $user->cookie!==$originalCookie,'authenticated owner returns directly to import');
+            $tool=$user->request($user->location);
+            check(str_contains($tool,'Import forums') && str_contains($tool,'id="sql-file"') && str_contains($tool,'name="forum_root"'),
+                'setup owner sees the upload and single folder controls');
+            $user->action('admin-lock');
+            $user->request('?p=admin');
+            $user->action('admin-unlock',['password'=>$password,'destination'=>'https://outside.example.test/']);
+            check($user->location==='?p=admin','external admin destinations cannot change the redirect');
             $user->request('?p=admin');
             $before->request('?p=admin',null,403);
             $other->request('?p=admin',null,403);

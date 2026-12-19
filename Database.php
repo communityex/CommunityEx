@@ -9,7 +9,7 @@ require_once __DIR__.'/Assurance.php';
 
 require_once __DIR__.'/DatabaseConfig.php';
 
-const VERSION = '0.3.20';
+const VERSION = '0.3.23';
 const ICONS = ['chat','announce','help','code','rocket','layers','coffee','globe','heart','tool','book'];
 const PAGE = 20;
 const DATABASE_SCHEMA_VERSION = 20;
@@ -32,7 +32,7 @@ function databaseSchemaVersion(PDO $connection): int {
     ensure($version>=1 && $version<=DATABASE_SCHEMA_VERSION,'Unsupported schema version.',503);
     return $version;
 }
-function connect(bool $new = false, ?string $path = null): PDO {
+function connect(bool $new = false, ?string $path = null, bool $importPoll = false): PDO {
     if (!$new && $path===null && DatabaseConfig::driver()!=='sqlite') {
         ensure(DatabaseConfig::installed(dataDir()),'Run the installer first.',503);
         return DatabaseConfig::open(dataDir());
@@ -46,9 +46,17 @@ function connect(bool $new = false, ?string $path = null): PDO {
     $db = new PDO('sqlite:'.$file, null, null, [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-        PDO::ATTR_TIMEOUT => 10
+        PDO::ATTR_TIMEOUT => $importPoll ? 0 : 10
     ]);
-    $db->exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=10000; PRAGMA trusted_schema=OFF');
+    $db->exec('PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF');
+    if ($importPoll) {
+        // A worker may temporarily have an exclusive lock. Never wait for a
+        // full write timeout or attempt a schema upgrade from a status poll.
+        $db->exec('PRAGMA busy_timeout=150; PRAGMA query_only=ON');
+        ensure(databaseSchemaVersion($db)===DATABASE_SCHEMA_VERSION,'Complete the database upgrade first.',503);
+        return $db;
+    }
+    $db->exec('PRAGMA busy_timeout=10000');
     if ($new) $db->exec('PRAGMA journal_mode=WAL');
     if ($new || databaseSchemaVersion($db)<DATABASE_SCHEMA_VERSION) {
         $db->exec('BEGIN IMMEDIATE');
@@ -245,16 +253,30 @@ function collectionsFor(?array $user): array {
     }
     return $out;
 }
+// Restoring a catalogue listing is separate from releasing its packages.
+// Keep this check on both the detail page and direct file/preview endpoints.
+function listingOnly(int $download): bool {
+    $category=value('SELECT collection FROM downloads WHERE id=?',[$download]);
+    return $category && setting('imported_catalog_'.$category)==='listings';
+}
 function fileFor(int $id): array {
     global $me,$admin;
     $f=one('SELECT * FROM files WHERE id=?',[$id]);
     ensure($f,'File unavailable.',404);
     if ($f['post']) post($f['post']);
     elseif ($f['message']) threadFor((int)value('SELECT thread FROM messages WHERE id=?',[$f['message']]));
-    elseif ($f['avatar']) ensure(profileAvatarAllowed((int)$f['avatar'],$id) && ($admin || $f['avatar']===($me['id']??0) || value('SELECT 1 FROM users WHERE id=? AND listed=1 AND blocked=0',[$f['avatar']])),'File unavailable.',404);
+    elseif ($f['avatar']) {
+        $member=(int)$f['avatar'];
+        ensure(profileAvatarAllowed($member,$id) && ($admin || $member===($me['id']??0)
+            || value('SELECT 1 FROM users WHERE id=? AND listed=1 AND blocked=0',[$member])
+            || (($GLOBALS['route']??'')==='preview' && !$f['digest'] && profileAvatarFile($member)===$id
+                && importedPortraitVisible($member))),'File unavailable.',404);
+    }
     elseif ($f['download']) {
         $d=one('SELECT * FROM downloads WHERE id=?',[$f['download']]);
         ensure($d && isset(collectionsFor($me)[$d['collection']]) && ($admin || (!$d['hidden'] && !$d['paid'])),'File unavailable.',404);
+        if (!$admin && listingOnly($f['download']))
+            ensure(($GLOBALS['route']??'')==='preview' && value("SELECT 1 FROM media WHERE file=? AND root='screenshots'",[$id]),'File unavailable.',404);
     } else throw new Problem('File unavailable.',404);
     return $f;
 }
@@ -273,6 +295,7 @@ function canSee(array $b, ?array $user, array $memberships, array $grants): bool
 function accessible(?array $user): array {
     $tree = boardTree();
     $groups = $user ? array_column(rows('SELECT team FROM membership WHERE user=?',[$user['id']]),'team') : [];
+    $writes=json_decode(setting('source_board_writes','{}'),true,8,JSON_THROW_ON_ERROR);
     $grants = [];
     foreach (rows('SELECT * FROM grants') as $row) $grants[$row['board']][] = $row['team'];
     $out = [];
@@ -283,6 +306,10 @@ function accessible(?array $user): array {
             $visited[$cur['id']] = true;
             if ($cur['parent']===null) break;
             if (!isset($tree[$cur['parent']])) continue 2;
+        }
+        if (isset($writes[$id]) && ($user['role']??'')!=='admin') {
+            $node['can_start']=(bool)array_intersect($groups,$writes[$id]['new']);
+            $node['can_reply']=(bool)array_intersect($groups,$writes[$id]['reply']);
         }
         $out[$id]=$node;
     }

@@ -56,7 +56,7 @@ final class Assurance {
             ensure(!in_array($route,['register','activate','activate-confirm','confirm','imports'],true),'Unavailable in restricted mode.',403);
             return;
         }
-        ensure(!in_array($route,['register','activate','activate-confirm','confirm','two-step-disable','import-preview','import-apply','theme-inspect','theme-import','test-email','approve-signup','gallery-upload'],true)
+        ensure(!str_starts_with($route,'import-') && !in_array($route,['register','activate','activate-confirm','confirm','two-step-disable','import-preview','import-apply','theme-inspect','theme-import','test-email','approve-signup','gallery-upload'],true)
             && !($route==='settings' && isset($_POST['open'])),'Unavailable in restricted mode.',403);
         // The appearance form sends selected files and pasted artwork as
         // ordinary data URL fields. Blank fields keep the current artwork.

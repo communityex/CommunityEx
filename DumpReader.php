@@ -12,6 +12,7 @@ final class DumpReader {
     private string $chunk='';
     private int $pos=0;
     private int $line=1;
+    private int $bytesRead=0;
     private array $columns=[];
 
     private function char(): ?string {
@@ -20,6 +21,8 @@ final class DumpReader {
             $this->pos=0;
             ensure($this->chunk!==false,'Cannot read backup.');
             hash_update($this->digest,$this->chunk);
+            $this->bytesRead+=strlen($this->chunk);
+            if (class_exists('ImportJobs',false)) ImportJobs::progress('Reading SQL',$this->bytesRead);
             if ($this->chunk==='') {
                 ensure(gzeof($this->file),'Short read in backup.');
                 return null;

@@ -140,7 +140,8 @@ function projectSitePages(iterable $pages,iterable $areas): Generator {
         $slug=ContentProjection::slug($page,$title,$id);
         while (isset($slugs[$slug])) $slug.='-'.$id;
         $slugs[$slug]=true;
-        yield ['id'=>$id,'title'=>$title,'slug'=>$slug,'body'=>$body,'sourceType'=>$type];
+        yield ['id'=>$id,'title'=>$title,'slug'=>$slug,'body'=>$body,'sourceType'=>$type,
+            'rootPage'=>in_array($page['page_folder_id']??null,['0',0],true) && ($page['page_has_error']??null)==='0'];
     }
 }
 
@@ -157,8 +158,17 @@ function projectMenuItems(iterable $menu,array $words,array $pageTitles): Genera
             'online'=>"Who's online",'staff'=>'Staff directory','streams'=>'Activity streams',default=>ucfirst($kind)
         };
         $permissions=$row['permissions']??null;
+        $container=$kind==='dropdown' && !ContentProjection::id($row['parent']??null)
+            && array_key_exists('permissions',$row) && $permissions===null;
+        $audience=match(true) {
+            in_array($permissions,['*','all','["*"]'],true)=>'*',
+            is_string($permissions) && strlen($permissions)<=2000 &&
+                preg_match('/^,?[1-9]\d*(?:,[1-9]\d*)*,?$/D',$permissions)===1=>$permissions,
+            default=>null
+        };
         yield ['id'=>$id,'label'=>$label,'parent'=>ContentProjection::id($row['parent']??null),
             'position'=>(int)($row['position']??0),'kind'=>$kind,'target'=>$target,
+            'audience'=>$audience,'container'=>$container,
             'newTab'=>filter_var($config['menu_custom_item_target_blank']??false,FILTER_VALIDATE_BOOL),
             'restricted'=>!in_array($permissions,['*','all','["*"]'],true)];
     }

@@ -66,15 +66,34 @@ function embedTests(string $dir): void {
         configure('embed_forum','1');
         configure('embed_youtube','1');
         foreach ([$video,$video.'&t=15s','https://youtu.be/Abc_dE-1234?si=abc','https://www.youtube.com/shorts/Abc_dE-1234',
-            'https://www.youtube.com/embed/Abc_dE-1234'] as $input) {
+            'https://www.youtube.com/embed/Abc_dE-1234','https://youtube.com/watch?v=Abc_dE-1234',
+            'https://m.youtube.com/watch?v=Abc_dE-1234','https://www.youtube-nocookie.com/embed/Abc_dE-1234'] as $input) {
             $html=$card($input);
             check(str_contains($html,'data-load-video="Abc_dE-1234"') && !preg_match('/<(iframe|img|a |script)| src=/i',$html),
                 'video has a consent button, no preloaded third-party resource');
         }
         foreach (['https://www.youtube.com.example.test/watch?v=Abc_dE-1234','https://www.youtube.com@another.example.test/watch?v=Abc_dE-1234',
-            'http://youtu.be/Abc_dE-1234','https://youtu.be/a','https://youtu.be/Abc_dE-12345','https://youtube.com/watch?v=Abc_dE-1234',
+            'http://youtu.be/Abc_dE-1234','https://youtu.be/a','https://youtu.be/Abc_dE-12345','https://youtube.com.example.test/watch?v=Abc_dE-1234',
             $video.'&v=Abc_dE-1234',$video.'#invalid',$video.'/extra','https://www.youtube.com:443/watch?v=Abc_dE-1234'] as $input)
             check(!$hasVideo($input),'accept only canonical HTTPS YouTube hosts and one valid video identifier');
+        $canonical='https://youtu.be/Abc_dE-1234';
+        $frame='<iframe src="https://www.youtube-nocookie.com/embed/Abc_dE-1234?feature=oembed&amp;start=10"></iframe>';
+        $source='<p>Intro</p><div class="ipsEmbeddedVideo">'.$frame.'</div><p>End</p>';
+        foreach (['importedPostText','importedDownloadText','importedEventText'] as $convert) {
+            check($convert($source)==="Intro\n\n".$canonical."\n\nEnd",'recover imported video without duplicate spacing');
+            foreach ([$frame,'<iframe data-src="//www.youtube.com/embed/Abc_dE-1234"></iframe>',
+                '<object data="http://youtube.com/watch?v=Abc_dE-1234"></object>',
+                '<div data-og-user_text="'.$video.'"></div>','<a href="'.$video.'">'.$video.'</a>'] as $markup)
+                check($convert($markup)===$canonical,'imported players retain only a validated HTTPS video URL');
+            foreach (['<script>'.$frame.'</script>','<iframe src="https://bad.test/embed/Abc_dE-1234"></iframe>',
+                '<iframe src="https://www.youtube.com.evil.test/embed/Abc_dE-1234"></iframe>',
+                '<blockquote>'.$frame.'</blockquote>','<a href="'.$video.'">A labelled link</a>'] as $markup)
+                check(!$hasVideo($convert($markup)),'no auto-embeds from unrelated or quoted markup');
+        }
+        check($hasVideo(importedDownloadText('<ul><li>'.$frame.'</li></ul>')),'video-only item remains playable');
+        $only=bodyHtml($canonical."\n".$topic,videosOnly:true);
+        check(str_contains($only,'data-load-video') && !str_contains($only,'post-topic'),'download and calendar rendering does not expand topic links');
+        check(substr_count($card(str_repeat($canonical."\n",12)),'data-load-video')===4,'bound player prompts per body');
         $fence=str_repeat(chr(96),3);
         foreach ([$topic,$video] as $input) {
             $prose="Before $input\n> $input\n- $input\n# $input\n[caption]($input)\n$fence\n$input\n$fence";
@@ -83,9 +102,14 @@ function embedTests(string $dir): void {
         }
         putenv('CX_SECURITY_PROFILE=restricted');
         check(!$hasVideo($video),'restricted mode overrides external embeds');
+        check(!str_contains(bodyHtml($canonical,videosOnly:true),'data-load-video='),'restricted mode applies to download and calendar videos');
         putenv('CX_SECURITY_PROFILE=standard');
         $body=$topic."\n".$video."\n".$url.'topic/2/';
         query('UPDATE posts SET body=? WHERE id=1',[$body]);
+        add('collections',['name'=>'Releases','access'=>'public']);
+        add('downloads',['collection'=>1,'title'=>'Video example','description'=>importedDownloadText($source),'created'=>1,'updated'=>1]);
+        add('events',['title'=>'Video launch','body'=>importedEventText($source),'starts'=>100,'ends'=>101,
+            'timezone'=>'UTC','access'=>'public','hidden'=>0,'updated'=>1]);
         if (is_file(__DIR__.'/public/index.php')) {
             withServer($site,static function(string $base) use($password,$body) {
                 $guest=new TestClient($base);
@@ -93,6 +117,11 @@ function embedTests(string $dir): void {
                 check(str_contains($shown,'class="post-topic"') && !str_contains($shown,'Discussion 2') &&
                     str_contains($shown,'data-load-video='),'guest sees public card and video prompt only');
                 check(str_contains($guest->headers,'https://www.youtube-nocookie.com'),'topic policy allows the opt-in player');
+                foreach (['downloads','events'] as $page) {
+                    $shown=$guest->request('?p='.$page.'&id=1');
+                    check(str_contains($shown,'data-load-video="Abc_dE-1234"') && !str_contains($shown,'<iframe') &&
+                        str_contains($guest->headers,'frame-src https://www.youtube-nocookie.com'),'consent and CSP on '.$page);
+                }
                 $client=new TestClient($base);
                 $client->request('?p=login');
                 $client->action('login',['email'=>'writer@example.test','password'=>$password]);
@@ -106,6 +135,11 @@ function embedTests(string $dir): void {
                 $shown=$guest->request('?p=topic&id=1');
                 check(!str_contains($shown,'data-load-video=') && !str_contains($guest->headers,'www.youtube-nocookie.com'),
                     'disabling videos removes player prompts and frame permission');
+                foreach (['downloads','events'] as $page) {
+                    $shown=$guest->request('?p='.$page.'&id=1');
+                    check(!str_contains($shown,'data-load-video=') && !str_contains($guest->headers,'youtube-nocookie.com'),
+                        'disabled player and CSP on '.$page);
+                }
             });
         }
         check(value('SELECT body FROM posts WHERE id=1')===$body,'previews preserve original text');

@@ -36,7 +36,9 @@ final class ThemeBackup {
         'density'=>['density','layoutdensity','contentdensity'],
         'scheme'=>['defaultscheme','colorscheme','scheme']
     ];
-    private array $sets=[],$fields=[],$overrides=[],$settings=[];
+    private array $sets=[],$fields=[],$overrides=[],$settings=[],$defaults=[];
+    private array $languageCounts=[],$localizedNames=[];
+    private ?PDO $prepared=null;
     private array $report=['sourceThemes'=>0,'themes'=>0,'mappedSettings'=>0,'contrastAdjustments'=>0,
         'logos'=>0,'logosUnavailable'=>0,'logosNotRequested'=>0,'unsupportedThemes'=>0,'invalidParents'=>0,'alreadyImported'=>0];
 
@@ -106,8 +108,35 @@ final class ThemeBackup {
         }
         return $paths;
     }
+    // The localized title can be the only name in newer backups. The
+    // language table is shared with the forum, group and menu imports.
+    public function languageWord(array $row): void {
+        $lang=self::number($row['lang_id']??null);
+        if (!$lang || (!isset($this->languageCounts[$lang]) && count($this->languageCounts)>=256)) return;
+        $this->languageCounts[$lang]=1+($this->languageCounts[$lang]??0);
+        if (!preg_match('/^core_theme_set_title_([1-9][0-9]{0,9})$/D',$row['word_key']??'',$m)) return;
+        if (count($this->localizedNames[$lang]??[])>=256) return;
+        foreach (['word_custom','word_default'] as $field) {
+            $raw=$row[$field]??'';
+            if (strlen($raw)>1024) continue;
+            $name=self::label($raw);
+            if ($name!=='') {
+                $this->localizedNames[$lang][(int)$m[1]]=$name;
+                break;
+            }
+        }
+    }
+    private static function label(string $raw): string {
+        $name=trim(str_replace("\u{a0}",' ',html_entity_decode($raw,ENT_QUOTES|ENT_HTML5,'UTF-8')));
+        return preg_match('/^[\pL\pN\pM _.,()&+\'’:-]{1,60}$/uD',$name)?$name:'';
+    }
     private function extract(string $file,string $prefix,string $version): void {
-        (new DumpReader())->read($file,function(string $table) use ($prefix,$version) {
+        (new DumpReader())->read($file,fn(string $table)=>$table===$prefix.'core_sys_lang_words'
+            ?$this->languageWord(...):$this->reader($table,$prefix,$version));
+        ensure($this->sets,'No theme records. Check the prefix and SQL backup.');
+    }
+
+    public function reader(string $table,string $prefix,string $version=''): ?Closure {
             if ($table===$prefix.'core_applications') return static function(array $r) use ($version) {
                 if (($r['app_directory']??null)==='core' && preg_match('/^([45])\./',$r['app_version']??'',$m))
                     ensure($m[1]===$version,'Theme source version mismatch.');
@@ -115,8 +144,8 @@ final class ThemeBackup {
             if ($table===$prefix.'core_themes') return function(array $r) {
                 $id=self::number($r['set_id']??null);
                 ensure($id && !isset($this->sets[$id]),'Invalid or duplicate theme ID.');
-                $name=trim($r['set_name']??'');
-                if (!preg_match('/^[\pL\pN\pM _.,()&+-]{1,60}$/uD',$name)) $name='Imported theme '.$id;
+                if (($r['set_is_default']??'')==='1') $this->defaults[]=$id;
+                $name=self::label($r['set_name']??'')?:'Imported theme '.$id;
                 $values=[];
                 foreach (['set_view_options','set_theme_editor_data','set_css_variables'] as $field)
                     self::options(self::map($r[$field]??null),$values);
@@ -152,9 +181,14 @@ final class ThemeBackup {
                 };
             }
             return null;
-        });
-        ensure($this->sets,'No theme records. Check the prefix and SQL backup.');
+    }
+    private function finishSettings(): void {
         $this->report['sourceThemes']=count($this->sets);
+        ksort($this->languageCounts,SORT_NUMERIC);
+        arsort($this->languageCounts,SORT_NUMERIC);
+        $lang=(int)(getenv('CX_LANGUAGE_ID')?:array_key_first($this->languageCounts));
+        foreach ($this->localizedNames[$lang]??[] as $id=>$title)
+            if (isset($this->sets[$id])) $this->sets[$id]['name']=$title;
         foreach ($this->fields as $id=>$field) {
             $set=$field['set'];
             $this->settings[$set]??=[];
@@ -254,16 +288,53 @@ final class ThemeBackup {
             ensure(!$root || !str_starts_with(nativePathKey($path),nativePathKey($root)),'Use a logo folder separate from the SQL backup.');
             $this->extract($path,$prefix,$version);
         });
+        $this->prepare($root);
+        return atomic(fn()=>$this->save($version,$apply,false),!$apply);
+    }
+
+    /** Prepare a bounded, non-executable theme projection before the import transaction. */
+    public function prepare(?string $root,?string $sourceDigest=null): string {
+        $this->finishSettings();
+        if ($root!==null && !galleryGdReady()) $root=null;
+        $hash=hash_init('sha256');
+        $branding=$sourceDigest!==null?$this->localBranding($sourceDigest):[];
         // Decode files before taking the write lock. Temporary SQLite storage
         // bounds memory when many designs include private artwork.
         $stage=new PDO('sqlite:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+        $this->prepared=$stage;
         $stage->exec('CREATE TABLE candidates(id INTEGER PRIMARY KEY,data TEXT)');
         $insert=$stage->prepare('INSERT INTO candidates VALUES(?,?)');
         foreach ($this->sets as $id=>$set) {
             $design=$this->design($id,$root);
-            if ($design) $insert->execute([$id,json_encode($design,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)]);
+            if (!$design) continue;
+            if ($this->defaults===[$id] && $branding) {
+                $design=array_replace($design,$branding);
+            }
+            $json=json_encode($design,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+            hash_update($hash,$id.':'.hash('sha256',$json));
+            $insert->execute([$id,$json]);
         }
-        return atomic(function() use ($apply,$version,$stage) {
+        return hash_final($hash);
+    }
+
+    // A locally maintained logo or banner may be absent from the SQL export.
+    // Require a server-side file pinned to the exact source and sole default.
+    private function localBranding(string $digest): array {
+        $file=dataDir().'/import-branding.json';
+        if (!is_file($file) || is_link($file) || filesize($file)>6000000) return [];
+        $config=json_decode((string)file_get_contents($file),true,5);
+        if (!is_array($config) || !is_string($config['source']??null) ||
+            !hash_equals($digest,$config['source']) || $this->defaults!==[$config['theme']??null]) return [];
+        $out=[];
+        foreach (['logo','banner'] as $key) if (is_string($config[$key]??null)) $out[$key]=artwork($config[$key]);
+        if (in_array($config['layout']??'', ['classic','midnight'],true)) $out['layout']=$config['layout'];
+        return $out;
+    }
+
+    /** Runs inside the caller's transaction, including rollback-only previews. */
+    public function save(string $version,bool $apply,bool $activate=false): array {
+            $stage=$this->prepared;
+            ensure($stage!==null,'Prepare the theme designs first.');
             $count=value('SELECT count(*) FROM themes');
             foreach ($stage->query('SELECT * FROM candidates ORDER BY id') as $row) {
                 $id=$row['id'];
@@ -281,6 +352,21 @@ final class ThemeBackup {
                     add('theme_fields',['theme'=>$local,'name'=>'art_logo_key','value'=>substr(hash('sha256',$design['logo']),0,16)]);
                     $this->report['logos']++;
                 }
+                if (!empty($design['banner'])) {
+                    add('theme_fields',['theme'=>$local,'name'=>'art_banner','value'=>$design['banner']]);
+                    add('theme_fields',['theme'=>$local,'name'=>'art_banner_key','value'=>substr(hash('sha256',$design['banner']),0,16)]);
+                }
+                if ($this->defaults===[$id]) {
+                    $this->report['defaultName']=$name;
+                    if ($activate) {
+                        // Only a successful activation on an initial import
+                        // retires the installer choices. Keep every design editable.
+                        query('UPDATE themes SET enabled=0,revision=revision+1 WHERE enabled=1 AND id<>?',[$local]);
+                        query('UPDATE themes SET enabled=1 WHERE id=?',[$local]);
+                        syncDefaultTheme($local);
+                        $this->report['activated']=true;
+                    }
+                }
                 add('legacy',['kind'=>'theme-design','source_id'=>(string)$id,'local_id'=>$local,
                     'original'=>json_encode(['version'=>$version,'mapped'=>$design['mapped'],'adjusted'=>$design['adjusted']],JSON_THROW_ON_ERROR)]);
                 $this->report['mappedSettings']+=$design['mapped'];
@@ -288,7 +374,6 @@ final class ThemeBackup {
                 $this->report['themes']++;
             }
             if ($this->report['themes']) add('audit',['actor'=>null,'event'=>'Staged '.$this->report['themes'].' private theme designs','created'=>time()]);
-            return ['status'=>$apply?'imported privately':'preview only','version'=>$version]+$this->report;
-        },!$apply);
+            return ['status'=>$apply?($activate?'imported':'imported privately'):'preview only','version'=>$version]+$this->report;
     }
 }

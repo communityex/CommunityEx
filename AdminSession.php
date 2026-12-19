@@ -30,15 +30,17 @@ final class AdminSession {
         return adminSection($route) && !in_array($route,['events','gallery','clubs','courses','polls','blog-editor','club-edit','club-members'],true);
     }
 
-    public static function prompt(): never {
+    public static function prompt(string $route): never {
         global $me;
         header('X-Robots-Tag: noindex, nofollow');
         header('Content-Language: '.cxLocale());
         $title=cxHtml('Administrator sign-in');
+        $next=['imports'=>'Import forums','migration'=>'Migration review'];
         echo '<!doctype html><html lang="'.cxLocale().'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'.
             '<title>'.$title.'</title><link rel="stylesheet" href="theme.css"></head><body><main class="wrap narrow"><section class="card pad stack">'.
             '<h1>'.$title.'</h1><p><strong>'.esc($me['name']).'</strong></p><p>'.cxHtml('Confirm your password to open administration for 20 minutes.').'</p>'.
-            form('admin-unlock').'<label>'.cxHtml('Password').'<input type="password" name="password" maxlength="512" required autocomplete="current-password" autofocus></label>'.
+            form('admin-unlock').(isset($next[$route])?'<input type="hidden" name="destination" value="'.$route.'"><strong>'.cxHtml($next[$route]).'</strong>':'').
+            '<label>'.cxHtml('Password').'<input type="password" name="password" maxlength="512" required autocomplete="current-password" autofocus></label>'.
             '<button class="primary">'.cxHtml('Open administration').'</button></form><a href="./">'.cxHtml('Back to forums').'</a>'.
             actionBtn('logout',0,'Sign out').'</section></main></body></html>';
         exit;
@@ -68,7 +70,10 @@ final class AdminSession {
         self::rotate();
         Assurance::event('admin-unlock',$uid);
         $_SESSION['admin_grant']=['id'=>$uid,'version'=>$me['version'],'at'=>time()];
-        redirectTo('?p=admin');
+        // Only the known internal destination can change the post-unlock landing page.
+        redirectTo(match($_POST['destination']??'') {
+            'imports'=>'?p=imports','migration'=>'?p=migration',default=>'?p=admin'
+        });
     }
 
     private static function rotate(): void {

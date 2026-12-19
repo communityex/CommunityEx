@@ -10,12 +10,63 @@ function onlinePolicy(): string {
 function onlineWindow(): int {
     return function_exists('onlineMinutes')?onlineMinutes():15;
 }
+function importedDirectoryPolicy(): string {
+    $mode=setting('imported_directory','private');
+    return in_array($mode,['members','public'],true)?$mode:'private';
+}
+
+// An imported picture can accompany an already-readable contribution without
+// opening the member's full profile or allowing raw file downloads.
+function importedPortraitVisible(int $id): bool {
+    global $me,$boards;
+    if ($id<=1 || !$boards || setting('imported_portraits','0')!=='1') return false;
+    $mode=importedDirectoryPolicy();
+    if ($mode!=='public' && !($mode==='members' && $me)) return false;
+    $scope=implode(',',array_map('intval',array_keys($boards)));
+    // The same author may appear in many posts. Keep this lookup within
+    // one HTTP request and its current board permissions.
+    static $visible=[];
+    $key=$scope.':'.$id;
+    if (PHP_SAPI!=='cli' && isset($visible[$key])) return $visible[$key];
+    return $visible[$key]=(bool)value("SELECT 1 FROM users WHERE id=? AND blocked=0 AND listed=0 AND password IS NULL
+        AND email IS NOT NULL AND public_stats=1 AND instr(name,'@')=0
+        AND EXISTS(SELECT 1 FROM legacy WHERE kind='members' AND local_id=users.id)
+        AND EXISTS(SELECT 1 FROM posts p JOIN topics t ON t.id=p.topic WHERE p.author=users.id
+            AND p.hidden=0 AND t.hidden=0 AND t.archived=0 AND t.board IN ($scope))
+        AND ".importedDirectoryScope(),[$id]);
+}
+
+// Only source groups explicitly present in the original member list can
+// contribute a name. An unknown primary group or concealed group fails closed.
+function importedDirectoryScope(): string {
+    if (!value("SELECT 1 FROM imports WHERE source='mysql-backup'")) return '1';
+    $groups=[];
+    foreach (query("SELECT local_id,original FROM legacy WHERE kind='groups'") as $row) {
+        $g=json_decode($row['original'],true,32)['original']??[];
+        if (($g['g_hide_from_list']??'')==='0' && ($g['g_view_board']??'')==='1') $groups[]=(int)$row['local_id'];
+    }
+    if (!$groups) return '0=1';
+    $ids=implode(',',$groups);
+    return "EXISTS (SELECT 1 FROM membership WHERE membership.user=users.id AND main=1 AND team IN ($ids))";
+}
+
 function onlineAdminField(): void {
     echo '<label>'.cxHtml('Who’s online').'<select name="online_visibility">'.
         options(['all'=>cxText('Members and guest count'),'members'=>cxText('Members only'),'off'=>cxText('Off')],onlinePolicy()).
         '</select></label>';
+    echo '<label>Imported display names<select name="imported_directory">'.
+        options(['private'=>'Administrators only','members'=>'Signed-in members','public'=>'Everyone'],importedDirectoryPolicy()).
+        '</select><small>Private profiles, blocked accounts and email-like names stay hidden.</small></label>';
+    echo box('imported_portraits','Show imported author photos and activity cards',setting('imported_portraits','0')==='1').
+        '<small>Uses the directory audience. Cards show only the display name, photo and topics the reader can already access.</small>';
 }
 function saveOnlinePolicy(): void {
+    if (isset($_POST['imported_directory'])) {
+        $mode=field('imported_directory',10);
+        ensure(in_array($mode,['private','members','public'],true),'Invalid member directory setting.');
+        configure('imported_directory',$mode);
+        configure('imported_portraits',isset($_POST['imported_portraits'])?'1':'0');
+    }
     if (!isset($_POST['online_visibility'])) return;
     $mode=field('online_visibility',10);
     ensure(in_array($mode,['all','members','off'],true),'Invalid visibility setting.');
@@ -58,25 +109,48 @@ function touchOnlineGuest(): void {
     }
     $_SESSION['guest_refresh']=$now+60;
 }
-function onlinePanel(bool $directory=false): void {
+// A backup can carry a last visit just minutes before migration. For imported
+// profiles, only a visit after the import completed counts as local activity.
+function visibleActivityScope(int $now,bool $day): string {
+    $since=$now-($day?86400:60*onlineWindow());
+    return "listed=1 AND blocked=0 AND public_stats=1 AND seen>$since AND seen<=$now
+        AND (seen>(SELECT COALESCE(MAX(completed),0) FROM imports)
+             OR NOT EXISTS(SELECT 1 FROM legacy WHERE kind='members' AND local_id=users.id))";
+}
+function onlinePanel(bool $directory=false,bool $home=false): void {
+    global $admin,$route;
+    // The forum front page has a single summary above the board list even
+    // when member statistics are absent or the sidebar stacks on mobile.
+    if (!$directory && !$home && ($route??'')==='home') return;
     $mode=onlinePolicy();
     if ($mode==='off') return;
     $minutes=onlineWindow();
-    $since=time()-60*$minutes;
-    $scope='listed=1 AND blocked=0 AND public_stats=1 AND seen>?';
-    $count=(int)value("SELECT COUNT(*) FROM users WHERE $scope",[$since]);
+    $now=time();
+    $since=$now-60*$minutes;
+    $scope=visibleActivityScope($now,true);
+    $counts=one("SELECT COUNT(*) active,COUNT(CASE WHEN seen>? THEN 1 END) recent FROM users WHERE $scope",[$since]);
     $guests=$mode==='all'?(int)value("SELECT COUNT(*) FROM limits WHERE bucket GLOB 'online:*' AND expires>?",[$since+3600]):0;
-    echo '<section class="card pad highlights community-panel"><h2>'.icon('globe').cxHtml('Who’s online').'</h2>'.
-        '<p class="muted">'.cxHtml('Active in the last {minutes} minutes',['minutes'=>$minutes]).'</p>'.
-        '<p><b>'.cxHtml('Members').'</b> '.$count;
+    echo '<section class="presence card" aria-label="'.cxHtml('Who’s online').'"><div class="presence-line">'.
+        '<a class="presence-title" href="?p=members&amp;filter=online">'.cxHtml('Who’s online').'</a>'.
+        '<span><b>'.cxHtml('Members').'</b> '.(int)$counts['recent'];
     if ($mode==='all') echo ' · <b>'.cxHtml('Guests').'</b> '.$guests;
-    echo '</p>';
+    echo '</span><span class="muted">'.cxHtml('Active in the last {minutes} minutes',['minutes'=>$minutes]).'</span></div>'.
+        '<div class="presence-line"><a class="presence-day" href="?p=members&amp;filter=active">'.cxHtml('Active in 24h').
+        ' <strong>'.(int)$counts['active'].'</strong> '.icon('next',14).'</a>';
     if (!$directory) {
         $names=[];
-        foreach (rows("SELECT id,name FROM users WHERE $scope ORDER BY seen DESC,id DESC LIMIT 8",[$since]) as $r)
+        foreach (rows("SELECT id,name FROM users WHERE $scope ORDER BY seen DESC,id DESC LIMIT 6") as $r)
             $names[]='<a href="?p=member&amp;id='.(int)$r['id'].'">'.esc($r['name']).'</a>';
-        if ($names) echo '<p>'.implode(' · ',$names).'</p>';
-        echo '<a class="more" href="?p=members&amp;filter=online">'.cxHtml('Online members').icon('next',14).'</a>';
+        if ($names) echo '<span class="presence-names">'.implode(' · ',$names).'</span>';
+    }
+    echo '</div>';
+    // The admin flag is set by AdminSession::resolve after the separate sign-in.
+    // Never fetch names or add private history to either public count.
+    if ($admin && ($directory || $home) && value('SELECT 1 FROM imports LIMIT 1')) {
+        $unlisted=value("SELECT COUNT(*) FROM users WHERE listed=0 AND blocked=0 AND public_stats=1
+            AND seen>? AND seen<=? AND EXISTS(SELECT 1 FROM legacy WHERE kind='members' AND local_id=users.id)",[$now-86400,$now]);
+        echo '<div class="presence-private muted">'.icon('lock',14).' '.cxHtml('Imported').' · '.cxHtml('Unlisted').
+            ' · '.cxHtml('Active in 24h').' <strong>'.(int)$unlisted.'</strong></div>';
     }
     echo '</section>';
 }

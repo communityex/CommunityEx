@@ -67,7 +67,9 @@ ini_set('session.use_strict_mode','1');
 ini_set('session.use_only_cookies','1');
 ini_set('session.use_trans_sid','0');
 $secure=(!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS']!=='off') || getenv('CX_HTTPS')==='1';
-session_name($secure?'__Host-communityex':'communityex');
+// Cookies are shared across localhost ports. Keep parallel local installations independent.
+$localCookie=PHP_SAPI==='cli-server' && getenv('CX_LOCAL_ONLY')==='1' ? (string)getenv('CX_LOCAL_COOKIE') : '';
+session_name($secure?'__Host-communityex':(preg_match('/^communityex[A-Za-z0-9]{1,24}$/D',$localCookie)?$localCookie:'communityex'));
 session_set_cookie_params(['path'=>'/','secure'=>$secure,'httponly'=>true,'samesite'=>'Lax']);
 $sessions=dataDir().'/sessions';
 if (!is_dir($sessions) && !@mkdir($sessions,0700) && !is_dir($sessions)) {
@@ -86,9 +88,11 @@ session_save_path($sessions);
 if (!session_start()) {http_response_code(503);exit('Session storage unavailable.');}
 if (Assurance::expired($_SESSION,time())) sessionFor(null);
 // Background transport must not extend a member's authenticated session.
+$importPoll=($_SERVER['REQUEST_METHOD']??'')==='POST' && ($_POST['action']??'')==='import-job-status'
+    && in_array($_GET['p']??'',['','home','imports'],true);
 $backgroundChat=($_GET['p']??'')==='chat-poll' || in_array($_POST['action']??'',['chat-read','chat-typing'],true)
     || (($_POST['action']??'')==='chat-call' && ($_POST['command']??'')==='status');
-if (!$backgroundChat) $_SESSION['touched']=time();
+if (!$backgroundChat && !$importPoll) $_SESSION['touched']=time();
 $_SESSION['csrf']??=bin2hex(random_bytes(32));
 $me=null; $boards=[]; $admin=$staff=false; $scope='0'; $site='CommunityEx';
 function refreshViewer(): void {
@@ -110,13 +114,14 @@ function member(): int {
     ensure($me,'Sign in to continue.',403);
     return $me['id'];
 }
-function board(int $id,bool $writing=false): array {
+function board(int $id,bool $writing=false,bool $reply=false): array {
     global $boards,$staff;
     ensure(isset($boards[$id]),'Forum not found.',404);
     $b=$boards[$id];
     if ($writing) {
         member();
         ensure(!in_array($b['kind'],['category','redirect'],true) && (!$b['readonly']||$staff),'This forum is read only.',403);
+        ensure($b[$reply?'can_reply':'can_start']??true,'Your group cannot post here.',403);
     }
     return $b;
 }
@@ -124,7 +129,7 @@ function topic(int $id,bool $writing=false): array {
     global $staff;
     $t=one('SELECT * FROM topics WHERE id=?',[$id]);
     ensure($t && (!$t['hidden'] || $staff),'Topic not found.',404);
-    board($t['board'],$writing);
+    board($t['board'],$writing,true);
     if ($writing) ensure(!$t['archived'] && (!$t['locked']||$staff),'This topic is closed.',403);
     return $t;
 }
@@ -213,17 +218,25 @@ try {
     if (getenv('CX_LOCAL_ONLY')==='1') ensure($loopback,'This installation is local only.',403);
     Assurance::startup($secure);
     $requestPath=FriendlyUrls::requestPath($_SERVER);
+    $importPoll=$importPoll && $requestPath==='';
     if ($requestPath==='' && ($_GET['p']??'')==='setup') {
         ensure(!Assurance::restricted(),'Browser setup is off.',403);
         require_once __DIR__.'/SetupWeb.php';
         setupWeb();
     }
-    $db=connect();
+    // Reject unauthenticated polls before touching a potentially busy file.
+    // The normal account, admin grant, network and CSRF checks still run.
+    if ($importPoll) ensure(isset($_SESSION['uid'],$_SESSION['admin_grant']) && is_string($_POST['csrf']??null)
+        && hash_equals($_SESSION['csrf'],$_POST['csrf']),'Refresh and sign in to administration again.',403);
+    $sqlitePoll=$importPoll && DatabaseConfig::driver()==='sqlite';
+    $db=connect(importPoll:$sqlitePoll);
     checkClientNetwork();
     UiLanguage::start($secure,substr($_SERVER['SCRIPT_NAME'],0,-strlen('index.php')));
-    expireTimedBans();
-    if (value('SELECT 1 FROM import_credentials WHERE expires<=? LIMIT 1',[time()]))
-        query('DELETE FROM import_credentials WHERE expires<=?',[time()]);
+    if (!$importPoll) {
+        expireTimedBans();
+        if (value('SELECT 1 FROM import_credentials WHERE expires<=? LIMIT 1',[time()]))
+            query('DELETE FROM import_credentials WHERE expires<=?',[time()]);
+    }
     if ($requestPath==='' && ($_GET['p']??'')==='paypal-webhook') PayPalCheckout::webhook($secure);
     if ($requestPath==='' && ($_GET['p']??'')==='stripe-webhook') StripeCheckout::webhook($secure);
     $friendly=setting('friendly_urls','0')==='1';
@@ -237,7 +250,7 @@ try {
     if (in_array($route,['login','register'],true)) forumBaseCsp(challengeCsp($route));
     if ($_SERVER['REQUEST_METHOD']!=='POST') {
         Assurance::gate($route,false);
-        if (in_array($_SERVER['REQUEST_METHOD'],['GET','HEAD'],true) && AdminSession::promptFor($route)) AdminSession::prompt();
+        if (in_array($_SERVER['REQUEST_METHOD'],['GET','HEAD'],true) && AdminSession::promptFor($route)) AdminSession::prompt($route);
         maintenanceGate($route);
     }
     if (in_array($route,['oauth-continue','oauth-return'],true)) {
@@ -255,7 +268,16 @@ try {
         $action=field('action',40);
         Assurance::gate($action,true);
         if ($action==='admin-unlock' || $action==='admin-lock') AdminSession::change($action,Traffic::address($_SERVER['REMOTE_ADDR']));
+        $importTransport=str_starts_with($action,'import-upload-') || in_array($action,['import-job-status','import-job-preview','import-job-apply'],true);
+        if ($importTransport) ensure($admin,'Administrator access required.',403);
         maintenanceGate($action,true);
+        if ($importTransport) {
+            $reply=str_starts_with($action,'import-upload-')?ImportUpload::handle($action):ImportJobs::handle($action);
+            header('Content-Type: application/json; charset=UTF-8');
+            header('Cache-Control: private, no-store');
+            echo json_encode($reply,JSON_THROW_ON_ERROR|JSON_HEX_TAG);
+            exit;
+        }
         $target=(int)field('id',16,false);
         $remote=Traffic::address($_SERVER['REMOTE_ADDR']);
         if ($action==='language-pick') {
@@ -298,7 +320,12 @@ try {
             DownloadApprovals::prepare($target);
         }
         // Migration controls its own transaction, including rollback of a preview.
-        if (in_array($action,['import-preview','import-apply'],true)) redirectTo(adminImportAction($action));
+        // The plain form follows the same background path when JavaScript is unavailable.
+        if (in_array($action,['import-preview','import-apply'],true)) {
+            ensure($admin,'Administrator access required.',403);
+            ImportJobs::handle($action==='import-preview'?'import-job-preview':'import-job-apply');
+            redirectTo('?p=imports');
+        }
         // The provider request must never hold the forum write transaction.
         if (in_array($action,['commerce-portal','commerce-subscribe'],true)) billingLaunch($action,$target);
         if ($action==='commerce-paypal') hostedPaymentLink(PayPalCheckout::start($target,member()),
@@ -365,6 +392,10 @@ try {
         serveGalleryFile($id,param('size','photo'));
     }
     if ($route==='preview') postImageOrPreview($id);
+    if ($route==='signature-image') {
+        privateSignatureImage($id,true);
+        throw new Problem('File unavailable.',404);
+    }
     if ($route==='file') download($id);
     if ($route==='downloads' && array_key_exists('external',$_GET)) ExternalPackages::redirect($id,param('external'));
     if ($route==='jump') redirectTo(postUrl($id));
@@ -373,10 +404,19 @@ try {
     render($route,$id);
 } catch (Throwable $e) {
     ob_clean();
+    // SQLite may also report extended BUSY/LOCKED codes. Only a retryable
+    // response is safe here because authorization may still be incomplete.
+    if (!empty($sqlitePoll) && $e instanceof PDOException && in_array(((int)($e->errorInfo[1]??0)) & 255,[5,6],true)) {
+        http_response_code(503);
+        header('Retry-After: 2');
+        header('Content-Type: application/json; charset=UTF-8');
+        echo json_encode(['error'=>'Database busy. Retry the status check shortly.']);
+        exit;
+    }
     $status=$e instanceof Problem ? (int)$e->getCode() : 500;
     if ($status<400 || $status>599) $status=422;
     if ($status===500) error_log('CommunityEx: request failed in '.basename($e->getFile()).' at line '.$e->getLine());
-    if (isset($db) && $db instanceof PDO && $_SERVER['REQUEST_METHOD']==='POST') {
+    if (!$importPoll && isset($db) && $db instanceof PDO && $_SERVER['REQUEST_METHOD']==='POST') {
         $label=in_array($action??'',['login','second','register','activate','confirm','password','admin-unlock','admin-lock'],true)?$action:'write';
         try {Assurance::event($label,(int)($me['id']??0),0,$status>=500?'error':'denied');}
         catch (Throwable) {error_log('CommunityEx: unable to seal request outcome.');}
@@ -385,7 +425,7 @@ try {
     http_response_code($status);
     header('X-Robots-Tag: noindex, nofollow');
     $msg=$e instanceof Problem ? $e->getMessage() : 'Something went wrong. Please try again.';
-    if (uploadResponse($action??'') || in_array($action??'',['attachment-chunk','attachment-cancel'],true)) {
+    if ($importPoll || uploadResponse($action??'') || str_starts_with($action??'','import-job-') || str_starts_with($action??'','import-upload-') || in_array($action??'',['attachment-chunk','attachment-cancel'],true)) {
         header('Content-Type: application/json; charset=UTF-8');
         echo json_encode(['error'=>mb_substr($msg,0,200)],JSON_INVALID_UTF8_SUBSTITUTE);
         exit;

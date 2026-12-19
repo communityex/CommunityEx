@@ -21,7 +21,19 @@ function attachmentGroups(string $kind,array $ids): array {
     return $groups;
 }
 function attachments(string $kind,int $id): void {
-    renderAttachmentList($kind,attachmentGroups($kind,[$id])[$id]??[]);
+    global $admin;
+    $files=attachmentGroups($kind,[$id])[$id]??[];
+    if ($kind==='download' && !$admin && listingOnly($id)) {
+        foreach ($files as $file) {
+            if ($file['root']!=='screenshots' || !postImageType($file['name'])) continue;
+            $size=linkedSize($file);
+            if (!$size || $size>GALLERY_IMPORT_LIMIT) continue;
+            $url='?p=preview&amp;id='.$file['id'];
+            echo '<a class="thumbnail" href="'.$url.'"><img loading="lazy" alt="" src="'.$url.'"></a>';
+        }
+        return;
+    }
+    renderAttachmentList($kind,$files);
 }
 function renderAttachmentList(string $kind,array $files): void {
     global $staff;
@@ -76,10 +88,20 @@ function catalogPage(int $id): void {
             array_intersect_key($d,array_flip(['id','title','collection','author','updated','hits']))]);
         echo '<article class="card pad"><div class="muted">'.personLink($d).' · '.cxHtml('Updated').' '.ago($d['updated']).' · '.number_format($d['hits']).' '.cxHtml('downloads').'</div>';
         if ($d['hidden'] || $d['paid']) echo '<p class="notice">'.cxHtml('Restricted listing. Review access before publishing.').'</p>';
+        if (!$d['hidden'] && !$d['paid']) {
+            $stats=one("SELECT COUNT(*) total,COUNT(CASE WHEN kind='review' THEN 1 END) reviews,
+                AVG(rating) average FROM feedback WHERE download=? AND state='published'",[$id]);
+            if ($stats['total']) {
+                echo '<div class="row tools">';
+                if ($stats['average']!==null) echo '<a class="badge" href="?p=downloads&amp;id='.$id.'&amp;filter=review#feedback">★ '.number_format((float)$stats['average'],1).'/5</a>';
+                echo '<a href="?p=downloads&amp;id='.$id.'&amp;filter=review#feedback">'.cxHtml('Reviews').' · '.number_format($stats['reviews']).'</a>'.
+                    '<a href="?p=downloads&amp;id='.$id.'&amp;filter=comment#feedback">'.cxHtml('Comments').' · '.number_format($stats['total']-$stats['reviews']).'</a></div>';
+            }
+        }
         if ($d['version']) echo '<p class="badge">'.cxHtml('Version').' '.esc($d['version']).'</p>';
         attachments('download',$id);
         ExternalPackages::render($d);
-        echo '<div class="body">'.bodyHtml($d['description']).'</div>';
+        echo '<div class="body">'.bodyHtml($d['description'],videosOnly:true).'</div>';
         if ($d['topic']) {
             $topic=one('SELECT board,hidden FROM topics WHERE id=?',[$d['topic']]);
             if ($topic && isset($boards[$topic['board']]) && !$topic['hidden']) echo '<p><a class="more" href="?p=topic&amp;id='.$d['topic'].'">'.cxHtml('Join the discussion').' →</a></p>';
@@ -99,10 +121,17 @@ function catalogPage(int $id): void {
     $pages=pageCount(value("SELECT COUNT(*) FROM downloads WHERE $cond",$params));
     pagination($pages,'Top');
     $list=rows("SELECT id,title,collection,version,updated,hits,hidden,paid FROM downloads WHERE $cond ORDER BY updated DESC,id DESC LIMIT ".(PAGE+1)." OFFSET $offset",$params);
+    $ratings=[];
+    $visible=array_column(array_filter($list,static fn($d)=>!$d['hidden'] && !$d['paid']),'id');
+    if ($visible) {
+        $ids=implode(',',array_map('intval',$visible));
+        $ratings=array_column(rows("SELECT download,AVG(rating) average FROM feedback WHERE state='published' AND rating IS NOT NULL AND download IN ($ids) GROUP BY download"),'average','download');
+    }
     echo '<div class="card list">';
     if (!$list) echo '<p class="empty">'.cxHtml('No downloads found.').'</p>';
     foreach(array_slice($list,0,PAGE) as $d) {
         echo '<a class="line row" href="?p=downloads&amp;id='.$d['id'].'"><span class="tile">'.icon('layers').'</span><div class="grow"><b>'.esc($d['title']).'</b> '.esc($d['version']);
+        if (isset($ratings[$d['id']])) echo ' <span class="badge">★ '.number_format((float)$ratings[$d['id']],1).'/5</span>';
         if ($d['hidden'] || $d['paid']) echo '<span class="badge">'.cxHtml('Restricted').'</span>';
         echo '<div class="muted">'.esc($collections[$d['collection']]['name']).' · '.number_format($d['hits']).' '.cxHtml('downloads').'</div></div><span class="muted">'.ago($d['updated']).'</span></a>';
     }

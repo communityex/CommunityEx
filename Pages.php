@@ -6,7 +6,7 @@ function boardChoices(): array {
     global $boards,$staff;
     $out=[];
     foreach ($boards as $id=>$b) {
-        if (in_array($b['kind'],['category','redirect']) || ($b['readonly'] && !$staff)) continue;
+        if (in_array($b['kind'],['category','redirect']) || ($b['readonly'] && !$staff) || !($b['can_start']??true)) continue;
         $prefix=$b['parent']?$boards[$b['parent']]['name'].' / ':'';
         $out[$id]=$prefix.$b['name'];
     }
@@ -83,9 +83,16 @@ function homePage(): void {
     if ($sidebar!=='') echo '<div class="columns">';
     ?><div class="stack"><?php
     if ($midnight && !$sky) featureBanner();
+    onlinePanel(home:true);
     echo addonRender('home.top');
     if ($boards) boardList();
-    else echo '<section class="card pad"><h2>'.($admin?'Set up your community':'No visible forums yet').'</h2><p>'.($admin?'Create a category and a discussion forum, or use the command-line importer before adding any forums.':'Check back later or sign in to see member areas.').'</p><a class="btn primary" href="?p='.($admin?'admin':'login').'">'.($admin?'Manage forums':'Sign in').'</a></section>';
+    elseif (AdminSession::eligible() && !Assurance::restricted() && AdminImport::ready()) {
+        echo '<section class="card pad"><h2>Set up your community</h2><p>Import an existing forum before adding members or discussions, or start with a new forum.</p>'.
+            '<div class="tools"><a class="btn primary" href="?p=imports">'.cxHtml('Import forums').'</a>'.
+            '<a class="btn soft" href="?p=admin#form">Create a forum</a></div></section>';
+    } else {
+        echo '<section class="card pad"><h2>'.($admin?'Set up your community':'No visible forums yet').'</h2><p>'.($admin?'Create a category and a discussion forum.':'Check back later or sign in to see member areas.').'</p><a class="btn primary" href="?p='.($admin?'admin':'login').'">'.($admin?'Manage forums':'Sign in').'</a></section>';
+    }
     ?></div><?php if ($sidebar!=='') echo $sidebar.'</div>';
 }
 function forumBoardPage(int $id,string $title): void {
@@ -205,7 +212,7 @@ function discussion(int $id): void {
     $t=topic($id);
     $b=$boards[$t['board']];
     $managed=PostApprovals::managed($t);
-    $write=$me && !$managed && !$t['archived'] && ($staff || (!$t['locked'] && !$b['readonly']));
+    $write=$me && !$managed && !$t['archived'] && ($b['can_reply']??true) && ($staff || (!$t['locked'] && !$b['readonly']));
     $tools='';
     if ($me && !$managed) {
         foreach (['follow'=>['Follow','Following','bell'],'bookmark'=>['Save','Saved','save']] as $action=>[$off,$on,$glyph]) {
@@ -265,6 +272,7 @@ function discussion(int $id): void {
         <?php renderAttachmentList('post',$files[$pid]??[]);
         echo addonRender('post.footer',['post'=>$p]);
         if ($signatures && !$p['hidden'] && $p['signature']!==null) echo profileSignatureHtml($p['signature']);?>
+        <?php if ($signatures && !$p['hidden'] && !empty($p['author']) && $p['author']===($me['id']??null)) echo privateSignatureImage($p['author']);?>
         <div class="tools postbar">
         <?php foreach ($likes as $like) echo '<span class="badge">'.esc($like['label']).' '.$like['n'].'</span>';
         if (!$p['hidden'] && !$t['hidden'] && !$managed) echo addonRender('post.actions',['post'=>$p,'topic'=>$t]);
@@ -345,6 +353,18 @@ function peoplePage(string $route,int $id): void {
         echo '</div>';
     } elseif ($route==='member') {
         $u=one('SELECT * FROM users WHERE id=?',[$id]);
+        if ($u && !visibleProfile($id) && importedPortraitVisible($id)) {
+            // Deliberately separate from a claimed member's profile. This
+            // projection cannot display private fields, links or account tools.
+            echo '<section class="card pad stack"><header class="row profile-photo">'.avatar($u['name'],$id).'<h1>'.esc($u['name']).'</h1></header>';
+            echo '<h2>'.cxHtml('Recent topics').'</h2>';
+            foreach (rows("SELECT t.id,t.title,MAX(p.created) recent FROM posts p JOIN topics t ON t.id=p.topic
+                WHERE p.author=? AND p.hidden=0 AND t.hidden=0 AND t.archived=0 AND t.board IN ($scope)
+                GROUP BY t.id,t.title ORDER BY recent DESC,t.id DESC LIMIT 12",[$id]) as $item)
+                echo '<a class="line row" href="?p=topic&amp;id='.$item['id'].'"><b class="grow">'.esc($item['title']).'</b><small>'.ago($item['recent']).'</small></a>';
+            echo '</section>';
+            return;
+        }
         ensure($u && ($admin || ($me['id']??0)===$id || ($u['listed'] && !$u['blocked'])),'Profile unavailable.',404);
         $count=value("SELECT COUNT(*) FROM posts p JOIN topics t ON t.id=p.topic WHERE p.author=? AND p.hidden=0 AND t.hidden=0 AND t.board IN ($scope)",[$id]);
         echo '<section class="card pad narrow"><div class="row">'.avatar($u['name'],$id).'<h1>'.esc($u['name']).'</h1></div>';
@@ -357,7 +377,7 @@ function peoplePage(string $route,int $id): void {
             $identity=profileIdentity($id);
             if ($identity['signature_visible']) echo profileSignatureHtml($identity['signature']);
         }
-        if ($me && $id===$me['id']) echo '<a class="btn soft" href="?p=settings">'.cxHtml('Edit profile').'</a>';
+        if ($me && $id===$me['id']) echo privateSignatureImage($id).'<a class="btn soft" href="?p=settings">'.cxHtml('Edit profile').'</a>';
         elseif ($me && $u['listed'] && $u['password'] && !$u['blocked']) echo '<a class="btn primary" href="?p=compose&amp;id='.$id.'">'.cxHtml('Send message').'</a>';
         achievementProfile($id);
         if ($admin) echo ' <a class="btn soft" href="?p=admin-members&amp;id='.$id.'">'.cxHtml('Manage account').'</a>';
@@ -367,20 +387,45 @@ function peoplePage(string $route,int $id): void {
     } else {
         $q=param('q');
         $filter=param('filter');
-        if ($filter==='online') ensure(onlinePolicy()!=='off','Page not found.',404);
-        $onlineLink=$filter!=='online' && onlinePolicy()!=='off'?'<a class="btn soft" href="?p=members&amp;filter=online">'.cxHtml('Who’s online').'</a>':'';
-        titleBar(cxText(match($filter){'online'=>'Online members','staff'=>'Staff directory',default=>'Members'}),$onlineLink);
-        if ($filter==='online') onlinePanel(true);
+        $activity=in_array($filter,['online','active'],true);
+        $showActivity=onlinePolicy()!=='off';
+        if ($activity) ensure($showActivity,'Page not found.',404);
+        $links='';
+        if ($activity) $links='<a class="btn soft" href="?p=members">'.cxHtml('Members').'</a>';
+        elseif ($showActivity) $links='<a class="btn soft" href="?p=members&amp;filter=online">'.cxHtml('Who’s online').'</a>'.
+            '<a class="btn soft" href="?p=members&amp;filter=active">'.cxHtml('Active in 24h').'</a>';
+        titleBar(cxText(match($filter){'online'=>'Online members','active'=>'Active in 24h','staff'=>'Staff directory',default=>'Members'}),$links);
+        if ($activity) onlinePanel(directory:true);
         echo '<form class="row filters"><input name="p" value="members" type="hidden"><input type="hidden" name="filter" value="'.esc($filter).'"><input type="search" name="q" aria-label="'.cxHtml('Find a member').'" placeholder="'.cxHtml('Find a member').'" value="'.esc($q).'"><button class="primary">'.cxHtml('Find').'</button></form>';
-        $where=($admin?'':'listed=1 AND blocked=0 AND ').'instr(lower(name),lower(?))';
-        if ($filter==='online') $where.=' AND listed=1 AND blocked=0 AND public_stats=1 AND seen>'.(time()-60*onlineMinutes());
+        $where='instr(lower(name),lower(?))';
+        if ($activity) $where.=' AND '.visibleActivityScope(time(),$filter==='active');
+        elseif (!$admin) {
+            $mode=importedDirectoryPolicy();
+            $names=$mode==='public' || ($mode==='members' && $me && empty($me['blocked']));
+            // Directory entries for unclaimed imports are names only. Never expose
+            // a profile, an account that opted out, or a blocked member here.
+            $where.=$names?" AND blocked=0 AND (listed=1 OR (password IS NULL AND public_stats=1 AND instr(name,'@')=0
+                AND EXISTS(SELECT 1 FROM legacy WHERE kind='members' AND local_id=users.id) AND ".importedDirectoryScope()."))":" AND listed=1 AND blocked=0";
+        }
         if ($filter==='staff') $where.=" AND role IN ('admin','moderator')";
-        $pages=pageCount(value("SELECT COUNT(*) FROM users WHERE $where",[$q]));
+        $order=$activity?'seen DESC,id DESC':'name';
+        $count=(int)value("SELECT COUNT(*) FROM users WHERE $where",[$q]);
+        $pages=pageCount($count);
+        echo '<div class="row tools muted"><span>'.cxHtml('Members').' · '.number_format($count).'</span>';
+        if (!$activity && ($me['role']??'')==='admin') echo '<a href="?p=admin-members">'.cxHtml('Manage members').'</a>';
+        echo '</div>';
         pagination($pages,'Top');
-        $members=rows("SELECT id,name,joined,listed,role,blocked,public_stats FROM users WHERE $where ORDER BY name LIMIT ".(PAGE+1)." OFFSET $offset",[$q]);
+        $members=rows("SELECT id,name,joined,listed,role,blocked,public_stats FROM users WHERE $where ORDER BY $order LIMIT ".(PAGE+1)." OFFSET $offset",[$q]);
         echo '<section class="card list">';
         if (!$members) echo '<p class="empty">'.cxHtml('No members found.').'</p>';
         foreach (array_slice($members,0,PAGE) as $u) {
+            if (!$admin && !$u['listed']) {
+                $card=importedPortraitVisible($u['id']);
+                echo '<div class="line row">'.($card?avatar($u['name'],$u['id']):'').'<b class="grow">'.
+                    ($card?'<a href="?p=member&amp;id='.$u['id'].'">'.esc($u['name']).'</a>':esc($u['name'])).
+                    '</b><span class="badge">'.cxHtml('Imported').'</span></div>';
+                continue;
+            }
             echo '<a class="line row" href="?p=member&amp;id='.$u['id'].'">'.avatar($u['name'],$u['id']).'<b class="grow">'.esc($u['name']).'</b><span class="badge">'.($u['blocked']?cxHtml('Blocked'):(!$u['listed']?cxHtml('Unlisted'):cxHtml($u['role']))).'</span>'.($u['public_stats']?'<span class="muted">'.cxHtml('Joined').' '.siteDate('M Y',$u['joined']).'</span>':'').'</a>';
         }
         echo '</section>';pagination($pages);

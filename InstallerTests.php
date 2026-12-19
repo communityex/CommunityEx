@@ -9,9 +9,10 @@ function installerTests(string $dir): void {
     $root=realpath($root);
     $files=['console.php','router.php','UpgradeEngine.php','ChatSchema.php','Installer.php','SetupWeb.php','Database.php','Languages.php','Online.php','Import.php','Capture.php','Backup.php',
         'Media.php','MediaTransfer.php','ExternalPackages.php','OtherForums.php','AccountActivation.php','EmailSettings.php','NativeStorage.php','ProtectedStorage.php','StorageBudgets.php','Storage.php','UploadTypes.php','Content.php',
-        'Events.php','Source.php','ContentImport.php','DumpReader.php','schema.sql','Accounts.sql','Activation.sql',
+        'Events.php','Source.php','ContentImport.php','DumpReader.php','Embeds.php','Seo.php','ReadableUrls.php','schema.sql','Accounts.sql','Activation.sql',
         'Content.sql','Events.sql','Themes.sql','NativeStorage.sql','MediaSizes.sql','Gallery.sql','Clubs.sql','Blogs.sql','Courses.sql','ClubImport.php','Feedback.sql','Commerce.sql','Achievements.sql','Participation.sql','Participation.php','Privacy.sql','Statuses.sql','Assurance.sql','Moderation.sql','DownloadTrends.php','DownloadsDaily.sql','Payments.sql','TimedBans.sql','SiteControls.sql','PostImages.sql','RssImport.sql','RssSchedules.sql','DownloadFollows.sql','GroupAccess.sql','GroupLimits.sql','NotificationMail.sql','PasswordImport.sql','Billing.sql','ProfileIdentity.sql','PayPal.sql','CommerceImport.sql','Donations.sql','Gallery.php','ProfileIdentity.php','GroupLimits.php','Assurance.php','Feedback.php','PublishingLimits.php','theme.css','app.js','editor.js',
         'editor.css','panels.css','theme-studio.css','theme-studio.js','admin.css','gallery.css','gallery.js','chat.css','chat.js',
+        'import.js','ForumRoot.php','ImportMediaHints.php','ImportArchive.php','ImportUpload.php','ImportJobs.php','import-worker.php','AdminImports.php',
         'VoiceNotes.php','TurnRelay.php','VoiceCalls.php','similar-topics.js','voice-notes.js','turn-relay.js','voice-calls.js','addons.css','landscape.svg','mark.svg'];
     foreach (['Database*.php','Mysql*.php','Pg*.php','Group*.php','InvisionGroupLimits.php','*Schema.sql'] as $pattern) {
         foreach (glob(__DIR__.'/'.$pattern) as $file) {

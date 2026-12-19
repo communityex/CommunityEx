@@ -53,8 +53,9 @@ final class GuestMemberStats {
         [$revision,$ttl]=$eligible?self::policy():['off',0];
         if ($ttl && ($cached=self::read($revision,$ttl,$now))!==null)
             return ['total'=>$cached['total'],'active'=>$cached['active']];
-        $result=one('SELECT COUNT(*) total,COUNT(CASE WHEN seen>=? THEN 1 END) active
-            FROM users WHERE listed=1 AND blocked=0 AND public_stats=1',[$now-86400]);
+        $active=visibleActivityScope($now,true);
+        $result=one("SELECT COUNT(*) total,COUNT(CASE WHEN $active THEN 1 END) active
+            FROM users WHERE listed=1 AND blocked=0 AND public_stats=1");
         if ($ttl) self::publish($result,$revision,$now);
         return $result;
     }

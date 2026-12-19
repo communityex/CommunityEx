@@ -1,5 +1,11 @@
 # Theme data from an offline backup
 
+## During a web import
+
+**Administration → Import forums** converts supported Invision design settings alongside the forum. Preview the theme count and default. **Use the original default theme** activates one identifiable default after you apply. All other designs remain private. **Skip all theme imports** lets you defer design work. Enable GD and fileinfo in the worker and select the approved forum root for supported logo files. Review the artwork and any missing assets in **Appearance**. Unavailable templates, arbitrary CSS and executable code are excluded. A converted design may need visual adjustments.
+
+## Standalone import
+
 The optional `theme-backup` command creates disabled designs in **Administration → Appearance**. Your default theme and existing member choices remain unchanged. Use a private rehearsal installation and back up its database first.
 
 ```sh

@@ -1,17 +1,82 @@
 <?php
 declare(strict_types=1);
 
-/**
- * Only the server operator can supply a backup. The web form selects a name from
- * one private inbox and can never pass a path, DSN or URL to a converter.
- */
+// Translate the intersection of view and read permissions. A wildcard covers
+// only mapped groups here. Public access requires separate source evidence.
+function restoreImportedForumRights(): array {
+    $public=restorePublicImportedBoards();
+    $groups=[];$starters=[];$responders=[];
+    foreach (rows("SELECT source_id,local_id,original FROM legacy WHERE kind='groups'") as $row) {
+        $g=json_decode($row['original'],true,32,JSON_THROW_ON_ERROR)['original']??[];
+        if (($g['g_view_board']??null)!=='1' || (int)$row['source_id']===2) continue;
+        $key=$row['source_id'];
+        $groups[$key]=(int)$row['local_id'];
+        if (($g['g_post_new_topics']??'1')==='1') $starters[$key]=true;
+        // A split own/other reply rule cannot grant unrestricted replies.
+        if (($g['g_reply_own_topics']??'1')==='1' && ($g['g_reply_other_topics']??'1')==='1') $responders[$key]=true;
+    }
+    $resolve=static function(?string $field) use($groups): array {
+        if ($field==='*') return $groups;
+        if (!preg_match('/^,?[1-9][0-9]*(?:,[1-9][0-9]*)*,?$/D',$field??'')) return [];
+        return array_intersect_key($groups,array_flip(explode(',',trim($field,','))));
+    };
+    $grants=[];$writes=[];
+    foreach (rows("SELECT b.id,b.access,b.kind,b.parent,l.original FROM boards b JOIN legacy l ON l.kind='forums' AND l.local_id=b.id") as $row) {
+        $record=json_decode($row['original'],true,32,JSON_THROW_ON_ERROR);
+        $acl=$record['acl']??[];
+        if (($acl['safeBranch']??false)!==true) continue;
+        $allow=$resolve($acl['visible']);
+        $label=$row['kind']==='category';
+        if (!$label) $allow=array_intersect_key($allow,$resolve($acl['readable']));
+        $id=(int)$row['id'];
+        if (!$allow) continue;
+        if ($row['access']==='admin') {
+            // A public branch that failed ancestry validation stays closed.
+            if (!empty($acl['guest'])) continue;
+            $grants[$id]=$allow;
+            query("UPDATE boards SET access='groups',readonly=1 WHERE id=?",[$id]);
+            foreach ($allow as $team) add('grants',['board'=>$id,'team'=>$team]);
+            query("UPDATE topics SET hidden=1 WHERE board=? AND hidden=0 AND (archived=1 OR created<=0 OR created>? OR board IN (SELECT id FROM boards WHERE kind='category'))",[$id,time()]);
+            query("UPDATE posts SET hidden=1 WHERE topic IN (SELECT id FROM topics WHERE board=?) AND hidden=0 AND (created<=0 OR created>?)",[$id,time()]);
+        }
+        if ($label) continue;
+        $new=array_values(array_intersect_key($allow,$resolve($acl['topics']),$starters));
+        $reply=array_values(array_intersect_key($allow,$resolve($acl['replies']),$responders));
+        $writes[$id]=['new'=>$new,'reply'=>$reply];
+        if ($new || $reply) {
+            query('UPDATE boards SET readonly=0 WHERE id=?',[$id]);
+        }
+    }
+    configure('source_board_writes',json_encode($writes,JSON_THROW_ON_ERROR));
+    return ['public'=>$public,'groups'=>count($grants),'admin'=>(int)value("SELECT COUNT(*) FROM boards WHERE access='admin'")];
+}
+
+require_once __DIR__.'/ImportJobs.php';
+require_once __DIR__.'/ImportArchive.php';
+require_once __DIR__.'/ImportUpload.php';
+require_once __DIR__.'/ForumRoot.php';
+require_once __DIR__.'/ImportMediaHints.php';
+
+// Converters only receive a copy of an eligible private inbox entry. Media
+// directories are selected separately and must be authorized by the operator.
 final class AdminImport {
+    public static function profiles(): array {
+        $dir=dataDir().'/media-sources';
+        if (is_link($dir) || !is_dir($dir)) return [];
+        $names=[];
+        foreach (glob($dir.'/*.json',GLOB_NOSORT)?:[] as $file) {
+            $name=basename($file,'.json');
+            if (preg_match('/^[a-z][a-z0-9_-]{0,31}$/D',$name) && !is_link($file) && is_file($file)) $names[$name]=$name;
+        }
+        ksort($names);
+        return $names;
+    }
     public const PLATFORMS=[
         'smf'=>'Simple Machines Forum 2', 'mybb'=>'MyBB 1.8', 'xenforo'=>'XenForo 2',
         'phpbb'=>'phpBB 3', 'invision4'=>'Invision Community 4', 'invision5'=>'Invision Community 5'
     ];
     private const PREFIX=['smf'=>'smf_','mybb'=>'mybb_','xenforo'=>'xf_','phpbb'=>'phpbb_','invision4'=>'','invision5'=>''];
-    private const MISSING='Choose an available SQL or gzip backup in the private import inbox.';
+    private const MISSING='Choose an available SQL backup or archive from the private import inbox.';
     private const FORMAT='Invalid or incomplete backup. Match the file format to .sql or .sql.gz and export binary fields as hexadecimal.';
     private const CHANGED='The backup or snapshot changed. Run a new preview.';
     private const FAILED='Import validation failed. Check the platform, table prefix and backup format. Use the command line for detailed diagnostics.';
@@ -45,7 +110,7 @@ final class AdminImport {
     }
 
     private static function candidate(string $inbox,string $name): ?array {
-        if (!preg_match('/^[a-z0-9][a-z0-9 _.-]{0,90}\.sql(?:\.gz)?$/iD',$name)) return null;
+        if (!preg_match('/^[a-z0-9][a-z0-9 _.-]{0,90}\.(?:sql(?:\.gz)?|tar\.gz|tgz)$/iD',$name)) return null;
         $path=$inbox.DIRECTORY_SEPARATOR.$name;
         if (is_link($path) || realpath($path)!==$path || !is_file($path)) return null;
         $st=@lstat($path);
@@ -69,13 +134,15 @@ final class AdminImport {
 
     // Validate CRC and end-of-stream for each gzip member. gzopen alone also
     // accepts plain bytes and can return SQL from a truncated gzip archive.
-    private static function validateGzip(?InflateContext &$stream,string $bytes): void {
+    private static function validateGzip(?InflateContext &$stream,string $bytes,bool $archive,int &$expanded): void {
         while ($bytes!=='') {
             $stream??=inflate_init(ZLIB_ENCODING_GZIP);
             $before=inflate_get_read_len($stream);
             $text=@inflate_add($stream,$bytes,ZLIB_SYNC_FLUSH);
             $consumed=inflate_get_read_len($stream)-$before;
-            ensure(is_string($text) && !str_contains($text,"\0") && $consumed>0,self::FORMAT);
+            ensure(is_string($text) && ($archive || !str_contains($text,"\0")) && $consumed>0,self::FORMAT);
+            $expanded+=strlen($text);
+            if ($archive) ensure($expanded<=34359738368,'The tar archive exceeds the 32 GiB expanded size limit. Choose the individual SQL file.');
             if (inflate_get_status($stream)===ZLIB_STREAM_END) $stream=null;
             $bytes=substr($bytes,$consumed);
         }
@@ -98,7 +165,9 @@ final class AdminImport {
             $failure='Cannot stage a private copy. Check free disk space and data folder permissions.';
             ensure($copy,$failure);
             try {
-                $gzip=str_ends_with(strtolower($name),'.gz');
+                $archive=(bool)preg_match('/\.(?:tar\.gz|tgz)$/iD',$name);
+                $gzip=$archive || str_ends_with(strtolower($name),'.gz');
+                $expanded=0;
                 $stream=null;
                 $digest=hash_init('sha256');
                 $size=0;
@@ -108,9 +177,10 @@ final class AdminImport {
                     ensure(is_string($chunk) && ($chunk!=='' || feof($handle)),self::CHANGED);
                     if ($chunk==='') break;
                     if (!$size) ensure($gzip===str_starts_with($chunk,"\x1f\x8b"),self::FORMAT);
-                    if ($gzip) self::validateGzip($stream,$chunk);
+                    if ($gzip) self::validateGzip($stream,$chunk,$archive,$expanded);
                     else ensure(!str_contains($chunk,"\0"),self::FORMAT);
                     $size+=strlen($chunk);
+                    if ($size%1048576===0) ImportJobs::progress('Checking backup',$size,$opened['size']);
                     ensure($size<=$opened['size'],self::CHANGED);
                     ensure(@fwrite($copy,$chunk)===strlen($chunk),$failure);
                     hash_update($digest,$chunk);
@@ -133,6 +203,7 @@ final class AdminImport {
                 if (preg_match('/^[A-Za-z]+\.jsonl?$/D',$name)) @unlink($snapshot.'/'.$name);
             @rmdir($snapshot);
         }
+        if (is_file($work.'/copy.tar.gz')) @unlink($work.'/copy.tar.gz');
         if (is_file($work.'/copy.sql')) @unlink($work.'/copy.sql');
         @rmdir($work);
     }
@@ -146,7 +217,7 @@ final class AdminImport {
         return $state;
     }
 
-    public static function run(string $action): string {
+    public static function request(string $action): array {
         $uid=self::administrator();
         ensure(($_SERVER['REQUEST_METHOD']??'')==='POST' && isset($_SESSION['csrf']) && is_string($_POST['csrf']??null)
             && hash_equals($_SESSION['csrf'],$_POST['csrf']),'Form expired. Reload and try again.',403);
@@ -155,31 +226,125 @@ final class AdminImport {
         ensure(self::ready(),'Use an empty installation with only the original administrator and registration closed.',409);
         $apply=$action==='import-apply';
         $state=self::preview();
+        $choose=isset($_POST['owner_review']) || isset($_POST['owner_choice']);
         unset($_SESSION['forum_import']);
-        if ($apply) {
+        if ($apply || $choose) {
             ensure($state && hash_equals($state['ticket'],field('ticket',64,false)) && hash_equals($state['digest'],field('digest',64,false)),
                 'This preview expired or was replaced. Run a new preview.',409);
-            ensure(($_POST['confirm']??null)==='on','Confirm the private import after reviewing the preview.');
             // The browser cannot substitute the source or change converter options.
             $platform=$state['platform'];
             $name=$state['name'];
             $prefix=$state['prefix'];
+            $root=$state['root']??'';
+            $auto=false;
+            $options=$state['options']??[];
+            if ($apply) {
+                ensure(!$choose && (empty($state['ownerConflict']) || isset($options['owner'])),
+                    'Choose what to do with the matching account and review the preview first.',409);
+                ensure(($_POST['confirm']??null)==='on','Confirm the private import after reviewing the preview.');
+            } else {
+                $decision=$_POST['owner_choice']??'';
+                ensure(!empty($state['ownerConflict']) && in_array($decision,['separate','link'],true),
+                    'Choose how to handle the matching account.');
+                ensure($decision!=='link' || !empty($state['ownerConflict']['id']),'This account cannot be linked.',409);
+                $options['owner']=$decision==='link';
+            }
         } else {
+            $options=['rights'=>($_POST['source_rights']??'')==='on',
+                'navigation'=>($_POST['restore_navigation']??'')==='on',
+                'portraits'=>($_POST['show_portraits']??'')==='on',
+                'directory'=>($_POST['directory_names']??'')==='on','feedback'=>($_POST['approved_feedback']??'')==='on','activate'=>($_POST['activate_theme']??'')==='on',
+                'events'=>($_POST['public_events']??'')==='on','themes'=>!isset($_POST['skip_themes'])];
             $platform=field('platform',20);
-            ensure(isset(self::PLATFORMS[$platform]),'Choose a supported forum platform.');
+            ensure($platform==='auto' || isset(self::PLATFORMS[$platform]),'Choose a supported forum platform.');
             $name=field('backup',100);
+            $root=field('forum_root',1024,false);
+            $mode=field('file_source',16,false);
+            ensure(in_array($mode,['','auto','folder','remote','later'],true),'Choose a file source.');
+            if ($mode==='auto') {$root='';$options['detect_root']=true;}
+            if (in_array($mode,['auto','folder'],true)) {
+                $strategy=field('file_strategy',16,false);
+                ensure(in_array($strategy,['','link','copy'],true),'Choose how to use the original folders.');
+                if ($strategy==='copy') $options['copy_local']=true;
+            }
+            if ($mode==='later') $root='';
+            if ($mode==='remote') {
+                $root='';
+                $profiles=self::profiles();
+                foreach (STORAGE as $kind=>$_) {
+                    $nameForLibrary=field('remote_'.$kind,32,false);
+                    if ($nameForLibrary==='') continue;
+                    ensure(isset($profiles[$nameForLibrary]),'Select an approved media profile.');
+                    $options['remote'][$kind]=$nameForLibrary;
+                }
+                ensure(!empty($options['remote']),'Install and select at least one private media profile.');
+            }
             $prefix=field('prefix',64,false);
             ensure(preg_match('/^[A-Za-z0-9_]*$/D',$prefix),'Use letters, digits and underscores for the table prefix.');
-            if ($prefix==='') $prefix=isset($_POST['unprefixed'])?'':self::PREFIX[$platform];
+            $auto=$prefix==='' && !isset($_POST['unprefixed']);
+            if ($prefix==='') $prefix=isset($_POST['unprefixed'])?'':(self::PREFIX[$platform]??'');
         }
         ensure(self::inbox()!==null,self::MISSING);
+        ensure(isset(self::choices()[$name]),self::MISSING);
+        return compact('uid','platform','name','prefix','root','apply','auto','options')+[
+            'version'=>(int)$_SESSION['version'],'state'=>($apply || $choose)?$state:null
+        ];
+    }
+
+    // Matching is opt-in and limited to one eligible account. Never identify
+    // the owner by a display name, a privileged group, or a numeric ID alone.
+    public static function ownerMatch(string $snapshot,int $uid,bool $detect=false): array {
+        $owner=one("SELECT email FROM users WHERE id=1 AND role='admin' AND blocked=0");
+        if ($detect && (!$owner || $uid!==1 || empty($owner['email']))) return [];
+        ensure($owner && $uid===1 && !empty($owner['email']),'Only the installer account may link its history.',403);
+        $email=emailFor($owner['email']);
+        $match=null;
+        foreach (readLines($snapshot.'/members.jsonl') as $r) {
+            if (strtolower(trim((string)($r['email']??'')))!==$email) continue;
+            $name=trim((string)($r['name']??''));
+            if ($match || (int)$r['id']<=0 || !validName($name) || !empty($r['banned']) || !empty($r['validating']) || !empty($r['spammer'])) {
+                if ($detect) return ['unavailable'=>true];
+                throw new Problem('The matching account is ambiguous or ineligible. Keep the accounts separate.',409);
+            }
+            $match=['id'=>(int)$r['id'],'name'=>$name];
+        }
+        if ($detect && $match===null) return [];
+        ensure($match!==null,'No matching owner email. Run a new preview to keep the installer login separate.',409);
+        return $match;
+    }
+
+    // Recheck the grant against the database at execution and again inside
+    // the write transaction. The command-line worker never opens a web session.
+    private static function authorized(int $uid,int $version): bool {
+        return !Assurance::restricted() && (bool)value("SELECT 1 FROM users WHERE id=? AND version=? AND blocked=0 AND role='admin'",[$uid,$version]);
+    }
+
+    public static function execute(array $job): array {
+        ['uid'=>$uid,'version'=>$version,'platform'=>$platform,'name'=>$name,'prefix'=>$prefix,
+            'root'=>$root,'apply'=>$apply,'state'=>$state]=$job;
+        ensure(self::authorized($uid,$version),'Administrator access required.',403);
+        ensure(self::ready(),'Import requires an empty installation with registration closed.',409);
+        ensure((!$apply && $platform==='auto' || isset(self::PLATFORMS[$platform])) && is_string($prefix) && preg_match('/^[A-Za-z0-9_]{0,64}$/D',$prefix),self::FAILED);
+        if ($apply) ensure($state && $state['uid']===$uid && $state['version']===$version
+            && $state['expires']>time() && $state['name']===$name && $state['platform']===$platform
+            && $state['prefix']===$prefix && ($state['root']??'')===$root,self::CHANGED,409);
         $work=realpath(dataDir()).DIRECTORY_SEPARATOR.'.import-'.bin2hex(random_bytes(16));
         ensure(@mkdir($work,0700),'Cannot create private import workspace.');
         register_shutdown_function(static fn()=>self::cleanup($work));
         try {
-            $source=self::copySource($name,$work.'/copy.sql');
-            if ($apply) ensure(hash_equals($state['source'],$source),self::CHANGED,409);
+            ImportJobs::progress('Checking backup');
+            $archive=(bool)preg_match('/\.(?:tar\.gz|tgz)$/iD',$name);
+            $path=$work.($archive?'/copy.tar.gz':'/copy.sql');
+            $source=self::copySource($name,$path);
+            if ($state) ensure(hash_equals($state['source'],$source),self::CHANGED,409);
+            $selection=ImportArchive::inspect($path,$platform,!empty($job['auto'])?null:$prefix,$prefix,$archive?$work.'/copy.sql':null);
+            [$prefix,$databases]=$selection;
+            if ($platform==='auto') $platform=$selection[2];
+            $options=$job['options']??[];
+            $hints=$root!=='' || !empty($options['detect_root'])?new ImportMediaHints():null;
+            $themes=null;
             $snapshot=$work.'/snapshot';
+            ImportJobs::progress('Reading SQL');
             require_once __DIR__.'/Import.php';
             require_once __DIR__.'/Capture.php';
             require_once __DIR__.'/Backup.php';
@@ -189,44 +354,119 @@ final class AdminImport {
             ob_start();
             try {
                 if (str_starts_with($platform,'invision')) {
-                    $inventory=(new Backup())->convert(substr($platform,-1),$work.'/copy.sql',$snapshot,$prefix);
+                    if (!empty($options['themes'])) {
+                        require_once __DIR__.'/ThemeBackup.php';
+                        $themes=new ThemeBackup();
+                    }
+                    $inventory=(new Backup())->convert($platform==='invision'?'auto':substr($platform,-1),$work.'/copy.sql',$snapshot,$prefix,$hints,$themes);
                     $review=$inventory['review']??[];
                 } else {
-                    $inventory=(new OtherForums($platform,$prefix))->convert($work.'/copy.sql',$snapshot);
+                    $inventory=(new OtherForums($platform,$prefix,$hints))->convert($work.'/copy.sql',$snapshot);
                     $review=$inventory['skipped']??[];
                 }
                 $manifest=file_get_contents($snapshot.'/manifest.json');
-                $files=json_decode($manifest,true,32,JSON_THROW_ON_ERROR)['files'];
-            } catch (Throwable) {
+                $metadata=json_decode($manifest,true,32,JSON_THROW_ON_ERROR);
+                $files=$metadata['files'];
+                if ($platform==='invision') $platform='invision'.$metadata['version'];
+                ensure(isset(self::PLATFORMS[$platform]),self::FAILED);
+            } catch (Throwable $error) {
+                if ($error instanceof Problem && $error->getMessage()===Backup::NEED_VERSION) throw $error;
                 throw new Problem(self::FAILED,422);
             } finally {ob_end_clean();}
             $digest=hash('sha256',$manifest);
-            if ($apply) ensure(hash_equals($state['digest'],$digest),self::CHANGED,409);
+            if ($state) ensure(hash_equals($state['digest'],$digest),self::CHANGED,409);
             ensure(!empty($files['forums']['rows']),'The backup has no discussion forums.');
 
+            ImportJobs::progress('Checking media folders');
+            if (!$state && !empty($options['detect_root'])) {
+                $selection=ForumRoot::detect($platform,$snapshot,$hints?->paths()??[]);
+                $root=$selection['root']??'';
+                $plan=$selection['plan']??[];
+            } else $plan=$root===''?[]:ForumRoot::plan($platform,$root,$snapshot,$hints?->paths()??[]);
+            if ($apply) ensure($plan===($state['plan']??[]),self::CHANGED,409);
+            $themeDigest=$themes?->prepare($plan['uploads']??null,$metadata['inputSha256']??null)??'';
+            if ($apply) ensure($themeDigest===($state['themeDigest']??''),self::CHANGED,409);
+            ImportJobs::progress($apply?'Importing records':'Validating records');
             // The second authorization and emptiness checks share the write lock
             // with the import. A concurrent setup action cannot be overwritten.
-            $guard=static function(string $actual) use($uid,$digest,$apply,$platform): void {
-                ensure(self::administrator()===$uid && self::ready() && hash_equals($digest,$actual),self::CHANGED,409);
+            $guard=static function(string $actual) use($uid,$version,$digest,$apply,$platform,$root,$plan): void {
+                ensure(self::authorized($uid,$version) && self::ready() && hash_equals($digest,$actual),self::CHANGED,409);
+                if ($root!=='') ForumRoot::apply($platform,$root,$plan);
                 if ($apply) audit($uid,'Imported '.self::PLATFORMS[$platform].' · '.substr($digest,0,16));
             };
             try {
-                $result=(new Migrator())->run($snapshot,!$apply,$guard);
+                // Apply designs and calendar visibility under the same lock and rollback as the data.
+                $invision=str_starts_with($platform,'invision');
+                // Missing choice means that only a rollback preview is allowed.
+                // Never offer linking for adapters without Invision's status checks.
+                $ownerConflict=self::ownerMatch($snapshot,$uid,true);
+                if (!$invision && $ownerConflict) $ownerConflict=['unsupported'=>true];
+                $owner=null;
+                if ($invision && !empty($options['owner'])) {
+                    ensure($ownerConflict,'No matching owner email. Run a new preview.',409);
+                    ensure(isset($ownerConflict['id']),'The matching account is ambiguous or ineligible.',409);
+                    $owner=$ownerConflict;
+                }
+                if ($state) ensure(($state['ownerConflict']??[])===$ownerConflict,self::CHANGED,409);
+                if ($apply && $ownerConflict) ensure(isset($options['owner']) && $options['owner']===($state['options']['owner']??null),
+                    'Choose what to do with the matching account and review the preview first.',409);
+                if ($apply) ensure(($state['extras']['owner']??null)===$owner,self::CHANGED,409);
+                $finish=static function() use($platform,$apply,$themes,$options,$owner,$invision,$state,$plan): array {
+                    $copyLocal=!empty($options['copy_local']);
+                    ensure(!$copyLocal || $plan,'No approved local libraries to copy. Select the original forum folder.',409);
+                    $remote=ImportJobs::remotePlan($copyLocal?array_fill_keys(array_keys($plan),null):($options['remote']??[]));
+                    if ($state) ensure(($state['extras']['remote']??[])===$remote,self::CHANGED,409);
+                    $rights=$invision && !empty($options['rights'])?restoreImportedForumRights():null;
+                    $navigation=$invision && !empty($options['navigation'])?restoreImportedNavigation():null;
+                    $designs=$themes?->save(substr($platform,-1),$apply,!empty($options['activate']));
+                    $public=str_starts_with($platform,'invision') && !empty($options['events'])?restorePublicCalendar():0;
+                    $events=(int)value('SELECT COUNT(*) FROM events WHERE source_id IS NOT NULL');
+                    $feedback=[];
+                    if (str_starts_with($platform,'invision') && !empty($options['feedback'])) {
+                        require_once __DIR__.'/Feedback.php';
+                        $feedback=restoreApprovedDownloads();
+                    }
+                    $directory='private';
+                    if (str_starts_with($platform,'invision') && !empty($options['directory'])) {
+                        // Standard guest and member group IDs. Unknown permissions never grant visibility.
+                        foreach (['2'=>'public','3'=>'members'] as $id=>$audience) {
+                            $group=value("SELECT original FROM legacy WHERE kind='groups' AND source_id=?",[(string)$id]);
+                            $g=$group?json_decode($group,true,32)['original']??[]:[];
+                            if (($g['g_view_board']??'')==='1' && ($g['g_use_search']??'')==='1') {
+                                $directory=$audience;
+                                break;
+                            }
+                        }
+                        configure('imported_directory',$directory);
+                        configure('imported_portraits',!empty($options['portraits']) && $directory!=='private'?'1':'0');
+                    }
+                    return compact('designs','public','events','feedback','directory','owner','rights','navigation','remote');
+                };
+                $result=(new Migrator($owner['id']??null))->run($snapshot,!$apply,$guard,$finish);
             } catch (Throwable $error) {
                 if ($error instanceof Problem && in_array($error->getCode(),[403,409],true)) throw $error;
                 throw new Problem(self::FAILED,422);
             }
-            if ($apply) {
-                $_SESSION['notice']='Import complete. Review permissions and file links before opening the site.';
-                return '?p=migration';
-            }
-            $_SESSION['forum_import']=compact('uid','platform','name','prefix','source','digest')+[
-                'version'=>$_SESSION['version'],'ticket'=>bin2hex(random_bytes(24)),'expires'=>time()+900,
+            if ($apply) return ['digest'=>$digest];
+            return compact('uid','platform','name','prefix','source','digest','root','plan','version','databases','options','themeDigest')+[
+                'extras'=>$result['extras'],'ownerConflict'=>$ownerConflict,
+                'ticket'=>bin2hex(random_bytes(24)),'expires'=>time()+3600,
                 'rows'=>$result['rows'],'review'=>array_filter($review+$result['review']),
                 'groupLimits'=>$result['groupLimits']
             ];
-            return '?p=imports#review';
         } finally {self::cleanup($work);}
+    }
+
+    public static function run(string $action): string {
+        $job=self::request($action);
+        ensure(empty($job['options']['remote']) && empty($job['options']['copy_local']),'Use the background worker to copy files.');
+        $result=self::execute($job);
+        if ($job['apply']) {
+            $_SESSION['notice']='Import complete. Review permissions and file links before opening the site.';
+            return '?p=migration';
+        }
+        $_SESSION['forum_import']=$result;
+        return '?p=imports#review';
     }
 }
 
@@ -235,17 +475,112 @@ function adminImportAction(string $action): string {
 }
 
 function adminImportsPage(): void {
-    AdminImport::administrator();
+    $uid=AdminImport::administrator();
     titleBar(cxText('Import forums'),'<a class="btn soft" href="?p=admin">'.cxHtml('Administration').'</a>');
     $ready=AdminImport::ready();
     $files=$ready?AdminImport::choices():[];
-    $state=$ready?AdminImport::preview():null;
+    $job=ImportJobs::current($uid);
+    $busy=in_array($job['status']??'',['queued','running'],true);
+    if (($job['status']??'')==='review') $_SESSION['forum_import']=$job['review'];
+    $roots=$ready?ForumRoot::options():[];
+    $state=$ready && !$busy?AdminImport::preview():null;
+    if (($_GET['review']??'')==='restart') $state=null;
+    $match=$state['ownerConflict']??[];
+    $ask=$match && (!isset($state['options']['owner']) || ($_GET['review']??'')==='account');
     ?>
     <div class="columns admin"><div class="stack">
-    <?php if ($state): ?>
+    <?php if ($ready):?>
+    <section id="import-task" class="card pad stack" data-job="<?=esc($busy?$job['id']:'')?>" data-online="<?=ImportJobs::online()?'1':'0'?>" <?=!$busy && ($job['status']??'')!=='failed'?'hidden':''?>>
+        <h2>Database import</h2>
+        <progress aria-label="Import stage progress" <?=$busy?'':'hidden'?>></progress>
+        <span id="import-phase" role="status"><?=esc($job['error']??$job['stage']??'')?></span>
+        <small id="import-help">The background worker keeps running if you close this tab. Return to Import forums to see the result.</small>
+        <a href="?p=imports" class="more" id="import-refresh">Refresh status</a>
+    </section>
+    <?php endif;?>
+
+    <?php if ($ask): ?>
+    <section class="card pad stack" id="review">
+        <h2>Administrator email found in the backup</h2>
+        <p>No records have been saved. Your current email, password and administrator access will stay with this login.</p>
+        <?php if (isset($match['id'])): ?>
+            <p>The email matches <strong><?=esc($match['name'])?></strong> in the backup. Link the account only if it belongs to you.</p>
+        <?php elseif (!empty($match['unsupported'])): ?>
+            <p>This importer cannot verify the original account’s status. You can continue with separate accounts.</p>
+        <?php else: ?>
+            <p>The email matches multiple accounts or an account that cannot be linked. Keep them separate or check your backup.</p>
+        <?php endif;?>
+        <?=form('import-preview',0,'stack')?>
+            <input type="hidden" name="backup" value="<?=esc($state['name'])?>">
+            <input type="hidden" name="ticket" value="<?=esc($state['ticket'])?>">
+            <input type="hidden" name="digest" value="<?=esc($state['digest'])?>">
+            <input type="hidden" name="owner_review" value="1">
+            <fieldset class="stack"><legend>How should the import handle this match?</legend>
+                <label class="check"><input type="radio" name="owner_choice" value="separate" required>Keep the accounts separate</label>
+                <small>Your installer profile stays as it is. The imported history stays with a separate account without a login or the duplicate email.</small>
+                <?php if (isset($match['id'])): ?>
+                <label class="check"><input type="radio" name="owner_choice" value="link" required>Link my account and history</label>
+                <small>Use the original display name and attach its posts, groups and private conversations to your administrator login.</small>
+                <?php endif;?>
+            </fieldset>
+            <button class="primary">Preview this choice</button>
+        </form>
+        <a class="more" href="?p=imports&amp;review=restart">Change backup or settings</a>
+    </section>
+    <?php else: if ($state): ?>
     <section class="card pad" id="review"><h2><?=cxHtml('Review your preview')?></h2>
     <p><?=esc(AdminImport::PLATFORMS[$state['platform']])?> · <?=esc($state['name'])?> · <?=$state['prefix']!==''?cxHtml('Prefix {name}',['name'=>$state['prefix']]):cxHtml('No prefix')?></p>
     <p><?=cxHtml('Validation passed. No records were saved. This preview expires at {time} UTC.',['time'=>gmdate('H:i',$state['expires'])])?></p>
+    <?php if (($state['databases']??1)>1): ?><p>Found one matching forum among <?=number_format($state['databases'])?> SQL files. Only the matching database is selected.</p><?php endif;?>
+    <?php if (!empty($state['plan'])): ?>
+    <h3>Original media folders</h3><dl>
+    <?php foreach (STORAGE as $key=>$label): ?><dt><?=esc($label)?></dt>
+        <dd><code><?=esc($state['plan'][$key]??'No directory found. Link this library later.')?></code></dd>
+    <?php endforeach;?></dl><p><?=empty($state['options']['copy_local'])?'Use the original files in place.':'Create independent copies and keep the originals untouched.'?> Verify missing files and permissions in File storage after importing.</p>
+    <?php endif;?>
+    <?php $extra=$state['extras']??[]; $designs=$extra['designs']??[];
+    if (!empty($extra['remote'])): ?>
+    <h3>Copy media files</h3>
+    <p>After saving the database, the worker will copy files into private storage. Only complete libraries will be linked.
+        Allow at least <?=number_format(array_sum(array_column($extra['remote'],'expected_bytes'))/1073741824,2)?> GiB plus space for
+        <?=number_format(array_sum(array_column($extra['remote'],'unknown_sizes')))?> files of unknown size.</p>
+    <?php foreach ($extra['remote'] as $kind=>$copy): ?>
+    <p><?=esc(STORAGE[$kind])?> · <?=esc($copy['profile']??'Original folder')?> (<?=esc(strtoupper($copy['protocol']))?>) · <?=number_format($copy['paths'])?> files · <?=number_format($copy['expected_bytes'])?> known bytes · <?=number_format($copy['unresolved'])?> need review</p>
+    <?php if ($copy['protocol']==='ftp'):?><strong>Plain FTP sends credentials and media without encryption.</strong><?php endif;?>
+    <?php endforeach; endif;
+    if (!empty($extra['owner'])): ?>
+    <h3>Installer account</h3><p>Your existing login will become <strong><?=esc($extra['owner']['name'])?></strong> (source member #<?=(int)$extra['owner']['id']?>), including posts, groups and private conversations. Your password and administrator role stay unchanged.</p>
+    <?php elseif ($match): ?>
+    <h3>Installer account</h3><p>The matching account and its history will remain separate from your administrator login.</p>
+    <?php endif; if ($match): ?>
+    <a class="more" href="?p=imports&amp;review=account#review">Change account choice</a>
+    <?php endif; if (isset($extra['rights'])): ?>
+    <h3>Forum access</h3><p><?=$extra['rights']['public']?> public · <?=$extra['rights']['groups']?> group-restricted · <?=$extra['rights']['admin']?> held for administrator review. Counts include categories.</p>
+    <?php endif;
+    if (isset($extra['navigation'])): $nav=$extra['navigation'];?>
+    <h3>Navigation and visibility</h3>
+    <p><?=$nav['links']?> menu entries enabled · <?=$nav['pages']?> public pages · <?=$nav['categories']?> download categories with audience rules.
+    Verify public page contents before applying. File packages require a separate review in Download categories.</p>
+    <?php endif;
+    if ($designs && ($designs['themes'] || $designs['unsupportedThemes'])): ?>
+    <h3>Imported designs</h3>
+    <p><?=number_format($designs['themes'])?> themes · <?=number_format($designs['logos'])?> logos · <?=number_format($designs['unsupportedThemes'])?> unsupported.
+    <?=!empty($designs['activated'])?'New default is '.esc($designs['defaultName']).'. Other designs stay in Administration → Themes until you offer them to members.':'Review private designs under Themes.'?></p>
+    <?php endif; if (!empty($extra['events'])): ?>
+    <h3>Calendar</h3><p><?=number_format($extra['public'])?> public events · <?=number_format($extra['events']-$extra['public'])?> administrator drafts.</p>
+    <?php endif;?>
+    <?php if (str_starts_with($state['platform'],'invision') && !empty($state['options']['directory'])): ?>
+    <p>Imported display names · <?=esc(['public'=>'Guests and members','members'=>'Signed-in members','private'=>'Administrators only'][$extra['directory']])?>. Profiles remain private.</p>
+    <?php if (!empty($state['options']['portraits']) && $extra['directory']!=='private'):?>
+    <p>Author photos and recent topics will use this audience and the reader’s forum permissions.</p>
+    <?php endif;?>
+    <?php elseif (str_starts_with($state['platform'],'invision')): ?>
+    <p>Imported names stay in the administrator directory. Change this in Advanced settings.</p>
+    <?php endif; if (!empty($extra['feedback'])): ?>
+    <h3>Approved download feedback</h3><p><?=number_format($extra['feedback']['review'])?> reviews · <?=number_format($extra['feedback']['comment'])?> comments will follow their download’s visibility.</p>
+    <?php elseif (!empty($state['rows']['downloads']) && str_starts_with($state['platform'],'invision')): ?>
+    <p>Imported feedback will wait for moderation. Change this in Advanced settings.</p>
+    <?php endif;?>
     <?php foreach ($state['rows'] as $kind=>$count): if (!$count) continue; ?>
     <div class="stat row"><span><?=esc(ucfirst(preg_replace('/[A-Z]/',' $0',$kind)))?></span><b><?=number_format($count)?></b></div>
     <?php endforeach; $limits=$state['groupLimits']??null;
@@ -274,31 +609,110 @@ function adminImportsPage(): void {
     <?php endif;?>
     <section class="card pad"><h2><?=cxHtml($state?'Start another preview':'Choose your backup')?></h2>
     <?php if (!$ready):?>
-    <p><?=cxHtml('Imports need an empty installation with registration closed and only its original administrator. Existing communities cannot be merged or overwritten.')?></p>
-    <?php if (value('SELECT 1 FROM imports LIMIT 1')): ?><a class="more" href="?p=migration"><?=cxHtml('Review imported content')?></a><?php endif;?>
-    <?php elseif (!$files):?>
-    <p><?=cxHtml('No eligible backups found. Ask the server operator to put a .sql or .sql.gz backup in the private inbox.')?></p>
+    <?php if (($job['status']??'')==='complete' && value('SELECT 1 FROM imports LIMIT 1')): ?>
+    <p>Import complete. Review forum permissions and file access before opening registration.</p>
+    <?php foreach ($job['media']??[] as $kind=>$report):?>
+    <p><?=esc(STORAGE[$kind])?> · <?=esc($report['status'])?> · <?=number_format($report['copied']??0)?> files copied.
+        <?php if ($report['status']==='review'):?>Source unchanged. Review the private staging folder before retrying.<?php endif;?></p>
+    <?php endforeach;?>
     <?php else:?>
-    <?=form('import-preview')?>
-    <label><?=cxHtml('Source platform')?><select name="platform" required><?=options([''=>cxText('Select a platform')]+AdminImport::PLATFORMS,$state['platform']??'')?></select></label>
-    <label><?=cxHtml('Backup file')?><select name="backup" required><?=options([''=>cxText('Select a backup')]+$files,$state['name']??'')?></select></label>
+    <p><?=cxHtml('Imports need an empty installation with registration closed and only its original administrator. Existing communities cannot be merged or overwritten.')?></p><?php endif;?>
+    <?php if (value('SELECT 1 FROM imports LIMIT 1')): ?><a class="more" href="?p=migration"><?=cxHtml('Review imported content')?></a><?php endif;?>
+    <?php else:?>
+    <?php mediaProfileGuide(); ?>
+    <?=form('import-preview',0,'stack')?>
+    <label><?=cxHtml('Source platform')?><select name="platform" required><?=options(['auto'=>'Detect automatically']+AdminImport::PLATFORMS,'auto')?></select></label>
+    <?php if ($chunk=ImportUpload::chunkSize()): ?>
+    <section id="sql-transfer" class="stack" hidden data-part="<?=$chunk?>" data-budget="<?=ImportUpload::maxSize()?>">
+        <label class="sql-picker"><strong>Upload a database backup</strong>
+            <span>Choose a MySQL or MariaDB export in .sql, .sql.gz, .tar.gz or .tgz format. Large files upload in small pieces.</span>
+            <input type="file" accept=".sql,.sql.gz,.tar.gz,.tgz,.gz" id="sql-file">
+        </label>
+        <div id="sql-progress" hidden>
+            <progress max="100" value="0" aria-label="Backup upload progress"></progress>
+            <div class="row tools"><span class="grow" id="sql-bytes"></span>
+                <button type="button" id="sql-pause" class="btn soft">Pause</button>
+                <button type="button" id="sql-cancel" class="btn soft">Cancel upload</button></div>
+        </div>
+        <span role="status" id="sql-message">After an interruption, select the same file to resume within 24 hours.</span>
+    </section>
+    <noscript>Use JavaScript to upload a file or select a backup from the private inbox below.</noscript>
+    <?php else: ?><p>Browser uploads are disabled. Use the private inbox.</p><?php endif;?>
+    <label><?=cxHtml('Backup file')?><select name="backup" required><?=options([''=>cxText('Select a backup')]+$files,$state['name']??(count($files)===1?array_key_first($files):''))?></select></label>
+    <small id="sql-empty" <?=$files?'hidden':''?>>No eligible backups in the private inbox yet. Upload a file above or ask the server operator to stage one.</small>
+    <label>File source<select name="file_source" id="file-source">
+        <option value="auto">Find files automatically on this server or NAS</option>
+        <option value="folder">Choose the original forum folder</option>
+        <option value="remote">Copy from SFTP, FTPS or FTP</option>
+        <option value="later">Import database only and link files later</option>
+    </select></label>
+    <small id="source-auto">The preview checks approved roots and matches file samples to the backup. Review the selected paths before importing.</small>
+    <fieldset class="stack" id="source-strategy"><legend>Server or NAS files</legend>
+    <label class="check"><input type="radio" name="file_strategy" value="link" checked>Use files in place</label>
+    <small>Keep using the original folders. They must remain accessible to the forum.</small>
+    <label class="check"><input type="radio" name="file_strategy" value="copy">Create new copies</label>
+    <small>Copy referenced files into private storage. Original files are left untouched. Set CX_MEDIA_STAGE on the worker first.</small>
+    </fieldset>
+    <fieldset id="source-remote" class="stack"><legend>Approved remote profiles</legend>
+    <small>SFTP, FTPS and FTP always download copies. Members never connect to the original server.</small>
+    <?php $profiles=AdminImport::profiles();foreach(STORAGE as $kind=>$label):
+        $match=array_filter($profiles,static fn($name)=>$name===$kind || str_ends_with($name,'-'.$kind));?>
+    <label><?=esc($label)?><select name="remote_<?=$kind?>"><?=options([''=>'Skip this library']+$profiles,count($match)===1?reset($match):'')?></select></label>
+    <?php endforeach;?>
+    <small>Each library uses an operator-approved profile. <a href="#media-profile" id="profile-help">Create a profile</a> and refresh this page after installation.</small>
+    </fieldset>
+    <div id="source-folder"><label>Original forum root <span class="muted">Optional</span>
+        <input name="forum_root" type="text" list="forum-roots" maxlength="1024" autocomplete="off"
+            placeholder="Folder containing the uploads directory" value="<?=esc($state['root']??(count($roots)===1?$roots[0]:''))?>">
+    </label>
+    <datalist id="forum-roots"><?php foreach ($roots as $choice):?><option value="<?=esc($choice)?>"></option><?php endforeach;?></datalist>
+    <small>Use one approved folder on this server or a mounted share. The preview checks the source settings, file samples and approved nearby media folders. Leave blank to link files later.</small>
+    <?php if (!$roots):?><small>To approve a parent folder, set <code>CX_FORUM_ROOT</code> or add it to <code>forum-roots.json</code> in the private data folder.</small><?php endif;?>
+    </div>
+    <?php $local=getenv('CX_LOCAL_ONLY')==='1'; ?>
+    <details id="advanced-import"><summary>Advanced settings</summary>
+    <div class="stack">
     <?=input('prefix','Custom table prefix',$state['prefix']??'','text',64,false)?>
-    <small><?=cxHtml('Leave blank for the default prefix. Invision uses no prefix by default.')?></small>
+    <small><?=cxHtml('Leave blank to detect the table prefix automatically.')?></small>
     <?=box('unprefixed','Use no prefix when blank',isset($state) && $state['prefix']==='')?>
-    <button class="primary"><?=cxHtml('Run preview')?></button></form>
+    <fieldset class="stack" id="invision-settings"><legend>Invision</legend>
+    <?=box('directory_names','Match display names to the original search permissions',$state['options']['directory']??$local)?>
+    <small>Uses the standard guest and member groups. Excludes blocked users, hidden primary groups and names containing @. Profiles stay private.</small>
+    <?=box('show_portraits','Show imported author photos and activity cards',$state['options']['portraits']??$local)?>
+    <small>Requires display names above. Only shows authors with readable posts. Photo previews require PHP GD.</small>
+    <?=box('source_rights','Restore supported forum permissions',$state['options']['rights']??$local)?>
+    <small>Guests can read verified public forums immediately. Passwords, clubs and uncertain access rules require administrator review.</small>
+    <?=box('restore_navigation','Restore menus, public pages and download listings',$state['options']['navigation']??$local)?>
+    <small>Use the original guest and group permissions. Review public page contents first. File packages stay restricted until reviewed separately.</small>
+    <?=box('activate_theme','Use the original default theme when available',$state['options']['activate']??$local)?>
+    <small>Supported colours, layout and logos are converted to editable designs. Activating a default hides the other themes until you offer them in Administration → Themes.</small>
+    <?=box('skip_themes','Skip all theme imports',isset($state['options']) && empty($state['options']['themes']))?>
+    <?=box('public_events','Show approved events on public calendars',$state['options']['events']??$local)?>
+    <small>Club events, unknown permissions and schedules needing review stay in administrator drafts. Check the counts before applying.</small>
+    <?=box('approved_feedback','Restore approved reviews, ratings and comments on available downloads',$state['options']['feedback']??$local)?>
+    <small>Feedback follows each download’s audience. Hidden, paid and uncertain items stay in review.</small>
+    </fieldset>
+    </div></details>
+    <button class="primary" id="run-import-preview"><?=cxHtml('Run preview')?></button></form>
+
     <?php endif;?>
-    <p><?=cxHtml('A preview checks relationships and rolls back all imported records. Applying rebuilds the snapshot and checks both hashes. Forums start private and imported accounts have no passwords.')?></p></section>
+    <p>Preview checks relationships and rolls back the import. Applying checks the snapshot again. Forums stay private unless you choose to restore access. If your email is in the backup, you’ll be asked how to handle it.</p></section>
+    <?php endif;?>
     <section class="card pad"><h2><?=cxHtml('What transfers')?></h2>
     <p><?=cxHtml('Simple Machines Forum, MyBB, XenForo and phpBB support experimental core imports of members, groups, forums, topics and posts. Their private messages, themes and permissions require separate migration.')?></p>
     <p><?=cxHtml('Invision 4 and 5 backups can also include private messages, downloads and other supported content. Review the migration guide before selecting a backup. Media files stay in their original storage.')?></p></section>
     <section class="card pad"><h2>Attachments and original files</h2>
-    <p>Keep the matching uploads backup. SQL supplies the links. Copy each original folder tree separately or mount it read-only, then choose its library in <a class="more" href="?p=storage">File storage</a>.</p>
+    <p>Keep a matching files backup. Choose the original forum root above to find the media folders automatically. For other locations, configure each library separately in <a class="more" href="?p=storage">File storage</a>.</p>
     <p>For a private server transfer, the operator can preview <code>php console.php media-copy uploads DEST PROFILE</code>. Use a dedicated SFTP, FTPS or FTP account. Keep credentials outside this form.</p>
     <p>See <code>MEDIA-IMPORT.md</code> for each platform’s folder layout, gallery import and files needing manual review. Check private messages with a participant and an unrelated account before opening access.</p></section>
     </div><aside class="stack"><section class="card pad"><h2><?=cxHtml('Private inbox')?></h2>
-    <p>Create <code>import-inbox</code> inside the private <code>CX_DATA</code> folder, outside the web root. Limit write access to the server operator. Copy a trusted UTF-8 MySQL backup there and remove it after migration.</p>
-    <p>Use plain SQL such as <code>forum.sql</code> or gzip such as <code>forum.sql.gz</code>. All six importers process the entire backup for their supported content.</p></section>
-    <section class="card pad"><h2><?=cxHtml('Larger backups')?></h2><p><?=cxHtml('CommunityEx sets no file size or record count cap. Available disk space, PHP memory and server timeouts still apply. Use the server console for large imports or detailed diagnostics.')?></p>
+    <p>To stage a file directly, create <code>import-inbox</code> inside the private <code>CX_DATA</code> folder, outside the web root. Limit write access to the server operator. Copy a trusted UTF-8 MySQL backup there and remove it after migration.</p>
+    <p>Use <code>.sql</code>, <code>.sql.gz</code>, <code>.tar.gz</code> or <code>.tgz</code>. For archives with several databases, the preview requires exactly one matching forum.</p></section>
+    <section class="card pad"><h2><?=cxHtml('Larger backups')?></h2><p>The command-line importer has no file size or record count cap. Browser transfers respect the private inbox budget, disk space and PHP limits per request.</p>
+    <p>Run the worker to keep long previews and imports outside web server timeouts. Start it from the software directory using the same private data folder.</p>
+    <p><code>php import-worker.php --watch</code></p>
+    <p><?=ImportJobs::online()?'Worker connected.':'Worker offline. Start it before previewing or schedule a regular run with --once.'?></p>
+    <p>After verifying the migration, remove the original backup from the private inbox.</p>
     <p><?=cxHtml('Choose one conversion command and a new private snapshot folder.')?></p>
     <p><code>php console.php other smf forum.sql.gz snapshot</code></p>
     <p>Replace <code>smf</code> with <code>mybb</code>, <code>xenforo</code> or <code>phpbb</code> as needed.</p>

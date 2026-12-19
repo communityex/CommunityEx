@@ -22,7 +22,7 @@ function buildWeb(): void {
     ensure(!$data || !str_starts_with(strtolower($data.DIRECTORY_SEPARATOR),strtolower($root.DIRECTORY_SEPARATOR)), 'Keep the data outside the public folder.');
     $index = "<?php\ndeclare(strict_types=1);\nrequire dirname(__DIR__).'/Forum.php';\n";
     ensure(file_put_contents($web.'/index.php',$index)!==false,'Cannot build entry point.');
-    foreach (['theme.css','app.js','editor.js','editor.css','panels.css','theme-studio.css','theme-studio.js','admin.css','gallery.css','gallery.js','chat.css','chat.js',
+    foreach (['import.js','theme.css','app.js','editor.js','editor.css','panels.css','theme-studio.css','theme-studio.js','admin.css','gallery.css','gallery.js','chat.css','chat.js',
         'similar-topics.js','voice-notes.js','turn-relay.js','voice-calls.js','addons.css','landscape.svg','mark.svg'] as $name) {
         ensure(copy(__DIR__.'/'.$name,$web.'/'.$name),'Cannot build static assets.');
         chmod($web.'/'.$name,0644);
@@ -149,6 +149,8 @@ CommunityEx • PHP forum software
   moderation-import [--apply]                         Stage private warning and report history
   polls-import [--apply]                              Stage historical poll results
   feedback-import [--apply]                           Stage comments and ratings
+  feedback-format [--apply]                           Reformat unchanged imported download feedback
+  signature-preview MEMBER FILE                       Attach a reviewed image to a private signature preview
   notification-mail               Process opt-in email notifications
   rss-refresh                     Poll due RSS subscriptions and publish new topics
   download-history 4|5 FILE [PREFIX] [--apply]         Import UTC daily download totals
@@ -276,6 +278,16 @@ TXT;
             require_once __DIR__.'/Participation.php';
             ensure(in_array(array_slice($args,2),[[],['--apply']],true),'Use polls-import [--apply].');
             echo json_encode(atomic(fn()=>stagePolls(),!isset($args[2])),JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
+            break;
+        case 'signature-preview':
+            ensure(count($args)===4 && ctype_digit($args[2]),'Use signature-preview MEMBER FILE.');
+            stageSignatureImage((int)$args[2],$args[3]);
+            echo "Saved for private review by this member.\n";
+            break;
+        case 'feedback-format':
+            require_once __DIR__.'/Feedback.php';
+            ensure(in_array(array_slice($args,2),[[],['--apply']],true),'Use feedback-format [--apply].');
+            echo json_encode(reformatImportedFeedback(isset($args[2])),JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
             break;
         case 'feedback-import':
             require_once __DIR__.'/Feedback.php';

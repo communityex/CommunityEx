@@ -283,9 +283,13 @@ function siteNavigation(string $route,?array $homepage=null): void {
             foreach (rows("SELECT access,team FROM site_pages WHERE state='published'") as $page)
                 if (siteAccess($page)) {$nav['pages']=['Pages','book'];break;}
         }
+        // Preserve standard destinations missing from the imported menus.
+        // Never suppress one based on a link hidden from this visitor.
+        $imported=$links && setting('imported_navigation')==='1'?implode('',$links):'';
         foreach ($nav as $path=>[$label,$glyph]) {
             $active=$route===$path || ($path==='home' && in_array($route,['board','topic','new'],true));
             $href=$path==='homepage'?'./':'?p='.$path;
+            if ($imported && str_contains($imported,'href="'.$href.'"')) continue;
             echo '<a href="'.$href.'"'.($active?' aria-current="page"':'').'>'.icon($glyph,17).cxHtml($label).'</a>';
         }
     }
@@ -443,4 +447,86 @@ function linkMenuParents(): int {
         query('UPDATE menu_items SET parent=? WHERE id=?',[$parent,$link['local_id']]);
     }
     return $unresolved;
+}
+
+// Called after original IDs have been mapped. The menu grants no access to
+// its destinations. menuUrl checks them again for the current visitor.
+function restoreImportedNavigation(): array {
+    global $db;
+    ensure($db->inTransaction(),'Navigation must be restored in an import transaction.',500);
+    $groups=[];$guest=false;
+    foreach (rows("SELECT source_id,local_id,original FROM legacy WHERE kind='groups'") as $g) {
+        $raw=json_decode($g['original'],true,32)['original']??[];
+        if (($raw['g_view_board']??null)!=='1') continue;
+        if ((string)$g['source_id']==='2') $guest=true;
+        else $groups[$g['source_id']]=(int)$g['local_id'];
+    }
+    $resolve=static function($acl) use($groups): array {
+        if ($acl==='*') return $groups;
+        if (!is_string($acl) || !preg_match('/^,?[1-9]\d*(?:,[1-9]\d*)*,?$/D',$acl)) return [];
+        return array_intersect_key($groups,array_flip(explode(',',trim($acl,','))));
+    };
+    $rules=[];$categories=0;$pages=0;$links=0;
+    foreach (query("SELECT metadata FROM history WHERE dataset='core_permission_index'") as $r) {
+        $p=json_decode($r['metadata'],true,16);
+        $type=match(($p['app']??'').'/'.($p['perm_type']??'')) {
+            'downloads/category'=>'collections','cms/pages'=>'sitePages',default=>''
+        };
+        $id=$p['perm_type_id']??'';
+        if (!$type || !ctype_digit((string)$id)) continue;
+        $key=$type.':'.$id;
+        // Duplicate, owner-only and individual-user rules require review.
+        $rules[$key]=!isset($rules[$key]) && ($p['owner_only']??null)==='0'
+            && ($p['friend_only']??null)==='0' && ($p['authorized_users']??null)==='0'?$p:[];
+    }
+    foreach (rows("SELECT kind,source_id,local_id,original FROM legacy WHERE kind IN ('collections','sitePages')") as $r) {
+        $p=$rules[$r['kind'].':'.$r['source_id']]??[];
+        if (!$p) continue;
+        $o=json_decode($r['original'],true,32);
+        $id=(int)$r['local_id'];
+        $view=$p['perm_view']??null;
+        if ($r['kind']==='sitePages') {
+            if ($guest && $view==='*' && ($o['rootPage']??false)===true)
+                $pages+=query("UPDATE site_pages SET state='published',access='public'
+                    WHERE id=? AND state='draft' AND access='admin' AND revision=1 AND length(trim(body))>0",[$id])->rowCount();
+            continue;
+        }
+        if (($o['openCategory']??false)!==true) continue;
+        $read=$p['perm_2']??null;
+        $everyone=$guest && $view==='*' && $read==='*';
+        $teams=array_intersect_key($resolve($view),$resolve($read));
+        if (!$everyone && !$teams) continue;
+        if (!query("UPDATE collections SET access=? WHERE id=? AND access='admin'",[$everyone?'public':'members',$id])->rowCount()) continue;
+        if (!$everyone) foreach ($teams as $team) add('collection_groups',['collection'=>$id,'team'=>$team]);
+        configure('imported_catalog_'.$id,'listings');
+        $categories++;
+    }
+    $items=rows("SELECT l.source_id,l.original,m.id,m.parent,m.kind FROM legacy l JOIN menu_items m ON m.id=l.local_id
+        WHERE l.kind='menuItems' AND m.enabled=0 AND m.access='admin' AND m.revision=1");
+    $parents=[];
+    foreach ([false,true] as $child) foreach ($items as $item) {
+        $o=json_decode($item['original'],true,32);
+        $parent=(int)($o['parent']??0);
+        if ($child!==($parent>0)) continue;
+        if ($parent && (!isset($parents[$parent]) || $parents[$parent]!==$item['parent'])) continue;
+        if (!$parent && $item['parent']) continue;
+        $kind=$item['kind'];
+        if (!isset(MENU_KINDS[$kind]) || in_array($kind,['admin','reports'],true)) continue;
+        $acl=$o['audience']??null;
+        if (!$parent && $kind==='dropdown' && $acl===null && ($o['container']??false)===true) $acl='*';
+        $team=null;
+        if ($guest && $acl==='*') $access='public';
+        else {
+            $allowed=$resolve($acl);
+            // The editor has a single-group audience. Never expand a list
+            // of groups into an all-members grant.
+            if (count($allowed)!==1) continue;
+            $access='groups';$team=reset($allowed);
+        }
+        query('UPDATE menu_items SET enabled=1,access=?,team=?,revision=revision+1 WHERE id=?',[$access,$team,$item['id']]);
+        if ($kind==='dropdown') $parents[$item['source_id']]=$item['id'];
+        $links++;
+    }
+    if ($links) configure('imported_navigation','1');
+    return compact('links','categories','pages');
 }

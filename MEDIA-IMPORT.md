@@ -2,6 +2,19 @@
 
 **Save both the database and the files.** A forum SQL dump tells CommunityEx which post, message, member or download owns a file. The original bytes usually live in separate folders. Take a consistent snapshot of both, keep a second restorable copy and rehearse on a private installation with registration closed.
 
+## File source in the web importer
+
+Leave **File source** on automatic to match a single approved forum root. With several approved roots, the worker compares real file samples first and uses path hints to break ties. Ties and missing evidence require a manual choice. Broad parent directories are never searched automatically.
+
+- **Use files in place** reads approved local folders or a mounted share. Keep them online and readable.
+- **Create new copies** stages independent files. Originals are left untouched.
+- **Copy from SFTP, FTPS or FTP** always downloads files into local storage. Use the profile builder above the import form and install its JSON privately following [Remote copy](#remote-copy). The importer suggests one matching profile per library when the name equals the library or ends in its name after a hyphen, such as *old-uploads*. Review the selections, especially if you have multiple installations.
+- **Import database only** defers linking until you choose a source later.
+
+For either copy option, set the import worker’s *CX_MEDIA_STAGE* environment variable to an existing dedicated private folder outside the application, all original media, the web root and private data. Restart the worker. Leave room for the known bytes shown in the preview, files of unknown size and the database. Remote credentials belong to the worker environment. The SQL backup cannot specify a remote server or a destination. No remote connection occurs during the preview.
+
+After approval the worker saves the database first. It stages the referenced files and verifies each copy. Each complete library switches independently. An incomplete copy remains separate for review. Reopen **Import forums** to see the result. Check **File storage** before removing any old library. After an interruption, check the completed database and use the command-line tools for recovery. Do not reapply the SQL backup to an installed site.
+
 Choose one method per library.
 
 | Where the originals are | How to proceed |
@@ -15,16 +28,20 @@ Choose one method per library.
 
 Run commands from the CommunityEx application directory. Set `CX_DATA` to the installation’s private data folder in the CLI and web service. Keep the SQL dump, file trees, transfer profiles and reports outside the web root and the source repository.
 
-- **New migration.** Follow the [forum migration guide](MIGRATION.md) to preview and apply one core import into an empty installation. Use **Administration → Import forums** or the CLI. Review skipped records before applying. In a CLI snapshot, compare `media.jsonl` with the media and review counts in Invision’s `inventory.json` or the other adapters’ `skipped` counts in `manifest.json`. A preview rolls back, so the copy commands need an applied import.
+- **New migration.** Follow the [forum migration guide](MIGRATION.md) to preview and apply one core import into an empty installation. In the 0.3.23 release, follow [worker setup and backup selection](MIGRATION.md#2-import-from-administration) for **Administration → Import forums**, or use the CLI. Review skipped records before applying. In a CLI snapshot, compare `media.jsonl` with the media and review counts in Invision’s `inventory.json` or the other adapters’ `skipped` counts in `manifest.json`. A preview rolls back, so the copy commands need an applied import.
 - **Previously imported forum.** Back up the installed database, directory settings and original media before [upgrading](UPGRADE.md). Run `php console.php media-report --all` on the upgraded copy to see which references already exist. You can restore or relocate their files without importing the forum again. An upgrade cannot reconstruct associations that the previous converter skipped. To recover those associations, convert the original SQL again and import it into a fresh private installation. Compare the results and plan for any newer posts before switching sites. Core imports do not merge forum histories.
 
 ## Source layouts
 
-The library root is the directory **above** the relative path in the report. For example, if the report says `monthly_2025_01/image.jpg` and the file is `/mnt/forum/uploads/monthly_2025_01/image.jpg`, select `/mnt/forum/uploads`. Preserve case, subfolders and generated storage names. Two users can upload different files with the same display name.
+For an administrative import, leave **Source platform** on **Detect automatically** and enter [one approved original forum root](FORUM-ROOT.md) such as `/mnt/forum`. Both the worker and web service need read access. The preview compares file references and selected storage settings from the dump with approved locations. Verify each proposed library. The SQL upload supplies references and settings only. Leave the source mounted after applying until you have verified independent copies.
+
+For a sibling such as `/mnt/board-images` or an alternate drive, have the operator [approve nearby names or export directory constants](FORUM-ROOT.md#media-outside-the-forum-root). CommunityEx never loads the source site's PHP configuration. If no candidate matches, verify the mount and file layout, then preview again or [link a library](#link-a-library) separately after importing. If administration expires, opening **Import forums** or **Migration review** and unlocking returns you directly to that page.
+
+When configuring individual libraries in **File storage**, the library root is the directory **above** the relative path in the report. For example, if the report says `monthly_2025_01/image.jpg` and the file is `/mnt/forum/uploads/monthly_2025_01/image.jpg`, select `/mnt/forum/uploads`. Preserve case, subfolders and generated storage names. Two users can upload different files with the same display name.
 
 ### Invision Community 4 and 5
 
-Use the SQL import for file associations. Include the relevant content tables, `core_attachments`, `core_attachments_map`, `core_members` and, for Downloads, `downloads_files` and `downloads_files_records`. Use the actual storage locations configured for the source site.
+Use the SQL import for file associations. Include the relevant content tables, `core_attachments`, `core_attachments_map`, `core_members` and, for Downloads, `downloads_files` and `downloads_files_records`. For automatic version and folder detection, include `core_applications`, `core_file_storage` and `core_sys_conf_settings`. The worker uses local filesystem hints when available. Paths from the old host do not authorize new folders.
 
 | Library | What the SQL adapter links | What to copy |
 |---|---|---|
@@ -40,7 +57,7 @@ These experimental adapters map supported **post attachments** to `uploads`. The
 
 | Source | Expected layout under `uploads` |
 |---|---|
-| Simple Machines Forum 2.x | Approved, ordinary attachments use `<id_attach>_<file_hash>` with a 40-character hexadecimal hash. For one folder, put the originals directly under the root. If the report lists multiple SMF folders, use numeric `id_folder` subfolders such as `3/<id_attach>_<file_hash>`. Check the generated paths. Legacy filenames require manual reconciliation. |
+| Simple Machines Forum 2.x | Approved, ordinary attachments use `<id_attach>_<file_hash>.dat` on SMF 2.1 and `<id_attach>_<file_hash>` on earlier releases, with a 40-character hexadecimal hash. For one folder, put the originals directly under the root. If the report lists multiple SMF folders, use numeric `id_folder` subfolders such as `3/<id_attach>_<file_hash>`. Check the generated paths. Legacy filenames require manual reconciliation. |
 | MyBB 1.8 | Keep the original uploads tree, including each visible attachment’s relative `attachname` and date folders. |
 | phpBB 3.x | Select the folder containing each `physical_filename`, commonly the source `files` directory. The converter excludes orphan and private-message attachments. |
 | XenForo 2.x | Select the original `internal_data/attachments` tree. Associated post files use `<floor(data_id / 1000)>/<data_id>-<file_key>.data`. For example, data ID 2345 and key `abc123` give `2/2345-abc123.data`. If the schema lacks `file_key`, the adapter uses a valid 32-character hexadecimal `file_hash`. Custom `file_path` records and thumbnails require separate handling. |

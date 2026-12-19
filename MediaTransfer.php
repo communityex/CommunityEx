@@ -176,10 +176,12 @@ final class MediaTransfer {
     }
 
     // Copy one referenced object to a random sibling before publication.
-    private static function copyOne(?MediaSource $remote,?string $root,string $dest,string $name,int $expected,?string $known): array {
+    private static function copyOne(?MediaSource $remote,?string $root,string $dest,string $name,int $expected,?string $known,string $kind): array {
         $source=$remote?null:self::directory($root,$name,false);
         $in=null;
         if (!$remote) {
+            if ($source && !file_exists($source) && ($native=smfStoredName($kind,$name)))
+                $source=self::directory($root,$native,false);
             if (!$source || !is_file($source) || realpath($source)!==$source || !($in=@fopen($source,'rb'))) return ['missing',0];
             $stat=fstat($in);
             if (!$stat || $stat['nlink']!==1 || ($stat['mode']&0170000)!==0100000) {fclose($in);return ['unsafe',0];}
@@ -199,6 +201,14 @@ final class MediaTransfer {
             }
             $hash=hash_init('sha256');
             $cap=min($expected?:PHP_INT_MAX,$remote?->limit??PHP_INT_MAX);
+            // Some archives have no original size. Check free space again
+            // for every file and leave room for the database and logs.
+            $free=@disk_free_space($dest);
+            if ($free!==false) {
+                $budget=max(0,(int)$free-67108864);
+                ensure($budget>0 && $expected<=$budget,'Not enough free space for the next media file.');
+                $cap=min($cap,$budget);
+            }
             $write=static function(string $bytes) use(&$count,&$failure,$out,$hash,$cap): int {
                 $n=strlen($bytes);
                 if ($n>$cap-$count) {$failure='size mismatch';return 0;}
@@ -260,7 +270,7 @@ final class MediaTransfer {
             elseif ($remote && $bytes>$remote->limit) $result='over profile limit';
             elseif (!$apply) $result='planned';
             else {
-                [$result,$written]=self::copyOne($remote,$source,$dest,$name,$bytes,$item['sha']);
+                [$result,$written]=self::copyOne($remote,$source,$dest,$name,$bytes,$item['sha'],$kind);
                 $stats['copied_bytes']+=$written;
             }
             $stats['results'][$result]=1+($stats['results'][$result]??0);

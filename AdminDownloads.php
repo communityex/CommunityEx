@@ -150,6 +150,7 @@ function downloadAudienceLabel(array $categories,array $rules,int $id): string {
 }
 function downloadEditKey(array $row,array $categories,array $rules): string {
     unset($row['hits']); // Normal downloads must not invalidate an open editor.
+    if (!isset($row['collection']) && isset($row['id'])) $row['_import']=setting('imported_catalog_'.$row['id']);
     if (isset($row['collection'])) {
         $row['_approval']=setting('download_review_'.$row['id']);
         $row['_external']=ExternalPackages::raw($row['id']);
@@ -199,6 +200,11 @@ function manageDownload(string $action,int $id,int $uid): string {
         $rank=match($access) {'public'=>0,'members'=>1,default=>2};
         ensure($rank>=$minimum,'This parent has a narrower audience. Choose the same or a more private audience.');
         if ($current) {
+            if (setting('imported_catalog_'.$id)==='listings' && isset($_POST['release_packages'])) {
+                ensure(isset($_POST['reviewed']),'Review package permissions before releasing the files.');
+                configure('imported_catalog_'.$id,'reviewed');
+                audit($uid,"Released imported files to the audience of category #$id");
+            }
             if ($rank<downloadCategoryRank($categories,$id) || groupGatePath((int)$current['parent'])!==groupGatePath($parent))
                 ensure(isset($_POST['reviewed']),'Confirm that you reviewed the wider audience for this category and its contents.');
             query('UPDATE collections SET name=?,description=?,parent=?,access=? WHERE id=?',
@@ -286,6 +292,9 @@ function downloadAdminEditor(int $id,bool $category,array $categories): void {
         echo input('name','Category name',$row['name']??'','text',120);
         echo '<label>'.cxHtml('Parent category').'<select name="parent">'.options([0=>cxText('Top level')]+$choices,$row['parent']??0).'</select></label>';
         echo '<label>'.cxHtml('Base audience').'<select name="access">'.options(array_map('cxText',DOWNLOAD_AUDIENCES),$row['access']??'admin').'</select></label>';
+        if ($id && setting('imported_catalog_'.$id)==='listings')
+            echo box('release_packages','Release files in this category to the selected audience',false).
+                '<small>Imported listings and screenshots are visible. Packages require separate review. Check source download permissions first.</small>';
     } else {
         echo input('title','Title',$row['title']??'','text',180);
         echo input('version','Version',$row['version']??'','text',100,false);

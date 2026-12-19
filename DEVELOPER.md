@@ -1,8 +1,10 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.20** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.23 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 When changing [interface translations](LANGUAGES.md), keep catalog columns aligned with `UiLanguage::NAMES` and preserve interpolation tokens. Run `php tests.php` to check each picker choice, regional matching, translated editor labels and the unchanged member content. The regional identifier `pt-BR` must survive both the cookie and the HTML language attribute.
+
+The import worker binds platform, source and snapshot checksums, media selection and any account decision to a preview. A matching owner address requires an explicit choice and a fresh rollback preview. Keep the account decision, access restoration and navigation tests in *AdminImportTests.php* aligned with the web form. File discovery operates on operator-approved roots. Media transfers run after commit. Test partial transfers separately from SQL rollback. Review direct file access independently of navigation visibility.
 
 Use this guide to set up a disposable forum, trace a request, add a feature and test a release. Start with synthetic accounts and sample posts. Keep production backups, runtime directories, service keys and user uploads outside the checkout.
 
@@ -38,6 +40,19 @@ The setup wizard creates the administrator. The optional demo command seeds a bl
 | [Assurance.php](Assurance.php) | Apply restricted-mode controls and record configured security events. |
 
 To trace **General settings**, follow `?p=general` from the title map and rendering switch to [GeneralSettings.php](GeneralSettings.php). The form posts the action `general-settings`. Find its dispatch in [Actions.php](Actions.php), follow the server-side checks, then read the save and redirect paths. A request can be made without first loading a page. Enforce authorization wherever data is read or changed.
+
+## Trace an import
+
+Follow the [operator setup](MIGRATION.md#2-import-from-administration) with an isolated empty site and synthetic SQL. Run `php import-worker.php --watch` in a separate process, or invoke `php import-worker.php --once` after submitting each stage for a deterministic test.
+
+- [import.js](import.js) fingerprints the file locally, remembers a transfer ID and sends bounded pieces. [ImportUpload.php](ImportUpload.php) checks ownership, account version, CSRF token, budget, part hash and offset. Exercise interrupted transfers, duplicate pieces, conflicting offsets, quota exhaustion and the server inbox alternative.
+- [ImportJobs.php](ImportJobs.php) serializes a single job in `CX_DATA/import-jobs/current.json`. Keep state transitions short under the state lock. The independent worker lock covers the CLI process. Browser submissions enqueue preview or apply, including submissions without JavaScript. Test status polling after reconnecting, queued expiry, replaced tickets and worker recovery before and after commit.
+- [AdminSession.php](AdminSession.php) preserves the internal `imports` and `migration` destinations across an administrator unlock. Verify both routes after expiry, including a stale CSRF token from another tab. After a tab resumes, wake the existing status poll. Respect `Retry-After` for SQLite locks. A reconnect must never replay a preview or apply request.
+- [AdminImports.php](AdminImports.php) checks the empty destination and administrator and stages a private copy. [ImportArchive.php](ImportArchive.php) considers each SQL stream separately. In `auto` mode it requires exactly one matching family and prefix, returning `[prefix, fileCount, family]`. Explicit platform selection returns `[prefix, fileCount]`. A null prefix requests discovery and an empty string forces unprefixed tables. [Backup.php](Backup.php) checks the Invision forums application version. Test ambiguous signatures, missing versions, overlapping prefixes and malformed archives. Never execute the supplied SQL.
+- [ThemeBackup.php](ThemeBackup.php) consumes the same SQL stream and hashes the converted artwork before writing. [Import.php](Import.php) runs the selected design, calendar and feedback projections within the import transaction. Test with `php AdminImportTests.php`, `php FeedbackTests.php`, `php ActiveUsersTests.php` and `php PhpBBLiveTests.php`. Run the full suite before shipping changes.
+- [ImportMediaHints.php](ImportMediaHints.php) extracts selected storage hints from database rows. [ForumRoot.php](ForumRoot.php) compares them and sampled files against operator-approved candidates, including [siblings and exported directory constants](FORUM-ROOT.md#media-outside-the-forum-root). An old host path cannot add filesystem permissions. Never read or execute the source application's PHP. Test missing samples, ties, approval removal and a changed plan between passes. The media configuration and imported records must commit together.
+
+Include the [single-root cases](ForumRootTests.php) alongside [transfer](ImportUploadTests.php), [archive](ImportArchiveTests.php), [queue](ImportJobsTests.php) and [administration](AdminImportTests.php) tests.
 
 ## Administrator diagnostics and server rules
 

@@ -39,7 +39,7 @@ function forumContentPolicy(string $html): string {
             "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
         return $head.substr($html,$end);
     }
-    if (in_array($route,['topic','new','edit'],true) && !Assurance::restricted() && setting('embed_youtube','0')==='1'){
+    if (in_array($route,['topic','new','edit','downloads','events'],true) && !Assurance::restricted() && setting('embed_youtube','0')==='1'){
         header("Content-Security-Policy: default-src 'self'; script-src 'self'; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     }
     return $html;

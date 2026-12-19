@@ -25,6 +25,213 @@ function adminImportLargeSample(string $path): void {
     } finally {fclose($file);}
 }
 
+function adminOwnerRightsTests(string $dir): void {
+    global $db,$admin;
+    $root=$dir.'/owner-rights';
+    ensure(mkdir($root.'/import-inbox',0700,true),'Cannot create owner test fixture.');
+    putenv('CX_DATA='.$root);
+    $db=connect(true);
+    $secret=bin2hex(random_bytes(18));
+    $hash=passwordFor($secret);
+    add('users',['name'=>'Installer','role'=>'admin','joined'=>1,'password'=>$hash,'email'=>'reader@example.test']);
+    configure('registration','closed');
+    $admin=true;
+    $_SERVER['REQUEST_METHOD']='POST';
+    $_SESSION=['uid'=>1,'version'=>1,'csrf'=>bin2hex(random_bytes(32))];
+    $candidate=['id'=>12,'name'=>'Original Owner','email'=>'READER@example.test'];
+    $match=static function(array $people,int $uid=1) use($root):array {
+        file_put_contents($root.'/members.jsonl',implode("\n",array_map('json_encode',$people))."\n");
+        return AdminImport::ownerMatch($root,$uid);
+    };
+    rejects(fn()=>$match([$candidate],2),'Only the installer');
+    rejects(fn()=>$match([['id'=>12,'name'=>'Installer']]),'No matching');
+    rejects(fn()=>$match([$candidate,['id'=>16,'email'=>'reader@example.test']+$candidate]),'ambiguous');
+    foreach (['banned','validating','spammer'] as $flag)
+        rejects(fn()=>$match([[$flag=>true]+$candidate]),'ineligible');
+    query('UPDATE users SET email=NULL WHERE id=1');
+    rejects(fn()=>$match([$candidate]),'Only the installer');
+    query("UPDATE users SET email='reader@example.test',blocked=1 WHERE id=1");
+    rejects(fn()=>$match([$candidate]),'Only the installer');
+    query('UPDATE users SET blocked=0 WHERE id=1');
+    check($match([$candidate])===['id'=>12,'name'=>'Original Owner'],'case-insensitive match, no email in review');
+
+    // Source group numbers intentionally differ from the resulting team IDs.
+    $sql=str_replace("Eli O\\'Brian",'Original Owner',sqlFixture(5,'')).<<<'SQL'
+INSERT INTO core_groups (g_id,g_name,g_view_board,g_post_new_topics,g_reply_own_topics,g_reply_other_topics) VALUES
+(2,'Visitors',1,0,0,0),(31,'Starters',1,1,1,1),(42,'Respondents',1,1,1,1),(53,'No board access',0,1,1,1);
+INSERT INTO core_members(member_id,name,email,member_group_id,joined) VALUES
+(31,'Starter','open@example.test',31,1440000000),(42,'Responder','reply@example.test',42,1440000000),
+(53,'No access','denied@example.test',53,1440000000);
+INSERT INTO forums_forums(id,parent_id,name,sub_can_post,can_view_others,hide_last_info,redirect_on,password,club_id) VALUES
+(91,-1,'Open category',0,0,0,0,NULL,NULL),(92,91,'Open discussion',1,1,0,0,NULL,NULL),
+(93,91,'Readers',1,1,0,0,NULL,NULL),(94,91,'Viewers',1,1,0,0,NULL,NULL),
+(95,91,'Unknown audience',1,1,0,0,NULL,NULL),(96,91,'Club only',1,1,0,0,NULL,4),
+(97,-1,'Restricted category',0,0,0,0,NULL,NULL),(98,97,'Public child',1,1,0,0,NULL,NULL),
+(99,97,'Restricted child',1,1,0,0,NULL,NULL);
+INSERT INTO core_permission_index(perm_type,app,perm_type_id,perm_view,perm_2,perm_3,perm_4) VALUES
+('forum','forums',91,'*','','',''),('forum','forums',92,'*','*',',31,',',42,'),
+('forum','forums',93,',31,42,53,',',42,53,','*','*'),('forum','forums',94,',31,',',31,42,','*','*'),
+('forum','forums',95,',984,','*','*','*'),('forum','forums',96,'*','*','*','*'),
+('forum','forums',97,',31,','','',''),('forum','forums',98,'*','*','*','*'),
+('forum','forums',99,',31,42,',',31,42,','*','*');
+INSERT INTO forums_topics(tid,forum_id,title,approved,topic_firstpost,starter_id,start_date,state) VALUES
+(103,92,'Town hall',1,200,12,1600000000,'open');
+INSERT INTO forums_posts(pid,topic_id,author_id,post_date,post,queued) VALUES (200,103,12,1600000000,'Discussion opener',0);
+SQL;
+    file_put_contents($root.'/import-inbox/rights.sql',$sql);
+    $first=static function():array {
+        $_POST=['csrf'=>$_SESSION['csrf'],'platform'=>'auto','backup'=>'rights.sql','source_rights'=>'on'];
+        adminImportAction('import-preview');
+        $state=AdminImport::preview();
+        $_POST=['csrf'=>$_SESSION['csrf'],'ticket'=>$state['ticket'],'digest'=>$state['digest'],'confirm'=>'on'];
+        return $state;
+    };
+    $preview=static function(string $choice='link')use($first):array {
+        $first();
+        $_POST+=['owner_review'=>'1','owner_choice'=>$choice];
+        adminImportAction('import-preview');
+        $state=AdminImport::preview();
+        $_POST=['csrf'=>$_SESSION['csrf'],'ticket'=>$state['ticket'],'digest'=>$state['digest'],'confirm'=>'on'];
+        return $state;
+    };
+    $prompt=$first();
+    $html=adminImportPageHtml();
+    check(isset($prompt['ownerConflict']['id']) && !isset($prompt['options']['owner']) &&
+        substr_count($html,'name="owner_choice"')===2 && !str_contains($html,' checked') &&
+        !str_contains($html,'reader@example.test') && !str_contains($html,'value="import-apply"'),
+        'ask explicitly on a collision without preselecting a choice or revealing the email');
+    rejects(fn()=>adminImportAction('import-apply'),'Choose what to do');
+    $first();
+    $_POST['owner_review']='1';
+    rejects(fn()=>adminImportAction('import-preview'),'Choose how');
+    $first();
+    $_POST+=['owner_review'=>'1','owner_choice'=>'link'];
+    $_POST['ticket']=str_repeat('0',48);
+    rejects(fn()=>adminImportAction('import-preview'),'expired');
+    $separate=$preview('separate');
+    check($separate['options']['owner']===false && $separate['extras']['owner']===null &&
+        !empty($separate['options']['rights']) && str_contains(adminImportPageHtml(),'will remain separate'),
+        'separate choice retains the original preview settings and reports consequences');
+    query('DELETE FROM limits');
+    $state=$preview();
+    check($state['extras']['owner']===['id'=>12,'name'=>'Original Owner'] && $state['extras']['rights']['public']===2,
+        'preview discloses proposed owner and safe public access');
+    check(AdminImport::ready() && value('SELECT name FROM users')==='Installer' && !setting('source_board_writes'),
+        'preview leaves identity, membership and writing permissions untouched');
+    query("UPDATE users SET email='changed@example.test' WHERE id=1");
+    rejects(fn()=>adminImportAction('import-apply'),'No matching');
+    check(AdminImport::ready(),'changed installer address rejects approval before writing');
+    query("UPDATE users SET email='reader@example.test' WHERE id=1");
+    $preview();
+    adminImportAction('import-apply');
+    $installer=one('SELECT * FROM users WHERE id=1');
+    check($installer['name']==='Original Owner' && $installer['password']===$hash && $installer['role']==='admin'
+        && $installer['email']==='reader@example.test' && value('SELECT count(*) FROM users')===5,'retain installer credentials and role');
+    $local=static fn(string $kind,int $id):int=>(int)value('SELECT local_id FROM legacy WHERE kind=? AND source_id=?',[$kind,(string)$id]);
+    check($local('members',12)===1 && value('SELECT COUNT(*) FROM posts WHERE author=1')===2
+        && value('SELECT COUNT(*) FROM topics WHERE author=1')===2 && value('SELECT COUNT(*) FROM participants WHERE user=1')===1
+        && value('SELECT team FROM membership WHERE user=1 AND main=1')===$local('groups',7),'history linked to installer, including posts and team');
+    check(!value("SELECT 1 FROM users WHERE id<>1 AND (role<>'member' OR password IS NOT NULL)"),'no imported login or staff grants');
+    $forum=static fn(int $id):int=>$local('forums',$id);
+    $scope=static fn(int $id):array=>accessible(one('SELECT * FROM users WHERE id=?',[$local('members',$id)]));
+    $a=$scope(31);$b=$scope(42);$denied=$scope(53);$guest=accessible(null);
+    $open=$forum(92);
+    check(count($guest)===2 && isset($guest[$open]) && !isset($guest[$forum(98)]),'no public child through a private category');
+    check(isset($b[$forum(93)],$a[$forum(94)]) && !isset($a[$forum(93)]) && !isset($b[$forum(94)])
+        && !isset($denied[$forum(93)]),'view, read and global access intersect using source team IDs');
+    check(!isset($a[$forum(95)]) && !isset($a[$forum(96)]) && isset($a[$forum(99)]) && !isset($b[$forum(99)]),
+        'unknown groups, clubs and private parents stay restricted');
+    check($a[$open]['can_start'] && !$a[$open]['can_reply'] && !$b[$open]['can_start'] && $b[$open]['can_reply']
+        && !$denied[$open]['can_reply'] && !$guest[$open]['can_start'],'separate public discussion write rights');
+
+    // Supply new local test passwords only after checking the imported accounts.
+    $topic=$local('topics',103);
+    query('UPDATE users SET password=? WHERE id IN (?,?)',[$hash,$local('members',31),$local('members',42)]);
+    withServer($root,static function(string $base) use($secret,$open,$topic,$forum):void {
+        $login=static function(string $address) use($base,$secret,$topic):TestClient {
+            $client=new TestClient($base);
+            $client->request('?p=login');
+            $client->action('login',['email'=>$address,'password'=>$secret]);
+            $client->request('?p=topic&id='.$topic);
+            return $client;
+        };
+        $starter=$login('open@example.test');
+        $responder=$login('reply@example.test');
+        $starter->request('?p=board&id='.$forum(93),null,404);
+        $responder->request('?p=board&id='.$forum(99),null,404);
+        $starter->action('reply',['id'=>$topic,'body'=>'Denied reply'],403);
+        $responder->action('create',['board'=>$open,'title'=>'Rejected','body'=>'Denied start'],403);
+        $starter->action('create',['board'=>$open,'title'=>'Permitted start','body'=>'New discussion']);
+        $responder->action('reply',['id'=>$topic,'body'=>'Permitted reply']);
+        check(!value("SELECT 1 FROM posts WHERE body LIKE 'Denied %'") && value("SELECT COUNT(*) FROM posts
+            WHERE body IN ('New discussion','Permitted reply')")===2,'topic and reply actions enforce independent grants');
+    });
+    verifyDatabase();
+    $db=null;
+}
+
+// Exercise the background worker as well as direct, rollback-only previews.
+// A second browser cannot turn a stale account question into permission to link.
+function adminCollisionTests(string $dir,array $examples): void {
+    global $admin,$db;
+    require_once __DIR__.'/UpgradeEngine.php';
+    $examples['mybb']=str_replace(["username,usergroup","'Visitor',2"],["username,email,usergroup","'Visitor','reader@example.test',2"],$examples['mybb']);
+    $examples['phpbb']=str_replace(["username,group_id","'Reader',2"],["username,user_email,group_id","'Reader','reader@example.test',2"],$examples['phpbb']);
+    $examples['xenforo']=str_replace(["username,user_group_id","'Reader',2"],["username,email,user_group_id","'Reader','reader@example.test',2"],$examples['xenforo']);
+    $examples['ambiguous']=str_replace('lee@example.test','READER@example.test',$examples['invision4']);
+    $examples['invision4']=str_replace("Eli O\\'Brian",'Original Owner',$examples['invision4']);
+    $examples['invision5']=str_replace("Eli O\\'Brian",'Original Owner',$examples['invision5']);
+    foreach ($examples as $platform=>$sql) {
+        $root=$dir.'/collision-'.$platform;
+        ensure(mkdir($root.'/import-inbox',0700,true),'Cannot create collision fixture.');
+        putenv('CX_DATA='.$root);
+        $db=connect(true);
+        add('users',['name'=>'Installer','role'=>'admin','joined'=>1,'email'=>'reader@example.test']);
+        configure('registration','closed');
+        file_put_contents($root.'/import-inbox/source.sql',$sql);
+        $admin=true;
+        $_SERVER['REQUEST_METHOD']='POST';
+        $_SESSION=['uid'=>1,'version'=>1,'csrf'=>bin2hex(random_bytes(32))];
+        $queue=static function(string $op,array $data)use($platform):void {
+            global $db;
+            $_POST=['csrf'=>$_SESSION['csrf']]+$data;
+            $queued=ImportJobs::handle('import-job-'.$op);
+            check($queued['status']==='queued',"$platform queued $op");
+            $db=null;
+            ImportJobs::worker(false);
+            $db=connect();
+            $summary=ImportJobs::handle('import-job-status');
+            check($summary['status']===($op==='preview'?'review':'complete') &&
+                !str_contains(json_encode($summary),'reader@example.test'),"$platform private job result");
+        };
+        $queue('preview',['platform'=>'auto','backup'=>'source.sql','link_owner'=>'on']);
+        $state=AdminImport::preview();
+        $html=adminImportPageHtml();
+        $eligible=str_starts_with($platform,'invision');
+        check(!empty($state['ownerConflict']) && !isset($state['options']['owner']) &&
+            str_contains($html,'value="separate" required') && !str_contains($html,'value="import-apply"') &&
+            str_contains($html,'value="link" required')===$eligible &&
+            !str_contains($html,'reader@example.test'),"$platform explicit account choice without a default");
+        $control=['owner_review'=>'1','ticket'=>$state['ticket'],'digest'=>$state['digest']];
+        if (!$eligible) {
+            $_POST=['csrf'=>$_SESSION['csrf'],'owner_choice'=>'link']+$control;
+            rejects(fn()=>ImportJobs::handle('import-job-preview'),'cannot be linked');
+            adminImportPageHtml();
+        }
+        $queue('preview',$control+['owner_choice'=>'separate','backup'=>'unrelated.sql','activate_theme'=>'on']);
+        $review=AdminImport::preview();
+        check($review['options']['owner']===false && !$review['options']['activate'] && $review['ticket']!==$state['ticket'] &&
+            $review['source']===$state['source'] && AdminImport::ready(),"$platform choice bound to original backup and settings");
+        $queue('apply',['ticket'=>$review['ticket'],'digest'=>$review['digest'],'confirm'=>'on','link_owner'=>'on']);
+        check(value("SELECT name FROM users WHERE id=1")==='Installer' &&
+            !value("SELECT 1 FROM legacy WHERE kind='members' AND local_id=1") &&
+            value('SELECT 1 FROM users WHERE id>1 AND email IS NULL AND password IS NULL') &&
+            !value("SELECT 1 FROM users WHERE id>1 AND role<>'member'"),"$platform installer remains separate, duplicate email removed");
+        verifyDatabase();
+        $db=null;
+    }
+}
+
 function adminImportTests(string $dir): void {
     global $admin,$db;
     $old=[getenv('CX_DATA'),$admin??null,$_SESSION??null,$_POST,$_SERVER['REQUEST_METHOD']??null];
@@ -59,7 +266,18 @@ INSERT INTO xf_thread (thread_id,node_id,title,user_id,post_date,discussion_open
 INSERT INTO xf_post (post_id,thread_id,user_id,post_date,message,message_state) VALUES (5,4,9,14,'Discussion','visible');
 SQL,
         'invision4'=>sqlFixture(4,''),
-        'invision5'=>sqlFixture(5,'')
+        'invision5'=>sqlFixture(5,'').<<<'SQL'
+
+INSERT INTO core_groups (g_id,g_name,g_view_board,g_use_search,g_hide_from_list) VALUES (2,'Visitors',1,1,0),(3,'Members',1,1,0);
+INSERT INTO downloads_reviews (review_id,review_fid,review_date,review_approved,review_text,review_rating) VALUES (12,1,1700000000,1,'Approved',5),(13,1,1700000001,-1,'Hidden',1);
+INSERT INTO core_themes (set_id,set_name,set_is_default,set_css_variables) VALUES (44,'',1,'{"set__i-default-scheme":"dark","set__i-color-link":"#226688"}');
+INSERT INTO core_sys_lang_words (lang_id,word_key,word_default,word_custom) VALUES (1,'core_theme_set_title_44','Original','Workshop');
+INSERT INTO calendar_calendars (cal_id,cal_club_id) VALUES (1,NULL),(2,4),(3,NULL),(4,NULL);
+INSERT INTO core_permission_index (perm_type,app,perm_type_id,perm_view,perm_2) VALUES ('calendar','calendar',1,'*','*'),('calendar','calendar',2,'*','*'),('calendar','calendar',3,'*',',3,'),('calendar','calendar',4,'*','*'),('calendar','calendar',4,'*','*');
+INSERT INTO calendar_events (event_id,event_calendar_id,event_title,event_approved,event_start_date) VALUES
+(1,1,'Open',1,'2019-01-01'),(2,2,'Club',1,'2020-01-01'),(3,3,'Restricted',1,'2021-01-01'),
+(4,4,'Ambiguous',1,'2021-02-01'),(5,1,'Pending',0,'2021-03-01'),(6,9,'Unknown',1,'2021-04-01');
+SQL
     ];
     try {
         foreach ($examples as $platform=>$sql) {
@@ -73,6 +291,7 @@ SQL,
             $_SERVER['REQUEST_METHOD']='POST';
             $_SESSION=['uid'=>1,'version'=>1,'csrf'=>bin2hex(random_bytes(32))];
             $preview=['csrf'=>$_SESSION['csrf'],'backup'=>'backup.sql','platform'=>$platform];
+            if ($platform==='invision5') $preview+=['public_events'=>'on','activate_theme'=>'on','directory_names'=>'on','approved_feedback'=>'on'];
             if ($platform==='mybb') $preview['prefix']='custom_';
             if ($platform==='phpbb') $preview['unprefixed']='on';
             $_POST=$preview;
@@ -100,8 +319,12 @@ SQL,
             file_put_contents($inbox.'/bad.gz',$compressed);
             $html=adminImportPageHtml();
             check(str_contains($html,'backup.sql') && str_contains($html,'sample.sql.gz') && !str_contains($html,'notes.txt') && !str_contains($html,'bad.gz'),'only eligible files are listed');
+            check(str_contains($html,'<details id="advanced-import"><summary>Advanced settings</summary>') &&
+                strpos($html,'id="advanced-import"')<strpos($html,'name="activate_theme"') &&
+                strpos($html,'id="invision-settings"')<strpos($html,'name="approved_feedback"'),'secondary controls collapsed');
             check(str_contains($html,'server timeouts') && str_contains($html,'no file size or record count cap'),'host limits explained');
             check(str_contains($html,'value="import-preview"') && !str_contains($html,'value="import-apply"') && !str_contains($html,$root),'no absolute paths or apply before preview');
+            check(str_contains($html,'<select name="platform" required><option value="auto" selected>Detect automatically</option>'),"$platform detection selected by default");
             foreach (AdminImport::PLATFORMS as $label) check(str_contains($html,$label),'platform chooser '.$label);
             rejects($apply,'expired');
             if ($platform==='smf') {
@@ -171,7 +394,18 @@ SQL,
                 check(!glob($root.'/.import-*'),'failed import removes disposable files');
             }
             query('DELETE FROM limits');
+            // Use the same neutral filename and omit both prefix controls for every product.
+            $_POST=['csrf'=>$_SESSION['csrf'],'backup'=>'backup.sql','platform'=>'auto'];
+            check($run()==='?p=imports#review',"$platform automatic preview redirect");
+            $detected=AdminImport::preview();
+            $expectedPrefix=match($platform) {
+                'smf'=>'smf_', 'mybb'=>'custom_', 'xenforo'=>'xf_',
+                'phpbb','invision4','invision5'=>''
+            };
+            check($detected && $detected['platform']===$platform,"$platform detected from SQL");
+            check($detected['prefix']===$expectedPrefix,"$platform detected prefix");
             $plain=$prepare();
+            check($detected['digest']===$plain['digest'] && $detected['rows']===$plain['rows'],"$platform automatic and explicit previews agree");
             $s=$prepare('sample.sql.gz');
             check($s['digest']===$plain['digest'] && $s['rows']===$plain['rows'],"$platform gzip and SQL agree");
             check($s['source']===hash('sha256',$compressed) && $plain['source']===hash('sha256',$sql),"$platform original file hash");
@@ -198,8 +432,22 @@ SQL,
             check(str_contains($html,'value="import-apply"') && str_contains($html,$s['ticket']) && str_contains($html,$s['digest']),"$platform bound approval form");
             check(!str_contains($html,'reader@example.test') && !str_contains($html,'Test discussion text'),"$platform preview contains no row samples");
             check(value('SELECT count(*) FROM users')===1 && !value('SELECT count(*) FROM boards') && !value('SELECT count(*) FROM imports'),"$platform preview rollback");
+            if ($platform==='invision5') {
+                check($detected['extras']['public']===0 && empty($detected['extras']['designs']['activated']),'explicit visibility choices needed');
+                check($s['extras']['events']===6 && $s['extras']['public']===1 && $s['extras']['designs']['activated'],'plan bound visibility');
+                check(str_contains($html,'Workshop') && str_contains($html,'5 administrator drafts'),'review explains changes');
+                check(!value("SELECT COUNT(*) FROM events") && !value("SELECT COUNT(*) FROM themes WHERE name='Workshop'"),'appearance and event preview rolls back');
+            }
             check($apply()==='?p=migration' && !AdminImport::preview(),"$platform approval consumed");
-            check(value('SELECT digest FROM imports')===$s['digest'] && value('SELECT count(*) FROM audit')===1,"$platform installed exact reviewed snapshot");
+            if ($platform==='invision5') {
+                check(setting('imported_directory')==='public' && $s['extras']['directory']==='public','confirmed guest search permission');
+                check($s['extras']['feedback']['review']===1 && value("SELECT COUNT(*) FROM feedback WHERE state='published' AND rating=5")===1 && value("SELECT COUNT(*) FROM feedback WHERE state='hidden' AND rating=1")===1,'source review decisions restored');
+                check((int)setting('default_theme')===value("SELECT id FROM themes WHERE name='Workshop' AND enabled=1"),'imported default selected');
+                check(value('SELECT COUNT(*) FROM themes WHERE enabled=1')===1 && value('SELECT COUNT(*) FROM themes WHERE enabled=0')>0,'only the imported default is offered');
+                ob_start();themePicker();check(ob_get_clean()==='','single theme has no selection form');
+                check(value("SELECT count(*) FROM events WHERE hidden=0 AND access='public' AND title='Open'")===1 && value("SELECT count(*) FROM events WHERE hidden=1 AND access='admin'")===5,'calendar scopes');
+            }
+            check(value('SELECT digest FROM imports')===$s['digest'] && value('SELECT count(*) FROM audit')===($platform==='invision5'?2:1),"$platform installed exact reviewed snapshot");
             check(value('SELECT count(*) FROM posts')===$s['rows']['posts'] && !accessible(null),"$platform private import");
             check(!value('SELECT count(*) FROM users WHERE id>1 AND (listed=1 OR password IS NOT NULL OR role<>\'member\')'),"$platform no login or staff grants");
             check(hash_file('sha256',$inbox.'/'.$s['name'])===$s['source'] && !glob($root.'/.import-*'),"$platform source intact and temporary files removed");
@@ -208,6 +456,13 @@ SQL,
             verifyDatabase();
             $db=null;
         }
+        adminOwnerRightsTests($dir);
+        adminCollisionTests($dir,$examples);
+        $sample="<p>\n\t<strong>Start</strong><br>\n\tCafé&nbsp;雪<br>\n\t<br>\n\tNext\n</p>\n\n<p>\n\tEnd\n</p>";
+        check(importedDownloadText($sample)==="**Start**\nCafé 雪\n\nNext\n\nEnd",'formatting follows HTML instead of source indentation');
+        check(importedDownloadText("<ul><li>Alpha</li>\n\t<li>Beta</li></ul>")==="- Alpha\n- Beta",'lists preserve items');
+        check(importedDownloadText("A\n  B")==="A\n  B" && str_contains(importedDownloadText("<pre>  x\n    y</pre>"),"  x\n    y"),'plain and code indentation is intentional');
+        check(importedDownloadText('<p>A<img src="<fileStore>/x.png"><script>gone</script><br><a href="https://example.test/info">Help</a></p>')==="A\n[Help](https://example.test/info)",'no private file paths or scripts');
         echo "Admin import checks passed for six platforms.\n";
     } finally {
         $db=null;

@@ -1,6 +1,6 @@
 # Security and deployment
 
-CommunityEx 0.3.20 is an early self-hosted release using schema 20. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
+CommunityEx 0.3.23 is a self-hosted release using schema 20. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
 
 ## Deployment boundaries
 
@@ -48,7 +48,9 @@ Administration requires a separate password confirmation after normal sign-in, i
 
 Run `php console.php setup` privately or use `php console.php setup-web` on a fresh private directory for browser installation. The browser key expires after 30 minutes. Keep it out of URLs, shared logs and chat. Restrict access to the setup page. Browser setup is unavailable under the restricted profile.
 
-Limit write access to the private import inbox to trusted operators. Check backup provenance and integrity, use a blank destination and keep registration closed. [Review the migration procedure](MIGRATION.md) before granting forum access or publishing staged content. Remove obsolete working copies according to your retention policy.
+Keep registration closed on an empty private installation. Use the [import worker](MIGRATION.md#start-the-import-worker) under the same unprivileged account and environment as the web service. Limit write access to the private inbox, staging and job folders to this account and trusted operators. Keep them outside web and synced directories. Database backups may contain private messages, identifiers and password hashes. Verify provenance and checksums before applying. Approve only dedicated [read-only media roots](FORUM-ROOT.md) and restrict changes to the approval list to operators.
+
+Use HTTPS for browser transfers outside loopback. [Set the shared upload budget](MIGRATION.md#browser-upload-limits) to leave room for conversion and recovery, or disable browser uploads with `CX_IMPORT_UPLOAD_BYTES=0`. The budget covers browser transfers. Staged files, expanded data and database growth need separate monitoring. Stop the worker between jobs before upgrades. Check [interruption recovery](MIGRATION.md#recover-an-interrupted-job) before repeating an apply. Remove obsolete working copies according to your retention policy.
 
 Maintenance mode pauses ordinary forum access while allowing administrators to sign in and work. For an offline snapshot, also stop administrative writes, scheduled jobs and command-line changes.
 
@@ -198,7 +200,7 @@ Treat the optional [Commerce history](COMMERCE-IMPORT.md) and its backups as pri
 
 ## Operational checks
 
-1. Before upgrading, take a recovery copy with the installed version. Version 0.3.20 keeps core schema 20. A first connection can upgrade an older SQLite schema. Run `php console.php chat-setup` in the rehearsal environment before rebuilding assets. Follow the [upgrade guide](UPGRADE.md).
+1. Before upgrading, take a recovery copy with the installed version. The 0.3.23 release retains core schema 20. A first connection can upgrade an older SQLite schema. Run `php console.php chat-setup` in the rehearsal environment before rebuilding assets. Follow the [upgrade guide](UPGRADE.md).
 2. For SQLite, back up to a new protected file with `php console.php backup PATH`. For server databases, use the engine’s native backup tools and preserve the matching private configuration. Preserve linked libraries, native upload folders, path configuration, authenticator and audit keys, and applicable private operational keys separately. Test an isolated restore.
 3. Run `php console.php check` and compare source totals. Run `php tests.php` in an isolated checkout. Check denied access through search, direct links, private messages, profiles, files and notifications using separate roles.
 4. Measure a representative workload on the intended host. SQLite serializes writers. Keep the original system available for rollback until cutover is accepted.

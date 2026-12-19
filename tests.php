@@ -564,6 +564,10 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         themeImportTests($dir);
         require_once __DIR__.'/AdminImportTests.php';
         adminImportTests($dir);
+        require_once __DIR__.'/PhpBBLiveTests.php';
+        phpBBLiveTests($dir);
+        require_once __DIR__.'/ForumRootTests.php';
+        forumRootTests($dir);
         require_once __DIR__.'/NativeStorageTests.php';
         nativeStorageTests($dir);
         require_once __DIR__.'/UploadTypesTests.php';
@@ -692,6 +696,12 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         similarTopicsTests($dir);
         require_once __DIR__.'/UploadChunksTests.php';
         uploadChunksTests($dir);
+        require_once __DIR__.'/ImportUploadTests.php';
+        importUploadTests($dir);
+        require_once __DIR__.'/ImportArchiveTests.php';
+        importArchiveTests($dir);
+        require_once __DIR__.'/ImportJobsTests.php';
+        importJobsTests($dir);
         require_once __DIR__.'/AddonFieldsTests.php';
         addonFieldsTests($dir);
         require_once __DIR__.'/AddonSearchTests.php';
@@ -714,6 +724,8 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         searchFloodTests($dir);
         require_once __DIR__.'/LanguageTests.php';
         languageTests($dir);
+        require_once __DIR__.'/ActiveUsersTests.php';
+        activeUsersTests($dir);
         require_once __DIR__.'/NotificationMailTests.php';
         notificationMailTests($dir);
         require_once __DIR__.'/UpgradeReleaseTests.php';

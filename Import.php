@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/Content.php';
 require_once __DIR__.'/Events.php';
 require_once __DIR__.'/GroupLimitImport.php';
+require_once __DIR__.'/Embeds.php';
 
 function readLines(string $file): Generator {
     $f=fopen($file,'rb');
@@ -37,9 +38,137 @@ function plain(string $s): string {
     return trim(html_entity_decode(strip_tags($s),ENT_QUOTES|ENT_HTML5,'UTF-8'));
 }
 
+// Store an ordinary canonical URL, never an iframe or a vendor-specific player.
+// No source URL is fetched. Old HTTP and protocol-relative links are upgraded
+// only if the resulting URL has a supported YouTube host, path and video ID.
+function importedVideoUrl(string $url): string {
+    $url=trim($url);
+    if (str_starts_with($url,'//')) $url='https:'.$url;
+    if (str_starts_with($url,'http://')) $url='https://'.substr($url,7);
+    $id=PostEmbeds::video($url);
+    return $id===''?'':'https://youtu.be/'.$id;
+}
+function importedVideoSpacing(string $text): string {
+    // Video wrappers can add several empty lines. Avoid altering other text.
+    $pattern='~(?:^|\n)[\t \r\n]*+(https://youtu\.be/[A-Za-z0-9_-]{11})(?=[ \t]*(?:\r?\n|$))[\t \r\n]*~';
+    return trim(preg_replace($pattern,"\n\n$1\n\n",$text)??$text);
+}
+function importedVideoMarkup(string $html): string {
+    if (stripos($html,'youtu')===false || strlen($html)>1000000 || !class_exists(DOMDocument::class)
+        || str_contains($html,str_repeat(chr(96),3)) || str_contains($html,'‵‵‵')) return $html;
+    $dom=new DOMDocument();
+    if (!$dom->loadHTML('<?xml encoding="UTF-8"><html><body>'.$html.'</body></html>',
+        LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING)) return $html;
+    $xpath=new DOMXPath($dom);
+    $changed=false;
+    $nodes=$xpath->query('//*[self::iframe or self::object or self::embed or self::oembed or self::a or @data-embed-src or @data-og-user_text]');
+    foreach ($nodes as $node) {
+        if (!$node->parentNode) continue;
+        $quoted=false;
+        for ($p=$node->parentNode;$p;$p=$p->parentNode) {
+            if ($p->nodeName==='blockquote') $quoted=true;
+            if (in_array($p->nodeName,['pre','code','script','style','template','noscript','svg','textarea','object'],true)) continue 2;
+        }
+        $name=$node->nodeName;
+        $attrs=match($name) {
+            'a'=>['href'],'object'=>['data'],'oembed'=>['url'],
+            'iframe','embed'=>['src','data-src','data-embed-src'],
+            default=>['data-embed-src','data-og-user_text']
+        };
+        $url='';
+        foreach ($attrs as $attr) if (($url=importedVideoUrl($node->getAttribute($attr)))!=='') break;
+        if ($url==='') continue;
+        if (!in_array($name,['iframe','object','embed','oembed'],true)) {
+            // Retain labelled prose and let the embedded child handle wrappers.
+            $label=trim($node->textContent);
+            if (($label!=='' && importedVideoUrl($label)!==$url) || $node->getElementsByTagName('*')->length) continue;
+        }
+        $block=$dom->createElement('div');
+        $block->appendChild($dom->createTextNode("\n".($quoted?'> ':'').$url));
+        $node->parentNode->replaceChild($block,$node);
+        $changed=true;
+    }
+    if (!$changed) return $html;
+    $body=$dom->getElementsByTagName('body')->item(0);
+    if (!$body) return $html;
+    $out='';
+    foreach ($body->childNodes as $child) $out.=$dom->saveHTML($child);
+    return $out;
+}
+
+// Translate editor HTML to the same bounded text syntax as the post editor.
+// Source indentation is HTML whitespace. Only real breaks and blocks add lines.
+function importedDownloadText(string $html,bool $videos=true): string {
+    if ($videos) $html=importedVideoMarkup($html);
+    if (!preg_match('~<(?:p|br|div|li|h[1-6]|strong|b|pre|span|a|img|iframe)\b~i',$html)) return plain($html);
+    if (!class_exists(DOMDocument::class)) return importedPostText($html,false);
+    $dom=new DOMDocument();
+    if (!$dom->loadHTML('<?xml encoding="UTF-8"><html><body>'.$html.'</body></html>',
+        LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING)) return importedPostText($html,false);
+    $pre=[];
+    $visit=static function(DOMNode $node) use(&$visit,&$pre):string {
+        if ($node instanceof DOMText) return preg_replace('/[ \r\n\t\f\x{a0}]+/u',' ',$node->data)??'';
+        if (!$node instanceof DOMElement) return '';
+        $tag=strtolower($node->tagName);
+        if (in_array($tag,['script','style','object','template','svg','head','noscript'],true)) return '';
+        if ($tag==='br') return "\n";
+        if ($tag==='pre') {
+            $key="\x1a".count($pre)."\x1a";
+            $pre[$key]="‵‵‵\n".trim($node->textContent,"\r\n")."\n‵‵‵";
+            return "\n\n".$key."\n\n";
+        }
+        if ($tag==='img') {
+            $alt=trim($node->getAttribute('alt'));
+            return preg_match('/^[^<>\/\\\\\r\n]{1,48}$/uD',$alt) && !preg_match('/\.(?:png|jpe?g|gif|webp)/i',$alt)?$alt:'';
+        }
+        $s='';$index=1;
+        foreach ($node->childNodes as $child) {
+            $part=$visit($child);
+            if ($child->nodeName==='li') {
+                $marker=$tag==='ol'?$index++.'. ':'- ';
+                $part="\n".(PostEmbeds::video(trim($part))!==''?'':$marker).trim($part)."\n";
+            }
+            $s.=$part;
+        }
+        $label=trim($s);
+        if ($tag==='iframe' || $tag==='a') {
+            $url=trim($node->getAttribute($tag==='a'?'href':'src'));
+            if (strlen($url)<=2048 && preg_match('~^https?://~i',$url) && filter_var($url,FILTER_VALIDATE_URL)
+                && parse_url($url,PHP_URL_USER)===null && !str_contains($url,'\\')) {
+                if ($tag==='iframe') return "\n\n".$url."\n\n";
+                if (!$label || $label===$url) return $url;
+                if (mb_strlen($label)<=300 && strpbrk($label,"[]\n")===false) return '['.$label.']('.$url.')';
+                return $label.' ('.$url.')';
+            }
+            return $tag==='iframe'?'':$s;
+        }
+        if (!$label) return $s;
+        if (in_array($tag,['p','div','blockquote','ul','ol','section','h1','h2','h3','h4','h5','h6'],true)) {
+            if ($tag==='ul' || $tag==='ol') $label=preg_replace('/\n[ \n]*\n/',"\n",$label);
+            return "\n\n".$label."\n\n";
+        }
+        $mark=match ($tag) {'b','strong'=>'**','em','i'=>'*','u'=>'++',default=>''};
+        if ($mark && !str_contains($label,"\n") && !str_contains($label,$mark) && strlen($label)<=2048) {
+            return ($s[0]===' '?' ':'').$mark.$label.$mark.(str_ends_with($s,' ')?' ':'');
+        }
+        return $s;
+    };
+    $text=$visit($dom->documentElement);
+    $text=preg_replace('/ *\n */',"\n",preg_replace('/ +/',' ',$text));
+    $text=preg_replace('/\n{3,}/',"\n\n",trim($text));
+    return $pre?strtr($text,$pre):$text;
+}
+
 // A source editor can pretty-print a single paragraph over many lines. Strip
 // indentation at markup boundaries only. Plain text and code keep their layout.
-function importedPostText(string $html): string {
+function importedPostText(string $html,bool $videos=true): string {
+    if ($videos && stripos($html,'youtu')!==false) {
+        $changed=importedVideoMarkup($html);
+        if ($changed!==$html) {
+            $s=importedPostText($changed,false);
+            return importedVideoSpacing($s);
+        }
+    }
     if (!preg_match('~<p(?:\s|>)~i',$html) || preg_match('~<(?:pre|code|textarea)\b|```|‵‵‵~i',$html)) return plain($html);
     $s=preg_replace('~</p\s*>\s*<p(?:\s[^>]*)?>~i',"</p>\n<p>",$html);
     $s=preg_replace('~(<(?:p|br)\b[^>]*>)[ \t]*\R[ \t]*~i','$1',$s);
@@ -97,6 +226,7 @@ final class Migrator {
     private array $parents=[];
     private string $dir;
     private array $collectionParents=[];
+    public function __construct(private readonly ?int $ownerSource=null) {}
     private function mapped(string $kind,mixed $ref,bool $optional=false): ?int {
         $id=asId($ref);
         if (!$id && $optional) return null;
@@ -113,6 +243,27 @@ final class Migrator {
     }
     private function user(array $r,int $id): int {
         $name=trim($r['name']??'')?:"Member $id";
+        if ($this->ownerSource!==null && $id===$this->ownerSource) {
+            // Bind references as they are inserted. The installed login, MFA,
+            // password and administrator role never come from the archive.
+            $owner=one("SELECT email FROM users WHERE id=1 AND role='admin' AND blocked=0");
+            ensure($owner && validName($name) && empty($r['banned']) && empty($r['validating']) && empty($r['spammer'])
+                && emailFor(trim((string)($r['email']??'')))===emailFor($owner['email']),'Installer account no longer matches.',409);
+            query('UPDATE users SET name=?,joined=?,listed=0,reputation=? WHERE id=1',
+                [$name,stamp($r['joined']??0),(int)($r['reputationPoints']??0)]);
+            $user=1;
+        } else {
+            $user=$this->newMember($r,$id,$name);
+        }
+        $groups=$r['secondaryGroups']??[];
+        if (isset($r['primaryGroup'])) array_unshift($groups,$r['primaryGroup']);
+        foreach ($groups as $group) {
+            $team=$this->mapped('groups',$group);
+            query('INSERT OR IGNORE INTO membership(user,team,main) VALUES(?,?,?)',[$user,$team,(int)(asId($group)===asId($r['primaryGroup']??0))]);
+        }
+        return $user;
+    }
+    private function newMember(array $r,int $id,string $name): int {
         if (value('SELECT 1 FROM users WHERE name=?',[$name])) {
             $name.=' [import '.$id.']';
             while (value('SELECT 1 FROM users WHERE name=?',[$name])) $name.='-';
@@ -123,18 +274,11 @@ final class Migrator {
             $mail=null;
             $this->warn('accounts needing email review');
         }
-        $user=add('users',[
+        return add('users',[
             'name'=>$name,'email'=>$mail,'joined'=>stamp($r['joined']??0),'seen'=>isset($r['lastActivity'])?stamp($r['lastActivity']):0,
             'blocked'=>(int)(!empty($r['banned'])||!empty($r['validating'])||!empty($r['spammer'])),
             'listed'=>0,'reputation'=>(int)($r['reputationPoints']??0),'bio'=>plain($r['bio']??'')
         ]);
-        $groups=$r['secondaryGroups']??[];
-        if (isset($r['primaryGroup'])) array_unshift($groups,$r['primaryGroup']);
-        foreach ($groups as $group) {
-            $team=$this->mapped('groups',$group);
-            query('INSERT OR IGNORE INTO membership(user,team,main) VALUES(?,?,?)',[$user,$team,(int)(asId($group)===asId($r['primaryGroup']??0))]);
-        }
-        return $user;
     }
     private function warn(string $message): void {
         $this->report['review'][$message]=1+($this->report['review'][$message]??0);
@@ -227,7 +371,7 @@ final class Migrator {
                 break;
             case 'downloads':
                 $local=add('downloads',['collection'=>$this->mapped('collections',$r['collection']),'title'=>$r['title'],
-                    'description'=>plain($r['content']),'author'=>$this->mapped('members',$r['author']??null,true),
+                    'description'=>importedDownloadText($r['content']),'author'=>$this->mapped('members',$r['author']??null,true),
                     'topic'=>$this->mapped('topics',$r['topic']??null,true),'created'=>stamp($r['created']),'updated'=>stamp($r['updated']),
                     'version'=>$r['version']??null,'hits'=>(int)($r['hits']??0),'hidden'=>(int)!empty($r['hidden']),'paid'=>(int)!empty($r['paid'])]);
                 break;
@@ -293,7 +437,7 @@ final class Migrator {
         }
         verifyDatabase();
     }
-    public function run(string $dir,bool $preview=true,?callable $beforeImport=null): array {
+    public function run(string $dir,bool $preview=true,?callable $beforeImport=null,?callable $afterImport=null): array {
         ensure($dir!=='' && is_file($dir.'/manifest.json'),'Missing manifest.json.');
         $this->dir=realpath($dir);
         $json=file_get_contents($dir.'/manifest.json');
@@ -307,7 +451,7 @@ final class Migrator {
         $this->collectionParents=[];
         $this->report=['version'=>$m['version'],'rows'=>[],'review'=>[],
             'groupLimits'=>GroupLimitImport::summary()];
-        return atomic(function() use($m,$files,$digest,$beforeImport) {
+        return atomic(function() use($m,$files,$digest,$beforeImport,$afterImport) {
             // The administrator may lose access while a large snapshot is being prepared.
             if ($beforeImport) $beforeImport($digest);
             if ($existing=one('SELECT * FROM imports')) {
@@ -317,6 +461,7 @@ final class Migrator {
             ensure(!value('SELECT COUNT(*) FROM boards') && value('SELECT COUNT(*) FROM users')===1,'Use a fresh installation with only its original administrator.');
             foreach (self::ORDER as $kind) {
                 if (!isset($files[$kind])) continue;
+                if (class_exists('ImportJobs',false)) ImportJobs::progress('Processing '.$kind,0,(int)$files[$kind]['rows']);
                 $path=$this->dir.'/'.$kind.'.jsonl';
                 ensure(is_file($path) && !is_link($path) && hash_file('sha256',$path)===($files[$kind]['sha256']??null),"Bad checksum or missing $kind.");
                 $count=0;
@@ -324,10 +469,12 @@ final class Migrator {
                     try {$this->row($kind,$row,$n);}
                     catch (Throwable $e) {throw new Problem("$kind line $n: ".$e->getMessage(),422,$e);}
                     $count++;
+                    if ($count%1000===0 && class_exists('ImportJobs',false)) ImportJobs::progress('Processing '.$kind,$count,(int)$files[$kind]['rows']);
                 }
                 ensure(($files[$kind]['rows']??null)===$count && hash_file('sha256',$path)===$files[$kind]['sha256'],"Count mismatch or changed $kind.");
                 $this->report['rows'][$kind]=$count;
             }
+            if (class_exists('ImportJobs',false)) ImportJobs::progress('Verifying database');
             $this->finish();
             add('imports',['source'=>$m['source'],'version'=>$m['version'],'digest'=>$digest,'completed'=>time()]);
             if ($m['source']==='mysql-backup' && isset($m['inputSha256'])) {
@@ -343,6 +490,7 @@ final class Migrator {
                     'Invalid forum backup identity.');
                 add('import_password_sources',['source'=>$m['source'],'digest'=>$m['inputSha256'],'prefix'=>$m['prefix']]);
             }
+            if ($afterImport) $this->report['extras']=$afterImport();
             return $this->report;
         },$preview);
     }

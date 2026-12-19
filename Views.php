@@ -58,7 +58,7 @@ function visibleProfile(int $id): bool {
 function avatar(string $name,int $id=0): string {
     static $photos=[];
     $image='';
-    if (visibleProfile($id)) {
+    if ($id && (visibleProfile($id) || importedPortraitVisible($id))) {
         $photo=$photos[$id]??=profileAvatarFile($id);
         if ($photo) $image='<img loading="lazy" alt="" src="?p=preview&amp;id='.$photo.'">';
     }
@@ -68,7 +68,8 @@ function avatar(string $name,int $id=0): string {
 }
 function personLink(array $row): string {
     $name=esc($row['username']??$row['guest']??cxText('Guest'));
-    return !visibleProfile((int)($row['author']??0))?$name:'<a href="?p=member&amp;id='.(int)$row['author'].'">'.$name.'</a>';
+    $id=(int)($row['author']??0);
+    return visibleProfile($id) || importedPortraitVisible($id)?'<a href="?p=member&amp;id='.$id.'">'.$name.'</a>':$name;
 }
 function form(string $action,int $id=0,string $class='stack'): string {
     return '<form method="post" action="./" class="'.esc($class).'"'.(in_array($action,['create','reply','identity-avatar','submit-download','update-upload'],true)?' enctype="multipart/form-data"':'').'><input type="hidden" name="csrf" value="'.esc($_SESSION['csrf']).'"><input type="hidden" name="action" value="'.esc($action).'"><input type="hidden" name="id" value="'.$id.'">';
@@ -142,13 +143,14 @@ function top(string $title,string $route,int $id,?array $homepage=null): string 
 <html lang="<?=cxLocale()?>"<?=cxScriptLabels()?><?=$midnight && !artUrl('banner')?' data-night':''?> data-layout="<?=$midnight?'midnight':'classic'?>" data-theme="<?=$midnight?'dark':'light'?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?=esc($title)?> · <?=esc($site)?></title>
 <?php $social=seoHead($route,$id,$page,$homepage,$title);?>
-<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=11"><link rel="stylesheet" href="editor.css?v=6"><link rel="stylesheet" href="panels.css?v=2"><?php themeHead($route);
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=12"><link rel="stylesheet" href="editor.css?v=6"><link rel="stylesheet" href="panels.css?v=2"><?php themeHead($route);
 if (in_array($route,['chat','chat-admin'],true)) echo '<link rel="stylesheet" href="chat.css?v=1"><script src="chat.js?v=1" defer></script>';
 if ($route==='chat' && chatVoiceNotes()) echo '<script src="voice-notes.js?v=1" defer></script>';
 if ($route==='chat' && chatCalls()) echo '<script src="turn-relay.js?v=1" defer></script><script src="voice-calls.js?v=1" defer></script>';
 echo '<link rel="stylesheet" href="addons.css?v=1">';
 if (in_array($route,['gallery','album','photo','gallery-review','post-images'],true)) echo '<link rel="stylesheet" href="gallery.css?v=1"><script src="gallery.js?v=1" defer></script>';
-if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css?v=2">';?><script src="app.js?v=9" defer></script><script src="editor.js?v=7" defer></script></head>
+if ($admin && $route==='imports') echo '<script src="import.js?v=3" defer></script>';
+if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css?v=3">';?><script src="app.js?v=9" defer></script><script src="editor.js?v=7" defer></script></head>
 <body><a class="skip" href="#main"><?=cxHtml('Skip to content')?></a>
 <?php themePreviewNotice(); supportBar();?>
 <header><div class="wrap row mast" data-menu-label="<?=cxHtml('Menu')?>">
