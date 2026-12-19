@@ -122,6 +122,7 @@ CommunityEx • PHP forum software
   gallery-import 4|5 FILE MEDIA_DIR [PREFIX] [--apply]  Private album import
   media [--hash]                  Check configured local upload roots
   import DIR [--apply]            Validate by default, or apply an offline snapshot
+  group-limits-import DIR [--apply]  Preview or tighten quotas from a regenerated snapshot
   abuse-refresh                   Update enabled registration network lists
   check                           Run database consistency checks
   backup FILE                     Create a new SQLite snapshot
@@ -298,6 +299,12 @@ TXT;
             foreach (['users','boards','topics','posts','files','messages','reactions'] as $table)
                 echo "$table: ".value("SELECT count(*) FROM $table")."\n";
             echo "Integrity OK\n"; break;
+        case 'group-limits-import':
+            require_once __DIR__.'/GroupLimitBackfill.php';
+            ensure(isset($args[2]) && !str_starts_with($args[2],'--') &&
+                in_array(array_slice($args,3),[[],['--apply']],true),'Use group-limits-import DIR [--apply].');
+            echo json_encode(GroupLimitBackfill::run($args[2],isset($args[3])),JSON_THROW_ON_ERROR|JSON_PRETTY_PRINT)."\n";
+            break;
         case 'import':
             ensure(!isset($args[3]) || ($args[3]==='--apply' && count($args)===4),'Expected import DIR [--apply].');
             $apply=isset($args[3]);

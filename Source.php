@@ -13,7 +13,7 @@ final class Source {
         'core_menu'=>'id app extension config position parent permissions is_menu_child',
         'cms_pages'=>'page_id page_name page_title page_seo_name page_full_path page_type page_content',
         'cms_page_widget_areas'=>'area_page_id area_widgets',
-        'core_groups'=>'g_id g_name g_title g_view_board g_access_cp g_hide_from_list g_post_new_topics g_reply_own_topics g_reply_other_topics',
+        'core_groups'=>'g_id g_name g_title g_view_board g_access_cp g_hide_from_list g_post_new_topics g_reply_own_topics g_reply_other_topics g_ppd_limit g_ppd_unit g_use_pm g_pm_perday g_pm_flood_mins g_attach_max g_attach_per_post idm_restrictions idm_wait_period idm_throttling',
         'core_members'=>'member_id name email joined member_group_id mgroup_others last_activity last_visit member_last_post temp_ban members_bitoptions members_bitoptions2 member_posts pp_reputation_points pp_main_photo pp_thumb_photo pp_photo_type signature member_title restrict_post',
         'core_validating'=>'member_id new_reg',
         'core_pfields_content'=>'member_id',

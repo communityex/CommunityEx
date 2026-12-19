@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/GroupQuotas.php';
 
 const GROUP_LIMIT_FIELDS=[
     'upload_mib'=>'Uploads in MiB','downloads'=>'Distinct download listings',
@@ -29,28 +30,31 @@ function groupDailyLimit(int $site,?int $group): ?int {
 // Called after the ordinary file ACL, file integrity and range checks,
 // immediately before a GET response streams its first byte. A failed or
 // interrupted transfer can be retried without taking a second slot.
-function reserveGroupDownload(array $file): void {
+function reserveGroupDownload(array $file,?int $bytes=null): void {
     global $me;
     $uid=$me['id']??0;
     if (!$uid || !$file['download'] || ($_SERVER['REQUEST_METHOD']??'')!=='GET') return;
     try {
-        if (!value('SELECT 1 FROM group_limits WHERE downloads IS NOT NULL LIMIT 1')) return;
-        atomic(static function() use($file,$uid,$me) {
+        if (!value('SELECT 1 FROM membership WHERE user=? LIMIT 1',[$uid])) return;
+        atomic(static function() use($file,$uid,$me,$bytes) {
             ensure(value('SELECT 1 FROM users WHERE id=? AND version=? AND blocked=0',[$uid,$me['version']]),
                 'Sign in again before downloading.',403);
             $limit=memberGroupLimits($uid)['downloads'];
-            if ($limit===null) return;
+            $rules=groupQuotasFor($uid);
+            if ($limit===null && !$rules) return;
             $listing=$file['download'];
             // Screenshots share the listing ID. Count packages only.
             if (!value("SELECT 1 FROM files f LEFT JOIN media m ON m.file=f.id WHERE f.id=? AND f.download=?
                 AND (m.root='downloads' OR (m.file IS NULL AND f.digest IS NOT NULL))",[$file['id'],$listing])) return;
-            ensure($limit>0,'Downloads are unavailable for your group.',403);
-            $day=intdiv(time(),86400);
-            query('DELETE FROM group_download_usage WHERE day<?',[$day]);
-            if (value('SELECT 1 FROM group_download_usage WHERE day=? AND member=? AND listing=?',[$day,$uid,$listing])) return;
-            ensure(value('SELECT count(*) FROM group_download_usage WHERE day=? AND member=?',[$day,$uid])<$limit,
-                'Daily download allowance reached. Try again after midnight UTC.',429);
-            add('group_download_usage',['day'=>$day,'member'=>$uid,'listing'=>$listing]);
+            if ($minimum=$rules['download_min_posts']??0) {
+                ensure(value('SELECT count(*) FROM posts p JOIN topics t ON t.id=p.topic
+                    WHERE p.author=? AND p.hidden=0 AND t.hidden=0',[$uid])>=$minimum,
+                    "You need $minimum published posts before downloading.",403);
+            }
+            $starts=quotaPeriodStarts(time());
+            reserveListingSlots($uid,$listing,$limit,$rules,$starts);
+            if (isset($rules['download_day_kib']) || isset($rules['download_week_kib']) || isset($rules['download_month_kib']))
+                reserveTransferBytes($uid,$bytes??$file['bytes'],$rules,$starts);
         });
     } catch (Throwable $error) {
         // downloadRange has already described a binary response. A denial
@@ -106,11 +110,20 @@ function groupPostLimitsForm(int $team): void {
         echo '<label>'.esc($label).'<input name="'.$key.'" type="number" inputmode="numeric" min="0" max="'.$max.
             '" step="1" placeholder="Inherit · '.esc($placeholder).'" value="'.esc($values[$key]??'').'"></label>';
     }
-    echo '<small>Defaults are 5 files of 5 MiB each. A post can contain up to 25 MiB in total. PHP and the web server may impose smaller limits. Stored space counts each attachment on a member’s posts, including files awaiting approval. It does not reset daily.</small></fieldset>';
+    $budget=postRequestBudget();
+    $request=$budget===PHP_INT_MAX?'PHP has no configured POST size limit.':'PHP currently leaves about '.postUploadSize($budget).' for attachments per request.';
+    echo '<small>Defaults are 5 files of 5 MiB each. '.esc($request).' Web server limits can be smaller. The original group allowance is saved even when the server cannot accept that much. Stored space includes held posts and voice notes and does not reset daily.</small></fieldset>';
+}
+
+// The per-request budget is a constraint of this PHP host. Keep it separate
+// from saved group policy so a migration to a larger host preserves settings.
+function postRequestBudget(?int $postMax=null): int {
+    $postMax??=ini_parse_quantity((string)ini_get('post_max_size'));
+    return $postMax>0?max(0,$postMax-min(1048576,intdiv($postMax,8))):PHP_INT_MAX;
 }
 
 function postUploadLimits(int $uid): array {
-    $rules=[];
+    $rules=groupQuotasFor($uid);
     if ($uid>0) {
         $keys=array_map(static fn($id)=>'group_attachment_'.$id,array_column(rows(
             'SELECT g.team FROM membership m JOIN group_limits g ON g.team=m.team WHERE m.user=?',[$uid]),'team'));
@@ -125,17 +138,20 @@ function postUploadLimits(int $uid): array {
     }
     $count=min($rules['attachment_count']??5,max(0,(int)ini_get('max_file_uploads')));
     $bytes=($rules['attachment_mib']??5)*1048576;
+    if (isset($rules['attachment_kib'])) $bytes=min($bytes,$rules['attachment_kib']*1024);
     $phpFile=ini_parse_quantity((string)ini_get('upload_max_filesize'));
-    $phpPost=ini_parse_quantity((string)ini_get('post_max_size'));
     if ($phpFile>0) $bytes=min($bytes,$phpFile);
-    // Reserve room for title, text and multipart headers on smaller PHP installs.
-    $total=min(25*1048576,$phpPost>0?max(0,$phpPost-min(1048576,intdiv($phpPost,8))):PHP_INT_MAX);
+    $total=postRequestBudget();
+    if (isset($rules['attachment_total_kib'])) $total=min($total,$rules['attachment_total_kib']*1024);
     $retained=$daily=null;
-    if (isset($rules['attachment_storage_mib'])) {
+    $capacity=PHP_INT_MAX;
+    if (isset($rules['attachment_storage_mib'])) $capacity=$rules['attachment_storage_mib']*1048576;
+    if (isset($rules['attachment_storage_kib'])) $capacity=min($capacity,$rules['attachment_storage_kib']*1024);
+    if ($capacity!==PHP_INT_MAX) {
         $used=(int)value('SELECT COALESCE(SUM(f.bytes),0) FROM files f JOIN posts p ON p.id=f.post WHERE p.author=?',[$uid]);
         if (setting('chat_audio_schema')==='1') $used+=(int)value(
             'SELECT COALESCE(SUM(a.bytes),0) FROM chat_audio a JOIN chat_messages m ON m.id=a.message_id WHERE m.author=?',[$uid]);
-        $retained=max(0,$rules['attachment_storage_mib']*1048576-$used);
+        $retained=max(0,$capacity-$used);
     }
     if ($uid>0) {
         $limit=groupDailyLimit((int)storageBudget()['daily_mib'],memberGroupLimits($uid)['upload_mib']);
@@ -145,7 +161,7 @@ function postUploadLimits(int $uid): array {
             if (!$limit) $count=0;
         }
     }
-    if (($rules['attachment_storage_mib']??null)===0 || !ini_get('file_uploads')) $count=0;
+    if (!$capacity || !$bytes || !$total || !ini_get('file_uploads')) $count=0;
     return compact('count','bytes','total','retained','daily');
 }
 
@@ -178,6 +194,7 @@ function saveGroupLimits(int $id,int $uid): string {
                 $fields['conversations'],$fields['messages'],$fields['reports'],$id]);
     } else add('group_limits',$fields);
     savePostLimits($id);
+    saveGroupQuotas($id);
     audit($uid,"Changed usage and attachment limits for group #$id");
     $_SESSION['notice']='Group limits saved.';
     return '?p=group-limits&id='.$id;
@@ -194,10 +211,17 @@ function groupLimitsPage(): void {
     $id=(int)param('id',(string)array_key_first($groups));
     ensure(isset($groups[$id]),'Group not found.',404);
     $row=one('SELECT * FROM group_limits WHERE team=?',[$id]);
+    require_once __DIR__.'/GroupLimitImport.php';
+    $review=GroupLimitImport::reviewForTeam($id);
     echo '<div class="stack"><form class="tools" method="get"><input type="hidden" name="p" value="group-limits">'.
         '<label>Member group<select name="id">'.options($groups,$id).'</select></label><button class="soft">View group</button></form>';
-    echo '<section class="card pad"><h2>'.esc($groups[$id]).'</h2>'.
-        '<p>Daily allowances are per account and reset at midnight UTC. Leave a field blank to inherit. Enter 0 to block that activity. The strictest group or site limit applies.</p>'.
+    echo '<section class="card pad"><h2>'.esc($groups[$id]).'</h2>';
+    if ($review) {
+        echo '<div class="notice"><strong>Import notes</strong><p>Check these source rules against the current settings.</p><ul>';
+        foreach ($review as $note) echo '<li>'.esc($note).'</li>';
+        echo '</ul></div>';
+    }
+    echo '<p>Daily allowances are per account and reset at midnight UTC. Leave a field blank to inherit. Enter 0 to block that activity. The strictest group or site limit applies.</p>'.
         '<p>Repeat requests for a download listing share one slot. Guest access follows the catalog audience. Publishing limits exempt moderators and administrators.</p>'.
         form('group-limits-save',$id).'<input type="hidden" name="group_revision" value="'.($row['revision']??0).'">';
     foreach (GROUP_LIMIT_FIELDS as $key=>$label) {
@@ -205,5 +229,6 @@ function groupLimitsPage(): void {
             ($key==='upload_mib'?1000000:10000).'" step="1" placeholder="Inherit" value="'.esc($row[$key]??'').'"></label>';
     }
     groupPostLimitsForm($id);
+    groupQuotasForm($id);
     echo '<button class="primary">Save group limits</button></form></section>'.ApprovalPolicy::controls('group',$id).'</div>';
 }

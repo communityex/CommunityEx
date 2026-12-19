@@ -37,6 +37,12 @@ function apiRows(string $endpoint,callable $fetch): Generator {
         $last=$fingerprint;
         foreach ($list as $item) {
             ensure(is_array($item),'Bad record in '.$endpoint);
+            // REST extensions may use their own units and unlimited sentinels.
+            // Only our SQL adapter can supply normalized Invision group quotas.
+            if ($endpoint==='/core/groups' && (array_key_exists('limits',$item) || array_key_exists('limitsReview',$item))) {
+                unset($item['limits']);
+                $item['limitsReview']=['unsupported-scope'];
+            }
             yield $item;
             $count++;
         }

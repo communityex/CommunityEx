@@ -13,7 +13,7 @@ function installerTests(string $dir): void {
         'Content.sql','Events.sql','Themes.sql','NativeStorage.sql','MediaSizes.sql','Gallery.sql','Clubs.sql','Blogs.sql','Courses.sql','ClubImport.php','Feedback.sql','Commerce.sql','Achievements.sql','Participation.sql','Participation.php','Privacy.sql','Statuses.sql','Assurance.sql','Moderation.sql','DownloadTrends.php','DownloadsDaily.sql','Payments.sql','TimedBans.sql','SiteControls.sql','PostImages.sql','RssImport.sql','RssSchedules.sql','DownloadFollows.sql','GroupAccess.sql','GroupLimits.sql','NotificationMail.sql','PasswordImport.sql','Billing.sql','ProfileIdentity.sql','PayPal.sql','CommerceImport.sql','Donations.sql','Gallery.php','ProfileIdentity.php','GroupLimits.php','Assurance.php','Feedback.php','PublishingLimits.php','theme.css','app.js','editor.js',
         'editor.css','panels.css','theme-studio.css','theme-studio.js','admin.css','gallery.css','gallery.js','chat.css','chat.js',
         'VoiceNotes.php','TurnRelay.php','VoiceCalls.php','voice-notes.js','turn-relay.js','voice-calls.js','addons.css','landscape.svg','mark.svg'];
-    foreach (['Database*.php','Mysql*.php','Pg*.php','*Schema.sql'] as $pattern) {
+    foreach (['Database*.php','Mysql*.php','Pg*.php','Group*.php','InvisionGroupLimits.php','*Schema.sql'] as $pattern) {
         foreach (glob(__DIR__.'/'.$pattern) as $file) {
             if (!str_ends_with($file,'Tests.php')) $files[]=basename($file);
         }

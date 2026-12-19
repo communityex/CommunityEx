@@ -154,6 +154,8 @@ final class PrivacyErasure {
             require_once __DIR__.'/Chat.php';
             chatForget($uid);
             query('DELETE FROM settings WHERE name=?',['blog_intro_'.$uid]);
+            query('DELETE FROM settings WHERE name=?',['download_transfer_'.$uid]);
+            query('DELETE FROM group_download_usage WHERE member=?',[$uid]);
             foreach (['topics','replies','edits','downloads'] as $kind) query('DELETE FROM settings WHERE name=?',["review_{$kind}_member_$uid"]);
             foreach (['activation_requests','recovery_codes','two_step','download_follows'] as $table)
                 query("DELETE FROM $table WHERE user=?",[$uid]);

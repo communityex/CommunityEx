@@ -222,7 +222,8 @@ final class AdminImport {
             }
             $_SESSION['forum_import']=compact('uid','platform','name','prefix','source','digest')+[
                 'version'=>$_SESSION['version'],'ticket'=>bin2hex(random_bytes(24)),'expires'=>time()+900,
-                'rows'=>$result['rows'],'review'=>array_filter($review+$result['review'])
+                'rows'=>$result['rows'],'review'=>array_filter($review+$result['review']),
+                'groupLimits'=>$result['groupLimits']
             ];
             return '?p=imports#review';
         } finally {self::cleanup($work);}
@@ -247,7 +248,17 @@ function adminImportsPage(): void {
     <p><?=cxHtml('Validation passed. No records were saved. This preview expires at {time} UTC.',['time'=>gmdate('H:i',$state['expires'])])?></p>
     <?php foreach ($state['rows'] as $kind=>$count): if (!$count) continue; ?>
     <div class="stat row"><span><?=esc(ucfirst(preg_replace('/[A-Z]/',' $0',$kind)))?></span><b><?=number_format($count)?></b></div>
-    <?php endforeach; if ($state['review']): ?><h3><?=cxHtml('Skipped or needing review')?></h3>
+    <?php endforeach; $limits=$state['groupLimits']??null;
+    if ($limits && ($limits['groups'] || $limits['reviewGroups'])): ?>
+    <h3><?=cxHtml('Group limits')?></h3>
+    <p><?=cxHtml('Groups with explicit limits · {count}',['count'=>number_format($limits['groups'])])?>
+    · <?=cxHtml('Groups needing review · {count}',['count'=>number_format($limits['reviewGroups'])])?></p>
+    <?php foreach ($limits['fields'] as $key=>$count):
+        $label=GROUP_LIMIT_FIELDS[$key]??POST_ATTACHMENT_FIELDS[$key][0]??GROUP_QUOTA_FIELDS[$key][0]; ?>
+    <div class="stat row"><span><?=esc($label)?> · <?=cxHtml('Groups')?></span><b><?=number_format($count)?></b></div>
+    <?php endforeach; ?>
+    <small><?=cxHtml('Daily allowances reset at midnight UTC. A zero allowance blocks an activity. Blank fields inherit. Check group limits before opening the forum.')?></small>
+    <?php endif; if ($state['review']): ?><h3><?=cxHtml('Skipped or needing review')?></h3>
     <?php foreach ($state['review'] as $label=>$count): ?>
     <div class="stat row"><span><?=esc(ucfirst($label))?></span><b><?=number_format($count)?></b></div>
     <?php endforeach; endif;?>

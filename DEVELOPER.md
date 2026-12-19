@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.14** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.15** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 When changing [interface translations](LANGUAGES.md), keep catalog columns aligned with `UiLanguage::NAMES` and preserve interpolation tokens. Run `php tests.php` to check each picker choice, regional matching, translated editor labels and the unchanged member content. The regional identifier `pt-BR` must survive both the cookie and the HTML language attribute.
 
@@ -169,6 +169,10 @@ Report security concerns using the [private reporting instructions](SECURITY.md#
 ## Attachment submissions
 
 The editor posts `attachment[]` as multipart form data. The server still accepts a scalar `attachment` from older clients. When supplied, `attachment_count` must match the complete selection. Never use the browser count, extension or MIME declaration as authorization. `Actions.php` validates PHP upload results and calculates sizes before `saveAttachment()` validates each file and charges usage inside the post transaction. Keep the post and all files in that transaction so a later failure rolls back earlier files and charges.
+
+[GroupLimitImport.php](GroupLimitImport.php) validates the optional `limits` and `limitsReview` fields on normalized group rows. Adapters translate source-specific sentinels and units. Use canonical integer values or null for inheritance. The accepted keys are defined in `GROUP_LIMIT_FIELDS`, `POST_ATTACHMENT_FIELDS` and [GROUP_QUOTA_FIELDS](GroupQuotas.php). Restrict review codes to the static dictionary. Keep untrusted data and group names out of review messages.
+
+The importer uses mapped local team IDs inside the migration transaction. Preserve the stricter existing cap, or the higher minimum for `download_min_posts`. Per-group KiB and period rules live under `group_quota_<id>`. Authorize the file and validate the range before calling `reserveGroupDownload` with the actual response length. Slot and byte reservations commit together before streaming. A transfer failure can still use the reservation. Run `php tests.php` and [repeat the database suite](MysqlTests.php) on empty, disposable targets when changing these rules.
 
 `GroupLimits.php` reads `group_attachment_<id>` from settings for current memberships with group limits. The group revision protects concurrent edits. Missing keys inherit, zero blocks and the smallest configured value applies independently for each field. The retained allowance counts file bytes on the member's posts. Check [group limits](GROUP-LIMITS.md) and [storage budgets](STORAGE-BUDGETS.md) when changing quota accounting.
 

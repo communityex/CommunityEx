@@ -237,7 +237,7 @@ function editor(string $label,string $text='',bool $file=true): void {
         <div class="compose-meta">
         <?php if ($file && !$private && $formats):
             $limits=postUploadLimits((int)($GLOBALS['me']['id']??0));
-            $available=min($limits['total'],$limits['daily']??PHP_INT_MAX,$limits['retained']??PHP_INT_MAX);
+            $available=min($limits['count']*$limits['bytes'],$limits['total'],$limits['daily']??PHP_INT_MAX,$limits['retained']??PHP_INT_MAX);
             $perFile=min($limits['bytes'],$available);
             if ($limits['count'] && $perFile):?>
             <div class="compose-attachments">

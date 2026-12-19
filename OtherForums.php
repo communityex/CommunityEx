@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/GroupQuotas.php';
 
 /**
  * Experimental MySQL adapters. Column allowlists prevent password hashes,
@@ -7,7 +8,7 @@ declare(strict_types=1);
  */
 final class OtherForums {
     private const PHPBB=[
-        'groups'=>'group_id group_name',
+        'groups'=>'group_id group_name group_message_limit group_max_recipients',
         'users'=>'user_id username user_email group_id user_regdate user_type user_lastvisit',
         'user_group'=>'group_id user_id user_pending',
         'forums'=>'forum_id parent_id forum_name forum_desc forum_type forum_status left_id',
@@ -26,7 +27,7 @@ final class OtherForums {
         'thread_watch'=>'thread_id user_id'
     ];
     private const SMF=[
-        'membergroups'=>'id_group group_name',
+        'membergroups'=>'id_group group_name max_messages',
         'members'=>'id_member member_name real_name email_address date_registered last_login id_group additional_groups id_post_group is_activated',
         'ban_items'=>'id_member',
         'categories'=>'id_cat name cat_order',
@@ -37,7 +38,7 @@ final class OtherForums {
         'attachments'=>'id_attach id_msg id_folder attachment_type filename file_hash size approved'
     ];
     private const MYBB=[
-        'usergroups'=>'gid title isbannedgroup',
+        'usergroups'=>'gid title isbannedgroup maxposts attachquota pmquota maxpmrecipients canpostattachments',
         'users'=>'uid username email usergroup additionalgroups regdate lastactive reputation',
         'banned'=>'uid',
         'awaitingactivation'=>'uid type',
@@ -61,6 +62,16 @@ final class OtherForums {
     private PDO $db;
     private array $found=[];
     private array $skipped=[];
+    // Shared settings tables also contain secrets. Retain only the named
+    // numeric options in memory, never the configuration rows themselves.
+    private const OPTIONS=[
+        'smf'=>['settings','variable','value',['attachmentNumPerPostLimit','attachmentSizeLimit','attachmentPostLimit','attachmentEnable']],
+        'mybb'=>['settings','name','value',['maxattachments','enableattachments']],
+        'phpbb'=>['config','config_name','config_value',['max_attachments','max_filesize','attachment_quota','allow_attachments']],
+        'xenforo'=>['option','option_id','option_value',['attachmentMaxPerMessage','attachmentMaxFileSize']]
+    ];
+    private array $options=[];
+    private bool $sharedAttachmentLimits=false;
     private string $prefix;
     public function __construct(private readonly string $family,?string $prefix=null) {
         $this->map=match ($family) {
@@ -79,6 +90,16 @@ final class OtherForums {
     private function prepare(string $table,array $fields): ?Closure {
         if (!str_starts_with($table,$this->prefix)) return null;
         $name=substr($table,strlen($this->prefix));
+        [$config,$key,$value,$allowed]=self::OPTIONS[$this->family];
+        if ($name===$config) {
+            if (array_diff([$key,$value],$fields)) return null;
+            return function(array $r) use($key,$value,$allowed): void {
+                $option=$r[$key]??null;
+                if (!in_array($option,$allowed,true)) return;
+                // Reject duplicate keys rather than taking the last row.
+                $this->options[$option]=array_key_exists($option,$this->options)?null:self::quantity($r[$value]);
+            };
+        }
         if (!isset($this->map[$name])) return null;
         $cols=array_values(array_intersect(explode(' ',$this->map[$name]),$fields));
         ensure($cols,"Unsupported schema for $table.");
@@ -91,6 +112,76 @@ final class OtherForums {
         };
     }
     private function scan(string $sql): PDOStatement {return $this->db->query($sql);}
+    private static function quantity(?string $raw): ?int {
+        return $raw!==null && preg_match('/^(?:0|[1-9][0-9]{0,9})$/D',$raw)?(int)$raw:null;
+    }
+    private function groupRecord(array $r): array {
+        $group=['id'=>$r['id'],'name'=>$r['name']];
+        $limits=$review=[];
+        $disabled=($this->options['attachmentEnable']??1)===0 || ($this->options['enableattachments']??1)===0;
+        foreach ($this->options as $key=>$n) {
+            // These are shared posting ceilings, not permissions. Applying
+            // them to existing groups cannot cover ungrouped or future users.
+            $review['unsupported-scope']=true;
+            if ($n===null) {$review['invalid-value']=true;continue;}
+            if (!$n || $disabled) continue; // No inferred denial from a zero source value.
+            switch ($key) {
+                case 'attachmentNumPerPostLimit':
+                case 'maxattachments':
+                case 'attachmentMaxPerMessage':
+                    if ($n<=20) $limits['attachment_count']=$n;
+                    else $review['invalid-value']=true;
+                    break;
+                case 'attachmentPostLimit':
+                    if ($n<=GROUP_QUOTA_FIELDS['attachment_total_kib'][1]) $limits['attachment_total_kib']=$n;
+                    else $review['invalid-value']=true;
+                    break;
+                case 'attachmentSizeLimit':
+                    if ($n>5120) $review['invalid-value']=true;
+                    elseif ($n%1024===0) $limits['attachment_mib']=intdiv($n,1024);
+                    else $limits['attachment_kib']=$n;
+                    break;
+                case 'attachmentMaxFileSize':
+                    $review['unsupported-unit']=true;
+                    break;
+                default:
+                    // phpBB allows attachment exemptions and extension-specific
+                    // overrides. Its board storage ceiling is not per member.
+                    break;
+            }
+        }
+        if ($limits) $this->sharedAttachmentLimits=true;
+        foreach (['max_messages','pmquota','maxpmrecipients','group_message_limit','group_max_recipients'] as $key) {
+            if (!isset($r[$key])) continue;
+            $n=self::quantity($r[$key]);
+            if ($n===null) $review['invalid-value']=true;
+            elseif ($n>0) $review['unsupported-scope']=true; // Mailbox capacity or recipients, never daily sends.
+        }
+        if (isset($r['canpostattachments']) && $r['canpostattachments']!=='1')
+            $review['unsupported-scope']=true; // Forum overrides can change the permission.
+        if (isset($r['attachquota'])) {
+            // MyBB stores a retained KiB quota. Zero means unlimited there.
+            $kb=self::quantity($r['attachquota']);
+            if ($kb===null || $kb>1024000000) $review['invalid-value']=true;
+            elseif ($kb>0) {
+                if ($kb%1024===0) $limits['attachment_storage_mib']=intdiv($kb,1024);
+                else $limits['attachment_storage_kib']=$kb;
+            }
+        }
+        if (isset($r['maxposts'])) {
+            $n=self::quantity($r['maxposts']);
+            if ($n===null || $n>10000) $review['invalid-value']=true;
+            elseif ($n>0) {
+                // Preserve MyBB's number but flag the change from a moving
+                // 24-hour window to CommunityEx's UTC calendar day.
+                $limits['posts']=$n;
+                $review['rolling-window']=true;
+            }
+        }
+        if ($limits) $group['limits']=$limits;
+        if ($review) $group['limitsReview']=array_keys($review);
+        return $group;
+    }
     private function validateTables(): void {
         foreach (self::REQUIRED[$this->family] as $table=>$columns) {
             ensure(isset($this->found[$table]),"Missing tables. Check forum type and prefix (expected $table).");
@@ -123,8 +214,9 @@ final class OtherForums {
         $smf=$this->family==='smf';
         switch ($kind) {
             case 'groups':
-                $q=$smf?'SELECT id_group id,group_name name FROM src_membergroups':'SELECT gid id,title name FROM src_usergroups';
-                foreach ($this->scan($q) as $r) if ((int)$r['id']>0) yield $r;
+                $q=$smf?'SELECT id_group id,group_name name,max_messages FROM src_membergroups':
+                    'SELECT gid id,title name,maxposts,attachquota,pmquota,maxpmrecipients,canpostattachments FROM src_usergroups';
+                foreach ($this->scan($q) as $r) if ((int)$r['id']>0) yield $this->groupRecord($r);
                 return;
             case 'members':
                 $q=$smf?
@@ -245,8 +337,9 @@ final class OtherForums {
         $bb=$this->family==='phpbb';
         switch ($kind) {
             case 'groups':
-                $q=$bb?'SELECT group_id id,group_name name FROM src_groups':'SELECT user_group_id id,title name FROM src_user_group';
-                foreach ($this->scan($q) as $row) yield $row;
+                $q=$bb?'SELECT group_id id,group_name name,group_message_limit,group_max_recipients FROM src_groups':
+                    'SELECT user_group_id id,title name FROM src_user_group';
+                foreach ($this->scan($q) as $row) yield $this->groupRecord($row);
                 return;
             case 'members':
                 $q=$bb?
@@ -329,6 +422,16 @@ final class OtherForums {
         if (in_array($this->family,['smf','mybb'],true)) $kinds[]='boardFollows';
         foreach ($kinds as $kind)
             $m['files'][$kind]=snapshotFile($dest,$kind,$this->records($kind));
+        if ($this->options) {
+            $this->skipped['shared attachment settings requiring review']=count($this->options);
+            if ($this->sharedAttachmentLimits && $this->family==='smf') {
+                // SMF's ordinary members can have no named group at all.
+                $count=(int)$this->scan("SELECT count(*) FROM src_members
+                    WHERE COALESCE(id_group,'0')='0' AND COALESCE(id_post_group,'0')='0'
+                        AND COALESCE(additional_groups,'') IN ('','0')")->fetchColumn();
+                if ($count) $this->skipped['ungrouped members outside attachment limits']=$count;
+            }
+        }
         if (in_array($this->family,['smf','mybb'],true)) {
             $all=(int)$this->scan('SELECT count(*) FROM src_attachments')->fetchColumn();
             $this->skipped['unlinked or excluded attachments']=$all-$m['files']['media']['rows']

@@ -172,7 +172,7 @@ function download(int $id): never {
     $range=downloadRange($size,$_SERVER['HTTP_RANGE']??null);
     $complete=false;
     if ($range!==null && $_SERVER['REQUEST_METHOD']==='GET') {
-        reserveGroupDownload($f);
+        reserveGroupDownload($f,$range[1]);
         $complete=$stream?sendStream($stream,...$range):sendChunks($f['digest'],...$range);
     }
     if ($stream) fclose($stream);

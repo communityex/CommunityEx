@@ -10,6 +10,38 @@ Open **Administration → Group limits**, select a member group and choose **Vie
 
 For example, with a site upload allowance of 50 MiB, a primary group allowance of 20 MiB and another group's allowance of 5 MiB, the member receives 5 MiB per UTC day. Removing the second membership restores the 20 MiB ceiling. Existing usage remains charged.
 
+## Import group quotas
+
+Use **Administration → Import forums** to preview a SQL backup. Review **Group limits** and **Skipped or needing review** before applying. After importing, open **Group limits**, select each flagged group and read its import notes. Test a regular member with the same primary and secondary memberships. Access permissions, approval rules and usage limits are separate checks.
+
+| Source | What the converter can carry over | What to review |
+| --- | --- | --- |
+| Invision Community 4 and 5 SQL | Daily posts and conversation starts, explicit posting and messaging prohibitions, combined attachments per post, retained storage, distinct downloads and transfer volume per day, week and month, minimum posts for downloads | Source kB fields are interpreted as KiB. Group prohibitions can overlap. Time-limited posting caps remain until an admin changes them. Review exemptions, concurrent transfers, wait times and rolling periods. |
+| MyBB 1.8 | Group posting caps and retained space, shared attachment counts | A rolling 24-hour cap becomes a UTC calendar day. Check per-forum exceptions. |
+| SMF 2 | Shared attachment counts, per-file and per-post sizes where representable | Shared controls apply only to the groups present during import. |
+| XenForo 2 | Supported shared attachment counts | Check file types, size limits and exceptions separately. |
+| phpBB 3 | Group membership and review warnings for recognized shared limits | Check board storage, per-extension rules and permissions manually. |
+
+The Invision REST route cannot establish the same restrictions. Prefer a complete SQL backup. Shared ceilings are flagged for review. Missing fields inherit. Source-specific unlimited values are translated before applying a policy. The importer never copies an old member’s running usage totals. Stored space counts files linked to posts, including held posts, and voice notes when enabled. The saved combined per-post limit is independent of the current PHP configuration. A group with a 50 MiB combined limit needs enough file slots and a sufficiently large PHP and web server request allowance to use it.
+
+## Existing imports
+
+Installing an update leaves existing group policies unchanged. To recover supported limits on an older SQL import, first back up CommunityEx. In isolation, **regenerate** the snapshot from the exact original SQL file with the same table prefix and the current [conversion command](MIGRATION.md). Use private, trusted files. The manifest contains checksums. Only use snapshots you generated yourself.
+
+```sh
+php console.php group-limits-import /private/new-snapshot
+# Inspect changedGroups, reviewByTeam and groupLimits before applying.
+php console.php group-limits-import /private/new-snapshot --apply
+```
+
+This command checks the saved source fingerprint, prefix and group identities. It can add or tighten limits. It preserves stricter local settings and skips changes to membership, topics, access and existing credentials. If the original import predates stored fingerprints, the groups have changed or the backup is different, use a separate fresh staging installation and transfer reviewed values through **Group limits**. Keep the old installation intact.
+
+## Download periods and transfer limits
+
+Daily allowances reset at 00:00 UTC. A week starts on Monday, and a month starts on the first. One package listing uses one slot in each applicable period. For example, with 10 daily and 25 weekly slots, a repeat download on Wednesday of a listing first opened on Tuesday uses a Wednesday slot and shares Tuesday’s weekly slot.
+
+Transfer limits charge the authorized byte range on every GET, even on retries or interrupted transfers. A HEAD request, an invalid range or a screenshot uses no allowance. A minimum post count is a threshold. The highest applicable threshold wins, and zero removes that group’s minimum. Hidden or pending posts and posts in hidden topics do not qualify. Existing download permissions still apply.
+
 ## Attachments on new topics and replies
 
 Open **Administration → Group limits**, select a group and choose **View group**. In **Forum attachments**, set the limits below and save. A blank field inherits the other groups' choices. The smallest explicit value for each field applies. Enter zero to block new post attachments. Existing files remain accessible under their normal permissions.
@@ -23,7 +55,9 @@ Open **Administration → Group limits**, select a group and choose **View group
 
 Example — Allow a new member two files per reply, 1 MiB each, 4 MiB per day and 15 MiB retained. Enter 2, 1 and 15 in **Forum attachments** and 4 in the daily upload field. The next day restores the daily allowance. It leaves the stored files counted against the 15 MiB limit.
 
-Use **File storage** to select permitted formats, private storage and site budgets. A post accepts up to 25 MiB of files in total. If a file fails validation, the entire submission is rejected. Re-select the files before trying again. The same limits apply with JavaScript disabled.
+Use **File storage** to select permitted formats, private storage and site budgets. The default selection of five files at 5 MiB each totals 25 MiB. A group can have more files and a larger combined allowance. PHP, the web server, the per-file limit and available storage still govern each request. If a file fails validation, the entire submission is rejected. Re-select the files before trying again. The same limits apply with JavaScript disabled.
+
+Use **Attachment sizes in KiB** for smaller or more precise limits. A per-file value of 512 KiB and a total of 768 KiB lets a member attach two 384 KiB files. When KiB and MiB fields are both set, the smaller allowance applies.
 
 For the full default allowance, configure PHP with `file_uploads=On`, `upload_max_filesize=5M`, `post_max_size=26M` and `max_file_uploads=21`. The extra file slot lets the application detect selections above its 20-file ceiling. Give the server and proxy at least 26 MiB per request, keep the temporary upload directory private and writable by PHP, and verify the effective limits through a test post. Consider other forms such as theme imports before lowering shared server limits. Smaller host limits can restrict the picker or prevent a request from reaching PHP.
 
@@ -43,6 +77,6 @@ For downloads, use **Group access** to choose a category and review its permitte
 
 ## Privacy and checks
 
-Distinct download enforcement uses a private table containing the UTC day, account number and listing number. Earlier days are cleared on subsequent quota checks for a positive download allowance. If those checks stop, old entries may remain. Account for this in your retention policy and any backups. This accounting is separate from the public aggregate rankings.
+Distinct download enforcement stores the UTC day, account number and listing number. Subsequent listing checks discard entries outside both the current week and the current month. This preserves active periods when a member changes groups. Transfer limits use three per-account totals with period start dates. They reset on subsequent requests. Inactive records can remain until cleanup or account erasure. Account for this in your retention policy and backups. Public aggregate rankings use separate records.
 
 Test with a member who belongs to two groups. Try a second package, a repeated range request and a file larger than the remaining allowance. Confirm that an unrelated member retains the site defaults. Run `php GroupLimitsTests.php` in a disposable checkout for synthetic tests.

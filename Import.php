@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/Content.php';
 require_once __DIR__.'/Events.php';
+require_once __DIR__.'/GroupLimitImport.php';
 
 function readLines(string $file): Generator {
     $f=fopen($file,'rb');
@@ -107,7 +108,9 @@ final class Migrator {
         $local=null;
         switch ($kind) {
             case 'groups':
-                $local=add('teams',['name'=>$r['name']]); break;
+                $local=add('teams',['name'=>$r['name']]);
+                GroupLimitImport::apply($local,$r,$this->report);
+                break;
             case 'members':
                 $local=$this->user($r,$id); break;
             case 'forums':
@@ -249,7 +252,8 @@ final class Migrator {
         $digest=hash('sha256',$json);
         $this->parents=[];
         $this->collectionParents=[];
-        $this->report=['version'=>$m['version'],'rows'=>[],'review'=>[]];
+        $this->report=['version'=>$m['version'],'rows'=>[],'review'=>[],
+            'groupLimits'=>GroupLimitImport::summary()];
         return atomic(function() use($m,$files,$digest,$beforeImport) {
             // The administrator may lose access while a large snapshot is being prepared.
             if ($beforeImport) $beforeImport($digest);

@@ -486,6 +486,10 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         otherTests($dir);
         require_once __DIR__.'/AdapterTests.php';
         adapterTests($dir);
+        require_once __DIR__.'/AdapterLimitTests.php';
+        adapterLimitTests($dir);
+        require_once __DIR__.'/InvisionGroupLimitsTests.php';
+        invisionGroupLimitsTests($dir);
         httpTests($dir);
         require_once __DIR__.'/ManualChecks.php';
         check(checkCommunityManuals()>0,'manual version and local links');
@@ -651,6 +655,12 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         downloadFollowsTests($dir);
         require_once __DIR__.'/GroupLimitsTests.php';
         groupLimitsTests($dir);
+        require_once __DIR__.'/GroupLimitImportTests.php';
+        groupLimitImportTests($dir);
+        require_once __DIR__.'/GroupLimitBackfillTests.php';
+        groupLimitBackfillTests($dir);
+        require_once __DIR__.'/GroupQuotaTests.php';
+        groupQuotaTests($dir);
         require_once __DIR__.'/GroupAccessTests.php';
         groupAccessTests($dir);
         require_once __DIR__.'/AccountLifecycleTests.php';

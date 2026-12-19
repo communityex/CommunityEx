@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/Source.php';
 require_once __DIR__.'/ContentImport.php';
+require_once __DIR__.'/InvisionGroupLimits.php';
 
 /** Convert an offline SQL backup into the same auditable interchange used by REST.
  * Source IDs remain stable until the destination transaction creates the local IDs.
@@ -67,7 +68,11 @@ final class Backup {
         foreach ($this->s->all('SELECT * FROM core_groups') as $g) {
             $id=(int)$g['g_id'];
             $this->groups[$id]=true;
-            yield ['id'=>$id,'name'=>$this->words["core_group_$id"]??$g['g_name']??$g['g_title']??"Group $id",'original'=>$g];
+            $policy=InvisionGroupLimits::project($g);
+            foreach ($policy['limitsReview']??[] as $code) $this->review(GroupLimitImport::REVIEW[$code]);
+            // A plugin can extend this JSON object. Only keep the normalized fields.
+            unset($g['idm_restrictions']);
+            yield ['id'=>$id,'name'=>$this->words["core_group_$id"]??$g['g_name']??$g['g_title']??"Group $id",'original'=>$g]+$policy;
         }
     }
     private function members(): Generator {

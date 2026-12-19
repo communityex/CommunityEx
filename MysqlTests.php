@@ -9,7 +9,12 @@ require __DIR__.'/tests.php';
 
 function sqlTestImport(string $dir): void {
     $source=$dir.'/fixture.sql';
-    file_put_contents($source,sqlFixture(5,'demo_'));
+    $sql=str_replace(['`g_name` TEXT','`g_id`,`g_name`',"(7,'Readers')"],[
+        '`g_name` TEXT,`g_ppd_limit` TEXT,`g_attach_per_post` TEXT,`idm_restrictions` TEXT',
+        '`g_id`,`g_name`,`g_ppd_limit`,`g_attach_per_post`,`idm_restrictions`',
+        "(7,'Readers',75,1200,'{\"daily_dl\":4,\"weekly_dl\":10,\"monthly_dl\":20,\"daily_bw\":1}')"
+    ],sqlFixture(5,'demo_'));
+    file_put_contents($source,$sql);
     $snapshot=$dir.'/snapshot';
     // Keep fixture progress out of stdout so the activation session can start.
     ob_start();
@@ -19,6 +24,8 @@ function sqlTestImport(string $dir): void {
     $report=$import->run($snapshot);
     check($report['rows']['posts']===2 && value('SELECT COUNT(*) FROM topics')===0,'rollback after import preview');
     check(value('SELECT COUNT(*) FROM users')===1,'preview preserves administrator');
+    check($report['groupLimits']['groups']===1 && !value('SELECT COUNT(*) FROM group_limits'),
+        'preview recognizes group rules and leaves no limits behind');
     $import->run($snapshot,false);
     check($import->run($snapshot,false)['status']==='already imported','repeat migration is idempotent');
     check(value('SELECT COUNT(*) FROM users')===3 && value('SELECT COUNT(*) FROM boards')===2,'migrated users and boards');
@@ -30,6 +37,20 @@ function sqlTestImport(string $dir): void {
     $log=$dir.'/downloads.sql';
     file_put_contents($log,'INSERT INTO demo_downloads_downloads(dfid,dtime) VALUES (1,86401),(1,86500),(1,172800),(99,1);');
     $listing=value("SELECT local_id FROM legacy WHERE kind='downloads' AND source_id='1'");
+    $reader=(int)value("SELECT id FROM users WHERE email='reader@example.test'");
+    $rules=groupQuotasFor($reader);
+    check($rules['downloads_weekly']===10 && $rules['downloads_monthly']===20 &&
+        $rules['attachment_total_kib']===1200 && memberGroupLimits($reader)['posts']===75,
+        'mapped group caps are enforced on this engine');
+    $starts=quotaPeriodStarts(time());
+    atomic(static function() use($reader,$listing,$rules,$starts){
+        reserveListingSlots($reader,$listing,4,$rules,$starts);
+        reserveListingSlots($reader,$listing,4,$rules,$starts);
+        reserveTransferBytes($reader,1024,$rules,$starts);
+    });
+    rejects(fn()=>atomic(fn()=>reserveTransferBytes($reader,1,$rules,$starts)),'allowance reached');
+    check((int)value('SELECT COUNT(*) FROM group_download_usage WHERE member=?',[$reader])===1,
+        'repeated listing uses one slot across all periods');
     query('INSERT INTO download_daily(download,day,hits) VALUES(?,?,?)',[$listing,1,PHP_INT_MAX]);
     rejects(fn()=>importDownloadHistory(5,$log,'demo_',true),'daily count is invalid or too large');
     query('UPDATE download_daily SET hits=3 WHERE download=? AND day=1',[$listing]);

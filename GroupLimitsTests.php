@@ -73,7 +73,7 @@ function groupLimitsTests(string $dir): void {
         $_SERVER['REQUEST_METHOD']='GET';
         reserveGroupDownload(fileFor($picture));
         check(!value('SELECT count(*) FROM group_download_usage'),'HEAD and screenshots excluded');
-        add('group_download_usage',['day'=>intdiv(time(),86400)-1,'member'=>2,'listing'=>2]);
+        add('group_download_usage',['day'=>intdiv(time(),86400)-31,'member'=>2,'listing'=>2]);
         reserveGroupDownload($first);
         reserveGroupDownload($first);
         rejects(fn()=>reserveGroupDownload(fileFor($files['second'])),'allowance reached');
