@@ -1,20 +1,20 @@
-# Upgrading CommunityEx to 0.3.9
+# Upgrading CommunityEx to 0.3.10
 
 **Take the recovery snapshot with the currently installed release.** The first database connection from newer code can upgrade the database, even during `check`, `backup` or an import preview. Keep traffic and jobs stopped until a single operator has completed the upgrade.
 
 ## Compatibility
 
-**SQLite remains the default.** Version 0.3.9 keeps schema 20. MySQL, MariaDB and PostgreSQL are available for [new installations](README.md#install-communityex). Changing `CX_DB_DRIVER` or pointing setup at another directory does not convert an installed database. Preserve the original `CX_DATA` path during an upgrade.
+**SQLite remains the default.** Version 0.3.10 keeps schema 20. MySQL, MariaDB and PostgreSQL are available for [new installations](README.md#install-communityex). Changing `CX_DB_DRIVER` or pointing setup at another directory does not convert an installed database. Preserve the original `CX_DATA` path during an upgrade.
 
 | Starting point | SQLite `user_version` | Upgrade path |
 | --- | --- | --- |
-| 0.1.0 or 0.2.0 | 8 | Upgrade directly to 0.3.9 using the existing database. |
+| 0.1.0 or 0.2.0 | 8 | Upgrade directly to 0.3.10 using the existing database. |
 | Earlier development database | 1–7 or 9–15 | The migrator recognizes these numbers. Rehearse against a copy and check for divergent development schemas. |
-| 0.3.0 | 16 | Upgrade directly to schema 20 with 0.3.9. Existing manual orders remain manual. |
-| 0.3.1 | 17 | Upgrade directly to schema 20 with 0.3.9. Existing follows stay in place. |
-| 0.3.2 or 0.3.3 | 18 | Upgrade directly to schema 20 with 0.3.9. |
-| 0.3.4 | 19 | Upgrade directly to schema 20 with 0.3.9. Preserve existing keys and sign-in settings. |
-| 0.3.7 or 0.3.8 | 20 | Keep the existing database and private configuration on SQLite, MySQL, MariaDB or PostgreSQL. Replace all source files and rebuild assets. |
+| 0.3.0 | 16 | Upgrade directly to schema 20 with 0.3.10. Existing manual orders remain manual. |
+| 0.3.1 | 17 | Upgrade directly to schema 20 with 0.3.10. Existing follows stay in place. |
+| 0.3.2 or 0.3.3 | 18 | Upgrade directly to schema 20 with 0.3.10. |
+| 0.3.4 | 19 | Upgrade directly to schema 20 with 0.3.10. Preserve existing keys and sign-in settings. |
+| 0.3.7 through 0.3.9 | 20 | Keep the existing database and private configuration on SQLite, MySQL, MariaDB or PostgreSQL. Replace all source files and rebuild assets. |
 | 0.3.5 or 0.3.6 | 20 | Keep the database. Deploy all application files and rebuild public assets. Confirm the administrator password again on entering Administration. |
 | Unknown, zero or newer than 20 | Outside this build's range | Stop. Identify the originating release and check the supported range in its `Database.php`. |
 
@@ -28,7 +28,7 @@ The schema number is independent of the application version. Schemas 9–10 add 
 
 **Schema 20** adds member profile settings, Stripe subscription records, PayPal order processing, a private Commerce archive and donation campaigns. The migration keeps existing orders and sign-in credentials intact. It does not import purchases, enroll subscribers, initiate payments or publish signatures.
 
-## Review 0.3.9 defaults
+## Review 0.3.10 defaults
 
 Signup starts with the existing collapsed privacy notice and no required responses. Terms remain hidden until configured. Publishing defaults to immediate and member package submissions are off. [Configure notices and approvals](ADMINISTRATOR.md#set-signup-notices-and-approval) before reopening registration. Do not mix old and new workers. Earlier builds do not understand pending publication states or versioned signup receipts. For rollback restore the matching private snapshot and source together.
 
@@ -40,7 +40,7 @@ The administration dashboard can flag [PHP functions for review](PHP-SAFETY.md).
 - [Avatars and signatures](PROFILE.md) start enabled under **Manage members**. Review public profile visibility, image formats and upload budgets. Members must review and publish any imported signature themselves.
 - The forum directory remains the default homepage. Use **Pages → Homepage** to select a published public page. Existing text blocks keep post formatting. Review the [HTML options](BLOCKS.md#safe-html) before enabling external content.
 - [Stripe subscription sales](COMMERCE.md#recurring-subscriptions), [PayPal](PAYPAL.md) and [donation campaigns](DONATIONS.md) require separate setup. Existing Stripe order settings still apply. Keep production credentials out of rehearsals.
-- English is the default [interface language](LANGUAGES.md), with all seven choices available and browser matching off. Enable just one language to hide the picker.
+- English is the default [interface language](LANGUAGES.md), with all eleven options available and browser matching off. Enable just one language to hide the picker.
 - [Who’s online](SECURITY.md#online-visibility) initially shows eligible members and an aggregate guest session count. Review the visibility mode, activity window and your privacy notice before reopening.
 - Sites using [friendly URLs](URLS.md) gain readable title segments on eligible public forum and topic links. Check an existing numeric bookmark, a renamed topic, a private topic and the canonical address. Verify the sitemap and feeds if the public address is set.
 

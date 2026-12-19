@@ -1,6 +1,6 @@
 # Interface languages
 
-CommunityEx 0.3.5 includes English, German, Spanish, French, Italian, Dutch and Portuguese. The default installation enables all seven and starts in English. Browser language detection starts off.
+CommunityEx 0.3.10 includes English, German, Spanish, French, Italian, Dutch, Portuguese, Polish, Turkish, Japanese and Brazilian Portuguese. The default installation enables all eleven and starts in English. Browser language detection starts off.
 
 ## Choose a language
 
@@ -18,6 +18,10 @@ Enable **Use the browser language when available** to match the browser’s pref
 2. When browser matching is on, use the highest-priority enabled language in the browser’s `Accept-Language` header. A regional preference such as `es-MX` matches Spanish.
 3. Use the site default.
 
+**Português (Brasil)** has its own preference, `pt-BR`. With both Portuguese options enabled, a browser that requests `pt-BR` gets Brazilian Portuguese. A request for `pt` or `pt-PT` selects **Português**. When only the original Portuguese option is available, Brazilian browsers can still use it.
+
+An upgrade preserves a previously saved list of languages. To offer the new choices on those sites, check **Polski**, **Türkçe**, **日本語** or **Português (Brasil)** and save.
+
 The picker submits a CSRF-protected POST request. A manual choice sets a cookie containing the language code for up to 180 days. The cookie uses the installation path, `HttpOnly`, `SameSite=Lax` and `Secure` on HTTPS. Include this preference in your [privacy notice](PRIVACY.md).
 
 ## Translation coverage
@@ -28,7 +32,7 @@ Posts, private messages, signatures, homepage titles, custom menus, HTML blocks,
 
 ## Contribute translations
 
-The PHP catalogs are `LanguageForum.php`, `LanguageAdmin.php`, `LanguageAccount.php` and `LanguageContent.php`. Each English key maps to six plain-text strings in the order German, Spanish, French, Italian, Dutch and Portuguese. The first catalog containing a key takes precedence. Reuse existing keys and keep placeholders such as `{count}` intact.
+The PHP catalogs are `LanguageForum.php`, `LanguageAdmin.php`, `LanguageAccount.php` and `LanguageContent.php`. Each English key maps to ten plain-text strings in the order German, Spanish, French, Italian, Dutch, Portuguese, Polish, Turkish, Japanese and Brazilian Portuguese. The first catalog containing a key takes precedence. Reuse existing keys and keep placeholders such as `{count}` intact.
 
 Use `cxHtml()` for text or quoted attributes in HTML. Use `cxText()` when another function will escape the result. Pass variable values as named placeholders. Keep saved content, identifiers, form values and permission checks independent of translations.
 

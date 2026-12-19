@@ -1,6 +1,6 @@
 # CommunityEx
 
-**Self-hosted PHP forum software · 0.3.9**
+**Self-hosted PHP forum software · 0.3.10**
 
 [Administrator manual](ADMINISTRATOR.md) · [Developer manual](DEVELOPER.md) · [Try the public demo](https://communityex.org/) · [Languages](#languages) · [Install](#install-communityex) · [Upgrade](UPGRADE.md) · [Import a forum](#import-a-forum) · [Security](SECURITY.md) · [Review and testing](#what-was-reviewed-and-what-worked)
 
@@ -22,13 +22,15 @@ The public demo is a shared sandbox with sample content and limited features. Us
 | Discovery | [Readable topic URLs, canonical links, RSS feeds and XML sitemap](URLS.md), [feed uploads](RssImport.md) and [scheduled feed refresh](RSS-SCHEDULES.md) |
 | Media | Galleries, moderated post images, versioned downloads, UTC download rankings, [reviews and comments](FEEDBACK.md) |
 | Store | [Manual orders, Stripe Checkout and Stripe Tax](COMMERCE.md), [PayPal](PAYPAL.md), fixed-term memberships, [recurring Stripe subscriptions](COMMERCE.md#recurring-subscriptions) and [donation campaigns](DONATIONS.md) |
-| Administration | [Seven interface languages](LANGUAGES.md), [sign-in options](SECURITY.md#sign-in-identifiers), review queues, themes, [sidebar blocks and HTML](BLOCKS.md), [site controls](SITE-CONTROLS.md), member permissions, [group limits](GROUP-LIMITS.md), [publishing limits](PUBLISHING.md) and [moderation](MODERATION.md) |
+| Administration | [Eleven interface language options](LANGUAGES.md), [sign-in options](SECURITY.md#sign-in-identifiers), review queues, themes, [sidebar blocks and HTML](BLOCKS.md), [site controls](SITE-CONTROLS.md), member permissions, [group limits](GROUP-LIMITS.md), [publishing limits](PUBLISHING.md) and [moderation](MODERATION.md) |
 
 ## Languages
 
-Members and guests can choose **English, German, Spanish, French, Italian, Dutch or Portuguese**. Use the globe in the header to reach the language picker. Each browser remembers its choice for that site.
+Members and guests can choose **English, German, Spanish, French, Italian, Dutch, Portuguese, Polish, Turkish, Japanese or Brazilian Portuguese**. Use the globe in the header to reach the language picker. Each browser remembers its choice for that site.
 
 In **Administration → Configuration → Languages**, choose which languages to offer, set a default and optionally use the browser’s preferred language. Untranslated labels fall back to English. Member posts stay in their original language. See the [language guide](LANGUAGES.md) for coverage and configuration.
+
+Choose **Português (Brasil)** for the Brazilian interface. **Português** remains available separately. Upgrades keep any language list an administrator already saved.
 
 ## Install CommunityEx
 
@@ -110,7 +112,7 @@ Sign in to the forum with an administrator account and select **Administration**
 
 ## Upgrade an existing installation
 
-**Back up with the installed release before connecting newer code.** CommunityEx 0.3.9 keeps schema 20 on all four engines from 0.3.7 and 0.3.8. It also keeps SQLite schema 20 from 0.3.5 and 0.3.6. It upgrades 0.3.4 from schema 19 to 20. Direct upgrades also support 0.3.2 and 0.3.3 (schema 18), 0.3.1 (schema 17), 0.3.0 (schema 16) and 0.1.0 and 0.2.0 (schema 8). The first connection to an older database runs the migration, even during `php console.php check`. Changing `CX_DB_DRIVER` does not convert an installed database.
+**Back up with the installed release before connecting newer code.** CommunityEx 0.3.10 keeps schema 20 on all four engines from 0.3.7 through 0.3.9. It also keeps SQLite schema 20 from 0.3.5 and 0.3.6. It upgrades 0.3.4 from schema 19 to 20. Direct upgrades also support 0.3.2 and 0.3.3 (schema 18), 0.3.1 (schema 17), 0.3.0 (schema 16) and 0.1.0 and 0.2.0 (schema 8). The first connection to an older database runs the migration, even during `php console.php check`. Changing `CX_DB_DRIVER` does not convert an installed database.
 
 Pause traffic and jobs. For SQLite, run `php console.php backup /private/before.sqlite` with a new private filename. For a server database, use the [native backup and restore tools](UPGRADE.md#server-database-snapshot). Save external media, configuration, keys and the matching code separately. Rehearse a restore, then run `php console.php build` and `php console.php check` from the new release with the intended `CX_DATA`. Skip setup and core import during upgrades. See [Upgrade and rollback](UPGRADE.md) for the full sequence and recovery checks.
 

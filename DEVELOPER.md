@@ -1,6 +1,8 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.9** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.10** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+
+When changing [interface translations](LANGUAGES.md), keep catalog columns aligned with `UiLanguage::NAMES` and preserve interpolation tokens. Run `php tests.php` to check each picker choice, regional matching, translated editor labels and the unchanged member content. The regional identifier `pt-BR` must survive both the cookie and the HTML language attribute.
 
 Use this guide to set up a disposable forum, trace a request, add a feature and test a release. Start with synthetic accounts and sample posts. Keep production backups, runtime directories, service keys and user uploads outside the checkout.
 

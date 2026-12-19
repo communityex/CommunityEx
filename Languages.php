@@ -4,8 +4,9 @@ declare(strict_types=1);
 /** Interface labels only. No file path, markup or translation ever comes from the browser. */
 final class UiLanguage {
     public const NAMES=['en'=>'English','de'=>'Deutsch','es'=>'Español','fr'=>'Français',
-        'it'=>'Italiano','nl'=>'Nederlands','pt'=>'Português'];
-    private const DEFAULTS=['default'=>'en','enabled'=>['en','de','es','fr','it','nl','pt'],'browser'=>false];
+        'it'=>'Italiano','nl'=>'Nederlands','pt'=>'Português','pl'=>'Polski',
+        'tr'=>'Türkçe','ja'=>'日本語','pt-BR'=>'Português (Brasil)'];
+    private const DEFAULTS=['default'=>'en','enabled'=>['en','de','es','fr','it','nl','pt','pl','tr','ja','pt-BR'],'browser'=>false];
     private static array $config=self::DEFAULTS;
     private static string $current='en', $choice='', $path='/';
     private static bool $secure=false;
@@ -28,9 +29,15 @@ final class UiLanguage {
         $best=0.0;
         $language=$default;
         foreach (explode(',',substr($header,0,1024)) as $part) {
-            if (!preg_match('~^([a-z]{2})(?:-[a-z0-9]{1,8})*(?:\s*;\s*q=(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?$~iD',trim($part),$m)) continue;
+            if (!preg_match('~^([a-z]{2})((?:-[a-z0-9]{1,8})*)(?:\s*;\s*q=(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?$~iD',trim($part),$m)) continue;
             $code=strtolower($m[1]);
-            $q=(float)($m[2]??1);
+            // Match the Brazilian regional tag first. An existing site may
+            // deliberately offer only the original Portuguese translation.
+            if ($code==='pt' && in_array('pt-BR',$enabled,true) &&
+                (preg_match('/^-(?:Latn-)?BR(?:-|$)/i',$m[2]) || ($m[2]==='' && !in_array('pt',$enabled,true)))) {
+                $code='pt-BR';
+            }
+            $q=(float)($m[3]??1);
             if ($q>$best && in_array($code,$enabled,true)) {
                 $language=$code;
                 $best=$q;
@@ -63,7 +70,7 @@ final class UiLanguage {
                 $catalog=(require __DIR__.'/LanguageForum.php') + (require __DIR__.'/LanguageAdmin.php')
                     + (require __DIR__.'/LanguageAccount.php') + (require __DIR__.'/LanguageContent.php');
             }
-            $column=['de'=>0,'es'=>1,'fr'=>2,'it'=>3,'nl'=>4,'pt'=>5][self::$current];
+            $column=['de'=>0,'es'=>1,'fr'=>2,'it'=>3,'nl'=>4,'pt'=>5,'pl'=>6,'tr'=>7,'ja'=>8,'pt-BR'=>9][self::$current];
             $text=$catalog[$key][$column]??$key;
         }
         if (!$values) return $text;

@@ -1,4 +1,4 @@
-# CommunityEx 0.3.9 administrator guide
+# CommunityEx 0.3.10 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
@@ -26,7 +26,7 @@ The administrator controls community settings in the browser. The server operato
 - For browser setup, run `php console.php setup-web` instead. Open `?p=setup`, enter the single-use key within 30 minutes and finish the database and owner form within 15 minutes. Supply the database password in that form. Keep the key and passwords out of URLs and logs.
 - For a migration, use an owner email distinct from imported addresses and leave the installation empty.
 
-**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Version 0.3.9 keeps schema 20 for all four database engines in 0.3.7 and 0.3.8. SQLite sites on 0.3.5 and 0.3.6 also use schema 20. The first connection to an older database can migrate it, including a connection made by `check`. Drain traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php build` and `php console.php check`. Skip setup and import.
+**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Version 0.3.10 keeps schema 20 for all four database engines in 0.3.7 through 0.3.9. SQLite sites on 0.3.5 and 0.3.6 also use schema 20. The first connection to an older database can migrate it, including a connection made by `check`. Drain traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php build` and `php console.php check`. Skip setup and import.
 
 **Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only.
 
@@ -58,6 +58,12 @@ If the server blocks trigger creation, ask the database administrator to review 
 4. Run `php console.php check` with the runtime credentials. Verify sign-in, administration unlock and a test write in an isolated rehearsal before opening access. Back up the database and matching private configuration together.
 
 Each installation uses one of `database.json` and `community.sqlite`. Keep them in separate directories. Changing `CX_DB_DRIVER` does not move data. If the database is unavailable, check the selected directory, server, credentials and certificate before trying again. Never rerun setup to repair a connection.
+
+## Choose interface languages
+
+Open **Configuration → Languages** in Administration. Enable the languages you want, choose one of them as the default and save. The header globe opens the language picker. A single enabled language hides the picker.
+
+If your site has a saved list, enable **Polski**, **Türkçe**, **日本語** and **Português (Brasil)** individually after upgrading. A saved browser choice takes priority over automatic matching. The [language guide](LANGUAGES.md) covers regional matching and what remains in the original language.
 
 ## Configure sign-in and registration
 

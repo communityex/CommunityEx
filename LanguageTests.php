@@ -3,7 +3,14 @@ declare(strict_types=1);
 if (PHP_SAPI!=='cli') {http_response_code(404);exit;}
 
 function languageTestCatalog(): array {
-    check(array_keys(UiLanguage::NAMES)===['en','de','es','fr','it','nl','pt'],'Catalog column order');
+    $codes=array_keys(UiLanguage::NAMES);
+    check($codes===['en','de','es','fr','it','nl','pt','pl','tr','ja','pt-BR'],'Catalog column order');
+    foreach (['pt-BR'=>'pt-BR','pt-br'=>'pt-BR','pt-Latn-BR'=>'pt-BR','pt-PT'=>'pt','pt'=>'pt',
+        'pl-PL'=>'pl','tr-TR'=>'tr','ja-JP'=>'ja','pt-BR;q=0,ja;q=0.9'=>'ja',
+        'pt-BR;q=0.7,pl;q=0.9'=>'pl','pt-BRO'=>'pt','ja;q=2'=>'en'] as $header=>$expected)
+        check(UiLanguage::negotiate($header,$codes,'en')===$expected,'Regional matching '.$header);
+    check(UiLanguage::negotiate('pt-BR',['en','pt'],'en')==='pt','Fallback for existing Portuguese sites');
+    check(UiLanguage::negotiate('pt',['en','pt-BR'],'en')==='pt-BR','Generic Portuguese with Brazilian pack only');
     $tokens=static function(string $s): array {
         preg_match_all('/\{[a-zA-Z0-9_]+\}/',$s,$m);
         sort($m[0]);
@@ -14,7 +21,7 @@ function languageTestCatalog(): array {
         $pack=require __DIR__.'/'.$file.'.php';
         $bad=[];
         foreach ($pack as $key=>$row) {
-            if (!is_string($key) || trim($key)==='' || !is_array($row) || !array_is_list($row) || count($row)!==6) {
+            if (!is_string($key) || trim($key)==='' || !is_array($row) || !array_is_list($row) || count($row)!==count($codes)-1) {
                 $bad[]=$key;
                 continue;
             }
@@ -24,7 +31,7 @@ function languageTestCatalog(): array {
                     $bad[]=$key.' column '.$i;
             }
         }
-        check($pack && !$bad,$file.' requires six translations with matching placeholders. '.implode(', ',array_slice($bad,0,3)));
+        check($pack && !$bad,$file.' requires all translations with matching placeholders. '.implode(', ',array_slice($bad,0,3)));
         $all+=$pack;
     }
     check(cxText('Sign in')==='Sign in' && cxText('Unlisted {name}',['name'=>'Guest'])==='Unlisted Guest'
@@ -175,6 +182,12 @@ function languageTests(string $dir): void {
             }
             check(value('SELECT title FROM topics WHERE id=1')===$title && value('SELECT body FROM posts WHERE id=1')===$body,
                 'No stored text changes when changing languages');
+            $owner->action('languages',['default_language'=>'pt-BR','enabled[0]'=>'pt-BR','enabled[1]'=>'pt','browser_language'=>'1']);
+            languageTestBrowser($guest,'pt-PT','pt-BR'); // Explicit choice wins.
+            languageTestPick($guest,$session,'');
+            languageTestBrowser($guest,'ja-JP','pt-BR');
+            languageTestBrowser($guest,'pt-PT','pt');
+            languageTestBrowser($guest,'pt-br','pt-BR');
             $owner->action('languages',['default_language'=>'fr','enabled[0]'=>'de','enabled[1]'=>'fr','browser_language'=>'1']);
             languageTestBrowser($guest,'de-DE;q=0.8, fr;q=0.3','de');
             $guest->action('language-pick',['language'=>'pt'],422);
