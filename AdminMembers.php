@@ -150,6 +150,7 @@ function memberAdminPage(int $id): void {
         (SELECT expires FROM timed_bans WHERE user=u.id) AS ban_until'.
         $sql.' ORDER BY u.name COLLATE NOCASE,u.id LIMIT '.PAGE.' OFFSET '.$offset,$args);
     titleBar(cxText('Manage members'),'<a class="btn soft" href="?p=guard">'.cxHtml('Registration requests').'</a>');
+    profilePolicyControls();
     echo '<section class="card pad"><h2>'.cxHtml('Find accounts').'</h2>'.form('manage-member-search').
         '<label>'.cxHtml('Display name, email or account ID').'<input name="q" type="search" value="'.esc($q).'" autocomplete="off" maxlength="254"></label>'.
         '<div class="tools"><label>'.cxHtml('Role').'<select name="role">'.options(array_map('cxText',[''=>'All roles']+ADMIN_MEMBER_ROLES),$role).'</select></label>'.
@@ -203,6 +204,7 @@ function memberAdminDetail(int $id,int $actor,string $filter,string $suffix): vo
     elseif (!$u['has_password'] && getenv('CX_PASSWORD_IMPORT_KEY') && !defined('HOSTED_PATH') && !Assurance::restricted())
         echo '<p class="notice">This member needs verified activation unless an approved password migration is available.</p>';
     elseif (!$u['has_password']) echo '<p class="notice">'.cxHtml('This account still needs a password before it can sign in.').'</p>';
+    if (!$protected) profileModerationControls($u);
     echo '</section><section class="card pad"><h2>'.cxHtml('Group memberships').'</h2>'.
         '<p class="muted">'.cxHtml('Groups can grant access to private forums and pages. Check the audience before changing a membership.').'</p>';
     if (!$groups) echo '<p>'.cxHtml('No groups assigned.').'</p>';

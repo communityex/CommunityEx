@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/LoginIdentity.php';
 
 function boardChoices(): array {
     global $boards,$staff;
@@ -204,7 +205,10 @@ function discussion(int $id): void {
     $size=postsPerPage();
     $pages=pageCount(value('SELECT COUNT(*) FROM posts WHERE topic=?'.($staff?'':' AND hidden=0'),[$id]),$size);
     pagination($pages,'Top');
-    $list=rows('SELECT p.*,u.name username,u.role FROM posts p LEFT JOIN users u ON u.id=p.author WHERE p.topic=?'.($staff?'':' AND p.hidden=0').' ORDER BY p.created,p.id LIMIT '.($size+1)." OFFSET $offset",[$id]);
+    $signatures=!$t['hidden'] && profileSignatureEnabled();
+    $list=rows('SELECT p.*,u.name username,u.role,pi.signature FROM posts p LEFT JOIN users u ON u.id=p.author
+        LEFT JOIN profile_identity pi ON pi.member=u.id AND u.listed=1 AND u.blocked=0 AND pi.signature_visible=1
+        WHERE p.topic=?'.($staff?'':' AND p.hidden=0').' ORDER BY p.created,p.id LIMIT '.($size+1)." OFFSET $offset",[$id]);
     $visible=array_slice($list,0,$size);
     if ($page===1) query('UPDATE topics SET views=views+1 WHERE id=?',[$id]);
     if ($me && $visible) query('INSERT INTO reads(topic,user,last_post) VALUES(?,?,?) ON CONFLICT(topic,user) DO UPDATE SET last_post=max(last_post,excluded.last_post)',[$id,$me['id'],max(array_column($visible,'id'))]);
@@ -219,7 +223,8 @@ function discussion(int $id): void {
         <div class="muted"><?=ago($p['created'])?><?=$p['edited']?' · '.cxHtml('Edited'):''?></div></div>
         <a class="muted" href="?p=jump&amp;id=<?=$pid?>">#<?=$offset+$idx+1?></a></div>
         <div class="body"><?=bodyHtml($p['body'],true)?></div>
-        <?php attachments('post',$pid);?>
+        <?php attachments('post',$pid);
+        if ($signatures && !$p['hidden'] && $p['signature']!==null) echo profileSignatureHtml($p['signature']);?>
         <div class="tools postbar">
         <?php foreach ($likes as $like) echo '<span class="badge">'.esc($like['label']).' '.$like['n'].'</span>';
         if ($me):
@@ -255,7 +260,10 @@ function authPage(string $route): void {
     echo privacyCollectionNotice();
     echo form($route);
     if ($new) echo input('name','Display name','','text',40);
-    echo input('email','Email address','','email',254);
+    $mode=$new?'email':loginIdentityMode();
+    if ($mode==='email') echo input('email','Email address','','email',254);
+    else echo '<label>'.cxHtml(loginIdentityChoices()[$mode]).
+        '<input type="text" name="email" maxlength="254" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>';
     ?><label><?=cxHtml('Password')?><input name="password" type="password" <?=$new?'minlength="15" ':''?>maxlength="512" autocomplete="<?=$new?'new':'current'?>-password" required></label>
     <?php if ($new) {
         echo '<small>'.cxHtml('Use a unique passphrase of at least 15 characters.').'</small>';
@@ -275,6 +283,7 @@ function peoplePage(string $route,int $id): void {
         member();
         echo '<div class="stack narrow"><section class="card pad"><h1>'.cxHtml('Account settings').'</h1>'.form('profile');
         echo '<label>'.cxHtml('About me').'<textarea name="bio" maxlength="1000" rows="5">'.esc($me['bio']).'</textarea></label>'.box('listed','Show my profile in the member directory',(bool)$me['listed']).'<button class="primary">'.cxHtml('Save changes').'</button></form></section>';
+        profileIdentityControls();
         echo '<section class="card pad"><h2>'.cxHtml('Change password').'</h2>'.form('password').input('current','Current password','','password',512).input('password','New password (15 or more characters)','','password',512).'<button class="primary">'.cxHtml('Change and sign out').'</button></form></section>';
         echo '<section class="card pad"><h2>'.cxHtml('Privacy').'</h2>'.privacyFooter().'</section>';
         twoStepSettings();
@@ -286,10 +295,15 @@ function peoplePage(string $route,int $id): void {
         $count=value("SELECT COUNT(*) FROM posts p JOIN topics t ON t.id=p.topic WHERE p.author=? AND p.hidden=0 AND t.hidden=0 AND t.board IN ($scope)",[$id]);
         echo '<section class="card pad narrow"><div class="row">'.avatar($u['name'],$id).'<h1>'.esc($u['name']).'</h1></div>';
         echo '<p class="muted">'.(cxLocale()==='en'?esc(ucfirst($u['role'])):cxHtml($u['role'])).(privacyShowStats($id)?' · '.cxHtml('Joined').' '.siteDate(cxLocale()==='en'?'F Y':'m/Y',$u['joined']).' · '.number_format($count).' '.cxHtml('posts'):'').'</p><p class="body">'.esc($u['bio']).'</p>';
+        if ($u['listed'] && !$u['blocked'] && profileSignatureEnabled()) {
+            $identity=profileIdentity($id);
+            if ($identity['signature_visible']) echo profileSignatureHtml($identity['signature']);
+        }
         if ($me && $id===$me['id']) echo '<a class="btn soft" href="?p=settings">'.cxHtml('Edit profile').'</a>';
         elseif ($me && $u['listed'] && $u['password'] && !$u['blocked']) echo '<a class="btn primary" href="?p=compose&amp;id='.$id.'">'.cxHtml('Send message').'</a>';
         achievementProfile($id);
         if ($admin) echo ' <a class="btn soft" href="?p=admin-members&amp;id='.$id.'">'.cxHtml('Manage account').'</a>';
+        else profileModerationControls($u);
         echo '</section>';
         statusProfile($id);
     } else {

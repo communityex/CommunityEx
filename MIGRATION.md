@@ -1,6 +1,6 @@
 # Migrating a self-hosted forum to CommunityEx
 
-For CommunityEx 0.3.2, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in SQLite. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
+For CommunityEx 0.3.5, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in SQLite. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
 
 Choose **one core import method**. Use the separate [module review and import steps](#optional-module-imports) afterward. Each source has different coverage. A successful conversion can still leave unsupported records in the source backup.
 
@@ -20,7 +20,7 @@ Each import targets **one empty installation**. There is no incremental merge or
 
 ## 1. Prepare a private installation
 
-If you are already running CommunityEx, follow the [upgrade procedure](UPGRADE.md) instead. The first connection from 0.3.4 upgrades earlier supported databases to schema 19. Even a check opens this connection. Take a backup using the installed release first.
+If you are already running CommunityEx, follow the [upgrade procedure](UPGRADE.md) instead. The first connection from 0.3.5 upgrades earlier supported databases to schema 20. Even a check opens this connection. Take a backup using the installed release first.
 
 Rehearse migrations in an isolated **standard** installation. Keep registration closed and outbound email disabled. The [restricted profile](SECURITY.md#standard-and-restricted-profiles) blocks browser setup and import routes and requires an enrolled second factor at sign-in. Prepare and verify the administrator’s access before selecting that profile.
 
@@ -233,14 +233,17 @@ Sign in as the installer administrator. **Administration → Migration review** 
 | Reactions and subscriptions | Matched topic and forum follows and supported post reactions | The latest mapped reaction per member and post is shown. Inspect unmatched and repeated records. |
 | Private messages | Conversations, replies and active recipient links when the necessary source flags are available | Deleted threads and conversations without verified participants remain sealed. Check active and banned flags, departure times, optional departure flags and conflicting entries against the original participant list before enabling access. Older exports may omit part of this history. Administrator status alone grants no inbox access. |
 | Media and downloads | Matched attachments and custom photos, nested categories, listings, versions, counts, current packages and screenshots | Verify the files separately. Paid and hidden listings remain restricted. Commercial entitlements do not transfer. |
+| [Avatars and signatures](PROFILE.md) | Imported photos use linked media. Supported signatures are private suggestions for the account owner. | Check direct image access and initials when a photo is missing. The member must save and publish a signature before it can appear publicly. |
 
 ### What arrives as a draft or disabled link
 
-1. **Administration → Pages** shows administrator-only drafts. The converter extracts titles, addresses and readable text from supported page and widget fields. Dynamic templates and executable blocks are omitted. Complete any empty drafts, verify links, choose the audience and publish. Editing a page preserves earlier revisions.
+1. **Administration → Pages** shows administrator-only drafts. The converter extracts titles, addresses and readable text from supported page and widget fields. Dynamic templates and executable blocks are omitted. Complete any empty drafts, verify links, choose the audience and publish. Editing a page preserves earlier revisions. To use a page as the homepage, choose it under **Pages → Homepage** after publishing it to everyone. The forum directory remains available through **Forums**.
 2. **Administration → Menus** lists disabled items with their original order and supported dropdown links. Review each label, parent and audience. Recognized destinations include pages, forums, topics, activity, members, Events, downloads and valid external HTTPS links. Replace entries marked **Needs a destination**. Enable the parent and its children, then choose the header navigation mode. Links to draft pages, inaccessible destinations and empty dropdowns stay hidden. Only one dropdown level is supported.
 3. **Events → Drafts** lists imported events with usable start dates. Review time zones, all-day end dates, approval and audiences before publishing. Simple daily, weekly, monthly and yearly repeats support intervals and a final date. Unsupported rules produce a single draft occurrence with a review notice. Unknown time zones use UTC. Invalid start dates remain in private history only. Cover filenames are private review metadata. Check the calendar and **Upcoming Events** after publishing.
 
-The homepage only ranks accessible downloads with eligible packages. Paid and hidden items are excluded. Check public statistics separately from migration totals. Leaderboard scores use guest-visible contributions and exclude blocked, unlisted and statistics-private accounts.
+Recreate custom sidebar content under **Administration → Publishing → Blocks**. [Safe HTML](BLOCKS.md#safe-html) accepts a limited set of tags. Review [Raw HTML](BLOCKS.md#raw-html) separately for external resources. Source templates and scripts stay outside the migration.
+
+The forum directory only ranks accessible downloads with eligible packages. Paid and hidden items are excluded. Check public statistics separately from migration totals. Leaderboard scores use guest-visible contributions and exclude blocked, unlisted and statistics-private accounts.
 
 ### Optional module imports
 
@@ -282,11 +285,23 @@ php console.php status-import 5 /private/forum.sql.gz ibf_
 | [Custom content databases](CMS-IMPORT.md) | Supported approved article text becomes administrator-only draft pages. Review each page body, audience and destination before publishing. |
 | [Blogs](BLOGS.md) | Locked administrator categories, entries and comments awaiting review. Review authors and source visibility, then approve entries and comments separately. |
 | [Gallery](GALLERY-IMPORT.md) | Archived administrator albums with member uploads off. Use a read-only local copy of the image tree and enable GD. Review every image before restoring the album and widening its audience. Source sharing rules do not transfer. |
-| [Commerce](COMMERCE.md) | Hidden products with no live price and zero membership days. Review inventory, currency and terms. Customer records, payments, entitlements and active subscriptions stay out of the transfer. |
+| [Commerce](COMMERCE-IMPORT.md) | Hidden one-time products with blank live prices and zero membership days. Review inventory, currency, source restrictions and price references. Add `--history` for private financial records. |
 | [Achievements](ACHIEVEMENTS.md) | Hidden rank and badge definitions with private historical point totals and awards. Review definitions before enabling them. Imported totals do not contribute to public rankings. |
 | [Member updates](STATUSES.md) | Approved source updates and replies with supported mappings become separate private drafts. Review the original profile and author, publish parents before replies, and confirm lock settings. |
 
 The blog and commerce transfers accept one source per destination. Restore the pre-module backup before trying another source. Keep the original SQL, media and approval evidence until review is complete. [Courses](COURSES.md) support native authoring, enrollment and quizzes. This release has no automatic course transfer.
+
+#### Private Commerce history
+
+To retain historic customer and payment records, append `--history` after the optional table prefix. The same command imports eligible products or adds history to an earlier catalog from the same file. New SQL snapshots check the uncompressed SQL fingerprint and prefix against the forum import. Use the same source for older snapshots as well.
+
+```sh
+php console.php commerce-import 5 /private/forum.sql.gz ibf_ --history
+```
+
+Review the counts of excluded products, unmatched accounts, conflicting invoice links and refunds needing review. Add `--apply` last to save the transfer. Under **Commerce → Imported history**, reconcile settled invoices, payments and refunds separately by currency. These can represent the same sale. Customer links require a matching source member mapping and consistent email addresses. Anonymous donations omit donor and invoice links.
+
+The [archive](COMMERCE-IMPORT.md) can retain settled totals from past payments. It excludes recurring subscriptions, billing agreements, API keys, card data and access grants. No import initiates charges or changes the original provider account. Restrict access to the archive and review your retention and [privacy procedures](PRIVACY.md).
 
 #### Daily download totals
 
@@ -313,7 +328,7 @@ The import adds the reviewed baseline to any daily counts already recorded by Co
 
 The private `legacy` table links source records to local IDs. `history` retains selected fields from supplemental tables, including warnings, reports, profile fields, poll votes, clubs, attachment associations, download versions and reviews, calendar records and event comments. This archive contains sensitive information and covers only selected columns. Keep the complete source backup.
 
-Plug-ins, dynamic CMS applications, existing payment arrangements, subscription billing, external sign-in and mail integrations require separate work. Native [Stripe Checkout and Stripe Tax](COMMERCE.md) are optional for new orders. Leave real payment credentials and [scheduled RSS publication](RSS-SCHEDULES.md) disabled during rehearsals. Review unsupported navigation targets manually. A successful validation only checks the converted data. Compare the source inventory with the destination and identify any missing tables, custom permissions, add-ons and media before accepting the result.
+Plug-ins, dynamic CMS applications, existing payment arrangements, subscription billing, external sign-in and mail integrations require separate work. Configure [Stripe Checkout and recurring plans](COMMERCE.md), [PayPal](PAYPAL.md) and [donation campaigns](DONATIONS.md) separately. Historical donations do not count toward a new campaign. Leave real payment credentials and [scheduled RSS publication](RSS-SCHEDULES.md) disabled during rehearsals. Review unsupported navigation targets manually. A successful validation only checks the converted data. Compare the source inventory with the destination and identify any missing tables, custom permissions, add-ons and media before accepting the result.
 
 ## 6. Verify accounts and rehearse release
 
@@ -325,7 +340,7 @@ For new migrations from phpBB, SMF, MyBB or XenForo, review [optional password m
 
 1. If `needs_email` is true, independently verify a unique address for that person. Set `CX_VERIFIED_EMAIL` temporarily, run `php console.php recover-email ID` and clear the variable. This is limited to unblocked imported members who have neither a usable login address nor an enrolled second factor. The command clears any old password and pending activation codes. It leaves the original import record unchanged. Accounts that already have a valid address skip this step.
 2. For an eligible unblocked account, supply a new password through the temporary `CX_PASSWORD` environment variable, run `php console.php password ID` and clear the variable. Never place passwords in command arguments. Existing sessions for that account are invalidated.
-3. Confirm the member can sign in with the verified address and the new password, and check access to the intended forums.
+3. Confirm the member can sign in with the selected [sign-in identifier](SECURITY.md#sign-in-identifiers) and new password. Email is the default. Username sign-in uses the local display name, including any suffix added for duplicate names. Check access to the intended forums.
 
 **Optional email activation** is for the standard profile. Leave it disabled until you have checked ownership and authorization. It requires [working mail delivery](MAIL.md). Set `CX_IMPORT_ACTIVATION=1` and the same mail configuration for both the web server and CLI worker. Set the worker's `CX_DATA` to the same installation. Schedule the following command frequently enough to deliver codes within 15 minutes of the request. A once-per-minute schedule is a useful starting point.
 

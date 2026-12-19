@@ -8,8 +8,9 @@ function commerceFixture(string $site,string $version): void {
         INSERT INTO {$p}core_applications (app_directory,app_version) VALUES ('nexus','$version.0');
         INSERT INTO {$p}nexus_packages (p_id,p_name,p_desc,p_group,p_stock,p_base_price,p_member_groups,p_store)
             VALUES (12,'nexus_package_12','<p>Handbook</p><script>discard this</script>',3,8,7,'restricted',1),
-                (15,'Workshop','Program details',2,-1,NULL,'restricted',0);
-        INSERT INTO {$p}nexus_packages_products (p_id,p_subscription,p_show) VALUES (12,0,1),(15,1,1);
+                (15,'Workshop','Program details',2,-1,NULL,'restricted',0),
+                (16,'Excluded subscription','Hidden plan',2,-1,NULL,'restricted',0);
+        INSERT INTO {$p}nexus_packages_products (p_id,p_subscription,p_show) VALUES (12,0,1),(15,0,1),(16,1,1);
         INSERT INTO {$p}nexus_package_base_prices (id,GBP,USD,EUR) VALUES (7,'12.3400','13.29','8.123');
         INSERT INTO {$p}nexus_package_groups (pg_id,pg_name,pg_parent) VALUES(3,'nexus_pgroup_3',2),(2,'Reading',0);
         INSERT INTO {$p}core_sys_lang_words (lang_id,word_key,word_default,word_custom)
@@ -21,7 +22,7 @@ function commerceFixture(string $site,string $version): void {
     file_put_contents($file,$p?gzencode($sql):$sql);
     $args=[$version,$file,$p];
     $preview=commerceImportCommand($args);
-    check($preview['status']==='preview only' && $preview['products']===2 && $preview['possiblePlans']===1 &&
+    check($preview['status']==='preview only' && $preview['products']===2 && $preview['excludedSubscriptionProducts']===1 &&
         $preview['withPriceReferences']===1,'preview projects the selected catalog tables');
     check(!value('SELECT count(*) FROM shop_products') && !setting('commerce_import_digest'),'preview leaves no drafts');
     rejects(fn()=>commerceImportCommand([$version==='4'?'5':'4',$file,$p]),'version mismatch');
@@ -41,8 +42,8 @@ function commerceFixture(string $site,string $version): void {
     check(count($products)===2 && $products[0]['name']==='Community handbook' && $products[0]['category']==='Reading / Print'
         && $products[0]['description']==='Handbook','category, language and text conversion');
     $prices=json_decode($products[0]['source_prices'],true);
-    check($prices===['USD'=>1329,'GBP'=>1234] && $products[0]['price']===null && $products[1]['source_plan']===1,
-        'valid price hints retained without guessing live prices or durations');
+    check($prices===['USD'=>1329,'GBP'=>1234] && $products[0]['price']===null && $products[1]['source_plan']===0 &&
+        !value('SELECT 1 FROM shop_products WHERE source_id=16'),'only non-recurring products and price hints transfer');
     check(!str_contains(strtolower(json_encode($products)),'discard') && !value("SELECT 1 FROM shop_products WHERE access<>'hidden'")
         && !value('SELECT count(*) FROM shop_orders') && !value('SELECT count(*) FROM shop_memberships'),
         'catalog transfer cannot create history, roles or grants');

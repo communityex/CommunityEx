@@ -1,6 +1,6 @@
 # Security and deployment
 
-CommunityEx 0.3.4 is an early self-hosted release using schema 19. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
+CommunityEx 0.3.5 is an early self-hosted release using schema 20. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
 
 ## Deployment boundaries
 
@@ -48,15 +48,19 @@ Maintenance mode pauses ordinary forum access while allowing administrators to s
 ### External services and public content
 
 - Set the public HTTPS address only after reviewing guest access. The [sitemap and RSS feeds](SITE-CONTROLS.md) publish links and topic titles based on guest permissions. Test private parent forums and hidden topics from a signed-out browser. Search engines and feed readers can retain earlier copies.
+- Under **Pages → Homepage**, use a published public page with content. Check its links as a guest. Restricting or unpublishing the selected page restores the forum directory.
+- Prefer [Safe HTML](BLOCKS.md#safe-html) for sidebar formatting. [Raw HTML](BLOCKS.md#raw-html) uses a sandboxed frame and is unavailable in restricted mode. External images and stylesheets can still contact third parties. Review all resource URLs and test with an administrator-only audience before widening access.
 - Review [RSS uploads](RssImport.md) before publishing. Keep `CX_DATA/rss-sources.json` writable only by trusted operators. [Scheduled feeds](RSS-SCHEDULES.md) publish as the subscribing administrator without individual review. Restrict job network access and stop subscriptions if a source or its audience changes.
 - Optional YouTube players contact the provider after a reader requests playback. [Network advertising](BLOCKS.md) requires trusted per-request consent. Never set `CX_ADS_CONSENT=granted` site-wide or derive the signal directly from a request header. Keep any shared page cache from replaying consented responses. Restricted mode suppresses both features.
 - Review moderation and retention before [deleting a discussion](SITE-CONTROLS.md#moderation-and-deletion). Hiding an attachment preserves the original. Neither hiding nor deleting a post recalls downloaded copies, quotes or backups.
 
 ### Hosted payments
 
-The store and hosted payment processing start disabled. Use [Stripe Checkout setup and recovery](COMMERCE.md) to rehearse with a sandbox. Keep `CX_STRIPE_SECRET` and `CX_STRIPE_WEBHOOK` in the protected server environment. Keep `CX_STRIPE_BASE` fixed to the installation's HTTPS address. Never put keys in the web directory, tests, forum fields or logs. Disable live credentials on clones.
+The store and external payments start disabled. Follow the [Stripe](COMMERCE.md#optional-stripe-checkout) and [PayPal](PAYPAL.md) guides to configure separate sandbox credentials and fixed HTTPS base addresses. Keep secrets and webhook configuration in a protected server environment. Exclude keys, access tokens, payment links, query strings and payloads from logs, analytics, source control and backups of application code. Disable live credentials on clones.
 
-The webhook at `?p=stripe-webhook` accepts signed event bodies separately from browser forms. Preserve the raw POST body and `Stripe-Signature` header and keep the host clock synchronized. Avoid logging request bodies or hosted payment links. Browser returns never mark orders paid. Resolve delivery failures and compare the payment reference, currency, subtotal, tax and total with Stripe before staff fulfillment. The tests use synthetic events and simulated API responses. They establish no live payment or tax outcome.
+Preserve the raw POST body and provider headers at `?p=stripe-webhook` and `?p=paypal-webhook`. Keep the clock synchronized. A browser return never marks an order paid. Stripe requires a signed event. PayPal buyers approve with the provider and confirm the payment in CommunityEx. Investigate failed delivery, check the receiving account and reconcile currency, tax, total and payment reference with the provider before fulfillment. Automated tests simulate provider responses and establish no live payment or tax outcome.
+
+For [recurring Stripe plans](COMMERCE.md#recurring-subscriptions), keep the verification endpoint available while subscriptions exist. Closing enrollment, restoring a database or hiding a [Donate page](DONATIONS.md) leaves provider renewals in place. Resolve cancellations, refunds and disputes with the provider. Review campaign totals separately from payment settlement.
 
 ## Standard and restricted profiles
 
@@ -90,17 +94,29 @@ The first command reports restricted readiness and exits with code 2 if any read
 
 ## Identity and access
 
+### Sign-in identifiers
+
+In **Administration → General settings → Sign in with**, select **Email address** (default), **Username** or **Email address or username**. The username is the current display name. Registration and account recovery still require email. Username sign-in cannot activate an account with an unusable email or bypass two-step verification.
+
+When usernames are enabled, a name that matches another account’s email is ambiguous and rejected. ASCII letters match without regard to case. Other characters require the stored spelling. Both identifiers share the account’s sign-in limit. The settings form checks that each active administrator with a password retains a usable sign-in method. In restricted mode it also checks administrator two-step enrollment. Verify administrator access in a separate session before signing out.
+
+### Registration and recovery
+
 Registration starts closed. Review the registration and spam controls before opening it. Outside local preview the default signup mode requires manual review. Immediate access skips mailbox verification. Email confirmation needs a verified sender and [working mail transport](MAIL.md). The server’s `CX_MAIL_FROM` overrides the administrator’s sender selection. Confirmation codes are tied to the requesting browser for 15 minutes with up to five attempts.
 
 In production, sign-up challenges fail closed unless a provider is ready or an operator explicitly selects `CX_CAPTCHA_MODE=off`. Loopback preview skips the default challenge. Use `turnstile` or `hcaptcha` with `CX_CHALLENGE_SITE_KEY` and `CX_CHALLENGE_SECRET`. Set `CX_CHALLENGE_HOSTNAME` for Turnstile to the expected hostname without a scheme or port. Restrict the key to your host. `CX_CHALLENGE_LOGIN=1` also covers sign-in. `CX_CHALLENGE_SEND_IP=1` opts into sending the client address to the provider. Account for third-party scripts and transfers in your privacy notice.
 
 Passwords use Argon2id. New passwords require at least 15 characters excluding leading and trailing whitespace and must fit within 512 UTF-8 bytes. They must pass basic repetition and common-password checks. Use the exact passphrase at sign-in, including any spaces. Use unique passphrases or a password manager. Members can enroll an authenticator under account settings. Keep the ten recovery codes private. Back up `CX_DATA/two-step.key` separately from the database and retain support for the same encryption provider after a server move.
 
-Standard imports exclude password hashes, sessions and staff roles. The [optional credential procedure](PASSWORD-IMPORT.md) requires a trusted operator, a matching original backup and an external key. It is unavailable on hosted demos and restricted installations. Remove the key and revoke pending credentials before enabling a restricted profile. Review identity, mailbox ownership, bans, validation flags and privileged groups individually. Imported email activation is off by default. Keep it off during a rehearsal with real addresses and in restricted deployments. See [account activation and recovery](MIGRATION.md#activate-imported-accounts) for manual recovery and optional mail worker instructions.
+Standard imports exclude password hashes, sessions and staff roles. The [optional credential procedure](PASSWORD-IMPORT.md) requires a trusted operator, a matching original backup and an external key. It is available only on unrestricted self-hosted installations. Remove the key and revoke pending credentials before enabling a restricted profile. Review identity, mailbox ownership, bans, validation flags and privileged groups individually. Imported email activation is off by default. Keep it off during a rehearsal with real addresses and in restricted deployments. See [account activation and recovery](MIGRATION.md#activate-imported-accounts) for manual recovery and optional mail worker instructions.
 
 Run `php console.php groups` to find local group IDs. Use `php console.php new-group NAME`, `php console.php group USER_ID GROUP_ID` and `php console.php revoke USER_ID GROUP_ID` to manage membership. A group does not confer a staff role. Review every ancestor before changing a forum audience. Private conversations require participant access. Historical moderation cases remain [administrator-only](MODERATION.md).
 
 The administrator dashboard shows pending work, including deletion requests, reports and registration applications. Review these queues directly even if email is enabled. [Optional email updates](NOTIFICATIONS.md) require separate opt-in and mailbox verification. Messages contain generic prompts and site links. The mail transport receives recipient addresses. Review log access, retention and queued preferences after a restore. Restricted and maintenance modes pause notification delivery.
+
+### Profile content
+
+Review [avatars and signatures](PROFILE.md) under **Manage members**. Configure allowed image formats and upload budgets. Uploaded images are decoded and stored as new square PNGs. Imported photos can still use linked media. Members choose whether to publish signatures. A published signature can appear on existing posts as well as new ones. Verify profile visibility, moderation and removal with separate accounts.
 
 ## Online visibility
 
@@ -122,13 +138,15 @@ Check the panel signed out and with a member who has opted out. Review [browser 
 
 Customize the [privacy notice and request workflow](PRIVACY.md) for the actual installation, including the responsible organization, contact method, services, retention and backups. Review listing and public-statistics preferences separately. A profile preference does not remove existing contributions or historical records.
 
+Treat the optional [Commerce history](COMMERCE-IMPORT.md) and its backups as private financial records. The `--history` projection excludes payment credentials, API keys, recurring subscriptions and billing agreements. Settled totals and source identifiers remain sensitive, including records without a local member link. Review those records and external provider records separately for each privacy request.
+
 - For a verified access or export case under review, run `php console.php privacy-export CASE_ID`. The CLI stages a private file under `CX_DATA/exports`. Review the content, recipient and delivery channel before release. Neither automatic delivery nor case closure occurs. See [private export scope](PRIVACY-EXPORT.md).
 - For a verified deletion case, `php console.php privacy-erase CASE_ID` previews the proposed core account anonymization. Protect the confirmation token, review holds and retained records, and follow the [anonymization procedure](PRIVACY-ERASURE.md) before any irreversible step. Review imported archives, media, backups and external systems separately.
 - Treat case notes, verification evidence, old post revisions, exported files and audit data as sensitive. Limit access and review retention and preservation requirements. Never store passwords, recovery codes or original identity documents in case notes.
 
 ## Operational checks
 
-1. Before upgrading, take a recovery copy with the installed version. The first connection from 0.3.4 migrates supported databases to schema 19. Follow the [upgrade guide](UPGRADE.md).
+1. Before upgrading, take a recovery copy with the installed version. The first connection from 0.3.5 migrates supported databases to schema 20. Follow the [upgrade guide](UPGRADE.md).
 2. Back up to a new protected file with `php console.php backup PATH`. Preserve linked libraries, native upload folders, path configuration, authenticator and audit keys, and applicable private operational keys separately. Test an isolated restore.
 3. Run `php console.php check` and compare source totals. Run `php tests.php` in an isolated checkout. Check denied access through search, direct links, private messages, profiles, files and notifications using separate roles.
 4. Measure a representative workload on the intended host. SQLite serializes writers. Keep the original system available for rollback until cutover is accepted.

@@ -1,6 +1,6 @@
 # Interface languages
 
-CommunityEx 0.3.4 includes English, German, Spanish, French, Italian, Dutch and Portuguese. The default installation enables all seven and starts in English. Browser language detection starts off.
+CommunityEx 0.3.5 includes English, German, Spanish, French, Italian, Dutch and Portuguese. The default installation enables all seven and starts in English. Browser language detection starts off.
 
 ## Choose a language
 
@@ -18,13 +18,13 @@ Enable **Use the browser language when available** to match the browser’s pref
 2. When browser matching is on, use the highest-priority enabled language in the browser’s `Accept-Language` header. A regional preference such as `es-MX` matches Spanish.
 3. Use the site default.
 
-The picker submits a CSRF-protected POST request. A manual choice sets a cookie containing the language code for up to 180 days on self-hosted installations. The hosted demo limits the preference to the next UTC midnight. The cookie uses the installation path, `HttpOnly`, `SameSite=Lax` and `Secure` on HTTPS. Include this preference in your [privacy notice](PRIVACY.md).
+The picker submits a CSRF-protected POST request. A manual choice sets a cookie containing the language code for up to 180 days. The cookie uses the installation path, `HttpOnly`, `SameSite=Lax` and `Secure` on HTTPS. Include this preference in your [privacy notice](PRIVACY.md).
 
 ## Translation coverage
 
 The interface uses translated labels where available. Missing entries fall back to English, even when the site default is another language. Some administration screens, detailed instructions, validation messages and tools still use English. Review your main workflows before offering a language to members.
 
-Posts, private messages, titles, custom menu entries, imported records and other site content keep their original text. Changing language leaves search terms, permissions, currency and event time zones unchanged. The site uses the same [public URLs](URLS.md) for all interface languages.
+Posts, private messages, signatures, homepage titles, custom menus, HTML blocks, product descriptions, campaign text, imported records and other site content keep their original text. Changing language leaves search terms, permissions, currency and event time zones unchanged. The site uses the same [public URLs](URLS.md) for all interface languages.
 
 ## Contribute translations
 
@@ -32,4 +32,4 @@ The PHP catalogs are `LanguageForum.php`, `LanguageAdmin.php`, `LanguageAccount.
 
 Use `cxHtml()` for text or quoted attributes in HTML. Use `cxText()` when another function will escape the result. Pass variable values as named placeholders. Keep saved content, identifiers, form values and permission checks independent of translations.
 
-Check a translated page signed out and signed in. Switch back to **Automatic**, disable a previously selected language, and check the default in a fresh browser profile. Verify long labels on a small screen and confirm a custom page title stays unchanged.
+Check a translated page signed out and signed in. Switch back to **Automatic**, disable a previously selected language, and check the default in a fresh browser profile. Verify long labels on a small screen and confirm a custom page title stays unchanged. Check the [sign-in label](SECURITY.md#sign-in-identifiers) with each enabled sign-in method. The same display name or email should select the same account in every language.

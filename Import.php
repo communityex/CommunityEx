@@ -273,6 +273,13 @@ final class Migrator {
             }
             $this->finish();
             add('imports',['source'=>$m['source'],'version'=>$m['version'],'digest'=>$digest,'completed'=>time()]);
+            if ($m['source']==='mysql-backup' && isset($m['inputSha256'])) {
+                ensure(is_string($m['inputSha256']) && preg_match('/^[a-f0-9]{64}$/D',$m['inputSha256']) &&
+                    is_string($m['prefix']??null) && preg_match('/^[A-Za-z0-9_]*$/D',$m['prefix']),
+                    'Invalid SQL backup identity.');
+                configure('mysql_import_digest',$m['inputSha256']);
+                configure('mysql_import_prefix',$m['prefix']);
+            }
             if (in_array($m['source'],['mybb','phpbb','smf','xenforo'],true) && isset($m['inputSha256'])) {
                 ensure(is_string($m['inputSha256']) && preg_match('/^[a-f0-9]{64}$/D',$m['inputSha256'])
                     && is_string($m['prefix']??null) && preg_match('/^[A-Za-z0-9_]*$/D',$m['prefix']),

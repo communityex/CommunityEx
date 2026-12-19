@@ -1,0 +1,181 @@
+<?php
+declare(strict_types=1);
+if (PHP_SAPI!=='cli') {http_response_code(404);exit;}
+require_once __DIR__.'/Commerce.php';
+require_once __DIR__.'/Actions.php';
+require_once __DIR__.'/Donations.php';
+
+function donationTests(string $dir): void {
+    global $db,$admin,$me;
+    $old=[$db??null,$admin??null,$me??null,$_POST,$_SESSION??[]];
+    $site=$dir.'/donate-'.bin2hex(random_bytes(8));
+    ensure(mkdir($site.'/private',0700,true),'Cannot create a temporary store.');
+    $restore=[];
+    foreach (['CX_DATA'=>$site.'/private','CX_LOCAL_ONLY'=>'1','CX_HTTPS'=>'1','CX_CAPTCHA_MODE'=>'off',
+        'CX_SECURITY_PROFILE'=>'standard','CX_CHALLENGE_LOGIN'=>null,'CX_AUDIT_KEY'=>null,
+        'CX_STRIPE_MODE'=>'test','CX_STRIPE_TAX'=>'off','CX_PAYPAL_MODE'=>null,'CX_STRIPE_BILLING'=>'1',
+        'CX_STRIPE_SECRET'=>'sk_test_'.bin2hex(random_bytes(20)),'CX_STRIPE_WEBHOOK'=>'whsec_'.bin2hex(random_bytes(20)),
+        'CX_STRIPE_BASE'=>'https://shop.example.test/'] as $key=>$val) {
+        $restore[$key]=getenv($key);
+        putenv($val===null?$key:$key.'='.$val);
+    }
+    try {
+        if (!is_file(__DIR__.'/public/index.php')) child(['build']);
+        $db=connect(true);
+        $password=bin2hex(random_bytes(18));
+        $hash=passwordFor($password);
+        foreach (['Owner','Buyer'] as $name) add('users',['name'=>$name,'role'=>$name==='Owner'?'admin':'member',
+            'email'=>strtolower($name).'@example.test','password'=>$hash,'joined'=>1]);
+        $admin=true;
+        $me=one('SELECT * FROM users WHERE id=1');
+        $_SESSION=['csrf'=>bin2hex(random_bytes(32))];
+        add('boards',['name'=>'Open','access'=>'public']);
+        foreach ([
+            ['name'=>'Public support','price'=>250],['name'=>'Members gift','price'=>500,'access'=>'members'],
+            ['name'=>'Regular shop item','price'=>900],['name'=>'Hidden gift','price'=>40,'access'=>'hidden'],
+            ['name'=>'Plan','days'=>7,'price'=>200],['name'=>'Free','price'=>0],
+            ['name'=>'Other currency','currency'=>'EUR','price'=>150],['name'=>'Sold out','price'=>350,'stock'=>0]
+        ] as $p) add('shop_products',$p+['created'=>1,'updated'=>1,'description'=>'Thank you <friends>',
+            'currency'=>'USD','access'=>'public']);
+        foreach (['Annual support','Unrelated subscription','Disabled annual plan'] as $index=>$name)
+            add('billing_plans',['name'=>$name,'active'=>(int)($index!==2),'price'=>2000,'currency'=>'USD',
+                'cadence'=>'year','interval_count'=>1,'created'=>1,'updated'=>1]);
+        $params=['title'=>'Give & help','message'=>'<strong>Welcome</strong>','currency'=>'USD',
+            'goal'=>'20.00','enabled'=>'on','products'=>['1:1','2:1','8:1']];
+        $save=static function(array $extra=[]) use($params) {
+            $_POST=$extra+$params+['revision'=>shopToken(['donate',donationSettings()])];
+            atomic(fn()=>donationSave(1));
+        };
+        check(!donationVisible() && donationSettings()['enabled']===0,'disabled by default');
+        rejects(fn()=>$save(['revision'=>'old']),'changed');
+        rejects(fn()=>$save(['products'=>[]]),'Choose');
+        rejects(fn()=>$save(['products'=>['1:1','1:1']]),'once');
+        rejects(fn()=>$save(['goal'=>'-1']),'price');
+        rejects(fn()=>$save(['products'=>array_fill(0,25,'1:1')]),'24');
+        rejects(fn()=>$save(['products'=>[],'plans'=>['1:1']]),'clear the goal');
+        rejects(fn()=>$save(['plans'=>['1:1','1:1']]),'once');
+        foreach (['1:2','3:1','99:1'] as $choice) rejects(fn()=>$save(['plans'=>[$choice]]),'active plans');
+        foreach (['1:2','4:1','5:1','6:1','7:1','99:1'] as $choice)
+            rejects(fn()=>$save(['products'=>[$choice]]),'listed');
+        $admin=false;
+        rejects(fn()=>$save(),'Administrator');
+        $admin=true;
+        $save();
+        check(!donationVisible(),'closed store does not expose a campaign to administrators');
+        configure('commerce_access','public');
+        check(donationVisible() && count(donationProducts())===3,'administrator sees listed member and public items');
+        $me=null;
+        $admin=false;
+        check(count(donationProducts())===2,'guest sees only public choices');
+        configure('commerce_access','members');
+        check(!donationVisible(),'guest cannot view members-only store');
+        configure('commerce_access','public');
+
+        withServer($site,static function(string $origin) use($password) {
+            $login=static function(string $email) use($origin,$password) {
+                $client=new TestClient($origin);
+                $client->request('?p=login');
+                $client->action('login',compact('email','password'));
+                $client->request();
+                return $client;
+            };
+            $token=static function(string $html): string {
+                check((bool)preg_match('/name="revision" value="([a-f0-9]{64})"/',$html,$m),'signed revision available');
+                return $m[1];
+            };
+            $owner=$login('owner@example.test');
+            $buyer=$login('buyer@example.test');
+            $guest=new TestClient($origin);
+            $page=$guest->request('?p=donate');
+            check(str_contains($page,'Public support') && str_contains($page,'Sold out') &&
+                str_contains($page,'&lt;strong&gt;Welcome&lt;/strong&gt;') && !str_contains($page,'Members gift') &&
+                !str_contains($page,'commerce-add') && !str_contains($page,'owner@example.test'),'private guest-safe campaign');
+            $buyer->request('?p=commerce-donations',null,403);
+            $buyer->action('commerce-donations-save',[],403);
+            $adminPage=$owner->request('?p=commerce-donations');
+            check(str_contains($adminPage,'name="products[]"') && str_contains($adminPage,'Public support') &&
+                !str_contains($adminPage,'Hidden gift'),'admin sees only eligible choices');
+            $settings=['title'=>'Together','currency'=>'USD','goal'=>'20.00','enabled'=>'on',
+                'products[0]'=>'1:1','products[1]'=>'2:1','products[2]'=>'8:1','plans[0]'=>'1:1','revision'=>$token($adminPage)];
+            $owner->action('commerce-donations-save',$settings);
+            $owner->action('commerce-donations-save',$settings,409);
+            $page=$buyer->request('?p=donate');
+            check(str_contains($page,'Members gift') && substr_count($page,'value="commerce-add"')===2 &&
+                str_contains($page,'Together') && !str_contains($page,'Annual support'),
+                'members see available products and closed enrollment hides all plans');
+            configure('billing_enabled','1');
+            $page=$buyer->request('?p=donate');
+            check(str_contains($page,'USD 20.00 every year') && str_contains($page,'Annual support') &&
+                str_contains($page,'?p=subscriptions&amp;plan=1') && !str_contains($page,'Unrelated subscription') &&
+                !str_contains($page,'commerce-subscribe'),'designated plan links to a separate review');
+            $review=$buyer->request('?p=subscriptions&plan=1');
+            check(str_contains($review,'Annual support') && !str_contains($review,'Unrelated subscription') &&
+                str_contains($review,'name="consent"') && !str_contains($review,'name="consent" checked') &&
+                value('SELECT count(*) FROM billing_subscriptions')===0 && value('SELECT count(*) FROM billing_customers')===0,
+                'review never selects consent or creates a Stripe customer');
+            query('UPDATE billing_plans SET revision=revision+1 WHERE id=1');
+            check(!str_contains($buyer->request('?p=donate'),'Annual support'),'plan revision requires renewed selection');
+            configure('billing_enabled','0');
+            $buyer->action('commerce-add',['id'=>8,'quantity'=>1,'revision'=>1],422);
+            $buyer->action('commerce-add',['id'=>1,'quantity'=>2,'revision'=>1,'price'=>1]);
+            $buyer->action('commerce-add',['id'=>3,'quantity'=>1,'revision'=>1,'donation'=>'1']);
+            $buyer->action('commerce-checkout',['manual'=>'on','revision'=>$token($buyer->request('?p=cart'))]);
+            check(value('SELECT count(*) FROM donation_items')===1 && donationTotal(donationSettings())===0 &&
+                value('SELECT total FROM shop_orders')===1400,'only suggested lines tagged, submission never counts');
+            $owner->action('commerce-order',['id'=>1,'previous'=>'submitted','state'=>'confirmed']);
+            check(donationTotal(donationSettings())===0,'confirmation does not imply settlement');
+            $owner->action('commerce-order',['id'=>1,'previous'=>'confirmed','state'=>'completed','fulfilled'=>'on']);
+            check(donationTotal(donationSettings())===500,'completed contribution counts quantity and excludes regular product');
+            $page=$guest->request('?p=donate');
+            check(str_contains($page,'USD 5.00 raised toward USD 20.00') && !str_contains($page,'Buyer'),
+                'public progress has no donor identity');
+        });
+
+        // Mimic stored provider settlement states without creating external orders.
+        $insert=static function() {
+            $id=add('shop_orders',['member'=>2,'state'=>'submitted','total'=>250,'currency'=>'USD','created'=>2,'updated'=>2]);
+            add('shop_items',['order_id'=>$id,'product'=>1,'price'=>250,'quantity'=>1,'name'=>'Support','days'=>0]);
+            query("UPDATE shop_orders SET state='completed' WHERE id=?",[$id]);
+            return $id;
+        };
+        $stripe=$insert();
+        add('shop_payments',['order_id'=>$stripe,'member'=>2,'amount'=>250,'currency'=>'USD','mode'=>'test',
+            'tax_enabled'=>1,'state'=>'paid','reference'=>'mock','intent'=>'mock','checkout'=>'mock','event'=>'mock',
+            'tax'=>50,'paid_total'=>300,'created'=>1,'updated'=>1]);
+        $paypal=$insert();
+        add('shop_paypal',['order_id'=>$paypal,'member'=>2,'amount'=>250,'currency'=>'USD','mode'=>'sandbox',
+            'merchant'=>'mock','reference'=>'mock','state'=>'paid','paid_total'=>250,'created'=>1,'updated'=>1]);
+        check(donationTotal(donationSettings())===500,'sandbox and test payments excluded');
+        query("UPDATE shop_payments SET mode='live'");
+        query("UPDATE shop_paypal SET mode='live'");
+        check(donationTotal(donationSettings())===1000,'live settlement fixtures exclude tax');
+        query("UPDATE shop_paypal SET state='review'");
+        check(donationTotal(donationSettings())===750,'review removes disputed amount');
+        query("UPDATE shop_products SET revision=2 WHERE id=1");
+        $insert();
+        check(count(donationProducts())===1 && donationTotal(donationSettings())===750,
+            'editing product pauses new attribution and retains history');
+        $admin=true;
+        $me=one('SELECT * FROM users WHERE id=1');
+        rejects(fn()=>$save(['currency'=>'EUR','products'=>['7:1']]),'new campaign');
+        $save(['currency'=>'EUR','products'=>['7:1'],'new_campaign'=>'on','goal'=>'']);
+        check(donationTotal(donationSettings())===0 && donationSettings()['goal']===0 &&
+            value('SELECT count(*) FROM donation_items')===3,'new campaign keeps historical records');
+        $save(['enabled'=>'','products'=>[],'currency'=>'EUR']);
+        check(!donationVisible(),'administrator can close page');
+        verifyDatabase();
+    } finally {
+        [$db,$admin,$me,$_POST,$_SESSION]=$old;
+        foreach ($restore as $key=>$val) putenv($val===false?$key:$key.'='.$val);
+    }
+}
+
+if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
+    require_once __DIR__.'/tests.php';
+    $dir=sys_get_temp_dir().DIRECTORY_SEPARATOR.'cx-donate-'.bin2hex(random_bytes(10));
+    ensure(mkdir($dir,0700),'Cannot create temporary fixture.');
+    try {
+        donationTests($dir);
+        echo "PASS $checks donation assertions.\n";
+    } finally {clearTestDir($dir);}
+}

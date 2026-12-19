@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/GeneralSettings.php';
+require_once __DIR__.'/ProfileIdentity.php';
 require __DIR__.'/Pages.php';
 require __DIR__.'/Catalog.php';
 require_once __DIR__.'/GalleryViews.php';
@@ -58,7 +59,7 @@ function avatar(string $name,int $id=0): string {
     static $photos=[];
     $image='';
     if (visibleProfile($id)) {
-        $photo=$photos[$id]??=value("SELECT f.id FROM files f JOIN media m ON m.file=f.id WHERE f.avatar=? AND m.state IN ('present','verified') ORDER BY f.id DESC LIMIT 1",[$id]);
+        $photo=$photos[$id]??=profileAvatarFile($id);
         if ($photo) $image='<img loading="lazy" alt="" src="?p=preview&amp;id='.$photo.'">';
     }
     $initials=mb_substr(trim($name),0,1);
@@ -70,7 +71,7 @@ function personLink(array $row): string {
     return !visibleProfile((int)($row['author']??0))?$name:'<a href="?p=member&amp;id='.(int)$row['author'].'">'.$name.'</a>';
 }
 function form(string $action,int $id=0,string $class='stack'): string {
-    return '<form method="post" action="./" class="'.esc($class).'"'.(in_array($action,['create','reply'])?' enctype="multipart/form-data"':'').'><input type="hidden" name="csrf" value="'.esc($_SESSION['csrf']).'"><input type="hidden" name="action" value="'.esc($action).'"><input type="hidden" name="id" value="'.$id.'">';
+    return '<form method="post" action="./" class="'.esc($class).'"'.(in_array($action,['create','reply','identity-avatar'],true)?' enctype="multipart/form-data"':'').'><input type="hidden" name="csrf" value="'.esc($_SESSION['csrf']).'"><input type="hidden" name="action" value="'.esc($action).'"><input type="hidden" name="id" value="'.$id.'">';
 }
 function actionBtn(string $action,int $id,string $label,string $icon='',string $style='soft'): string {
     return form($action,$id,'inline').'<button class="'.esc($style).'">'.($icon?icon($icon,16):'').cxHtml($label).'</button></form>';
@@ -132,7 +133,7 @@ function newTopic(int $id=0): string {
     $href=$me?'?p=new&amp;id='.$id:'?p=login&amp;next=new&amp;id='.$id;
     return '<a class="btn primary" href="'.$href.'">'.icon('plus').cxHtml('Start topic').'</a>';
 }
-function top(string $title,string $route,int $id): void {
+function top(string $title,string $route,int $id,?array $homepage=null): void {
     global $site,$me,$staff,$admin,$scope,$page;
     $open=!Assurance::restricted() && !maintenanceActive() && setting('registration')==='open';
     $midnight=themeValue('layout')==='midnight';
@@ -140,7 +141,7 @@ function top(string $title,string $route,int $id): void {
     ?><!doctype html>
 <html lang="<?=cxLocale()?>"<?=cxScriptLabels()?><?=$midnight && !artUrl('banner')?' data-night':''?> data-layout="<?=$midnight?'midnight':'classic'?>" data-theme="<?=$midnight?'dark':'light'?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?=esc($title)?> · <?=esc($site)?></title>
-<?php seoHead($route,$id,$page);?>
+<?php seoHead($route,$id,$page,$homepage);?>
 <link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=9"><link rel="stylesheet" href="editor.css?v=4"><link rel="stylesheet" href="panels.css?v=2"><?php themeHead($route);
 if (in_array($route,['gallery','album','photo','gallery-review','post-images'],true)) echo '<link rel="stylesheet" href="gallery.css?v=1"><script src="gallery.js?v=1" defer></script>';
 if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css?v=2">';?><script src="app.js?v=7" defer></script><script src="editor.js?v=5" defer></script></head>
@@ -149,7 +150,7 @@ if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css
 <header><div class="wrap row mast">
 <a href="./" class="brand"><?php if($logo):?><img class="wordmark" src="<?=$logo?>" alt="<?=esc($site)?>"><?php if (themeValue('strapline')):?><small><?=esc(themeValue('strapline'))?></small><?php endif;?>
 <?php else:?><img src="mark.svg" width="35" height="35" alt=""><?php if ($site==='CommunityEx'): ?>Community<span>Ex</span><?php else: ?><?=esc($site)?><?php endif;endif;?></a>
-<?php siteNavigation($route);?>
+<?php siteNavigation($route,$homepage);?>
 <?php ob_start();?><form method="get" class="search"><?=icon('search',18)?><input name="p" type="hidden" value="search"><input id="forum-search" aria-label="<?=cxHtml('Search forums')?>" type="search" name="q" maxlength="150" placeholder="<?=cxHtml('Search forums')?>" value="<?=esc(param('q'))?>" required><kbd>/</kbd></form><?php $search=ob_get_clean(); if (!$midnight) echo $search;?>
 <div class="userbar row">
 <?php if (UiLanguage::selectable()):?><a class="language-jump" href="#language-picker" aria-label="<?=cxHtml('Language')?>" title="<?=cxHtml('Language')?>"><?=icon('globe',17)?> <?=strtoupper(cxLocale())?></a><?php endif;?>
@@ -168,15 +169,26 @@ $dm=value('SELECT COUNT(*) FROM participants WHERE user=? AND seen=0',[$me['id']
 <?=actionBtn('logout',0,'Sign out','','plain')?></div></details>
 <?php else:?><a class="signin" href="?p=login"><?=cxHtml('Sign in')?></a><?php if ($open):?><a class="btn primary join" href="?p=register"><?=cxHtml('Join now')?></a><?php endif;endif;?>
 </div></div></header>
-<?php if ($midnight):?><div class="trail"><div class="wrap row"><a href="./"><?=icon('layers',16)?> <?=cxHtml('Home')?></a><?php if ($route!=='home') echo icon('next',14).esc($title);echo $search;?></div></div><?php endif;?>
+<?php if ($midnight):?><div class="trail"><div class="wrap row"><a href="./"><?=icon('layers',16)?> <?=cxHtml('Home')?></a><?php if ($route!==($homepage?'homepage':'home')) echo icon('next',14).esc($title);echo $search;?></div></div><?php endif;?>
 <main class="wrap" id="main">
 <?php if ($admin && maintenanceActive()):?><p class="notice">Maintenance mode is on. <a href="?p=general">Reopen the forum</a></p><?php endif;?>
 <?php if (!maintenanceActive() && ($announcement=setting('announcement'))!==''):?><p class="notice"><?=esc($announcement)?></p><?php endif;?>
 <?php if (!empty($_SESSION['notice'])) { echo '<p class="notice">'.cxHtml($_SESSION['notice']).'</p>'; unset($_SESSION['notice']); }
-    if (!$midnight && $route!=='home') echo '<div class="crumb"><a href="./">'.cxHtml('Forums').'</a>'.icon('next',14).esc($title).'</div>';
+    if (!$midnight && $route!==($homepage?'homepage':'home')) {
+        echo '<div class="crumb"><a href="./">'.cxHtml($homepage?'Home':'Forums').'</a>';
+        if ($homepage && in_array($route,['board','topic','new'],true))
+            echo icon('next',14).'<a href="?p=home">'.cxHtml('Forums').'</a>';
+        echo icon('next',14).esc($title).'</div>';
+    }
 }
 function render(string $route,int $id): void {
     global $boards,$me,$staff,$admin,$scope;
+    // The explicit ?p=home route and its /forums/ alias always serve forums.
+    // Resolve the root in place, preserving login and maintenance gates.
+    $root=$route==='home' && !isset($_GET['p']);
+    $homepage=publicHomepage($root);
+    if ($root && $homepage) $route='homepage';
+    elseif ($route==='homepage') throw new Problem('Page not found.',404);
     $title=match($route) {
         'blocks'=>'Sidebar blocks','languages'=>'Languages',
         'site-controls'=>'IP blocks & embeds','site-cache'=>'Caching','posting-controls'=>'Posting controls',
@@ -184,13 +196,14 @@ function render(string $route,int $id): void {
         'group-limits'=>'Group limits','group-access'=>'Group access',
         'post-images'=>'Post images',
         'page'=>($sitePage=pageRecord(param('slug')))['title'],'pages'=>'Pages','page-editor'=>'Edit page','menus'=>'Navigation menus',
-        'home'=>'Forums','board'=>board($id)['name'],'topic'=>topic($id)['title'],'new'=>'New topic',
+        'homepage'=>$homepage['title'],'home'=>'Forums','board'=>board($id)['name'],'topic'=>topic($id)['title'],'new'=>'New topic',
         'warnings'=>'My notices','moderation'=>'Moderation cases',
         'statuses'=>'Status updates','status'=>'Status','status-review'=>'Review updates',
         'security-review'=>'Security review','polls'=>'Polls','privacy'=>'Privacy & choices','privacy-admin'=>'Privacy management',
         'feedback-review'=>'Review comments','leaderboard'=>'Leaderboard','achievements'=>'Achievements','achievement-admin'=>'Manage achievements',
         'shop'=>'Store','product'=>'Product','cart'=>'Cart','orders'=>'My orders','memberships'=>'Memberships',
-        'commerce-admin'=>'Commerce settings','commerce-products'=>'Products','commerce-orders'=>'Manage orders',
+        'donate'=>'Donate','commerce-donations'=>'Donation settings','commerce-history'=>'Imported history','commerce-plans'=>'Manage plans','commerce-subscriptions'=>'Customer subscriptions',
+        'subscriptions'=>'Subscriptions','commerce-admin'=>'Commerce settings','commerce-products'=>'Products','commerce-orders'=>'Manage orders',
         'clubs'=>'Clubs','club'=>'Club','club-topic'=>'Club topic','club-edit'=>'Club settings','club-members'=>'Club members',
         'courses'=>'Courses','course'=>'Course','lesson'=>'Lesson','course-certificate'=>'Certificate','course-admin'=>'Manage courses',
         'blogs'=>'Blogs','blog'=>'Blog entry','blog-editor'=>'Write entry','blog-review'=>'Blog review','blog-settings'=>'Blog settings',
@@ -202,7 +215,7 @@ function render(string $route,int $id): void {
         'login'=>'Sign in','register'=>'Create an account','settings'=>'Account settings','alerts'=>'Notifications',
         'inbox'=>'Private messages','compose'=>'New message','downloads'=>'Downloads','migration'=>'Migration review','events'=>'Events','event-edit'=>'Edit event','guard'=>'Registration & spam','activate','activate-confirm'=>'Activate account','confirm'=>'Confirm email','second'=>'Two-step sign-in','storage'=>'File storage','appearance'=>'Appearance',default=>throw new Problem('Page not found.',404)
     };
-    if (!in_array($route,['board','topic','page','album'],true)) $title=cxText($title);
+    if (!in_array($route,['board','topic','page','album','homepage'],true)) $title=cxText($title);
     if (Assurance::restricted() && !$me) {
         echo '<!doctype html><html lang="'.cxLocale().'"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'.
             esc($title).'</title><meta name="robots" content="noindex, nofollow"><link rel="stylesheet" href="theme.css"><main class="wrap narrow">';
@@ -213,7 +226,7 @@ function render(string $route,int $id): void {
         echo privacyFooter().'</main></html>';
         return;
     }
-    top($title,$route,$id);
+    top($title,$route,$id,$homepage);
     $panel=$admin && adminSection($route);
     if ($panel) adminNav($route);
     switch ($route) {
@@ -230,6 +243,7 @@ function render(string $route,int $id): void {
         case 'security-review': assurancePage();break;
         case 'polls': pollsPage();break;
         case 'shop': case 'product': case 'cart': case 'orders': case 'memberships':
+        case 'donate': case 'commerce-donations': case 'commerce-plans': case 'commerce-subscriptions': case 'subscriptions': case 'commerce-history':
         case 'commerce-admin': case 'commerce-products': case 'commerce-orders': commercePage($route,$id);break;
         case 'achievements': case 'achievement-admin': case 'leaderboard': achievementPage($route,$id);break;
         case 'feedback-review': feedbackReviewPage();break;
@@ -242,9 +256,10 @@ function render(string $route,int $id): void {
         case 'admin-members': memberAdminPage($id);break;
         case 'admin-downloads': downloadAdminPage($id);break;
         case 'page': renderSitePage($sitePage);break;
-        case 'pages': pagesDirectory();break;
+        case 'pages': pagesDirectory($homepage);break;
         case 'page-editor': pageEditor($id);break;
         case 'menus': menuEditor($id);break;
+        case 'homepage': renderSitePage($homepage);break;
         case 'home': homePage();break;
         case 'board': forumBoardPage($id,$title);break;
         case 'activity': case 'search': case 'saved': case 'following': topicsPage($route,$id,$title);break;

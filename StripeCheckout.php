@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/StripeBilling.php';
+require_once __DIR__.'/StripeBillingEvents.php';
 
 /** One-time hosted card payments for a staff-confirmed order. The application
  * never receives card details. Only a signed event can move an attempt to paid. */
@@ -211,14 +213,20 @@ final class StripeCheckout {
         foreach ($signatures as $sig) $valid=hash_equals($expected,$sig) || $valid;
         return $valid;
     }
-    public static function receive(#[SensitiveParameter] string $raw,#[SensitiveParameter] string $header): void {
+    public static function receive(#[SensitiveParameter] string $raw,#[SensitiveParameter] string $header,?callable $transport=null): void {
         $mode=self::mode();
         ensure($mode!=='' && self::signed($raw,$header),'Webhook signature rejected.',400);
         $e=json_decode($raw,true,40);
         ensure(($e['object']??null)==='event' && is_string($e['id']??null) &&
             preg_match('/^evt_[A-Za-z0-9]{6,224}$/D',$e['id']) && !isset($e['account']) &&
             ($e['livemode']??null)===($mode==='live'),'Unexpected Stripe event.',400);
-        if (!in_array($e['type']??null,['checkout.session.completed','checkout.session.expired'],true)) return;
+        ensure(is_string($e['type']??null),'Unexpected Stripe event.',400);
+        if (!in_array($e['type'],['checkout.session.completed','checkout.session.expired'],true)
+            || ($e['data']['object']['mode']??null)==='subscription') {
+            // Keep reconciling existing obligations even with new sales closed.
+            StripeBillingEvents::receive($e,$transport);
+            return;
+        }
         $s=$e['data']['object']??null;
         $ref=$s['client_reference_id']??null;
         if (!is_string($ref) || !preg_match('/^[0-9a-f]{48}$/D',$ref)) return;

@@ -31,8 +31,9 @@ function forumContentPolicy(string $html): string {
         if($end===false) return $html;
         $head=preg_replace('~<script src="((?:app|editor)\.js\?v=[0-9]+)" defer></script>~',
             '<script nonce="'.$adNonce.'" src="$1" defer></script>',substr($html,0,$end));
+        $localFrame=str_contains($html,'<iframe class="raw-block"')?"'self' ":'';
         header("Content-Security-Policy: default-src 'self'; script-src 'nonce-$adNonce' 'strict-dynamic'; ".
-            "style-src 'self' 'unsafe-inline'; frame-src https://*.googlesyndication.com https://*.doubleclick.net https://*.google.com; ".
+            "style-src 'self' 'unsafe-inline'; frame-src {$localFrame}https://*.googlesyndication.com https://*.doubleclick.net https://*.google.com; ".
             "img-src 'self' data: https://*.googlesyndication.com https://*.doubleclick.net https://*.google.com; ".
             "connect-src 'self' https://*.googlesyndication.com https://*.doubleclick.net https://*.google.com; ".
             "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");

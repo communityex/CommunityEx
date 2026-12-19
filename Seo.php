@@ -27,6 +27,7 @@ function seoSiteUrl(): string {
 
 function seoLocation(string $base,bool $friendly,string $route,string $key='',int $page=1): string {
     if ($route==='home') return $base;
+    if ($route==='forums') return $base.($friendly?'forums/':'?p=home');
     $key=rawurlencode($key);
     if ($friendly) {
         $prefix=match ($route) {'board'=>'forum','topic'=>'topic','page'=>'pages'};
@@ -88,10 +89,11 @@ function seoTopicFilter(string $scope,int $now): string {
 
 // Staff views can include hidden posts and extra pages. Always find the
 // requested page using the same visible rows and ordering as a guest.
-function seoPublicDocument(string $route,int $id,int $page): ?array {
+function seoPublicDocument(string $route,int $id,int $page,?array $homepage=null): ?array {
     if (Assurance::restricted() || maintenanceActive()) return null;
+    if ($route==='homepage' && $homepage) return ['',1,$homepage['body']];
     if ($route==='home') {
-        $description=setting('seo_description');
+        $description=$homepage?'':setting('seo_description');
         return ['',1,$description!==''?$description:setting('intro')];
     }
     if ($route==='page') {
@@ -117,22 +119,32 @@ function seoPublicDocument(string $route,int $id,int $page): ?array {
     return [(string)$id,$page,trim($text)!==''?$text:$topic['title']];
 }
 
-function seoHead(string $route,int $id,int $page): void {
-    $doc=seoPublicDocument($route,$id,$page);
+function seoHead(string $route,int $id,int $page,?array $homepage=null): void {
+    $doc=seoPublicDocument($route,$id,$page,$homepage);
     if (!$doc) {
         echo '<meta name="robots" content="noindex, nofollow">';
         return;
     }
     [$key,$number,$body]=$doc;
+    // A saved page address remains usable after promotion. Consolidate that
+    // alias under the root and give the forum directory its own canonical URL.
+    $canonical=$route;
+    if ($homepage) {
+        if ($route==='home') $canonical='forums';
+        if ($route==='homepage' || ($route==='page' && $key===$homepage['slug'])) {
+            $canonical='home';
+            if (($description=setting('seo_description'))!=='') $body=$description;
+        }
+    }
     $base=seoSiteUrl();
     if ($base!=='') {
-        $address=seoLocation($base,setting('friendly_urls')==='1',$route,$key,$number);
+        $address=seoLocation($base,setting('friendly_urls')==='1',$canonical,$key,$number);
         echo '<link rel="canonical" href="'.esc($address).'">';
         if ($route==='board')
             echo '<link rel="alternate" type="application/rss+xml" title="Latest topics in this forum" href="'.esc($base.'?p=rss&board='.$id).'">';
         echo '<link rel="alternate" type="application/rss+xml" title="Latest public topics" href="'.esc($base.'?p=rss').'">';
     }
-    if (($base!=='' || $route==='home') && ($summary=seoSummary($body))!=='')
+    if (($base!=='' || in_array($canonical,['home','forums'],true)) && ($summary=seoSummary($body))!=='')
         echo '<meta name="description" content="'.esc($summary).'">';
 }
 
@@ -148,7 +160,7 @@ function serveSeoRss(): never {
     $boards=seoPublicBoards();
     $name=setting('rss_title');
     if ($name==='') $name=setting('title','CommunityEx');
-    $home=$base;
+    $home=publicHomepage()?seoLocation($base,$friendly,'forums'):$base;
     $self=$base.'?p=rss';
     if (array_key_exists('board',$_GET)) {
         $key=param('board');
@@ -193,14 +205,16 @@ function serveSeoSitemap(): never {
     $friendly=setting('friendly_urls')==='1';
     $scope=implode(',',array_map('intval',array_keys(seoPublicBoards())))?:'0';
     $filter=seoTopicFilter($scope,time());
+    $front=(int)(publicHomepage()['id']??0);
     // One canonical entry per public document, independent of the requesting
     // account. Only crawlable topics with a visible post are eligible.
     $sql="SELECT 0 kind,0 id,'' slug
         UNION ALL SELECT 1,id,'' FROM boards WHERE id>0 AND id IN ($scope)
-        UNION ALL SELECT 2,id,slug FROM site_pages WHERE state='published' AND access='public'
+        UNION ALL SELECT 2,id,slug FROM site_pages WHERE state='published' AND access='public' AND id<>$front
             AND length(slug) BETWEEN 1 AND 120 AND slug NOT GLOB '*[^a-z0-9-]*'
             AND slug NOT LIKE '-%' AND slug NOT LIKE '%-' AND slug NOT LIKE '%--%'
         UNION ALL SELECT 3,t.id,'' FROM topics t WHERE $filter";
+    if ($front) $sql.=" UNION ALL SELECT 4,0,''";
     $parts=$part===''?(int)ceil(value("SELECT count(*) FROM ($sql)")/SEO_SITEMAP_SIZE):0;
     ensure($parts<=50000,'Sitemap index is too large.',503);
     $index=$parts>1;
@@ -219,7 +233,7 @@ function serveSeoSitemap(): never {
     } else {
         if ($friendly) ReadableUrls::prime(array_column(array_filter($items,static fn($item)=>$item['kind']===3),'id'));
         foreach ($items as $item) {
-            $route=['home','board','page','topic'][$item['kind']];
+            $route=['home','board','page','topic','forums'][$item['kind']];
             $key=$route==='page'?$item['slug']:(string)$item['id'];
             echo '<url><loc>'.esc(seoLocation($base,$friendly,$route,$key)).'</loc></url>';
         }

@@ -261,6 +261,13 @@ form.stack{gap:15px}form.stack>button{align-self:start}
 .spotlight:after{background:linear-gradient(90deg,#080c23 0%,#080c23f5 19%,transparent 53%)}
 .avatar{position:relative;overflow:hidden}
 .avatar img{position:absolute;inset:0;object-fit:cover;width:100%;height:100%}
+.raw-block{display:block;width:100%;max-width:100%;height:16rem;border:0;background:#fff;color-scheme:light;border-radius:6px}
+.profile-photo .avatar{width:72px;height:72px;font-size:23px}
+.profile-signature{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--dim);font-size:.91em;margin:1.15rem 0 .85rem;padding-top:.8rem;border-top:1px solid var(--line)}
+.profile-moderation{margin-top:1rem}
+.profile-moderation summary,#profile-signature summary{color:var(--accent);font-weight:600}
+#profile-identity,#profile-signature{scroll-margin-top:5rem}
+#profile-identity input[type=file]{max-width:100%}
 .viewer-name{font-size:13px;font-weight:600;max-width:115px;overflow:hidden;text-overflow:ellipsis}
 .thumbnail{display:block;flex-basis:100%;width:fit-content}
 .thumbnail img{display:block;max-width:100%;max-height:310px;object-fit:contain;border-radius:10px;background:var(--shade)}

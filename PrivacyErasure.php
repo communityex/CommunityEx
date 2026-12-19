@@ -54,6 +54,11 @@ final class PrivacyErasure {
             'Verification by an active administrator is required.',403);
         ensure(!value('SELECT 1 FROM privacy_cases WHERE user=? AND legal_hold=1',[$uid]),
             'An account hold is active. Review every related case before proceeding.',409);
+        ensure(!value("SELECT 1 FROM billing_subscriptions WHERE member=? AND mode='live'
+            AND state NOT IN ('expired','incomplete_expired','canceled')",[$uid]),
+            'Resolve the live subscription with the billing provider before account erasure.',409);
+        ensure(!value("SELECT 1 FROM shop_paypal WHERE member=? AND mode='live' AND state IN ('open','capturing','pending','starting','review')",[$uid]),
+            'Resolve the open PayPal payment before account erasure.',409);
         return $case;
     }
 
@@ -62,14 +67,19 @@ final class PrivacyErasure {
         $kept=[];
         foreach ([
             'posts'=>'posts WHERE author=?','private_messages'=>'messages WHERE author=?',
-            'download_listings'=>'downloads WHERE author=?','avatars'=>'files WHERE avatar=?',
+            'download_listings'=>'downloads WHERE author=?','avatars'=>'files WHERE avatar=? AND digest IS NULL',
             'feedback'=>'feedback WHERE author=?','club_memberships'=>'club_members WHERE user=?',
-            'orders'=>'shop_orders WHERE member=?','privacy_cases'=>'privacy_cases WHERE user=?',
+            'orders'=>'shop_orders WHERE member=?','subscriptions'=>'billing_subscriptions WHERE member=?',
+            'imported_history'=>'commerce_history WHERE member=?','privacy_cases'=>'privacy_cases WHERE user=?',
             'imported_account_records'=>"legacy WHERE kind='members' AND local_id=?"
         ] as $item=>$from) $kept[$item]=(int)value("SELECT COUNT(*) FROM $from",[$uid]);
         return [
             'case_id'=>$case['id'],'case_revision'=>$case['revision'],'account_id'=>$uid,'account_version'=>$case['version'],
             'operation'=>'Replace account identity, clear contact and profile fields, block sign-in and revoke sessions.',
+            'profile_reset'=>[
+                'signatures'=>(int)value("SELECT count(*) FROM profile_identity WHERE member=? AND signature<>''",[$uid]),
+                'uploaded_avatars'=>(int)value('SELECT count(*) FROM profile_identity WHERE member=? AND avatar_file IS NOT NULL',[$uid])
+            ],
             'remove'=>[
                 'activation_requests'=>(int)value('SELECT count(*) FROM activation_requests WHERE user=?',[$uid]),
                 'import_credentials'=>(int)value('SELECT count(*) FROM import_credentials WHERE user=?',[$uid]),
@@ -88,6 +98,8 @@ final class PrivacyErasure {
         hash_update($context,serialize(['communityex-account-erasure-v1',$root,$case,$report]));
         foreach ([
             'SELECT * FROM users WHERE id=?',
+            'SELECT * FROM profile_identity WHERE member=?',
+            'SELECT id,digest FROM files WHERE avatar=? ORDER BY id',
             'SELECT * FROM activation_requests WHERE user=? ORDER BY ticket',
             'SELECT * FROM import_credentials WHERE user=?',
             'SELECT * FROM two_step WHERE user=?',
@@ -132,6 +144,7 @@ final class PrivacyErasure {
                 WHERE id=? AND id>1 AND role='member' AND version=? AND blocked=0",
                 [$alias,$uid,$case['version']])->rowCount()===1,'The account changed. Run a new preview.',409);
             // The account update also revokes the staged login via revoke_import_password.
+            clearProfileIdentity($uid);
             foreach (['activation_requests','recovery_codes','two_step','download_follows'] as $table)
                 query("DELETE FROM $table WHERE user=?",[$uid]);
             ensure(query("UPDATE privacy_cases SET updated=?,revision=revision+1 WHERE id=? AND user=? AND revision=?

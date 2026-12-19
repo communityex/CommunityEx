@@ -44,7 +44,7 @@ final class PrivacyExport {
 
     // Positive field lists prevent new schema columns from entering exports by
     // accident. No thread subjects, other participants, credentials, file paths,
-    // payment records, private staff notes, or imported raw records are queried.
+    // provider credentials, private staff notes, or imported raw records are queried.
     private static function sections(array $case): array {
         $allowed=accessible(['id'=>$case['user'],'role'=>$case['role']]);
         $boards=implode(',',array_map('intval',array_keys($allowed)))?:'0';
@@ -56,7 +56,12 @@ final class PrivacyExport {
         $ownBody=$edits?' AND NOT EXISTS (SELECT 1 FROM post_revisions e WHERE e.post=p.id AND e.editor<>:uid)':'';
         $queries=[
             'profile'=>'SELECT id,name,email,joined,seen,bio,listed,public_stats FROM users WHERE id=:uid',
+            'profile_identity'=>'SELECT p.signature,p.signature_visible,p.show_signatures,p.legacy_reviewed,p.avatar_override,
+                f.bytes AS uploaded_avatar_bytes FROM profile_identity p LEFT JOIN files f ON f.id=p.avatar_file AND f.avatar=p.member
+                WHERE p.member=:uid',
             'theme'=>'SELECT theme FROM theme_choices WHERE user=:uid',
+            'subscriptions'=>'SELECT id,name,mode,price,currency,cadence,interval_count,state,paid_until,cancel_at_period_end,created FROM billing_subscriptions WHERE member=:uid ORDER BY id',
+            'invoices'=>'SELECT b.entry,b.state,b.total,b.tax,b.currency,b.starts,b.ends,b.created FROM billing_invoices b JOIN billing_subscriptions s ON s.id=b.entry WHERE s.member=:uid ORDER BY b.created',
             'requests'=>'SELECT id,kind,status,created,updated,closed FROM privacy_cases WHERE user=:uid ORDER BY id',
             'topics'=>"SELECT t.id,t.title,t.created,t.tags FROM topics t WHERE t.author=:uid AND $topics ORDER BY t.id",
             'posts'=>"SELECT p.id,p.topic,p.body,p.created,p.edited FROM posts p JOIN topics t ON t.id=p.topic

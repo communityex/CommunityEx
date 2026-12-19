@@ -1,0 +1,142 @@
+<?php
+declare(strict_types=1);
+if (PHP_SAPI!=='cli') {http_response_code(404);exit;}
+require_once __DIR__.'/LoginIdentity.php';
+require_once __DIR__.'/TwoStep.php';
+
+function loginIdentityTests(string $dir): void {
+    global $db;
+    $prior=$db??null;
+    $site=$dir.'/login-identity-'.bin2hex(random_bytes(8));
+    ensure(mkdir($site.'/private',0700,true),'Cannot prepare sign-in fixture.');
+    $restore=[];
+    foreach (['CX_DATA'=>$site.'/private','CX_LOCAL_ONLY'=>'1','CX_HTTPS'=>null,'CX_CAPTCHA_MODE'=>'off',
+        'CX_SECURITY_PROFILE'=>'standard','CX_CHALLENGE_LOGIN'=>null,'CX_AUDIT_KEY'=>null,'CX_PASSWORD_IMPORT_KEY'=>null,
+        'CX_NOTIFICATION_MAIL'=>null,'CX_IMPORT_ACTIVATION'=>null,'CX_UPLOADS'=>null,'CX_DOWNLOADS'=>null,
+        'CX_SCREENSHOTS'=>null,'CX_ATTACHMENT_DIR'=>null] as $key=>$val) {
+        $restore[$key]=getenv($key);
+        putenv($val===null?$key:$key.'='.$val);
+    }
+    try {
+        if (!is_file(__DIR__.'/public/index.php')) child(['build']);
+        $db=connect(true);
+        configure('registration','open');
+        configure('activation','review');
+        configure('flood_login-ip_hits','100');
+        $pass=bin2hex(random_bytes(18));
+        $hash=passwordFor($pass);
+        $seed=static fn(string $name,?string $email,array $extra=[]):int=>
+            add('users',$extra+['name'=>$name,'email'=>$email,'password'=>$hash,'joined'=>1]);
+        $owner=$seed('Owner','owner@example.test',['role'=>'admin']);
+        $reader=$seed('Forum Reader','reader@example.test');
+        $seed('Inactive','inactive@example.test',['password'=>null]);
+        $seed('Blocked','blocked@example.test',['blocked'=>1]);
+        $seed('Unassigned',null);
+        $seed('Malformed','invalid');
+        $seed('Shared','shared@example.test');
+        $seed('Other','other@example.test');
+        $seed('OTHER@example.test','second@example.test');
+        $seed('same@example.test','same@example.test');
+        $seed('Limited','quota@example.test');
+        $factor=$seed('Two Steps','factor@example.test');
+        $recovery=bin2hex(random_bytes(16));
+        add('two_step',['user'=>$factor,'secret'=>'fixture']);
+        add('recovery_codes',['user'=>$factor,'digest'=>TwoStep::recoveryDigest($factor,$recovery)]);
+        add('registration_requests',['name'=>'Awaiting','email'=>'pending@example.test','password'=>$hash,
+            'method'=>'review','created'=>time(),'expires'=>time()+600]);
+
+        check(loginIdentityMode()==='email' && array_keys(loginIdentityChoices())===['email','username','either'],'Default and available sign-in modes');
+        configure('login_identity','unknown');
+        check(loginIdentityMode()==='email','Unknown saved mode falls back to email');
+        rejects(fn()=>validateLoginIdentityMode('unknown'),'supported sign-in method');
+        foreach (loginIdentityChoices() as $mode=>$_)
+            check(validateLoginIdentityMode($mode)===$mode,'Valid administrator sign-in for '.$mode);
+        query("UPDATE users SET name='shared@example.test' WHERE id=?",[$owner]);
+        rejects(fn()=>validateLoginIdentityMode('username'),'every active administrator');
+        check(validateLoginIdentityMode('either')==='either','An unambiguous admin email still works in either mode');
+        $seed('owner@example.test','different@example.test');
+        rejects(fn()=>validateLoginIdentityMode('either'),'every active administrator');
+        query("UPDATE users SET name='Owner' WHERE id=?",[$owner]);
+        putenv('CX_SECURITY_PROFILE=restricted');
+        rejects(fn()=>validateLoginIdentityMode('username'),'every active administrator');
+        add('two_step',['user'=>$owner,'secret'=>'fixture']);
+        check(validateLoginIdentityMode('username')==='username','Restricted mode retains the administrator second factor');
+        putenv('CX_SECURITY_PROFILE=standard');
+        query('DELETE FROM two_step WHERE user=?',[$owner]);
+
+        // NOCASE matches ASCII case within names. Non-ASCII characters must
+        // keep distinguishing accounts that SQLite allowed to coexist.
+        $upper=$seed('Éva','upper@example.test');
+        $lower=$seed('éva','lower@example.test');
+        check(loginIdentityUser('ÉVA','username')['id']===$upper && loginIdentityUser('éVA','username')['id']===$lower,
+            'Non-ASCII usernames stay distinct');
+        check(loginIdentityUser('  FORUM reader  ','either')['id']===$reader,'Whitespace and ASCII case handled consistently');
+        check(loginIdentityUser('same@example.test','either')['name']==='same@example.test','Two fields on one row are unambiguous');
+        check(loginIdentityUser('other@example.test','username')===null && loginIdentityUser('other@example.test','either')===null,
+            'A name matching another mailbox never selects a row in username-enabled modes');
+        check(loginIdentityUser('other@example.test','email')['name']==='Other','Email-only mode preserves existing mailbox lookup');
+
+        configure('login_identity','email');
+        withServer($site,static function(string $base) use ($pass,$recovery): void {
+            $attempt=static function(string $identifier,int $status=303,?string $password=null) use($base,$pass):TestClient {
+                $client=new TestClient($base);
+                $client->request('?p=login');
+                $before=$client->cookie;
+                $result=$client->action('login',['email'=>$identifier,'password'=>$password??$pass],$status);
+                if ($status===303) check($client->cookie!==$before,'Login rotates the session');
+                if ($status===403) {
+                    check(str_contains($result,'Sign-in details were not accepted.'),'All unavailable accounts use the same refusal');
+                    $client->request('?p=settings',null,403);
+                }
+                return $client;
+            };
+            $form=new TestClient($base);
+            check(str_contains($form->request('?p=login'),'type="email" name="email"'),'Original email input retained');
+            $attempt('READER@example.test')->request('?p=settings');
+            $attempt('Forum Reader',403);
+            configure('login_identity','username');
+            $page=$form->request('?p=login');
+            check(str_contains($page,'Username<input type="text" name="email"') && str_contains($page,'autocomplete="username"'),
+                'Username login uses a text input with password-manager hints');
+            check(str_contains($form->request('?p=register'),'type="email" name="email"'),'Registration still requires email');
+            $form->action('register',['email'=>'More Readers','name'=>'New User','password'=>$pass],422);
+            $attempt('  FORUM READER  ')->request('?p=settings');
+            $attempt('reader@example.test',403);
+            foreach (['No account','Unassigned','Malformed','Blocked','Awaiting','Inactive','other@example.test'] as $input)
+                $attempt($input,403);
+            check(!value("SELECT 1 FROM users WHERE name='Awaiting'") &&
+                value("SELECT password FROM users WHERE name='Inactive'")===null,'Sign-in never approves or activates pending accounts');
+            configure('login_identity','either');
+            check(str_contains($form->request('?p=login'),'Email address or username<input type="text"'),'Either choice displayed');
+            $attempt('OTHER@example.test',403);
+            $attempt('Other')->request('?p=settings');
+            $attempt('second@example.test')->request('?p=settings');
+            $mfa=$attempt('Two Steps');
+            check($mfa->location==='?p=second','Username sign-in still requires a second factor');
+            $mfa->request('?p=settings',null,403);
+            $mfa->request('?p=second');
+            $mfa->action('second',['code'=>$recovery]);
+            $mfa->request('?p=settings');
+            check(!value('SELECT 1 FROM recovery_codes'),'Recovery codes are consumed once');
+
+            configure('flood_login-email_hits','2');
+            $attempt('Limited',403,'invalid synthetic passphrase');
+            $attempt('QUOTA@example.test',403,'invalid synthetic passphrase');
+            $throttled=$attempt(' LIMITED ',429);
+            check(stripos($throttled->headers,'Retry-After:')!==false && (int)value('SELECT hits FROM limits WHERE bucket=?',
+                [hash('sha256','login-email:quota@example.test')])===3,'Aliases share the existing mailbox quota across sessions');
+        });
+        verifyDatabase();
+        echo "Sign-in modes, collision handling, administrator protection, two-step access and shared limits passed.\n";
+    } finally {
+        $db=$prior;
+        foreach ($restore as $key=>$value) putenv($value===false?$key:$key.'='.$value);
+        clearTestDir($site);
+    }
+}
+
+if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
+    require_once __DIR__.'/tests.php';
+    loginIdentityTests(sys_get_temp_dir());
+    echo "PASS $checks assertions.\n";
+}

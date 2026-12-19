@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/Seo.php';
+require_once __DIR__.'/LoginIdentity.php';
 
 const TOPIC_SIZES=[10,20,30,50];
 const ONLINE_WINDOWS=[5,15,30,60];
@@ -52,6 +53,11 @@ function saveGeneralSettings(int $actor): string {
         'maintenance'=>isset($_POST['maintenance'])?'1':'0',
         'friendly_urls'=>isset($_POST['friendly_urls'])?'1':'0'
     ];
+    // Older forms omit this field. Only a change needs the administrator access check.
+    if (array_key_exists('login_identity',$_POST)) {
+        $mode=$_POST['login_identity'];
+        if ($mode!==loginIdentityMode()) $values['login_identity']=validateLoginIdentityMode(is_string($mode)?$mode:'');
+    }
     if (isset($_POST['seo_url'])) $values['seo_url']=seoBase(field('seo_url',512,false));
     if (isset($_POST['seo_description'])) $values['seo_description']=field('seo_description',160,false);
     if (isset($_POST['rss_title'])) $values['rss_title']=field('rss_title',100,false);
@@ -90,6 +96,11 @@ function generalSettingsPage(): void {
         <?php onlineAdminField();?>
         <?=input('announcement','Community announcement',setting('announcement'),'text',240,false)?>
         <small><?=cxHtml('Shown to everyone. Clear the text to remove the announcement.')?></small>
+    </section>
+    <section class="card pad stack">
+        <h2><?=cxHtml('Sign in')?></h2>
+        <label><?=cxHtml('Sign in with')?><select name="login_identity" required><?=options(array_map('cxText',loginIdentityChoices()),loginIdentityMode())?></select></label>
+        <small><?=cxHtml('Members use their display name as their username. Registration and password resets still use email.')?></small>
     </section>
     <section class="card pad stack">
         <h2><?=cxHtml('Friendly URLs')?></h2>

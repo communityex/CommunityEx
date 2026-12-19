@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/BlockHtml.php';
 
 const BLOCK_PRESETS=[
     'activity'=>['Latest activity','activity'],
@@ -12,7 +13,7 @@ const BLOCK_AUDIENCES=['everyone'=>'Everyone','guests'=>'Guests only','members'=
     'staff'=>'Moderators and administrators','admin'=>'Administrators only'];
 const BLOCK_LIMIT=24;
 const BLOCK_CUSTOM=[
-    'text'=>['Custom text','book','New text block','Share a formatted note or useful links.'],
+    'text'=>['Custom text','book','New text block','Choose post formatting, Safe HTML or isolated Raw HTML.'],
     'sponsor'=>['Sponsored','announce','New sponsored block','Add a local image and a sponsor link.'],
     'adsense'=>['Google AdSense','globe','New AdSense slot','Use a numeric slot with visitor consent.'],
 ];
@@ -85,7 +86,8 @@ function blockLayout(): ?array {
                 !preg_match('/^group-[1-9][0-9]{0,15}$/D',$item['audience']))) return null;
         $seen[$item['id']]=true;
         if ($item['kind']==='text') {
-            if (trim($item['body'])==='') return null;
+            if (trim($item['body'])==='' || str_contains($item['body'],"\0") || !in_array($item['format']??'text',['text','html','raw'],true) ||
+                (($item['format']??'text')==='html' && BlockHtml::render($item['body'])===null)) return null;
         } elseif (in_array($item['kind'],['sponsor','adsense'],true)) {
             if (!blockAdValid($item)) return null;
         } else {
@@ -106,11 +108,67 @@ function blockAudienceOptions(): array {
 
 function blockVisible(array $item,string $placement,array $groups): bool {
     global $me,$admin,$staff;
+    if (($item['format']??'')==='raw' && Assurance::restricted()) return false;
     if (!$item['enabled'] || !in_array($item['placement'],[$placement,'both'],true) || blockWindow($item)!=='') return false;
     return match ($item['audience']) {
         'everyone'=>true,'guests'=>!$me,'members'=>(bool)$me,'staff'=>$staff,'admin'=>$admin,
         default=>$me && isset($groups[$item['audience']]),
     };
+}
+
+function blockViewerGroups(array $items): array {
+    global $me;
+    $groups=[];
+    if ($me && array_diff(array_column($items,'audience'),array_keys(BLOCK_AUDIENCES))) {
+        foreach (query('SELECT team FROM membership JOIN teams ON teams.id=membership.team WHERE user=?',[$me['id']]) as $row)
+            $groups['group-'.$row['team']]=true;
+    }
+    return $groups;
+}
+
+// Generate a local URL rather than interpolating the markup into a parent tag
+// or srcdoc. The iframe has no sandbox exceptions and no inherited privileges.
+function rawBlockFrame(array $item,string $placement): string {
+    $target='?p=block-html&id='.$item['id'].'&placement='.$placement;
+    if ($placement==='board') $target.='&board='.(int)param('id');
+    return '<iframe class="raw-block" title="'.esc($item['title']).'" loading="lazy" sandbox="" referrerpolicy="no-referrer" src="'.
+        esc(FriendlyUrls::location($target)).'"></iframe>';
+}
+
+function serveRawBlock(int $id): never {
+    global $boards;
+    $error='Block unavailable.';
+    ensure(in_array($_SERVER['REQUEST_METHOD']??'',['GET','HEAD'],true) && !Assurance::restricted() &&
+        $id>0 && param('id')===(string)$id,$error,404);
+    $placement=param('placement');
+    $board=param('board');
+    if ($placement==='board') {
+        $forum=(int)$board;
+        ensure($forum>0 && (string)$forum===$board && isset($boards[$forum]) && $boards[$forum]['kind']!=='redirect',$error,404);
+    } else ensure($placement==='home' && $board==='',$error,404);
+
+    // Evaluate the current saved configuration and the viewer on this request.
+    // A bookmarked frame cannot bypass a hidden block or revoked membership.
+    $items=blockLayout()??[];
+    $index=array_search($id,array_column($items,'id'),true);
+    ensure($index!==false,$error,404);
+    $item=$items[$index];
+    ensure($item['kind']==='text' && ($item['format']??'text')==='raw' &&
+        blockVisible($item,$placement,blockViewerGroups([$item])),$error,404);
+
+    session_write_close();
+    // Apply the sandbox to the response itself as well. It must remain in
+    // force if the URL is opened directly without the surrounding iframe.
+    header("Content-Security-Policy: sandbox; default-src 'none'; script-src 'none'; style-src 'unsafe-inline' https:; ".
+        "img-src https:; object-src 'none'; frame-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; connect-src 'none'");
+    header('Referrer-Policy: no-referrer');
+    header('X-Frame-Options: SAMEORIGIN');
+    header('X-Content-Type-Options: nosniff');
+    header('X-Robots-Tag: noindex, nofollow');
+    header('Cache-Control: private, no-store');
+    header('Content-Type: text/html; charset=UTF-8');
+    if ($_SERVER['REQUEST_METHOD']==='GET') echo $item['body'];
+    exit;
 }
 
 function blockSponsor(array $item): void {
@@ -126,7 +184,15 @@ function blockSponsor(array $item): void {
     echo '</section>';
 }
 
-function renderSidebarBlock(array $item): void {
+function blockTextBody(array $item): string {
+    return match($item['format']??'text') {
+        'text'=>bodyHtml($item['body']),
+        'html'=>BlockHtml::render($item['body'])??'',
+        default=>''
+    };
+}
+
+function renderSidebarBlock(array $item,string $placement): void {
     $title=$item['title'];
     // Only localize built-in defaults. Preserve administrator-defined block titles.
     if ($title===(BLOCK_PRESETS[$item['kind']][0]??null)) $title=cxText($title);
@@ -143,7 +209,10 @@ function renderSidebarBlock(array $item): void {
             if ($html!=='') echo '<section class="card pad"><h2>'.cxHtml('Advertisements').'</h2>'.$html.'</section>';
             break;
         case 'text':
-            echo '<section class="card pad"><h2>'.esc($title).'</h2><div class="body">'.bodyHtml($item['body']).'</div></section>';
+            echo '<section class="card pad"><h2>'.esc($title).'</h2>';
+            if (($item['format']??'text')==='raw') echo rawBlockFrame($item,$placement);
+            else echo '<div class="body">'.blockTextBody($item).'</div>';
+            echo '</section>';
             break;
     }
 }
@@ -151,16 +220,12 @@ function renderSidebarBlock(array $item): void {
 // A panel may be unavailable even when enabled, e.g. no accessible download
 // categories. Render only eligible panels and avoid reserving an empty column.
 function sideBar(string $placement='home'): string {
-    global $me;
     $items=blockLayout();
     if (!$items) return '';
-    $groups=[];
-    if ($me && array_diff(array_column($items,'audience'),array_keys(BLOCK_AUDIENCES))) {
-        foreach (rows('SELECT team FROM membership WHERE user=?',[$me['id']]) as $row) $groups['group-'.$row['team']]=true;
-    }
+    $groups=blockViewerGroups($items);
     ob_start();
     try {
-        foreach ($items as $item) if (blockVisible($item,$placement,$groups)) renderSidebarBlock($item);
+        foreach ($items as $item) if (blockVisible($item,$placement,$groups)) renderSidebarBlock($item,$placement);
         $html=trim(ob_get_contents());
     } finally {ob_end_clean();}
     return $html===''?'':'<aside class="stack" aria-label="'.cxHtml('Community sidebar').'">'.$html.'</aside>';
@@ -194,6 +259,19 @@ function blockAction(string $action,int $id): string {
                 ensure(!$new || count($items)<BLOCK_LIMIT,'The sidebar already has 20 custom blocks.');
                 $item['title']=field('title',100);
                 $item['body']=in_array($item['kind'],['text','sponsor'],true)?field('body',4000):'';
+                if ($item['kind']==='text') {
+                    $format=isset($_POST['format'])?field('format',8):($item['format']??'text');
+                    ensure(in_array($format,['text','html','raw'],true),'Choose a supported text format.');
+                    if ($format==='raw') {
+                        ensure(!Assurance::restricted(),'Raw HTML is unavailable in restricted mode.',403);
+                        // field() checked UTF-8, size, NULs and nonempty content.
+                        // Keep submitted whitespace, including leading newlines.
+                        $item['body']=$_POST['body'];
+                    }
+                    if ($format==='html') ensure(BlockHtml::render($item['body'])!==null,
+                        'Check your HTML. Use paired formatting tags and HTTPS links with quoted addresses. See the list of allowed tags.');
+                    $item['format']=$format;
+                }
                 $item['placement']=field('placement',12);
                 $item['audience']=field('audience',24);
                 $item['enabled']=field('enabled',8,false)==='on';
@@ -235,6 +313,8 @@ function blockAction(string $action,int $id): string {
                 [$items[$index],$items[$to]]=[$items[$to],$items[$index]];
                 break;
             case 'block-toggle':
+                ensure($item['enabled'] || ($item['format']??'')!=='raw' || !Assurance::restricted(),
+                    'Raw HTML is unavailable in restricted mode.',403);
                 $items[$index]['enabled']=!$item['enabled'];
                 $notice=$item['enabled']?'Block hidden.':'Block enabled.';
                 break;
@@ -312,6 +392,8 @@ function blockAdminPage(int $id=0): void {
             $key=$item['id'];
             $name=esc($item['title']);
             [$label,$glyph]=BLOCK_PRESETS[$item['kind']]??BLOCK_CUSTOM[$item['kind']];
+            if ($item['kind']==='text' && ($item['format']??'text')==='html') $label='Safe HTML';
+            if ($item['kind']==='text' && ($item['format']??'text')==='raw') $label='Raw HTML';
             $window=blockWindow($item);
             ?>
             <li class="block-row" id="block-<?=$key?>">
@@ -372,8 +454,22 @@ function blockEditor(array $items,array $audiences,int $id,string $revision,stri
             <input type="hidden" name="kind" value="<?=esc($kind)?>">
             <?=input('title',$kind==='adsense'?'Internal name':'Block title',$item['title'],'text',100)?>
             <?php if ($kind==='text'):?>
-                <label>Text<textarea name="body" rows="7" maxlength="4000" aria-describedby="block-hint" required><?=esc($item['body'])?></textarea></label>
-                <div id="block-hint" class="muted">Use **bold**, *italics*, lines starting with - for bullets, or [label](https://example.org) for a link. HTML displays as text.</div>
+                <?php $formats=['text'=>'Post formatting','html'=>'Safe HTML'];
+                if (!Assurance::restricted() || ($item['format']??'')==='raw') $formats['raw']='Raw HTML';?>
+                <label>Format<select name="format"><?=options($formats,$item['format']??'text')?></select></label>
+                <label>Text<textarea name="body" rows="7" maxlength="4000" aria-describedby="block-hint" required><?=strspn($item['body'],"\r\n")?"\n":''?><?=esc($item['body'])?></textarea></label>
+                <div id="block-hint" class="muted">Post formatting supports **bold**, *italics*, lines starting with - for bullets and [label](https://example.org) for a link. HTML displays as text in this mode.</div>
+                <?php if (Assurance::restricted()):?>
+                    <small>Raw HTML is disabled in restricted mode. Switch to another format before saving.</small>
+                <?php else:?>
+                    <small>Raw HTML keeps your markup in a sandboxed frame. Use only trusted HTML. Styles and HTTPS images can contact external servers. Scripts, forms, popups and top navigation are blocked.</small>
+                <?php endif;?>
+                <details>
+                    <summary>Allowed tags in Safe HTML</summary>
+                    <p>Use div, p, h3, h4, blockquote, ul, ol, li, pre, hr, b, i, strong, em, u, s, small, mark, sub, sup, code, kbd, a and br. Close every tag except br and hr.</p>
+                    <p>Only links accept an attribute. Use a quoted HTTPS address without sign-in details.</p>
+                    <code>&lt;p&gt;Read the &lt;a href="https://example.org/guide"&gt;guide&lt;/a&gt;.&lt;/p&gt;</code>
+                </details>
             <?php elseif ($kind==='sponsor'):?>
                 <label>Sponsor message<textarea name="body" rows="4" maxlength="4000" required><?=esc($item['body'])?></textarea></label>
                 <small class="muted">Plain text only. The block is always marked Sponsored. Include all essential details in the message.</small>
@@ -408,9 +504,13 @@ function blockEditor(array $items,array $audiences,int $id,string $revision,stri
             </form>
         </section>
         <?php if ($custom && $id):?>
-            <?php if ($kind==='text'):?><section class="card pad">
+            <?php if ($kind==='text' && ($item['format']??'')==='raw'):?>
+                <section class="card pad"><h2>Raw HTML</h2>
+                    <p>The editor shows the saved source above. To review the result, enable the block for administrators only and open its chosen placement.</p>
+                </section>
+            <?php elseif ($kind==='text'):?><section class="card pad">
                 <h2>Saved text preview</h2>
-                <div class="body"><?=bodyHtml($item['body'])?></div>
+                <div class="body"><?=blockTextBody($item)?></div>
             </section><?php elseif ($kind==='sponsor'):?>
                 <div class="block-preview"><h2>Saved sponsor preview</h2><?php blockSponsor($item);?></div>
             <?php endif;?>

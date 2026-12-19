@@ -29,6 +29,11 @@ final class Backup {
         if ($actual && preg_match('/^([45])\./',$actual,$matches)) ensure($matches[1]===$version,'Backup version does not match selected version.');
         $this->report=$this->s->inventory();
         $m=['format'=>1,'version'=>(int)$version,'source'=>'mysql-backup','detected'=>$actual?:null,'files'=>[]];
+        // Optional module imports can bind to the exact uncompressed SQL and prefix.
+        if ($this->s->inputDigest()!==null) {
+            $m['inputSha256']=$this->s->inputDigest();
+            $m['prefix']=$prefix;
+        }
         $this->setup();
         $kinds=['groups','members','forums','topics','posts','reactions','follows','boardFollows','conversations','messages','participants','collections','downloads','media'];
         if ($this->s->has('cms_pages','page_id')) $kinds[]='sitePages';

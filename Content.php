@@ -4,8 +4,8 @@ declare(strict_types=1);
 // Menu destinations are typed. A saved URL can never act as an arbitrary local route.
 const MENU_KINDS=[
     'dropdown'=>'Dropdown', 'page'=>'Page', 'external'=>'External website (HTTPS)',
-    'forums'=>'Forum directory', 'board'=>'Forum', 'topic'=>'Topic', 'pages'=>'All pages',
-    'store'=>'Store','subscriptions'=>'Memberships','leaderboard'=>'Leaderboard',
+    'homepage'=>'Site homepage','forums'=>'Forum directory', 'board'=>'Forum', 'topic'=>'Topic', 'pages'=>'All pages',
+    'store'=>'Store','donate'=>'Donate','subscriptions'=>'Subscriptions','leaderboard'=>'Leaderboard',
     'clubs'=>'Clubs','blogs'=>'Blogs','courses'=>'Courses',
     'calendar'=>'Events', 'gallery'=>'Gallery', 'downloads'=>'Downloads', 'category'=>'Download category', 'download'=>'Download listing',
     'activity'=>'Activity', 'members'=>'Members', 'online'=>'Online members', 'staff'=>'Staff',
@@ -40,6 +40,44 @@ function readAudience(): array {
 function siteSlug(string $slug): string {
     return trim(preg_replace('/[^a-z0-9]+/','-',strtolower(trim($slug))),'-');
 }
+
+// The site root has the same public audience for every visitor, including
+// administrators. Never apply staff preview privileges to this selection.
+function publicHomepage(bool $content=false): ?array {
+    $fields=$content?'id,title,slug,state,body':'id,slug';
+    return one("SELECT $fields FROM site_pages WHERE id=(SELECT value FROM settings WHERE name='homepage_page')
+        AND id>0 AND state='published' AND access='public' AND length(trim(body))>0");
+}
+
+function saveHomepage(): string {
+    global $admin;
+    ensure($admin,'Administrator access required.',403);
+    $choice=field('homepage_page',19);
+    ensure($choice==='0' || (ctype_digit($choice) && (string)(int)$choice===$choice &&
+        value("SELECT 1 FROM site_pages WHERE id=? AND state='published' AND access='public' AND length(trim(body))>0",[$choice])),
+        'Select the forum directory or a published public page.');
+    if ($choice!==setting('homepage_page','0')) {
+        configure('homepage_page',$choice);
+        audit(member(),$choice==='0'?'Restored the forum directory as homepage':"Set page #$choice as homepage");
+    }
+    $_SESSION['notice']='Homepage saved.';
+    return '?p=pages';
+}
+
+function homepageControls(?array $homepage): void {
+    $choices=[0=>cxText('Forum directory')];
+    foreach (query("SELECT id,title,slug FROM site_pages WHERE state='published' AND access='public'
+        AND length(trim(body))>0 ORDER BY title COLLATE NOCASE,id") as $page)
+        $choices[$page['id']]=$page['title'].' · '.$page['slug'];
+    echo '<section class="card pad stack"><h2>'.cxHtml('Homepage').'</h2>'.form('save-homepage').
+        '<label>'.cxHtml('Show at the site root').'<select name="homepage_page" required>'.
+        options($choices,$homepage['id']??0).'</select></label>'.
+        '<small>'.cxHtml('Only published pages visible to everyone are available. If the page becomes private or unpublished, the forum directory returns.').'</small>'.
+        '<div class="tools"><button class="primary">'.cxHtml('Save homepage').'</button>'.
+        '<a class="btn soft" href="./">'.cxHtml('View homepage').'</a>'.
+        '<a class="btn soft" href="?p=home">'.cxHtml('Forums').'</a></div></form></section>';
+}
+
 function savePage(int $id): string {
     global $admin;
     ensure($admin,'Administrator access required.',403);
@@ -65,6 +103,11 @@ function savePage(int $id): string {
     add('page_versions',['page'=>$id,'revision'=>$revision,'title'=>$title,'slug'=>$slug,'body'=>$body,'author'=>member(),'updated'=>$now]);
     audit(member(),"Saved page #$id ($state, $access)");
     $_SESSION['notice']='Page saved.';
+    if (($state!=='published' || $access!=='public') && setting('homepage_page')===(string)$id) {
+        configure('homepage_page','0');
+        audit(member(),"Restored the forum directory as homepage after changing page #$id");
+        $_SESSION['notice']='Page saved. The forum directory is now the homepage.';
+    }
     return '?p=page-editor&id='.$id;
 }
 function pageRecord(string $slug): array {
@@ -95,15 +138,19 @@ function renderSitePage(array $row): void {
     if ($row['state']!=='published') echo '<p class="notice">Administrator preview · '.esc(ucfirst($row['state'])).'</p>';
     echo '<div class="body">'.pageText($row['body']).'</div></article>';
 }
-function pagesDirectory(): void {
+function pagesDirectory(?array $homepage=null): void {
     global $admin;
     titleBar('Pages',$admin?'<a class="btn soft" href="?p=menus">Menus</a><a class="btn primary" href="?p=page-editor">Create page</a>':'');
+    if ($admin) homepageControls($homepage);
     echo '<section class="card list">';
     $shown=0;
     foreach (rows('SELECT id,title,slug,state,access,team,updated FROM site_pages ORDER BY title COLLATE NOCASE') as $row) {
         if (!$admin && ($row['state']!=='published' || !siteAccess($row))) continue;
         $shown++;
-        echo '<div class="line row"><div class="grow"><a class="subject" href="?p=page&amp;slug='.rawurlencode($row['slug']).'">'.esc($row['title']).'</a>';
+        $front=$row['id']===($homepage['id']??0);
+        $url=$front?'./':'?p=page&amp;slug='.rawurlencode($row['slug']);
+        echo '<div class="line row"><div class="grow"><a class="subject" href="'.$url.'">'.esc($row['title']).'</a>';
+        if ($front) echo ' <span class="badge">'.cxHtml('Homepage').'</span>';
         if ($admin) echo '<div class="muted">'.esc(ucfirst($row['state'])).' · '.esc(AUDIENCES[$row['access']]).' · '.esc($row['slug']).'</div>';
         echo '</div>'.ago($row['updated']);
         if ($admin) echo '<a class="btn soft" href="?p=page-editor&amp;id='.$row['id'].'">'.cxHtml('Edit').'</a>';
@@ -145,14 +192,16 @@ function validSiteLink(string $url): bool {
     return str_starts_with($url,'https://') && filter_var($url,FILTER_VALIDATE_URL)
         && !str_contains($url,'\\') && parse_url($url,PHP_URL_USER)===null && parse_url($url,PHP_URL_PASS)===null;
 }
-function menuUrl(array $r): ?string {
+function menuUrl(array $r,int $homepage=0): ?string {
     global $admin,$me,$staff,$boards;
     $kind=$r['kind'];
     $target=$r['target'];
     $id=(int)$target;
     if (!siteAccess($r)) return null;
+    if ($kind==='homepage') return './';
     if ($kind==='external') return validSiteLink($target)?$target:null;
     if ($kind==='page') {
+        if ($homepage && $id===$homepage) return './';
         $page=one('SELECT slug,state,access,team FROM site_pages WHERE id=?',[$id]);
         return $page && $page['state']==='published' && siteAccess($page)?'?p=page&slug='.rawurlencode($page['slug']):null;
     }
@@ -169,8 +218,9 @@ function menuUrl(array $r): ?string {
         return $d && isset($list[$d['collection']]) && ($admin || (!$d['paid'] && !$d['hidden']))?'?p=downloads&id='.$id:null;
     }
     return match($kind) {
+        'donate'=>donationVisible()?'?p=donate':null,
         'store'=>commerceDirectoryVisible()?'?p=shop':null,
-        'subscriptions'=>commerceDirectoryVisible() && $me?'?p=memberships':null,
+        'subscriptions'=>$me && (commerceDirectoryVisible() || value('SELECT 1 FROM billing_customers WHERE member=?',[$me['id']]))?'?p=subscriptions':null,
         'leaderboard'=>achievementDirectoryVisible()?'?p=leaderboard':null,
         'clubs'=>clubDirectoryVisible()?'?p=clubs':null,
         'courses'=>courseDirectoryVisible()?'?p=courses':null,
@@ -187,16 +237,17 @@ function menuUrl(array $r): ?string {
         default=>null
     };
 }
-function siteNavigation(string $route): void {
+function siteNavigation(string $route,?array $homepage=null): void {
     global $me;
-    $links=[];$children=[];
+    $links=[];$children=[];$forumLinks=[];
     $mode=setting('navigation','append');
     if ($mode!=='standard') {
         $items=rows('SELECT * FROM menu_items WHERE enabled=1 ORDER BY position,id');
         foreach ($items as $r) {
             if ($r['kind']==='dropdown') continue;
-            $url=menuUrl($r);
+            $url=menuUrl($r,$homepage['id']??0);
             if (!$url) continue;
+            if ($r['kind']==='forums') $forumLinks[(int)$r['parent']]=true;
             $attr=$r['separate']?' target="_blank" rel="noopener noreferrer"':'';
             $html='<a href="'.esc($url).'"'.$attr.'>'.esc($r['label']).'</a>';
             if ($r['parent']) $children[$r['parent']][]=$html;
@@ -207,6 +258,7 @@ function siteNavigation(string $route): void {
             if ($r['parent']) continue;
             if ($r['kind']==='dropdown') {
                 if (!isset($children[$r['id']]) || !siteAccess($r)) continue;
+                if (isset($forumLinks[$r['id']])) $forumLinks[0]=true;
                 $ordered[]='<details class="drop" name="site-nav"><summary>'.esc($r['label']).icon('down',14).'</summary><div class="card">'.implode('',$children[$r['id']]).'</div></details>';
             } elseif (isset($links[$r['id']])) $ordered[]=$links[$r['id']];
         }
@@ -214,8 +266,12 @@ function siteNavigation(string $route): void {
     }
     echo '<nav class="row tabs" aria-label="'.cxHtml('Main navigation').'">';
     // An empty or entirely private custom menu must never strand visitors.
-    if ($mode!=='custom' || !$links) {
+    if ($mode==='custom' && $links) {
+        if ($homepage && !isset($forumLinks[0]))
+            echo '<a href="?p=home"'.($route==='home'?' aria-current="page"':'').'>'.icon('chat',17).cxHtml('Forums').'</a>';
+    } else {
         $nav=['home'=>['Forums','chat'],'activity'=>['Activity','activity'],'members'=>['Members','members']];
+        if ($homepage) $nav=['homepage'=>['Home','layers']]+$nav;
         if (collectionsFor($me)) $nav['downloads']=['Downloads','layers'];
         $nav['events']=['Events','calendar'];
         if (value('SELECT 1 FROM gallery_albums a WHERE '.galleryAlbumScope().' LIMIT 1')) $nav['gallery']=['Gallery','layers'];
@@ -233,7 +289,8 @@ function siteNavigation(string $route): void {
         if ($extras) array_unshift($links,'<details class="drop" name="site-nav"><summary>'.cxHtml('More').icon('down',14).'</summary><div class="card">'.implode('',$extras).'</div></details>');
         foreach ($nav as $path=>[$label,$glyph]) {
             $active=$route===$path || ($path==='home' && in_array($route,['board','topic','new'],true));
-            echo '<a href="?p='.$path.'"'.($active?' aria-current="page"':'').'>'.icon($glyph,17).cxHtml($label).'</a>';
+            $href=$path==='homepage'?'./':'?p='.$path;
+            echo '<a href="'.$href.'"'.($active?' aria-current="page"':'').'>'.icon($glyph,17).cxHtml($label).'</a>';
         }
     }
     echo implode('',$links).'</nav>';

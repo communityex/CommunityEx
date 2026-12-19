@@ -1,4 +1,4 @@
-# Upgrading CommunityEx to 0.3.4
+# Upgrading CommunityEx to 0.3.5
 
 **Take the recovery snapshot with the currently installed release.** The first database connection from newer code can upgrade the database, even during `check`, `backup` or an import preview. Keep traffic and jobs stopped until a single operator has completed the upgrade.
 
@@ -6,12 +6,13 @@
 
 | Starting point | SQLite `user_version` | Upgrade path |
 | --- | --- | --- |
-| 0.1.0 or 0.2.0 | 8 | Upgrade directly to 0.3.4 using the existing database. |
+| 0.1.0 or 0.2.0 | 8 | Upgrade directly to 0.3.5 using the existing database. |
 | Earlier development database | 1–7 or 9–15 | The migrator recognizes these numbers. Rehearse against a copy and check for divergent development schemas. |
-| 0.3.0 | 16 | Upgrade directly to schema 19 with 0.3.4. Existing manual orders remain manual. |
-| 0.3.1 | 17 | Upgrade directly to schema 19 with 0.3.4. Existing follows stay in place. |
-| 0.3.2 or 0.3.3 | 18 | Upgrade directly to schema 19 with 0.3.4. |
-| Unknown, zero or newer than 19 | Outside this build's range | Stop. Identify the originating release and check the supported range in its `Database.php`. |
+| 0.3.0 | 16 | Upgrade directly to schema 20 with 0.3.5. Existing manual orders remain manual. |
+| 0.3.1 | 17 | Upgrade directly to schema 20 with 0.3.5. Existing follows stay in place. |
+| 0.3.2 or 0.3.3 | 18 | Upgrade directly to schema 20 with 0.3.5. |
+| 0.3.4 | 19 | Upgrade directly to schema 20 with 0.3.5. Preserve existing keys and sign-in settings. |
+| Unknown, zero or newer than 20 | Outside this build's range | Stop. Identify the originating release and check the supported range in its `Database.php`. |
 
 The schema number is independent of the application version. Schemas 9–10 add the gallery and upload accounting. Schemas 11–12 add clubs, blogs, courses, feedback, commerce, achievements and participation. Schemas 13–16 add privacy cases, profile updates, assurance records and moderation cases respectively. An upgrade creates structures. Transferring optional legacy content is a separate decision.
 
@@ -21,10 +22,16 @@ The schema number is independent of the application version. Schemas 9–10 add 
 
 **Schema 19** adds the original backup identity, optional encrypted credentials and triggers that revoke pending sign-ins on account changes. Existing users and passwords stay as they are. Old imports without a backup fingerprint remain on verified recovery.
 
-## Review 0.3.4 defaults
+**Schema 20** adds member profile settings, Stripe subscription records, PayPal order processing, a private Commerce archive and donation campaigns. The migration keeps existing orders and sign-in credentials intact. It does not import purchases, enroll subscribers, initiate payments or publish signatures.
+
+## Review 0.3.5 defaults
 
 [Password migration](PASSWORD-IMPORT.md) starts disabled. Replace all application files and rebuild the public assets together. Include the four language catalogs. Existing forum and topic IDs stay the same.
 
+- **General settings → Sign in with** starts with email addresses. To allow usernames, check the [identifier rules](SECURITY.md#sign-in-identifiers) and verify access in a separate browser session.
+- [Avatars and signatures](PROFILE.md) start enabled under **Manage members**. Review public profile visibility, image formats and upload budgets. Members must review and publish any imported signature themselves.
+- The forum directory remains the default homepage. Use **Pages → Homepage** to select a published public page. Existing text blocks keep post formatting. Review the [HTML options](BLOCKS.md#safe-html) before enabling external content.
+- [Stripe subscription sales](COMMERCE.md#recurring-subscriptions), [PayPal](PAYPAL.md) and [donation campaigns](DONATIONS.md) require separate setup. Existing Stripe order settings still apply. Keep production credentials out of rehearsals.
 - English is the default [interface language](LANGUAGES.md), with all seven choices available and browser matching off. Enable just one language to hide the picker.
 - [Who’s online](SECURITY.md#online-visibility) initially shows eligible members and an aggregate guest session count. Review the visibility mode, activity window and your privacy notice before reopening.
 - Sites using [friendly URLs](URLS.md) gain readable title segments on eligible public forum and topic links. Check an existing numeric bookmark, a renamed topic, a private topic and the canonical address. Verify the sitemap and feeds if the public address is set.
@@ -32,7 +39,7 @@ The schema number is independent of the application version. Schemas 9–10 add 
 ## Schedule the maintenance window
 
 - Name an operator and a rollback decision maker. Agree on maximum downtime, acceptable data loss and the latest safe time to start recovery. Allow for copying external files, verification and a complete restore.
-- Use patched 64-bit PHP 8.5 or later with Argon2id, PDO SQLite, mbstring, DOM, fileinfo, session and zlib. Compare the CLI and web configurations. Preserve the crypto provider used for two-step sign-in. Enable GD for gallery processing and logo conversion.
+- Use patched 64-bit PHP 8.5 or later with Argon2id, PDO SQLite, mbstring, DOM, fileinfo, session and zlib. Compare the CLI and web configurations. Preserve the crypto provider used for two-step sign-in. Enable GD for avatar uploads, gallery processing and logo conversion. Payment integrations need cURL.
 - Stage the full release in a fresh directory. Keep the old release intact. Record the web root, rewrite rules, job definitions, environment and filesystem permissions. Only `public/` should be web accessible.
 - Set `CX_DATA` explicitly for both PHP environments. Confirm the absolute path contains the intended `community.sqlite`, especially if the old installation used its source-relative `data/` folder. Keep active SQLite and session files on private, unsynchronized local storage. Allow free space for the snapshot, a restored copy, temporary files and WAL growth.
 - Announce the outage. For each consistent snapshot, serve a maintenance page at the web server, drain running PHP requests, stop schedulers including `activation-mail`, `notification-mail` and `rss-refresh` where configured and stop writes to associated media. The forum's maintenance setting still permits some requests. On installations already using Stripe, resolve outstanding hosted sessions and reconcile webhook delivery before taking the snapshot.
@@ -71,7 +78,7 @@ php console.php build
 php console.php check
 ~~~
 
-4. Confirm schema 19 and compare users, boards, topics, posts, files, messages and reactions with the baseline. Review storage selections. Run `php console.php media --hash` only after verifying the paths. This scan updates media status and can take considerable time. Resolve unexpected missing files, size differences or hash failures. The local size exception does not carry over to a hosted installation.
+4. Confirm schema 20 and compare users, boards, topics, posts, files, messages, reactions and existing orders with the baseline. Review storage selections. Run `php console.php media --hash` only after verifying the paths. This scan updates media status and can take considerable time. Resolve unexpected missing files, size differences or hash failures. The local size exception does not carry over to a hosted installation.
 5. Time the rollback procedure below on a separate restored copy. Adjust the maintenance window to the measured times. For production, repeat the freeze, create a **new** recovery set and perform the rehearsed upgrade on the production database. Keep rehearsal changes out of production.
 
 Never run `setup`, `setup-web`, `install`, `demo` or a fresh core `import` as an upgrade. Never force `user_version`, apply individual SQL files or allow mixed releases to access one database.
@@ -83,17 +90,20 @@ Use these only on a community already populated from the corresponding source. S
 | Input | Preview commands or arguments after `php console.php` |
 | --- | --- |
 | Preserved local import history | `clubs-import`, `polls-import`, `feedback-import` or `moderation-import` |
-| Matching private SQL dump | Use `blog-import`, `cms-import`, `status-import`, `achievements-import`, `commerce-import` or `download-history` followed by `VERSION FILE [PREFIX]` |
+| Matching private SQL dump | Use `blog-import`, `cms-import`, `status-import`, `achievements-import` or `download-history` followed by `VERSION FILE [PREFIX]` |
+| Matching Invision Commerce dump | `commerce-import VERSION FILE [PREFIX] [--history]` for hidden one-time products and an optional [private financial archive](COMMERCE-IMPORT.md) |
 | Theme settings and optional local artwork | `theme-backup VERSION FILE [PREFIX] [--logos DIRECTORY]` |
 | Gallery plus matching local media | `gallery-import VERSION FILE MEDIA_DIR [PREFIX]` |
 
 Use source version `4` or `5` and a trusted `.sql` or `.sql.gz` file. Omit optional arguments or supply their values without brackets. For example, preview private drafts with `php console.php cms-import 5 /private/source/forum.sql`. Check existing staged items first. Inspect each module's permissions and publication state before enabling it.
 
+After a core migration, use `--history` only if the operator intends to retain private financial records. Keep the original SQL file and prefix. A matching earlier catalog can receive history without replacing local edits. The archive excludes recurring subscriptions, API keys and payment methods. Review unresolved member and invoice links before reopening.
+
 Review `STORAGE-BUDGETS.md` even when skipping optional imports. The upgrade counts stored media and starts a daily allowance of 50 MiB per account. Existing or imported objects can exceed the initial 10 GiB community allowance and prevent new uploads. Linked files are excluded. Set either allowance to zero to disable that limit.
 
 ## Reopen or roll back
 
-Review [search and posting limits](SEARCH.md), [site controls](SITE-CONTROLS.md) and [sidebar blocks](BLOCKS.md). Clear any [cached guest totals](CACHING.md) after restoring data. Keep `CX_NOTIFICATION_MAIL` unset in rehearsal. Test the public site address, XML links, parent forum permissions, IP rules and post image access. Keep real Stripe keys, advertising consent and external feed schedules out of a test copy. If those services were already in use, preserve operator configuration including `CX_DATA/rss-sources.json` separately and reconcile payment and publication records before restarting jobs.
+Review [search and posting limits](SEARCH.md), [site controls](SITE-CONTROLS.md) and [sidebar blocks](BLOCKS.md). Clear any [cached guest totals](CACHING.md) after restoring data. Keep `CX_NOTIFICATION_MAIL` unset in rehearsal. Test the public site address, XML links, parent forum permissions, IP rules and post image access. Keep live Stripe and PayPal credentials, advertising consent and external feed schedules out of a test copy. If those services were already in use, preserve operator configuration including `CX_DATA/rss-sources.json` separately and reconcile payment and publication records before restarting jobs.
 
 Before reopening, switch the web root to the new `public/` and restart PHP workers behind the maintenance page. Test as a guest, member, moderator and administrator. Check two-step sign-in, blocked accounts, posting, private message pagination, attachments, navigation, theme assets and direct file requests. Confirm private, hidden and paid material stays restricted. Use synthetic writes in rehearsal. For sealed history, verify against the saved `SEQUENCE:SEAL` with `php console.php audit-verify SEQUENCE:SEAL`. For the restricted profile, require `php console.php security-check` to pass.
 
@@ -103,5 +113,5 @@ If checks pass, take a new recovery snapshot, reopen access and resume reviewed 
 
 1. Stop all access and writers again. Preserve the failed database and sidecars together, logs and related files under restricted access. Identify any writes accepted after the cutoff. There is no automatic merge.
 2. Restore the pre-upgrade snapshot into a fresh private directory as above. Restore its matching code, assets, media, paths, keys and configuration. Restart workers with a clean session store. Do not reuse setup keys or resume pending mail automatically.
-3. Reconcile post-cutoff moderation, membership, order and credential changes. A restore can revive revoked access, old recovery codes or erased personal data. Keep an independent protected record of holds, erasures and corrections. Reapply approved decisions, invalidate stale access and review queued activations and email preferences before reopening. If the older release cannot enforce a decision, keep affected access closed pending resolution. Follow `PRIVACY-ERASURE.md` for applicable case workflows.
+3. Reconcile post-cutoff moderation, membership, order and credential changes. A database restore cannot undo provider payments or stop renewals. Check outstanding subscriptions, captures, refunds and webhook deliveries before reopening checkout. A restore can revive revoked access, old recovery codes or erased personal data. Keep an independent protected record of holds, erasures and corrections. Reapply approved decisions, invalidate stale access and review queued activations and email preferences before reopening. If the older release cannot enforce a decision, keep affected access closed pending resolution. Follow `PRIVACY-ERASURE.md` for applicable case workflows.
 4. Run the old release's `check`, compare counts, verify files and repeat access tests. Reopen only after documenting unresolved write loss and obtaining the recovery decision.

@@ -2,14 +2,15 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/NativeStorage.php';
+require_once __DIR__.'/ProfileIdentity.php';
 require_once __DIR__.'/Languages.php';
 require_once __DIR__.'/Online.php';
 require_once __DIR__.'/Assurance.php';
 
-const VERSION = '0.3.4';
+const VERSION = '0.3.5';
 const ICONS = ['chat','announce','help','code','rocket','layers','coffee','globe','heart','tool','book'];
 const PAGE = 20;
-const DATABASE_SCHEMA_VERSION = 19;
+const DATABASE_SCHEMA_VERSION = 20;
 
 class Problem extends RuntimeException {}
 
@@ -74,6 +75,13 @@ function connect(bool $new = false, ?string $path = null): PDO {
                 $sql=file_get_contents(__DIR__.'/PasswordImport.sql');
                 ensure(is_string($sql) && trim($sql)!=='','Missing imported login schema.',503);
                 $db->exec($sql);
+            }
+            if ($version<20) {
+                foreach (['Billing','ProfileIdentity','PayPal','CommerceImport','Donations'] as $name) {
+                    $sql=file_get_contents(__DIR__.'/'.$name.'.sql');
+                    ensure(is_string($sql) && trim($sql)!=='','Missing membership schema.',503);
+                    $db->exec($sql);
+                }
             }
             if ($version<DATABASE_SCHEMA_VERSION) $db->exec('PRAGMA user_version='.DATABASE_SCHEMA_VERSION);
             $db->exec('COMMIT');
@@ -207,7 +215,7 @@ function fileFor(int $id): array {
     ensure($f,'File unavailable.',404);
     if ($f['post']) post($f['post']);
     elseif ($f['message']) threadFor((int)value('SELECT thread FROM messages WHERE id=?',[$f['message']]));
-    elseif ($f['avatar']) ensure($admin || $f['avatar']===($me['id']??0) || value('SELECT 1 FROM users WHERE id=? AND listed=1 AND blocked=0',[$f['avatar']]),'File unavailable.',404);
+    elseif ($f['avatar']) ensure(profileAvatarAllowed((int)$f['avatar'],$id) && ($admin || $f['avatar']===($me['id']??0) || value('SELECT 1 FROM users WHERE id=? AND listed=1 AND blocked=0',[$f['avatar']])),'File unavailable.',404);
     elseif ($f['download']) {
         $d=one('SELECT * FROM downloads WHERE id=?',[$f['download']]);
         ensure($d && isset(collectionsFor($me)[$d['collection']]) && ($admin || (!$d['hidden'] && !$d['paid'])),'File unavailable.',404);

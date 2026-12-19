@@ -61,6 +61,7 @@ final class Source {
     private array $seen=[];
     private array $writers=[];
     private array $unknown=[];
+    private ?string $inputDigest=null;
     private string $prefix;
     private function __construct(string $prefix) {
         ensure(preg_match('/^[a-zA-Z0-9_]*$/D',$prefix),'Table prefix must be alphanumeric or underscores.');
@@ -128,9 +129,12 @@ final class Source {
     public static function open(string $path,string $prefix): self {
         $src=new self($prefix);
         if ($path==='@mysql') $src->mysql();
-        else (new DumpReader())->read($path,$src->writer(...));
+        else $src->inputDigest=(new DumpReader())->read($path,$src->writer(...));
         $src->finish();
         return $src;
+    }
+    public function inputDigest(): ?string {
+        return $this->inputDigest;
     }
     private function mysql(): void {
         ensure(extension_loaded('pdo_mysql'),'Enable pdo_mysql or supply a .sql backup.');

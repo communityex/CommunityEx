@@ -16,6 +16,11 @@
 !/Accounts.sql
 !/Activation.sql
 !/PasswordImport.sql
+!/Billing.sql
+!/CommerceImport.sql
+!/Donations.sql
+!/PayPal.sql
+!/ProfileIdentity.sql
 !/Content.sql
 !/Events.sql
 !/Gallery.sql

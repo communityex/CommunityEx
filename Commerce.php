@@ -2,6 +2,10 @@
 declare(strict_types=1);
 require_once __DIR__.'/StripeCheckout.php';
 require_once __DIR__.'/CommerceLocation.php';
+require_once __DIR__.'/PayPalCheckout.php';
+require_once __DIR__.'/Subscriptions.php';
+require_once __DIR__.'/CommerceHistory.php';
+require_once __DIR__.'/Donations.php';
 
 const SHOP_ACCESS=['hidden'=>'Hidden','members'=>'Members','public'=>'Everyone'];
 const SHOP_CURRENCIES=['USD'=>'USD','GBP'=>'GBP','EUR'=>'EUR'];
@@ -180,9 +184,18 @@ function shopOrderChange(int $id,int $uid,bool $manage): string {
     ensure(field('previous',16,false)===$order['state'],'Order already changed. Reload before continuing.',409);
     $state=shopChoice('state',shopTransitions($order['state'],$manage));
     $payment=StripeCheckout::payment($id);
+    $paypal=PayPalCheckout::payment($id);
+    ensure(!$payment || !$paypal,'Payment history needs review.',409);
     StripeCheckout::checkTransition($payment,$order,$state);
+    PayPalCheckout::checkTransition($paypal,$order,$state);
+    $wallet=field('paypal',7,false);
     $gateway=field('stripe',5,false);
+    if ($wallet!=='') {
+        ensure($gateway==='' && $manage && $state==='confirmed','Check the selected payment method.',403);
+        PayPalCheckout::confirm($order,$wallet);
+    }
     if ($gateway!=='') {
+        ensure(!$paypal,'PayPal is already selected.',409);
         ensure($manage && $state==='confirmed','Only an administrator can confirm hosted checkout.',403);
         StripeCheckout::confirm($order,$gateway);
     }
@@ -199,6 +212,7 @@ function shopOrderChange(int $id,int $uid,bool $manage): string {
     }
     query('UPDATE shop_orders SET state=?,updated=? WHERE id=?',[$state,$now,$id]);
     $channel=$gateway!==''?'Stripe '.$gateway:($payment?'Stripe '.$payment['mode']:'manual');
+    if ($wallet!=='' || $paypal) $channel='PayPal '.($paypal['mode']??$wallet);
     audit($uid,"Changed $channel order #$id to $state");
     $_SESSION['notice']='Order updated.';
     return '?p='.($manage?'commerce-orders':'orders').'&id='.$id;
@@ -215,6 +229,8 @@ function commerceAction(string $action,int $id): string {
     }
     ensure($admin,'Administrator access required.',403);
     switch ($action) {
+        case 'commerce-donations-save': return donationSave($uid);
+        case 'commerce-plan': case 'commerce-billing': return billingChange($action,$id,$uid);
         case 'commerce-settings':
             $access=shopChoice('access',SHOP_ACCESS);
             configure('commerce_access',$access);
@@ -239,10 +255,11 @@ function shopNavigation(bool $manage=false): string {
     global $me,$admin,$route;
     $links=[];
     if (commerceDirectoryVisible()) $links['shop']='Store';
+    if (donationVisible()) $links['donate']='Donate';
     if ($manage && $admin) $links+=['commerce-admin'=>'Store settings','commerce-products'=>'Products',
-        'commerce-orders'=>'Orders','commerce-orders&filter=memberships'=>'Memberships'];
+        'commerce-orders'=>'Orders','commerce-orders&filter=memberships'=>'Memberships','commerce-plans'=>'Manage plans','commerce-subscriptions'=>'Subscriptions','commerce-history'=>'Imported history','commerce-donations'=>'Donate settings'];
     else {
-        if ($me) $links+=['cart'=>'Cart','orders'=>'My orders','memberships'=>'My memberships'];
+        if ($me) $links+=['cart'=>'Cart','orders'=>'My orders','memberships'=>'My memberships','subscriptions'=>'Subscriptions'];
         if ($admin) $links['commerce-admin']='Manage store';
     }
     $html='';
@@ -261,6 +278,9 @@ function shopAdmin(): void {
     echo '<small>Only members can place orders. Closing the store stops new orders. Members can still see their history.</small>';
     echo '<button class="primary">Save store settings</button></form>';
     $mode=StripeCheckout::mode();
+    echo '<h2>PayPal</h2><p>'.esc(match(PayPalCheckout::mode()) {
+        'sandbox'=>'Sandbox · No real payments','live'=>'Live payments enabled',default=>'Disabled. See PAYPAL.md.'}).'</p>';
+    if (StripeCheckout::tax()) echo '<p>Automatic tax requires Stripe for new hosted orders.</p>';
     echo '<h2>Stripe Checkout</h2>';
     if ($mode) {
         echo '<p><b>'.($mode==='test'?'Test mode · No real payments':'Live payments enabled').'</b></p>';
@@ -441,7 +461,14 @@ function shopPaymentPanel(array $order,?array $p,bool $manage): void {
                 .'<input type="hidden" name="previous" value="submitted"><input type="hidden" name="state" value="confirmed">'
                 .'<input type="hidden" name="stripe" value="'.$mode.'"><button class="primary">Confirm for Stripe '
                 .($mode==='test'?'test checkout':'payment').'</button></form>';
-        } else echo '<p>'.cxHtml('Staff handle this order manually.').'</p>';
+        }
+        $wallet=PayPalCheckout::mode();
+        if ($order['state']==='submitted' && $wallet && commerceOpen() && PayPalCheckout::eligible($order)) {
+            echo '<p>PayPal '.($wallet==='sandbox'?'sandbox · No real payments':'checkout available').'</p>';
+            if ($manage) echo form('commerce-order',$id).shopRevision([$order,'paypal',$wallet])
+                .'<input type="hidden" name="previous" value="submitted"><input type="hidden" name="state" value="confirmed">'
+                .'<input type="hidden" name="paypal" value="'.$wallet.'"><button class="primary">Confirm for PayPal '.$wallet.'</button></form>';
+        } elseif (!$offer) echo '<p>'.cxHtml('Staff handle this order manually.').'</p>';
         return;
     }
     echo '<h2>'.shopPaymentLabel($p,$order['state']).'</h2>';
@@ -471,6 +498,23 @@ function shopPaymentPanel(array $order,?array $p,bool $manage): void {
     }
 }
 
+function shopPayPalPanel(array $order,array $p,bool $manage): void {
+    $id=$order['id'];
+    echo '<h2>PayPal · '.esc($p['state']).'</h2><b>'.shopMoney($p['amount'],$p['currency']).'</b>';
+    if ($p['mode']==='sandbox') echo '<p class="notice">Sandbox order. No real payment or fulfillment.</p>';
+    if ($manage && $p['intent']) echo '<small>Capture reference '.esc($p['intent']).'</small>';
+    if ($p['state']==='review') echo '<p class="notice">Staff review required. Do not retry payment.</p>';
+    if ($manage || $order['state']!=='confirmed' || $p['mode']!==PayPalCheckout::mode()) return;
+    if (in_array($p['state'],['open','capturing','pending'],true)) {
+        echo '<p>After approving at PayPal, confirm here to finish the payment. A return from PayPal alone does not complete the order.</p>';
+        echo form('commerce-capture',$id).shopRevision([$order,$p]).'<button class="primary">'
+            .($p['state']==='pending'?'Check payment status':($p['state']==='open'?'Confirm PayPal payment of ':'Retry or verify PayPal payment of ').shopMoney($p['amount'],$p['currency'])).'</button></form>';
+    }
+    if (commerceOpen() && !StripeCheckout::tax() && in_array($p['state'],['ready','starting','open','expired'],true)) {
+        echo form('commerce-paypal',$id).shopRevision([$order,$p]).'<button class="soft">Open PayPal '.esc($p['mode']).' checkout</button></form>';
+    }
+}
+
 function shopOrdersPage(int $uid,bool $manage,int $id): void {
     global $offset;
     $route=$manage?'commerce-orders':'orders';
@@ -485,10 +529,14 @@ function shopOrdersPage(int $uid,bool $manage,int $id): void {
             echo '<b>'.shopMoney($item['quantity']*$item['price'],$order['currency']).'</b></div>';
         }
         $payment=StripeCheckout::payment($id);
-        shopPaymentPanel($order,$payment,$manage);
-        foreach (StripeCheckout::transitions($payment,shopTransitions($order['state'],$manage)) as $state=>$label) {
+        $paypal=PayPalCheckout::payment($id);
+        ensure(!$payment || !$paypal,'Payment history needs review.',409);
+        if ($paypal) shopPayPalPanel($order,$paypal,$manage);
+        else shopPaymentPanel($order,$payment,$manage);
+        $choices=StripeCheckout::transitions($payment,shopTransitions($order['state'],$manage));
+        foreach (PayPalCheckout::transitions($paypal,$choices) as $state=>$label) {
             echo form($manage?'commerce-order':'commerce-cancel',$id);
-            if ($payment) echo shopRevision([$order,$payment]);
+            if ($payment || $paypal) echo shopRevision([$order,$payment??$paypal]);
             if ($state==='confirmed') $label='Confirm manual order';
             echo '<input type="hidden" name="previous" value="'.$order['state'].'"><input type="hidden" name="state" value="'.$state.'">';
             if ($state==='completed') echo box('fulfilled','I verified manual fulfillment and approve starting the membership terms.',false);
@@ -513,8 +561,10 @@ function shopOrdersPage(int $uid,bool $manage,int $id): void {
     if (!$count) echo '<p class="empty">'.cxHtml('No matching orders.').'</p>';
     foreach (rows('SELECT o.*,u.name username'.$where.' ORDER BY o.id DESC LIMIT '.PAGE.' OFFSET '.$offset,$args) as $row) {
         $payment=StripeCheckout::payment($row['id']);
+        $paypal=PayPalCheckout::payment($row['id']);
         echo '<a class="line row" href="?p='.$route.'&amp;id='.$row['id'].'"><div class="grow"><b>'.cxHtml('Order').' #'.$row['id'].'</b>';
         echo ' <span class="badge">'.cxHtml(SHOP_STATES[$row['state']]).'</span><div class="muted">'.($manage?esc($row['username']).' · ':'').ago($row['created']).'</div>';
+        if ($paypal) echo '<small>PayPal · '.esc($paypal['state']).'</small>';
         if ($payment) {
             echo '<small>'.shopPaymentLabel($payment,$row['state']);
             if ($payment['state']==='paid' && $payment['tax_enabled']) echo ' · '.cxHtml('Tax').' '.shopMoney($payment['tax'],$row['currency']);
@@ -556,6 +606,11 @@ function commercePage(string $route,int $id): void {
         'shop'=>shopCatalog(false),'product'=>shopProductPage($id),'cart'=>shopCartPage(member()),
         'orders'=>shopOrdersPage(member(),false,$id),'memberships'=>shopMembershipsPage(member(),false),
         'commerce-admin'=>shopAdmin(),
+        'commerce-plans'=>billingPlansPage($id),
+        'donate'=>donatePage(),'commerce-donations'=>donationAdminPage(),
+        'commerce-subscriptions'=>billingPage(member(),true,$id),
+        'subscriptions'=>billingPage(member(),false,$id),
+        'commerce-history'=>shopHistoryPage($id),
         'commerce-products'=>$id || param('edit')==='new'?shopProductForm($id):shopCatalog(true),
         'commerce-orders'=>param('filter')==='memberships'?shopMembershipsPage(member(),true):shopOrdersPage(member(),true,$id),
         default=>throw new Problem('Store page not found.',404)

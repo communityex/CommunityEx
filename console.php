@@ -100,7 +100,8 @@ CommunityEx • PHP forum software
   rss-refresh                     Poll due RSS subscriptions and publish new topics
   download-history 4|5 FILE [PREFIX] [--apply]         Import UTC daily download totals
   achievements-import 4|5 FILE [PREFIX] [--apply]      Stage ranks and badges
-  commerce-import 4|5 FILE [PREFIX] [--apply]          Stage private product catalog
+  commerce-import 4|5 FILE [PREFIX] [--history] [--apply]
+                                                      Stage hidden products and optional private history
   blog-import 4|5 FILE [PREFIX] [--apply]              Stage unpublished blogs
   clubs-import [--apply]                              Stage clubs from history
   gallery-import 4|5 FILE MEDIA_DIR [PREFIX] [--apply]  Private album import

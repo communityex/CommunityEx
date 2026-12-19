@@ -6,7 +6,7 @@ An administrator can open **Administration → Publishing → Blocks** or visit 
 
 Use the up and down buttons to move one place, or choose a numbered position in **Edit**. The visibility switch keeps the block and its settings when hidden. New custom blocks and copies start hidden. You can create up to 20 custom blocks in addition to the four built-in panels.
 
-Choose **Home page**, **Forum pages** or **Home and forum pages**. Forum pages include category and discussion listings. Topic pages, messages, profiles and administration screens do not display the sidebar.
+Choose **Home page**, **Forum pages** or **Home and forum pages**. The home placement refers to the forum directory. When an editorial page is the site homepage, open **Forums** to see the directory and its sidebar. Forum pages include category and discussion listings. Topic pages, messages, profiles and administration screens do not display the sidebar.
 
 Choose everyone, guests, signed-in members, staff, administrators or a named group. Staff includes moderators and administrators. Group selection requires actual membership, even for an administrator browsing the site. Administrators can manage and preview saved blocks in the editor. A removed group no longer grants access. Select a replacement group when you edit that block.
 
@@ -25,9 +25,38 @@ The initial download period is **All time**. To choose a different default, edit
 
 ### Custom text
 
-Choose **New text block**, enter a title of up to 100 characters and write up to 4,000 characters of text. Use the same supported formatting as posts, including `**bold**`, `*italics*`, bullet lists and `[Read more](https://example.org/guide)`. HTML appears as text. The editor shows the saved version when you reopen it.
+Choose **New text block**, enter a title of up to 100 characters and write up to 4,000 characters of text. **Post formatting** is the default for new and existing blocks. It supports `**bold**`, `*italics*`, bullet lists and `[Read more](https://example.org/guide)`. HTML appears as literal text in this mode. The editor shows the saved version when you reopen it.
 
 **Make a hidden copy** lets you prepare a second version for another audience or placement. The copies can be edited independently. Removing a custom block requires confirmation and permanently deletes that copy.
+
+### Safe HTML
+
+In the text block editor, choose **Format → Safe HTML** to use a limited set of HTML tags. Save with visibility off, reopen the preview and enable the block when ready. For example, this creates a short guide with a link.
+
+```html
+<p><strong>New here?</strong> Read the <a href="https://example.org/guide">member guide</a>.</p>
+```
+
+Use paired `div`, `p`, `h3`, `h4`, `blockquote`, `ul`, `ol`, `li`, `pre`, `b`, `i`, `strong`, `em`, `u`, `s`, `small`, `mark`, `sub`, `sup`, `code`, `kbd` and `a` tags. The `br` and `hr` tags need no closing tag. Nest at most 16 levels deep. Only links can have an attribute, a quoted `href` with an absolute HTTPS address without credentials. CommunityEx adds `nofollow noopener noreferrer` to each link.
+
+The editor rejects unsupported markup, including styles, scripts, forms, images and embeds. Safe HTML never loads remote resources automatically. The PHP DOM extension is required. CommunityEx checks the saved source again before building the preview and sidebar. Run `php BlockHtmlTests.php` to test the editor, rendering and audience rules on a disposable local installation.
+
+### Raw HTML
+
+Administrators can choose **New text block → Format → Raw HTML** for custom layouts and styling. CommunityEx keeps the submitted UTF-8 markup and whitespace, up to 4,000 characters. Ordinary posts, other text blocks and Safe HTML keep their existing formatting rules.
+
+1. Enter the block title and paste markup from a trusted source. To start, use a short fragment such as `<p style="color:#23537c">Welcome to the club</p>`.
+2. Choose **Administrators only** as the audience. Enable the block and save it.
+3. Open the forum directory or forum listing you selected. Check the content in the sidebar and on a narrow screen. The frame scrolls when content exceeds its height.
+4. Return to the editor and select the intended audience. A hidden block has no live preview. The editor displays escaped source so that editing does not contact external servers.
+
+Each raw block loads from the community in its own sandboxed frame. Styles apply inside the frame. Inline styles, HTTPS stylesheets and HTTPS images are permitted. Ordinary links can open within the frame if the destination allows framing. Scripts, forms, popups, nested frames and navigation of the surrounding page are blocked. The frame has no same-origin privileges. Use another block type for a sponsor link or a consent-managed ad.
+
+External images and stylesheets can send visitors’ network information to other providers. Review all resource addresses, including those referenced in CSS, before enabling a block. Use **Safe HTML** if you want to avoid automatic third-party requests.
+
+The frame endpoint rechecks the block’s visibility, placement, audience and access to the selected forum on every request. It sends its own sandbox policy, disables caching and requests no referrer, including when opened directly. Hiding the block or removing access closes its saved URL. Restricted deployments disable Raw HTML. If a server policy blocks all frames, review it for this endpoint while keeping the application’s other protections.
+
+Run `php RawBlockTests.php` to check saved markup, frame headers, forum permissions, placement and formatting on an isolated local site. The test client reads responses without loading external resources.
 
 ## Direct sponsorships
 

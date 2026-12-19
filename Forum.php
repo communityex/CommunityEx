@@ -188,6 +188,7 @@ try {
     expireTimedBans();
     if (value('SELECT 1 FROM import_credentials WHERE expires<=? LIMIT 1',[time()]))
         query('DELETE FROM import_credentials WHERE expires<=?',[time()]);
+    if ($requestPath==='' && ($_GET['p']??'')==='paypal-webhook') PayPalCheckout::webhook($secure);
     if ($requestPath==='' && ($_GET['p']??'')==='stripe-webhook') StripeCheckout::webhook($secure);
     $friendly=setting('friendly_urls','0')==='1';
     FriendlyUrls::dispatch($requestPath,$friendly);
@@ -235,11 +236,16 @@ try {
         if ($admin && $action==='manage-download-listing') prepareManagedDownload();
         // Migration controls its own transaction, including rollback of a preview.
         if (in_array($action,['import-preview','import-apply'],true)) redirectTo(adminImportAction($action));
+        // The provider request must never hold the forum write transaction.
+        if (in_array($action,['commerce-portal','commerce-subscribe'],true)) billingLaunch($action,$target);
+        if ($action==='commerce-paypal') hostedPaymentLink(PayPalCheckout::start($target,member()),
+            PayPalCheckout::mode()==='sandbox'?'Continue to PayPal sandbox':'Continue to PayPal','?p=orders&id='.$target);
+        if ($action==='commerce-capture') redirectTo(PayPalCheckout::capture($target,member()));
         if ($action==='test-email') redirectTo(testAdminEmail());
         if ($action==='editor-preview') editorPreview();
         if (str_starts_with($action,'two-step-') || in_array($action,['password','delete-reply','delete-topic'],true) ||
             ($action==='privacy-case' && ($_POST['decision']??'')==='release')) throttle('security:'.$me['id'],10,300);
-        if (in_array($action,['create','reply','send','edit','gallery-upload'],true)) applyFloodRule('publish',(string)$me['id']);
+        if (in_array($action,['create','reply','send','edit','gallery-upload','identity-avatar','identity-signature'],true)) applyFloodRule('publish',(string)$me['id']);
         validatePostInput($action,$target);
         screenPost($action);
         $dest=atomic(function() use ($action,$target){
@@ -262,6 +268,7 @@ try {
     if ($route==='sitemap') serveSeoSitemap();
     if ($route==='rss') serveSeoRss();
     if (in_array($route,['art','gallery-file','file','preview','theme-css'],true)) header('X-Robots-Tag: noindex, nofollow');
+    if ($route==='block-html') serveRawBlock($id);
     if ($route==='art') serveArt(param('slot'));
     if ($route==='theme-css') themeStylesheet($id);
     if ($route==='gallery-file') serveGalleryFile($id,param('size','photo'));

@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/DeleteReply.php';
+require_once __DIR__.'/LoginIdentity.php';
+require_once __DIR__.'/ProfileIdentity.php';
 
 function field(string $k,int $max=100,bool $required=true): string {
     $v=$_POST[$k]??'';
@@ -21,14 +23,16 @@ function secretField(string $key): string {
     return $p;
 }
 function authenticate(string $action): string {
-    $email=emailFor(field('email',254));
+    $identifier=field('email',254);
     $password=secretField('password');
-    if ($action==='register') return registerMember($email,$password);
-    throttle('login-email:'.$email,12,600);
+    if ($action==='register') return registerMember(emailFor($identifier),$password);
+    $user=loginIdentityUser($identifier,loginIdentityMode());
+    // Both identifiers share the existing email budget, including attempts
+    // made before a change to the site's sign-in policy.
+    applyFloodRule('login-email',strtolower($user['email']??$identifier));
     $reply=isset($_POST['reply'])?(int)field('reply',16):0;
     $page=isset($_POST['page'])?max(1,min(1000000,(int)field('page',7))):1;
     $next=$reply>0?'?p=topic&id='.$reply.'&page='.$page.'#reply':(isset($_POST['new'])?'?p=new&id='.(int)field('new',16):'');
-    $user=one('SELECT * FROM users WHERE email=?',[$email]);
     $hash=$user['password']??null;
     if (!$hash) {
         $activated=null;
@@ -121,6 +125,7 @@ function change(string $action,int $id): string {
     if (str_starts_with($action,'moderation-')) return moderationAction($action,$id);
     if (str_starts_with($action,'status-')) return statusAction($action,$id);
     if (str_starts_with($action,'privacy-')) return privacyAction($action,$id,$uid);
+    if (str_starts_with($action,'identity-')) return profileIdentityAction($action,$id);
     if (str_starts_with($action,'poll-')) return pollAction($action,$id);
     if ($action==='event-rsvp') return attendEvent($id);
     if (str_starts_with($action,'commerce-')) return commerceAction($action,$id);
@@ -250,6 +255,7 @@ function change(string $action,int $id): string {
         case 'guard': case 'approve-signup': case 'reject-signup': return registrationAdmin($action,$id);
         case 'event': return saveEvent($id);
         case 'save-page': return savePage($id);
+        case 'save-homepage': return saveHomepage();
         case 'save-menu': return changeNavigation($id);
         case 'appearance': case 'theme-default': case 'theme-copy': case 'theme-toggle':
             return themeAdmin($action,$id);

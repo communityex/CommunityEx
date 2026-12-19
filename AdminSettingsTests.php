@@ -62,21 +62,43 @@ function adminSettingsTests(string $dir): void {
             $values=['zone'=>'America/Los_Angeles','posts_per_page'=>'10','online_minutes'=>'5',
                 'maintenance_text'=>$notice,'announcement'=>$announcement];
             $form=$owner->request('?p=general');
-            foreach ([...array_keys($values),'maintenance','friendly_urls','csrf'] as $field) {
+            foreach ([...array_keys($values),'maintenance','friendly_urls','login_identity','csrf'] as $field) {
                 check(str_contains($form,'name="'.$field.'"'),'general settings field '.$field);
             }
+            $checkIdentity=static function(string $html,string $selected): void {
+                check((bool)preg_match('~Sign in with<select name="login_identity"[^>]*>(.*?)</select>~s',$html,$matches),
+                    'labelled sign-in method selector');
+                check(substr_count($matches[1],' selected')===1,'one selected sign-in method');
+                foreach (['email'=>'Email address','username'=>'Username','either'=>'Email address or username'] as $key=>$label) {
+                    check(str_contains($matches[1],'<option value="'.$key.'"'.($selected===$key?' selected':'').'>'.$label.'</option>'),
+                        "sign-in method $key with $selected selected");
+                }
+            };
+            $checkIdentity($form,'email');
             $original=$settings();
             foreach ([$guest,$member,$moderator] as $visitor) {
                 $visitor->request('?p=general',null,403);
-                $visitor->action('general-settings',$values,403);
+                $visitor->action('general-settings',$values+['login_identity'=>'username'],403);
             }
-            $owner->request('',['action'=>'general-settings','csrf'=>'stale']+$values,403);
+            $owner->request('',['action'=>'general-settings','csrf'=>'stale','login_identity'=>'username']+$values,403);
             check($settings()===$original,'denied general settings requests leave the site unchanged');
 
             $owner->action('general-settings',$values+['friendly_urls'=>'1']);
             check($owner->location==='?p=general','general settings return to their own page');
             foreach ($values as $key=>$val) check(setting($key)===$val,'persisted '.$key);
             check(setting('friendly_urls')==='1' && setting('maintenance')==='0','checkboxes save explicit values');
+            $otherSettings=static fn(): array=>rows("SELECT name,value FROM settings WHERE name!='login_identity' ORDER BY name");
+            $unchanged=$otherSettings();
+            foreach (['username','either','email'] as $mode) {
+                $owner->action('general-settings',$values+['friendly_urls'=>'1','login_identity'=>$mode]);
+                check(setting('login_identity')===$mode && $otherSettings()===$unchanged,
+                    "changing to $mode preserves unrelated settings");
+                check(value('SELECT event FROM audit ORDER BY id DESC LIMIT 1')==='Updated community settings · login identity',
+                    'only the sign-in setting is audited');
+                $checkIdentity($owner->request('?p=general'),$mode);
+                $owner->action('general-settings',$values+['friendly_urls'=>'1']);
+                check(setting('login_identity')===$mode,"older settings form preserves $mode");
+            }
             $owner->action('general-settings',$values);
             check(setting('friendly_urls')==='0','omitted friendly URL checkbox disables it');
             check(setting('title')==='Settings fixture' && setting('registration')==='open','general changes preserve existing site settings');
@@ -86,13 +108,24 @@ function adminSettingsTests(string $dir): void {
             $audit=value('SELECT count(*) FROM audit');
             $altered=['zone'=>'UTC','posts_per_page'=>'30','online_minutes'=>'60','maintenance'=>'1',
                 'friendly_urls'=>'1','announcement'=>'Another message','maintenance_text'=>'Paused'];
-            foreach ([['zone'=>'Not/A_Zone'],['posts_per_page'=>'11'],['posts_per_page'=>'10.5'],
+            foreach ([['login_identity'=>'unknown'],['login_identity'=>''],['login_identity'=>' email '],
+                      ['login_identity[]'=>'username'],['zone'=>'Not/A_Zone'],['posts_per_page'=>'11'],['posts_per_page'=>'10.5'],
                       ['online_minutes'=>'14'],['maintenance_text'=>str_repeat('x',241)],
                       ['announcement'=>str_repeat('é',241)]] as $invalid) {
                 $owner->action('general-settings',$invalid+$altered,422);
                 check($settings()===$baseline && value('SELECT count(*) FROM audit')===$audit,
                     'invalid '.array_key_first($invalid).' rolls back all changes');
             }
+            // A legacy display name can match another member's email. A mode
+            // change must protect the second administrator as well as the actor.
+            query("UPDATE users SET name='writer@example.test' WHERE id=4");
+            try {
+                $error=$owner->action('general-settings',['login_identity'=>'username']+$altered,422);
+                check(str_contains($error,'Keep a working sign-in method for every active administrator.'),
+                    'ambiguous administrator username explains the rejected change');
+                check($settings()===$baseline && value('SELECT count(*) FROM audit')===$audit,
+                    'administrator lockout prevention rolls back the entire form');
+            } finally {query("UPDATE users SET name='Backup' WHERE id=4");}
             foreach ([$guest,$member] as $visitor) {
                 $home=$visitor->request();
                 check(str_contains($home,$escaped($announcement)) && !str_contains($home,'<b>club notes</b>'),'announcement is escaped plain text');

@@ -1,6 +1,6 @@
 # CommunityEx
 
-**Self-hosted PHP forum software · 0.3.4**
+**Self-hosted PHP forum software · 0.3.5**
 
 [Try the public demo](https://communityex.org/) · [Languages](#languages) · [Install](#install-communityex) · [Upgrade](UPGRADE.md) · [Import a forum](#import-a-forum) · [Security](SECURITY.md) · [Review and testing](#what-was-reviewed-and-what-worked)
 
@@ -17,12 +17,12 @@ The public demo is a shared sandbox with sample content and limited features. Us
 | Area | Capabilities |
 | --- | --- |
 | Forums | Discussion boards, visual post editor, polls, accepted answers, [filtered forum search](SEARCH.md) and optional topic and YouTube cards |
-| Members | Private messaging, online member lists, forum and topic alerts, download subscriptions, [optional email digests](NOTIFICATIONS.md), [profile updates](STATUSES.md), [ranks and badges](ACHIEVEMENTS.md) |
-| Publishing | Pages, custom menus, [blogs](BLOGS.md), [clubs](CLUBS.md), events with venue links and [free courses](COURSES.md) |
+| Members | [Avatars and signatures](PROFILE.md), private messaging, online member lists, forum and topic alerts, download subscriptions, [optional email digests](NOTIFICATIONS.md), [profile updates](STATUSES.md), [ranks and badges](ACHIEVEMENTS.md) |
+| Publishing | Pages, a [custom homepage](#choose-a-homepage), menus, [blogs](BLOGS.md), [clubs](CLUBS.md), events with venue links and [free courses](COURSES.md) |
 | Discovery | [Readable topic URLs, canonical links, RSS feeds and XML sitemap](URLS.md), [feed uploads](RssImport.md) and [scheduled feed refresh](RSS-SCHEDULES.md) |
 | Media | Galleries, moderated post images, versioned downloads, UTC download rankings, [reviews and comments](FEEDBACK.md) |
-| Store | [Manual orders and optional Stripe Checkout](COMMERCE.md), Stripe Tax and fixed-term memberships with staff fulfillment |
-| Administration | [Seven interface languages](LANGUAGES.md), review queues, themes, [sidebar blocks](BLOCKS.md), [site controls](SITE-CONTROLS.md), member permissions, [group limits](GROUP-LIMITS.md), [publishing limits](PUBLISHING.md) and [moderation](MODERATION.md) |
+| Store | [Manual orders, Stripe Checkout and Stripe Tax](COMMERCE.md), [PayPal](PAYPAL.md), fixed-term memberships, [recurring Stripe subscriptions](COMMERCE.md#recurring-subscriptions) and [donation campaigns](DONATIONS.md) |
+| Administration | [Seven interface languages](LANGUAGES.md), [sign-in options](SECURITY.md#sign-in-identifiers), review queues, themes, [sidebar blocks and HTML](BLOCKS.md), [site controls](SITE-CONTROLS.md), member permissions, [group limits](GROUP-LIMITS.md), [publishing limits](PUBLISHING.md) and [moderation](MODERATION.md) |
 
 ## Languages
 
@@ -36,8 +36,8 @@ Use **64-bit PHP 8.5 or later** with current security updates, Argon2id, PDO SQL
 
 | Optional PHP support | Used for |
 | --- | --- |
-| cURL | REST capture, CAPTCHA checks, Stripe Checkout, scheduled feed retrieval and HTTP tests |
-| GD with JPEG and PNG | Gallery processing, sample artwork, post image previews and local logo conversion |
+| cURL | REST capture, CAPTCHA checks, Stripe and PayPal, scheduled feed retrieval and HTTP tests |
+| GD with JPEG and PNG | Avatar uploads, gallery processing, sample artwork, post image previews and local logo conversion |
 | Zip and XMLReader | ZIP and XML design imports. Zip also enables inspected ZIP attachments |
 | Sodium or OpenSSL | Two-step enrollment and [optional password migration](PASSWORD-IMPORT.md) |
 | PDO MySQL | Reading a separately restored local Invision database |
@@ -79,7 +79,7 @@ Keep `CX_DATA` and sessions on private, unsynchronized local storage outside the
 
 ## Upgrade an existing installation
 
-**Back up with the installed release before connecting newer code.** CommunityEx 0.3.4 upgrades 0.3.2 and 0.3.3 from schema 18 to 19. You can also upgrade directly from 0.3.1 (schema 17), 0.3.0 (schema 16) or 0.1.0 and 0.2.0 (schema 8). The first connection to an older database runs the migration, even during `php console.php check`.
+**Back up with the installed release before connecting newer code.** CommunityEx 0.3.5 upgrades 0.3.4 from schema 19 to 20. Direct upgrades also support 0.3.2 and 0.3.3 (schema 18), 0.3.1 (schema 17), 0.3.0 (schema 16) and 0.1.0 and 0.2.0 (schema 8). The first connection to an older database runs the migration, even during `php console.php check`.
 
 Pause traffic and jobs. Run `php console.php backup /private/before.sqlite` with a new private filename. Save external media, configuration, keys and the matching code separately. Rehearse a restore, then run `php console.php build` and `php console.php check` from the new release with the intended `CX_DATA`. Skip setup and core import during upgrades. See [Upgrade and rollback](UPGRADE.md) for the full sequence and recovery checks.
 
@@ -129,7 +129,8 @@ New SQL imports stage supported clubs, feedback and historical poll results for 
 | Existing imported data | `clubs-import`, `feedback-import`, `polls-import` | Archived clubs, moderated feedback and read-only poll results |
 | Imported warning and report history | `moderation-import` | Private administrator cases without automatic penalties or notices |
 | Version, SQL file and optional prefix | `blog-import`, `cms-import`, `status-import` | Unpublished blog entries, [custom database articles](CMS-IMPORT.md) as draft pages and private profile updates |
-| Version, SQL file and optional prefix | `achievements-import`, `commerce-import` | Hidden ranks, badges and products. Customer transactions, active subscriptions and paid access stay outside the transfer. |
+| Version, SQL file and optional prefix | `achievements-import` | Hidden ranks, badges and private point totals |
+| Version, SQL file, optional prefix and optional `--history` | `commerce-import` | Hidden one-time products. Add `--history` for [private customer, invoice, transaction, purchase and donation history](COMMERCE-IMPORT.md). Recurring subscriptions, API keys and paid access are excluded. |
 | Version, SQL file and optional prefix | `download-history` | One baseline of daily UTC totals for mapped download listings. Lifetime counts stay intact. |
 | Version, SQL file, dedicated local image folder and optional prefix | `gallery-import` | [Experimental gallery transfer](GALLERY-IMPORT.md) into archived administrator-only albums. Re-encoded still images lose original metadata and animation. |
 | Version, SQL file, optional prefix and optional `--logos DIRECTORY` | `theme-backup` | [Supported design settings and local logos](THEME-BACKUP.md) for private review |
@@ -162,15 +163,23 @@ Imported members outside the optional sign-in migration need verified recovery a
 
 - Choose the site default and available [interface languages](LANGUAGES.md). Members and guests can choose a language in the footer.
 - Set the time zone, topic page size, announcements and [Who’s online](SECURITY.md#online-visibility) under **General settings**. Test [friendly URLs, the sitemap and RSS](URLS.md) before sharing links.
+- Under **General settings → Sign in with**, keep email sign-in or allow usernames, alone or alongside email. A username is the member’s display name. Test administrator access before announcing a change. Registration and recovery still use email.
+- Review [avatar and signature settings](PROFILE.md) under **Manage members**. Imported signatures stay private until members choose to publish them.
 - Set search defaults, post lengths and limits on searches, publishing and sign-in attempts under [Search & flood control](SEARCH.md).
 - Check the administrator dashboard for registration applications, reports, privacy requests, orders and other pending reviews. Members can opt into [email updates](NOTIFICATIONS.md) after you configure the sender and schedule the worker.
 - Use [Caching](CACHING.md) to set how often guests see refreshed member totals. The default is off.
 - Configure [site controls](SITE-CONTROLS.md) and [sidebar blocks](BLOCKS.md). Set a public HTTPS address to publish a sitemap and RSS feeds. Use **Administration → Import RSS** for [feed uploads](RssImport.md). For trusted sources, configure [automatic refresh](RSS-SCHEDULES.md) and schedule `php console.php rss-refresh`.
-- The [store](COMMERCE.md) starts closed. Keep manual orders or configure Stripe Checkout and optional exclusive tax on the server. Test sandbox payments and signed webhook delivery before enabling live transactions.
+- The [store](COMMERCE.md) starts closed. Choose manual orders, Stripe Checkout or [PayPal](PAYPAL.md) for eligible purchases. Configure [recurring plans](COMMERCE.md#recurring-subscriptions) and a [Donate page](DONATIONS.md) separately. Rehearse provider payments and webhook delivery with sandbox credentials.
 - Configure [email delivery](MAIL.md), registration approval, CAPTCHA, spam controls and two-step sign-in before admitting members.
 - Select permitted formats and [upload allowances](STORAGE-BUDGETS.md) under **File storage**. New attachments use SQLite by default. To use a separate writable folder, run `php console.php native-storage posts PATH` and select the alias in Administration.
 - Use [Group limits](GROUP-LIMITS.md) to restrict uploads, distinct download listings and publishing per member per UTC day. Leave fields blank to inherit existing limits.
 - Publish a [privacy notice](PRIVACY.md) and define who reviews requests. [Private exports](PRIVACY-EXPORT.md) need review before delivery. [Account anonymization](PRIVACY-ERASURE.md) retains historical content.
+
+### Choose a homepage
+
+In **Pages → Homepage**, choose the forum directory or a published public page with content. Select **Save homepage** and check the result as a guest. The directory returns automatically if the page becomes private or unpublished. **Forums** still opens the directory and its sidebar.
+
+Under **Administration → Publishing → Blocks**, use [Safe HTML](BLOCKS.md#safe-html) for formatted text and HTTPS links. [Raw HTML](BLOCKS.md#raw-html) displays trusted layouts in a sandboxed frame. Check external images and stylesheets before making a block visible.
 
 ## What was reviewed and what worked
 
@@ -178,7 +187,7 @@ A private migration rehearsal used an Invision Community 5.1.1 backup. Other sou
 
 The 0.3.2 suite included synthetic checks for forum search permissions, post validation, sign-in and publishing limits, administrator review queues, guest statistics caching and opt-in email delivery. Notification tests capture messages in memory. Earlier tests covered a schema 16 upgrade, UTC download history, reader-specific topic cards, site controls and local HTTP requests. Stripe Checkout and Stripe Tax tests used simulated provider responses and signed test events. No live charges were made. Provider configuration, real webhook delivery and tax treatment still require operator verification.
 
-Limited hosted demos ran on PHP 8.3. Those demos exercised only part of the release. Verify your source tables, customizations and hosting environment independently.
+On PHP 8.5.14 for Windows, the 0.3.5 application passed 14,056 assertions with GD and 14,015 without GD. Both configurations passed 430 additional HTTP security checks. The 0.3.5 suite includes sign-in policy, avatar and signature controls, homepage selection, HTML blocks, private commerce imports, donation campaigns and payment reconciliation. Stripe and PayPal tests use simulated responses and synthetic events. Verify credentials, webhook delivery, renewals, cancellations, refunds and taxes in your own sandbox before accepting real payments.
 
 The [regulatory engineering review](REGULATORY-REVIEW.md) maps selected controls and gaps to FDA 21 CFR Part 11, EU GMP Annex 11, UK MHRA GxP guidance, US banking guidance, EU and UK GDPR and California CCPA/CPRA. It covers restricted access, selected audit records and privacy workflows. CommunityEx has no regulated electronic-signature workflow. The review provides no certification or assurance of compliance. No agency has validated the release as part of this work. Arrange independent security and deployment reviews before production use.
 
