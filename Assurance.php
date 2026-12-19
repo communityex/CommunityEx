@@ -170,6 +170,8 @@ function assurancePage(): void {
     global $admin,$offset;
     ensure($admin,'Administrator access required.',403);
     titleBar('Security review');
+    require_once __DIR__.'/PhpSafety.php';
+    PhpSafety::panel();
     echo '<section class="card pad"><h2>Restricted deployment checks</h2><p>These checks support operational review. Certification and regulatory validation require a separate assessment.</p>';
     foreach (Assurance::checks() as $label=>$pass) echo '<div class="row stat"><span class="grow">'.esc($label).'</span><span class="badge">'.($pass?'Ready':'Review').'</span></div>';
     echo '<p>Run <code>php console.php security-check</code> and verify the audit chain against an independent checkpoint from the server.</p></section>';

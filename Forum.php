@@ -272,6 +272,11 @@ try {
         redirectTo($dest);
     }
     ensure(in_array($_SERVER['REQUEST_METHOD'],['GET','HEAD'],true),'Method not allowed.',405);
+    if ($route==='general' && array_key_exists('routing',$_GET)) {
+        // Keep downloads behind the same admin unlock and access gates as the form.
+        require_once __DIR__.'/RoutingDownloads.php';
+        RoutingDownloads::serve();
+    }
     if ($me && $me['seen']<time()-300) query('UPDATE users SET seen=? WHERE id=?',[time(),$me['id']]);
     if ($route==='sitemap') serveSeoSitemap();
     if ($route==='rss') serveSeoRss();

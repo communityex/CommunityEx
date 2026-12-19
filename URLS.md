@@ -24,10 +24,24 @@ Administration, account setup, sign-in, downloads of file bytes and image previe
 
 ## Enable and verify
 
-1. Start with the setting off. Configure one of the servers below. Make sure ordinary links work first. Serve only the generated `public` directory. Keep all private files, source, tests, the console and the local router outside that web root.
-2. Sign in as an administrator. Open **Administration → General settings → Friendly URLs** and follow **the forums test page**. The forum directory should open with **Friendly URL check passed.** A successful GET to `/forums/` also returns the `X-CommunityEx-Routing: ready` response header. A redirect to the homepage without that header does not confirm routing.
-3. Select **Use readable links for forums and topics** and choose **Save general settings**. Open a board, follow a topic and go to another page. Check the address, heading, styles, images, search, post links and reply form. Test a restricted topic as a guest and a permitted member.
-4. If a test fails, open `/?p=general` directly, clear the checkbox and save. For a subfolder use `/community/?p=general`. If needed, sign in at `/?p=login` under the same installation root. Disable friendly links before removing rewrite rules. With the setting off, nested content paths return a 404 except for the directory probe.
+1. Start with friendly links off and check that ordinary links work. Serve only the generated `public` directory. Keep private files, source, tests, the console and the local router outside that web root.
+2. Sign in, unlock Administration and open **Configuration → General settings → Friendly URLs**. Check the displayed installation path. Use the appropriate [server download](#download-the-server-rules) or the [local development router](#php-development-server).
+3. After the operator installs the rules, follow **the forums test page** from the same settings screen. The forum directory should open with **Friendly URL check passed.** A successful GET to `/forums/` also returns the `X-CommunityEx-Routing: ready` response header. A redirect to the homepage without that header does not confirm routing.
+4. Select **Use readable links for forums and topics** and choose **Save general settings**. Open a board, follow a topic and go to another page. Check the address, heading, styles, images, search, post links and reply form. Test a restricted topic as a guest and a permitted member.
+5. If a test fails, open `/?p=general` directly, clear the checkbox and save. For a subfolder use `/community/?p=general`. If needed, sign in at `/?p=login` under the same installation root. Disable friendly links before removing rewrite rules. With the setting off, nested content paths return a 404 except for the directory probe.
+
+## Download the server rules
+
+The two downloads in **Friendly URLs** require an unlocked administrator session. They are plain text templates. Downloading a file leaves the forum setting and web server unchanged. Back up the current configuration before merging rules, and keep existing authentication, access restrictions and certificate validation in place.
+
+| Button | File | Operator action |
+| --- | --- | --- |
+| Download Apache .htaccess | `communityex-apache.htaccess` | Merge into the [Apache](#apache-24) site’s `public/.htaccess`. If there is no existing file, rename the download to `.htaccess` in that directory. |
+| Download Nginx configuration | `communityex-nginx.conf` | Merge the `try_files` line into the matching [Nginx](#nginx-with-php-fpm) location in the HTTPS server configuration, outside the web root. |
+
+The path comes from the validated PHP entry point. For an installation at `/community/`, Apache receives `RewriteBase /community/` and Nginx routes missing paths to `/community/index.php`. If the displayed path is wrong, [check the mount](#subfolder-and-troubleshooting-checks) before installing either file. Download fresh rules after moving the forum. The **Public site address** controls canonical URLs and feeds separately.
+
+Both templates leave existing files and directories to the web server. A real directory named `forums`, `topic` or another route can mask the corresponding forum page. Verify public assets and directory names during deployment. If a change interrupts access, restore the saved configuration and test ordinary query links before trying again.
 
 ## Search engines and RSS
 
@@ -59,7 +73,9 @@ Open [the local forum directory probe](http://127.0.0.1:8080/forums/). The route
 
 ## Apache 2.4
 
-For a dedicated HTTPS virtual host with PHP configured, enable `mod_rewrite` and adapt the following example. Keep PHP execution limited to `index.php`. The rules below belong in the virtual host configuration. They preserve the original query string and route requests internally.
+Enable `mod_rewrite` for the site, use `DirectoryIndex index.php`, turn off directory listings and MultiViews, and limit PHP execution to `index.php`. To use the download, the operator must permit the rewrite directives in this public directory. Review [Apache’s per-directory rewrite requirements](https://httpd.apache.org/docs/2.4/rewrite/htaccess.html), including `AllowOverride FileInfo` and the symbolic link options, with the host. Keep the existing access rules ahead of the fallback.
+
+If the operator manages rewrites in the virtual host, keep `AllowOverride None` and put the rules directly in its `<Directory>` block. Use one approach per site. This example assumes a dedicated HTTPS host with a working PHP handler.
 
 ```apache
 DocumentRoot "/srv/communityex/public"
@@ -69,33 +85,38 @@ DocumentRoot "/srv/communityex/public"
     Require all granted
     DirectoryIndex index.php
     RewriteEngine On
-    RewriteRule ^index\.php$ - [END]
-    RewriteRule ^(?:theme\.css|app\.js|editor\.(?:js|css)|panels\.css|theme-studio\.(?:css|js)|landscape\.svg|mark\.svg)$ - [END]
+    RewriteBase /
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
     RewriteRule ^ index.php [END]
 </Directory>
 ```
 
-To mount at `/community/` on a shared site, keep its existing document root. Map only that prefix to the CommunityEx public folder with `Alias "/community/" "/srv/communityex/public/"`. Retain the directory block above and add `RewriteBase /community/` after `RewriteEngine On`. Keep the site's existing access restrictions in place. In a restricted preview, replace the public access directive with the appropriate authentication requirement.
+To mount at `/community/` on a shared site, keep its existing document root. Map only that prefix to the CommunityEx public folder with `Alias "/community/" "/srv/communityex/public/"` and use `RewriteBase /community/`. For a protected installation retain the configured authentication requirement in place of `Require all granted`. Validate virtual host changes with `apachectl configtest` before a graceful reload. Test `.htaccess` rules with actual requests because Apache reads them during request processing.
 
 ## Nginx with PHP-FPM
 
-This example is for a dedicated HTTPS server block at the domain root. Adjust the filesystem path and PHP-FPM socket. Use one exact entry point and remove competing generic PHP or static-file handlers from this virtual host.
+The downloaded block assumes a working `root` mapping, `index index.php` and an exact PHP handler for this installation’s entry point. Merge the [`try_files` directive](https://nginx.org/en/docs/http/ngx_http_core_module.html#try_files) into an existing location if present. Avoid duplicate locations. Keep PHP source and hidden configuration files inaccessible as static downloads.
+
+This example assumes a dedicated HTTPS server block at the domain root. Adjust the filesystem path and PHP-FPM socket.
 
 ```nginx
 root /srv/communityex/public;
+index index.php;
 autoindex off;
 location = /index.php {
     include fastcgi_params;
     fastcgi_param SCRIPT_FILENAME $document_root/index.php;
     fastcgi_pass unix:/run/php/php8.5-fpm.sock;
 }
-location ~ ^/(?:theme\.css|app\.js|editor\.(?:js|css)|panels\.css|theme-studio\.(?:css|js)|landscape\.svg|mark\.svg)$ {
-    try_files $uri =404;
-}
+location ~* \.php(?:/|$) { return 404; }
+location ~ /\.(?!well-known/) { return 404; }
 location / {
-    rewrite ^ /index.php last;
+    try_files $uri $uri/ /index.php$is_args$args;
 }
 ```
+
+For a subfolder, verify that the existing mapping serves the correct public assets. Match both the downloaded location and the exact PHP handler to the installation prefix. For example, use `location = /community/index.php` with a `SCRIPT_FILENAME` pointing to that installation’s physical `public/index.php`. Validate with `nginx -t` before reloading.
 
 Verify that the FastCGI parameters include `SCRIPT_NAME` with the entry point, `REQUEST_URI` with the original client path and query, `QUERY_STRING` with the original query, and the correct HTTPS state. A public deployment needs HTTPS and a protected PHP backend. See [deployment notes](SECURITY.md).
 

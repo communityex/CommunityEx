@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/PhpSafety.php';
 
 // Use the queues themselves as the source of truth. Each item belongs to one
 // row. Subscribers receive only fixed labels, local links and aggregate counts.
@@ -55,10 +56,12 @@ function adminNoticeBadge(): string {
     global $admin;
     if (!$admin) return '';
     $count=array_sum(array_column(adminNoticeQueues(),'count'));
-    if (!$count) return '';
+    // This is a web-process observation, independent of the queues used by mail.
+    $php=PhpSafety::badge();
+    if (!$count) return $php;
     $text=cxHtml('Administrator review queue ({count} open)',['count'=>number_format($count)]);
     return '<a class="badge" href="?p=admin#admin-notices" aria-label="'.$text.'" title="'.$text.'">'.
-        ($count>99?'99+':$count).'</a>';
+        ($count>99?'99+':$count).'</a>'.$php;
 }
 
 function adminNoticePanel(): void {

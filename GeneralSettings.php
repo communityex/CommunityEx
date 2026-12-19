@@ -104,8 +104,21 @@ function generalSettingsPage(): void {
     </section>
     <section class="card pad stack">
         <h2><?=cxHtml('Friendly URLs')?></h2>
+        <p><?=cxHtml('Installation path')?> <code><?=esc(FriendlyUrls::installationPath($_SERVER))?></code></p>
+        <p><?=cxHtml('Download the rules for your web server. CommunityEx leaves installation to the server operator. Keep readable links off until the routing test passes.')?></p>
+        <div class="tools">
+            <a class="btn soft" href="?p=general&amp;routing=apache" download><?=cxHtml('Download Apache .htaccess')?></a>
+            <a class="btn soft" href="?p=general&amp;routing=nginx" download><?=cxHtml('Download Nginx configuration')?></a>
+        </div>
+        <details class="stack">
+            <summary><?=cxHtml('How to install the rules')?></summary>
+            <p><?=cxHtml('Back up the current configuration. Serve only the public directory, keep access restrictions and verify that index.php already runs through PHP.')?></p>
+            <p><strong>Apache 2.4</strong> · <?=cxHtml('Enable mod_rewrite and allow rewrite rules for this directory. Merge the download into public/.htaccess. If the file is new, rename the download to .htaccess.')?></p>
+            <p><strong>Nginx</strong> · <?=cxHtml('Merge try_files into the matching location in the HTTPS server configuration. Keep a single location for this path. Validate with nginx -t before reloading.')?></p>
+            <small><?=cxHtml('The built-in PHP development server uses router.php instead. See URLS.md for server examples and recovery steps.')?></small>
+        </details>
+        <p><?=cxHtml('Open')?> <a href="./forums/" target="_blank" rel="noopener"><?=cxHtml('the forums test page')?></a> <?=cxHtml('before enabling. Look for the message')?> <strong><?=cxHtml('Friendly URL check passed.')?></strong></p>
         <?=box('friendly_urls','Use readable links for forums and topics',setting('friendly_urls')==='1')?>
-        <p><?=cxHtml('Check that your server routes')?> <a href="./forums/" target="_blank" rel="noopener"><?=cxHtml('the forums test page')?></a> <?=cxHtml('to this site before enabling. See URLS.md for setup.')?></p>
         <small><?=cxHtml('Existing query links still work. To switch back, open')?> <a href="?p=general">?p=general</a> <?=cxHtml('at your forum root and clear this option.')?></small>
     </section>
     <section class="card pad stack">

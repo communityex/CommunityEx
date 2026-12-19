@@ -59,6 +59,7 @@ function adminPage(int $id): void {
     }
     echo '</div><div class="admin-dash"><div class="stack">';
     adminNoticePanel();
+    PhpSafety::panel();
     echo '<section class="card pad"><h2>'.cxHtml('Community settings').'</h2>'.form('settings').
         input('title','Site name',setting('title'),'text',60).input('intro','Welcome text',setting('intro'),'text',200,false).
         box('open','Allow new accounts',setting('registration')==='open').

@@ -1,4 +1,4 @@
-# CommunityEx 0.3.7 administrator guide
+# CommunityEx 0.3.8 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
@@ -11,6 +11,13 @@
 
 The administrator controls community settings in the browser. The server operator manages PHP, private files, service credentials, scheduled commands and recovery. Run commands from the directory containing `console.php`. Set the same absolute `CX_DATA` directory for the web server, console and jobs.
 
+## Review PHP and enable friendly URLs
+
+1. Unlock **Administration** and check **Overview** for a PHP warning. Review the named functions with your hosting provider. Some tools depend on them. Check the [PHP safety guide](PHP-SAFETY.md) before changing the web runtime. Leave other sites and command-line jobs on their existing settings while you test.
+2. In **General settings → Friendly URLs**, keep readable links off until your server passes the routing test. Download the file for your web server. Confirm that its installation path matches your public URL.
+3. Back up the current server rules. For Apache, merge the supplied rules into the generated public directory’s `.htaccess` file when your host allows overrides. For Nginx, have the server operator merge the snippet into the matching site configuration. Follow the [server-specific instructions](URLS.md). A download leaves your hosting settings unchanged.
+4. Open the forums test page. Look for **Friendly URL check passed** before enabling readable links. Save, then check a public topic, its next page and a restricted forum. If a link fails, return to `?p=general` at the installation root, turn readable links off and restore the previous rules.
+
 ## Choose your starting point
 
 **New site.** Check the [PHP requirements and installer instructions](README.md#install-communityex). Use 64-bit PHP 8.5 or later. [Prepare the database](#prepare-the-database) before starting. Keep data and sessions on private, unsynchronized local storage and expose only `public/` over HTTPS.
@@ -19,7 +26,7 @@ The administrator controls community settings in the browser. The server operato
 - For browser setup, run `php console.php setup-web` instead. Open `?p=setup`, enter the single-use key within 30 minutes and finish the database and owner form within 15 minutes. Supply the database password in that form. Keep the key and passwords out of URLs and logs.
 - For a migration, use an owner email distinct from imported addresses and leave the installation empty.
 
-**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Version 0.3.7 keeps SQLite schema 20 from 0.3.5 and 0.3.6. The first connection to an older database can migrate it, including a connection made by `check`. Drain traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php build` and `php console.php check`. Skip setup and import.
+**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Version 0.3.8 keeps schema 20 for all four database engines in 0.3.7. SQLite sites on 0.3.5 and 0.3.6 also use schema 20. The first connection to an older database can migrate it, including a connection made by `check`. Drain traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php build` and `php console.php check`. Skip setup and import.
 
 **Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only.
 

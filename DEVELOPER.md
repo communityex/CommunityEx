@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.7** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.8** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 Use this guide to set up a disposable forum, trace a request, add a feature and test a release. Start with synthetic accounts and sample posts. Keep production backups, runtime directories, service keys and user uploads outside the checkout.
 
@@ -36,6 +36,12 @@ The setup wizard creates the administrator. The optional demo command seeds a bl
 | [Assurance.php](Assurance.php) | Apply restricted-mode controls and record configured security events. |
 
 To trace **General settings**, follow `?p=general` from the title map and rendering switch to [GeneralSettings.php](GeneralSettings.php). The form posts the action `general-settings`. Find its dispatch in [Actions.php](Actions.php), follow the server-side checks, then read the save and redirect paths. A request can be made without first loading a page. Enforce authorization wherever data is read or changed.
+
+## Administrator diagnostics and server rules
+
+Keep [PHP capability checks](PhpSafety.php) read-only and limited to an unlocked administrator session. The report describes the PHP process handling the web request. A separate CLI process can load a different configuration. Never include credentials, environment dumps or private filesystem paths in alerts.
+
+[Routing downloads](RoutingDownloads.php) generate configuration text for an administrator to review. Keep downloads behind the same authorization as General settings. Treat path input as untrusted. Avoid copying request headers or submitted configuration into server directives. Test a root installation and a nested installation with the normal routing probe before enabling readable URLs. See [friendly URL setup](URLS.md) and [PHP deployment checks](PHP-SAFETY.md).
 
 ## Add a small feature
 
@@ -100,6 +106,7 @@ This is a design proposal for a future release. CommunityEx currently provides [
 Run these commands in a separate clean checkout. Leave `CX_DATA` unset. Enable `pdo_sqlite` and explicitly select `CX_DB_DRIVER=sqlite` for local tests and SQLite CI jobs. The automated suites use disposable databases, sample records and loopback HTTP services.
 
 ```sh
+php console.php build
 php tests.php
 php SecurityFlowTests.php
 php MysqlTests.php --sqlite

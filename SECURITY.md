@@ -1,8 +1,12 @@
 # Security and deployment
 
-CommunityEx 0.3.7 is an early self-hosted release using schema 20. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
+CommunityEx 0.3.8 is an early self-hosted release using schema 20. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
 
 ## Deployment boundaries
+
+Unlock Administration to review the web process’s [PHP capabilities](PHP-SAFETY.md). The report can identify functions that warrant review. It cannot establish that a server is secure. Test configuration changes on an isolated copy and keep the original configuration available for rollback.
+
+Treat downloaded [friendly URL rules](URLS.md) as configuration examples. Retain server-level access controls and existing HTTPS requirements. Limit PHP execution to the forum front controller, and check that restricted pages remain inaccessible to guests after enabling rewriting.
 
 - Use a patched 64-bit PHP 8.5 or later runtime with Argon2id, PDO with the driver for your chosen database, mbstring, DOM, fileinfo, filter, sessions and zlib. Check the [installation requirements](README.md) for optional modules. Keep PHP, its extensions, your database and the web server updated.
 - Choose SQLite, MySQL, MariaDB or PostgreSQL during setup. For server databases, use a dedicated database and credentials per site. Protect `database.json` like a password, exclude it from version control and use verified TLS for remote connections. Follow the [database preparation instructions](ADMINISTRATOR.md#prepare-the-database).

@@ -541,6 +541,8 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         adminSettingsTests($dir);
         require_once __DIR__.'/FriendlyUrlTests.php';
         friendlyUrlTests($dir);
+        require_once __DIR__.'/RoutingDownloadsTests.php';
+        routingDownloadsTests($dir);
         require_once __DIR__.'/EmailSettingsTests.php';
         emailSettingsTests($dir);
         require_once __DIR__.'/GalleryTests.php';
@@ -653,6 +655,8 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         siteCacheTests($dir);
         require_once __DIR__.'/AdminNoticesTests.php';
         adminNoticesTests($dir);
+        require_once __DIR__.'/PhpSafetyTests.php';
+        phpSafetyTests($dir);
         require_once __DIR__.'/SearchFloodTests.php';
         searchFloodTests($dir);
         require_once __DIR__.'/LanguageTests.php';

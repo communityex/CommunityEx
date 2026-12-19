@@ -23,10 +23,14 @@ final class FriendlyUrls {
 
     // Only the actual PHP entry point supplies the mount path. Never derive
     // a redirect authority or a URL prefix from a Host or forwarded header.
-    public static function requestPath(array $server): string {
+    public static function installationPath(array $server): string {
         $script=$server['SCRIPT_NAME']??'';
-        ensure(preg_match('~\A/(?:[a-zA-Z0-9_-][a-zA-Z0-9_.-]*/)*index\.php\z~',$script),'Page not found.',404);
-        self::$base=substr($script,0,-strlen('index.php'));
+        ensure(is_string($script) && preg_match('~\A/(?:[a-zA-Z0-9_-][a-zA-Z0-9_.-]*/)*index\.php\z~',$script),'Page not found.',404);
+        return substr($script,0,-strlen('index.php'));
+    }
+
+    public static function requestPath(array $server): string {
+        self::$base=self::installationPath($server);
         $uri=explode('?',$server['REQUEST_URI']??'',2)[0];
         self::$nested=true;
         ensure(str_starts_with($uri,self::$base) && empty($server['PATH_INFO']),'Page not found.',404);
