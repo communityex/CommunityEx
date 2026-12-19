@@ -38,12 +38,19 @@ require_once __DIR__.'/Moderation.php';
 require_once __DIR__.'/Participation.php';
 require_once __DIR__.'/SiteControls.php';
 require_once __DIR__.'/Ads.php';
+require_once __DIR__.'/Chat.php';
+require_once __DIR__.'/VoiceNotes.php';
+require_once __DIR__.'/TurnRelay.php';
+require_once __DIR__.'/VoiceCalls.php';
+require_once __DIR__.'/ChatViews.php';
+require_once __DIR__.'/Addons.php';
 
 header_remove('X-Powered-By');
 header('X-CommunityEx: ready');
 header('X-CommunityEx-Version: '.VERSION);
-function forumBaseCsp(string $challenge=''): void {
-    header("Content-Security-Policy: default-src 'self'; script-src 'self'$challenge; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+function forumBaseCsp(string $challenge='',bool $voice=false): void {
+    $media=$voice?" media-src 'self' blob:;":'';
+    header("Content-Security-Policy: default-src 'self'; script-src 'self'$challenge;$media object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
 }
 forumBaseCsp();
 header('X-Content-Type-Options: nosniff');
@@ -73,7 +80,10 @@ ini_set('session.gc_maxlifetime',(string)Assurance::idle());
 session_save_path($sessions);
 if (!session_start()) {http_response_code(503);exit('Session storage unavailable.');}
 if (Assurance::expired($_SESSION,time())) sessionFor(null);
-$_SESSION['touched']=time();
+// Background transport must not extend a member's authenticated session.
+$backgroundChat=($_GET['p']??'')==='chat-poll' || in_array($_POST['action']??'',['chat-read','chat-typing'],true)
+    || (($_POST['action']??'')==='chat-call' && ($_POST['command']??'')==='status');
+if (!$backgroundChat) $_SESSION['touched']=time();
 $_SESSION['csrf']??=bin2hex(random_bytes(32));
 $me=null; $boards=[]; $admin=$staff=false; $scope='0'; $site='CommunityEx';
 function refreshViewer(): void {
@@ -259,6 +269,7 @@ try {
         }
         member();
         throttle('write:'.$me['id'],70,60);
+        if ($action==='chat-call') callEndpoint($target);
         if ($admin && $action==='manage-download-listing') prepareManagedDownload();
         if ($admin && $action==='approve-download') {
             require_once __DIR__.'/DownloadApprovals.php';
@@ -277,7 +288,7 @@ try {
             ($action==='privacy-case' && ($_POST['decision']??'')==='release')) throttle('security:'.$me['id'],10,300);
         if (in_array($action,['create','reply','send','edit','submit-download','gallery-upload','identity-avatar','identity-signature'],true)) applyFloodRule('publish',(string)$me['id']);
         validatePostInput($action,$target);
-        screenPost($action);
+        screenPost(in_array($action,['chat-send','chat-edit'],true)?'edit':$action);
         $dest=atomic(function() use ($action,$target){
             refreshViewer();
             member();
@@ -287,10 +298,14 @@ try {
             enforcePublishingLimits($action,$target);
             $actor=member();
             $next=change($action,$target);
-            Assurance::event($action,$actor,$target);
+            if (!in_array($action,['chat-read','chat-typing'],true)) Assurance::event($action,$actor,$target);
             return $next;
         });
         if ($action==='commerce-pay') StripeCheckout::launch($target,member());
+        if (str_starts_with($action,'chat-') && ($_SERVER['HTTP_X_COMMUNITYEX_CHAT']??'')==='1') {
+            header('Location: '.FriendlyUrls::location($dest),true,204);
+            exit;
+        }
         redirectTo($dest);
     }
     ensure(in_array($_SERVER['REQUEST_METHOD'],['GET','HEAD'],true),'Method not allowed.',405);
@@ -298,6 +313,21 @@ try {
         // Keep downloads behind the same admin unlock and access gates as the form.
         require_once __DIR__.'/RoutingDownloads.php';
         RoutingDownloads::serve();
+    }
+    if (in_array($route,['chat','chat-admin','chat-poll','chat-audio'],true)) {
+        header('X-Robots-Tag: noindex, nofollow, noarchive');
+        header('Referrer-Policy: no-referrer');
+        member();
+        if ($route==='chat-audio') serveVoice($id);
+        // Only a signed-in chat page can request the microphone. The browser
+        // still asks the member for permission after an explicit action.
+        if ($route==='chat' && (chatVoiceNotes() || chatCalls())) {
+            header('Permissions-Policy: camera=(), microphone=(self), geolocation=()');
+            forumBaseCsp('',true);
+        }
+        if ($route==='chat-poll') {
+            chatPoll($id);
+        }
     }
     if ($_SERVER['REQUEST_METHOD']==='GET' && $me && $me['seen']<time()-300) query('UPDATE users SET seen=? WHERE id=?',[time(),$me['id']]);
     if ($route==='sitemap') serveSeoSitemap();

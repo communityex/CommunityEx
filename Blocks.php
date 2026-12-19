@@ -221,12 +221,14 @@ function renderSidebarBlock(array $item,string $placement): void {
 // categories. Render only eligible panels and avoid reserving an empty column.
 function sideBar(string $placement='home'): string {
     $items=blockLayout();
-    if (!$items) return '';
+    $aside=$placement==='home' && function_exists('addonRender')?addonRender('home.aside'):'';
+    if (!$items && $aside==='') return '';
+    $items??=[];
     $groups=blockViewerGroups($items);
     ob_start();
     try {
         foreach ($items as $item) if (blockVisible($item,$placement,$groups)) renderSidebarBlock($item,$placement);
-        $html=trim(ob_get_contents());
+        $html=$aside.trim(ob_get_contents());
     } finally {ob_end_clean();}
     return $html===''?'':'<aside class="stack" aria-label="'.cxHtml('Community sidebar').'">'.$html.'</aside>';
 }

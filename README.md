@@ -1,10 +1,10 @@
 # CommunityEx
 
-**Self-hosted PHP forum software · 0.3.13**
+**Self-hosted PHP forum software · 0.3.14**
 
 [Administrator manual](ADMINISTRATOR.md) · [Developer manual](DEVELOPER.md) · [Try the public demo](https://communityex.org/) · [Languages](#languages) · [Install](#install-communityex) · [Upgrade](UPGRADE.md) · [Import a forum](#import-a-forum) · [Security](SECURITY.md) · [Review and testing](#what-was-reviewed-and-what-worked)
 
-CommunityEx brings discussions, private messages, events, downloads and publishing together on a site you host. [Social registration and sign-in](SOCIAL-LOGIN.md) support Google, Facebook and GitHub as optional providers. **SQLite is the default**, so you can run a forum without installing a database server. MySQL, MariaDB and PostgreSQL are also available.
+CommunityEx brings discussions, private messages, [member chat](CHAT.md), events, downloads and publishing together on a site you host. [Social registration and sign-in](SOCIAL-LOGIN.md) support Google, Facebook and GitHub as optional providers. **SQLite is the default**, so you can run a forum without installing a database server. MySQL, MariaDB and PostgreSQL are also available.
 
 This is an early release of an independent project inspired by Invision Community. CommunityEx was built from scratch and never reverse engineered. It has no affiliation with Invision Community.
 
@@ -12,17 +12,50 @@ This is an early release of an independent project inspired by Invision Communit
 
 The public demo is a shared sandbox with sample content and limited features. Use a new nickname and a unique password. Keep personal information and real backups out of the demo. Visitor accounts, posts, replies and sessions reset every day at 00:00 UTC.
 
+## Moving from Invision Community
+
+You can rehearse a migration from a self-hosted Invision 4 or 5 backup before switching your domain. These are the CommunityEx features worth trying first.
+
+| Try this | How it works in CommunityEx |
+| --- | --- |
+| [Rehearse the import](#import-a-forum) | Preview the conversion, review what was staged and check forum permissions before opening the new site. Preserve the original forum and uploads separately. |
+| [Choose where to host](#install-communityex) | Start on SQLite or install directly on MySQL, MariaDB or PostgreSQL. The same application supports all four. |
+| [Choose how voice travels](VOICE-CALLS.md) | Relay one-to-one calls through your existing HTTPS host, require TURN, or offer direct connections with a warning for both participants. [Voice notes](VOICE-NOTES.md) have a separate switch. |
+| [Extend the forum](ADDONS.md) | Start with six packages, add a localized page, react to published posts or run scheduled tasks. [Build and inspect packages](ADDON-TOOLS.md) from the command line. |
+| [Control each rollout](PUBLISHING.md) | Set approval rules by site, group or individual member. Test what members see before opening the community. |
+
+Themes and add-ons use different APIs. Theme import transfers supported design data. Invision plugins and XenForo add-ons require native implementations. CommunityEx never loads their PHP code.
+
 ## Features
 
 | Area | Capabilities |
 | --- | --- |
 | Forums | Discussion boards, visual post editor, polls, accepted answers, [filtered forum search](SEARCH.md) and optional topic and YouTube cards |
 | Members | [Avatars and signatures](PROFILE.md), private messaging, online member lists, forum and topic alerts, download subscriptions, [optional email digests](NOTIFICATIONS.md), [profile updates](STATUSES.md), [ranks and badges](ACHIEVEMENTS.md) |
+| [Chat](CHAT.md) | Member, group and staff rooms, optional direct chats, unread counts, replies, reactions, history search, pins, reports, mutes and retention controls |
+| [Add-ons](ADDONS.md) | Install trusted native packages, choose audiences and display order, configure options and manage versions and dependencies |
 | Publishing | Pages, a [custom homepage](#choose-a-homepage), menus, [member blogs and searchable writer directory](BLOGS.md), [clubs](CLUBS.md), events with venue links and [free courses](COURSES.md) |
 | Discovery | [Readable topic URLs, canonical links, RSS feeds and XML sitemap](URLS.md), [feed uploads](RssImport.md) and [scheduled feed refresh](RSS-SCHEDULES.md) |
 | Media | Galleries, moderated post images, versioned downloads, UTC download rankings, [reviews and comments](FEEDBACK.md) |
 | Store | [Manual orders, Stripe Checkout and Stripe Tax](COMMERCE.md), [PayPal](PAYPAL.md), fixed-term memberships, [recurring Stripe subscriptions](COMMERCE.md#recurring-subscriptions) and [donation campaigns](DONATIONS.md) |
 | Administration | [Eleven interface language options](LANGUAGES.md), [sign-in options](SECURITY.md#sign-in-identifiers), review queues, themes, [sidebar blocks and HTML](BLOCKS.md), [site controls](SITE-CONTROLS.md), member permissions, [group limits](GROUP-LIMITS.md), [publishing limits](PUBLISHING.md) and [moderation](MODERATION.md) |
+
+### Try the six bundled add-ons
+
+Open **Administration → Configuration → Add-ons**. Select **Install**, review **Settings** and choose **Enable**. Each package starts off. Use the [add-on guide](ADDONS.md) for setup and the native PHP API.
+
+| Package | What it adds |
+| --- | --- |
+| Notice board | Schedule a forum or topic announcement with an optional HTTPS link. |
+| Open questions | Help visitors find readable discussions awaiting their first reply. |
+| Event clock | Count down to the next visible event, including recurring events. |
+| Reading time | Estimate how long a post takes to read at a chosen speed. |
+| Community goal | Track a shared target with one contribution per member every 24 hours. |
+| Community pulse | See seven days of public activity and the latest visible contribution on a localized page. |
+
+### Open a chat room
+
+New installations include chat storage. In **Administration → Community → Chat**, review the General room and the 30-day retention default, select **Enable member chat** and save. Direct chats have their own switch. Both start off. [Chat setup](CHAT.md) covers group access, moderation, cleanup and upgrading.
 
 ## Languages
 
@@ -112,9 +145,9 @@ Sign in to the forum with an administrator account and select **Administration**
 
 ## Upgrade an existing installation
 
-**Back up with the installed release before connecting newer code.** CommunityEx 0.3.13 keeps schema 20 on all four engines from 0.3.7 through 0.3.12. It also keeps SQLite schema 20 from 0.3.5 and 0.3.6. It upgrades 0.3.4 from schema 19 to 20. Direct upgrades also support 0.3.2 and 0.3.3 (schema 18), 0.3.1 (schema 17), 0.3.0 (schema 16) and 0.1.0 and 0.2.0 (schema 8). The first connection to an older database runs the migration, even during `php console.php check`. Changing `CX_DB_DRIVER` does not convert an installed database.
+**Back up with the installed release before connecting newer code.** CommunityEx 0.3.14 keeps schema 20 on all four engines from 0.3.7 through 0.3.13. It also keeps SQLite schema 20 from 0.3.5 and 0.3.6. It upgrades 0.3.4 from schema 19 to 20. Direct upgrades also support 0.3.2 and 0.3.3 (schema 18), 0.3.1 (schema 17), 0.3.0 (schema 16) and 0.1.0 and 0.2.0 (schema 8). The first connection to an older database runs the migration, even during `php console.php check`. Changing `CX_DB_DRIVER` does not convert an installed database.
 
-Pause traffic and jobs. For SQLite, run `php console.php backup /private/before.sqlite` with a new private filename. For a server database, use the [native backup and restore tools](UPGRADE.md#server-database-snapshot). Save external media, configuration, keys and the matching code separately. Rehearse a restore, then run `php console.php build` and `php console.php check` from the new release with the intended `CX_DATA`. Skip setup and core import during upgrades. See [Upgrade and rollback](UPGRADE.md) for the full sequence and recovery checks.
+Pause traffic and jobs. For SQLite, run `php console.php backup /private/before.sqlite` with a new private filename. For a server database, use the [native backup and restore tools](UPGRADE.md#server-database-snapshot). Save external media, configuration, keys and the matching code separately. Rehearse a restore. With `CX_DATA` set to the intended installation, run `php console.php chat-setup` from the new release to prepare chat storage, then `php console.php build` and `php console.php check`. Skip the fresh installer and core import during upgrades. See [Upgrade and rollback](UPGRADE.md) for the full sequence and recovery checks.
 
 ## Import a forum
 
@@ -130,6 +163,8 @@ Start with one empty installation, a trusted UTF-8 `.sql` or `.sql.gz` backup an
 | XenForo 2.x | Experimental core import, node hierarchy and secondary groups. Move attachments separately. |
 
 The experimental adapters cover members, groups, boards, topics, posts, moderation flags and topic subscriptions. They exclude private messages, plug-ins and custom permissions. All ordinary imports leave accounts without usable passwords and never grant staff privileges.
+
+**Invision add-ons cannot run on CommunityEx.** The importer does not convert plugin code. Recreate the required behavior independently with the [native add-on API](ADDONS.md#build-a-package). Where a feature has its own data, plan a separate migration and verify its permissions before enabling it.
 
 **Optional sign-in migration** for phpBB, SMF, MyBB and XenForo is a separate [operator procedure](PASSWORD-IMPORT.md). It needs the original backup and a list of reviewed source IDs. Compatible modern hashes are encrypted for up to seven days. The first successful sign-in upgrades the password to Argon2id. Standard MyBB 1.8 credentials, unsupported formats, old short passwords and privileged accounts need verified recovery.
 
@@ -215,7 +250,7 @@ Imported members outside the optional sign-in migration need verified recovery a
 - Members can attach multiple files to topics and replies. [Group limits](GROUP-LIMITS.md) control the file count, size, daily allowance and stored space per member. The default is five files of up to 5 MiB each.
 - Select permitted formats and [upload allowances](STORAGE-BUDGETS.md) under **File storage**. New attachments use the configured database by default. To use a separate writable folder, run `php console.php native-storage posts PATH` and select the alias in Administration.
 - Use [Group limits](GROUP-LIMITS.md) to restrict uploads, distinct download listings and publishing per member per UTC day. Leave fields blank to inherit existing limits.
-- Publish a [privacy notice](PRIVACY.md) and define who reviews requests. [Private exports](PRIVACY-EXPORT.md) need review before delivery. [Account anonymization](PRIVACY-ERASURE.md) retains historical content.
+- Publish a [privacy notice](PRIVACY.md) and define who reviews requests. [Private exports](PRIVACY-EXPORT.md) need review before delivery. [Account anonymization](PRIVACY-ERASURE.md) removes the member’s chat contributions and retains forum posts and inbox messages.
 
 ### Choose a homepage
 
@@ -228,6 +263,19 @@ Under **Administration → Publishing → Blocks**, use [Safe HTML](BLOCKS.md#sa
 A private migration rehearsal used an Invision Community 5.1.1 backup. Other source adapters were exercised with synthetic fixtures. Windows testing with PHP 8.5 covered installation, imports, rollback, member and administrator workflows, private conversations, file permissions and moderation. Earlier layout checks used Chromium at widths from 320 to 1440 pixels and included editor testing in Brave. Browser coverage varies by feature.
 
 The 0.3.2 suite included synthetic checks for forum search permissions, post validation, sign-in and publishing limits, administrator review queues, guest statistics caching and opt-in email delivery. Notification tests capture messages in memory. Earlier tests covered a schema 16 upgrade, UTC download history, reader-specific topic cards, site controls and local HTTP requests. Stripe Checkout and Stripe Tax tests used simulated provider responses and signed test events. No live charges were made. Provider configuration, real webhook delivery and tax treatment still require operator verification.
+
+### Release checks for 0.3.14
+
+The PHP 8.5.14 regression suite with GD passed 16,520 assertions on Windows. The security flow suite passed 439 checks. Additional suites checked extension lifecycle changes, package integrity, audience restrictions, chat access, stale credentials, voice-note validation, call consent and invalidation. These are development checks, not an independent audit or certification.
+
+| Local database | Installation and forum HTTP checks | Chat backend checks |
+| --- | ---: | ---: |
+| SQLite | 834 | 129 |
+| MySQL 8.4.13 | 856 | 129 |
+| MariaDB 11.4.14 | 856 | 129 |
+| PostgreSQL 18.7 | 864 | 129 |
+
+Two isolated Chromium sessions used synthetic microphones to exercise voice notes, a host-relayed call and a direct call. Browser checks included viewports from 320 to 1,366 pixels. [TURN](TURN.md) tests used simulated relay responses. Test your own TURN credentials, real microphones, mobile browsers and networks before opening calls to members. No build has been verified across every operating system, browser, provider or regulatory environment.
 
 ### Database tests for 0.3.13
 
@@ -258,6 +306,9 @@ Run these commands in an isolated checkout with PHP cURL, `proc_open` and the ex
 php console.php build
 php tests.php
 php SecurityFlowTests.php
+php AddonTests.php
+php ChatTests.php
+php MysqlTests.php --sqlite
 php ManualChecks.php
 ```
 

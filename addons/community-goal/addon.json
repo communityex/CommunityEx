@@ -1,0 +1,48 @@
+{
+  "id": "community-goal",
+  "api": 1,
+  "name": "Community goal",
+  "summary": "Let members log a shared achievement once per 24 hours. Track a cumulative target with a progress meter.",
+  "version": "1.0.0",
+  "minimum": "0.3.14",
+  "hooks": [
+    "home.top"
+  ],
+  "settings": {
+    "heading": {
+      "type": "text",
+      "label": "Challenge title",
+      "max": 90,
+      "default": "Community challenge"
+    },
+    "prompt": {
+      "type": "textarea",
+      "label": "What counts toward the goal?",
+      "max": 400,
+      "default": "Help another member today. Log your contribution once every 24 hours."
+    },
+    "target": {
+      "type": "integer",
+      "label": "Target contributions",
+      "min": 1,
+      "max": 999999,
+      "default": "100"
+    },
+    "button": {
+      "type": "text",
+      "label": "Button label",
+      "max": 40,
+      "default": "I helped someone"
+    },
+    "campaign": {
+      "type": "integer",
+      "label": "Campaign number · change to start a fresh total",
+      "min": 1,
+      "max": 999999999,
+      "default": "1"
+    }
+  },
+  "actions": [
+    "contribute"
+  ]
+}

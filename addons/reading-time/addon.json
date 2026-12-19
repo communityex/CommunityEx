@@ -1,0 +1,36 @@
+{
+  "id": "reading-time",
+  "api": 1,
+  "name": "Reading time",
+  "summary": "Give longer posts an estimated reading time. Adjust the reading speed and the minimum length per post.",
+  "version": "1.0.0",
+  "minimum": "0.3.14",
+  "hooks": [
+    "post.footer"
+  ],
+  "settings": {
+    "speed": {
+      "type": "integer",
+      "label": "Words per minute",
+      "min": 60,
+      "max": 600,
+      "default": "220"
+    },
+    "minimum": {
+      "type": "integer",
+      "label": "Minimum words",
+      "min": 1,
+      "max": 5000,
+      "default": "200"
+    },
+    "detail": {
+      "type": "choice",
+      "label": "Display",
+      "items": {
+        "brief": "Reading time",
+        "words": "Reading time and word count"
+      },
+      "default": "brief"
+    }
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "id": "open-questions",
+  "api": 1,
+  "name": "Open questions",
+  "summary": "Highlight discussions still waiting for their first reply. Only open topics in forums this visitor can read are listed.",
+  "version": "1.0.0",
+  "minimum": "0.3.14",
+  "hooks": [
+    "home.aside"
+  ],
+  "settings": {
+    "heading": {
+      "type": "text",
+      "label": "Heading",
+      "max": 72,
+      "default": "Waiting for a reply"
+    },
+    "days": {
+      "type": "integer",
+      "label": "Look back this many days",
+      "min": 1,
+      "max": 365,
+      "default": "30"
+    },
+    "count": {
+      "type": "integer",
+      "label": "Maximum topics",
+      "min": 1,
+      "max": 12,
+      "default": "5"
+    },
+    "order": {
+      "type": "choice",
+      "label": "Order",
+      "items": {
+        "latest": "Newest first",
+        "oldest": "Oldest first"
+      },
+      "default": "oldest"
+    }
+  }
+}

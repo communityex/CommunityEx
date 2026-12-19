@@ -109,16 +109,20 @@ final class DatabaseConfig {
         try {
             $lock=@fopen($lockPath,'xb');
             ensure($lock && !self::installed($root),'Another installation is present or in progress.',409);
+            require_once __DIR__.'/ChatSchema.php';
             $sqlite=($config['driver']??'')==='sqlite';
             if ($sqlite) {
                 ensure(extension_loaded('pdo_sqlite'),'Enable pdo_sqlite.');
                 $db=connect(true,$temp);
+                chatInstall($db);
                 $db->exec('BEGIN IMMEDIATE');
             } else {
                 $config=self::validate($config);
                 $db=self::server($config);
                 $config['site']=bin2hex(random_bytes(16));
                 self::initialize($db,$config['site']);
+                // MySQL DDL commits implicitly. Finish provisioning before the owner transaction.
+                chatInstall($db);
                 $db->beginTransaction();
             }
             try {

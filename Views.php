@@ -143,6 +143,10 @@ function top(string $title,string $route,int $id,?array $homepage=null): string 
 <title><?=esc($title)?> · <?=esc($site)?></title>
 <?php $social=seoHead($route,$id,$page,$homepage,$title);?>
 <link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=9"><link rel="stylesheet" href="editor.css?v=5"><link rel="stylesheet" href="panels.css?v=2"><?php themeHead($route);
+if (in_array($route,['chat','chat-admin'],true)) echo '<link rel="stylesheet" href="chat.css?v=1"><script src="chat.js?v=1" defer></script>';
+if ($route==='chat' && chatVoiceNotes()) echo '<script src="voice-notes.js?v=1" defer></script>';
+if ($route==='chat' && chatCalls()) echo '<script src="turn-relay.js?v=1" defer></script><script src="voice-calls.js?v=1" defer></script>';
+echo '<link rel="stylesheet" href="addons.css?v=1">';
 if (in_array($route,['gallery','album','photo','gallery-review','post-images'],true)) echo '<link rel="stylesheet" href="gallery.css?v=1"><script src="gallery.js?v=1" defer></script>';
 if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css?v=2">';?><script src="app.js?v=7" defer></script><script src="editor.js?v=6" defer></script></head>
 <body><a class="skip" href="#main"><?=cxHtml('Skip to content')?></a>
@@ -158,11 +162,15 @@ if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css
 <?php if ($me):
 $unread=value("SELECT count(*) FROM alerts a JOIN posts p ON p.id=a.post JOIN topics t ON t.id=p.topic WHERE t.board IN ($scope) AND a.user=? AND a.seen=0 AND p.hidden=0 AND t.hidden=0",[$me['id']]);
 $dm=value('SELECT COUNT(*) FROM participants WHERE user=? AND seen=0',[$me['id']]);?>
+<?php if ($hasChat=chatEnabled()): $freshChat=chatUnreadCount(); ?>
+<a aria-label="<?=cxHtml('Chat')?> (<?=$freshChat?>)" title="<?=cxHtml('Chat')?>" class="glyph <?=$freshChat?'dot':''?>" href="?p=chat"><?=icon('chat')?></a>
+<?php endif;?>
 <a aria-label="<?=cxHtml('Inbox ({count} unread)',['count'=>$dm])?>" class="glyph <?=$dm?'dot':''?>" href="?p=inbox"><?=icon('mail')?></a>
 <a aria-label="<?=cxHtml('Notifications ({count} unread)',['count'=>$unread])?>" class="glyph <?=$unread?'dot':''?>" href="?p=alerts"><?=icon('bell')?></a>
 <?php if ($admin) echo adminNoticeBadge();?>
 <details class="menu"><summary aria-label="<?=cxHtml('Account menu')?>"><?=avatar($me['name'],$me['id'])?><?php if ($midnight) echo '<span class="viewer-name">'.esc($me['name']).'</span>';?><?=icon('down',14)?></summary>
 <div class="panel card"><strong><?=esc($me['name'])?></strong><a href="?p=member&amp;id=<?=$me['id']?>"><?=cxHtml('Profile')?></a>
+<?php if ($hasChat):?><a href="?p=chat"><?=cxHtml('Chat')?><?=$freshChat?' ('.$freshChat.')':''?></a><?php endif;?>
 <a href="?p=warnings"><?=cxHtml('My notices')?><?php if ($n=moderationNoticeCount()) echo ' ('.$n.')';?></a>
 <a href="?p=saved"><?=cxHtml('Saved topics')?></a><a href="?p=following"><?=cxHtml('Following')?></a><a href="?p=settings"><?=cxHtml('Account settings')?></a>
 <?php if($staff):?><a href="?p=reports"><?=cxHtml('Reports')?></a><a href="?p=post-images"><?=cxHtml('Post images')?></a><?php endif;if(AdminSession::eligible()):?><a href="?p=admin"><?=cxHtml('Administration')?></a><?php endif;?>
@@ -191,6 +199,7 @@ function render(string $route,int $id): void {
     if ($root && $homepage) $route='homepage';
     elseif ($route==='homepage') throw new Problem('Page not found.',404);
     $title=match($route) {
+        'chat'=>'Chat','chat-admin'=>'Chat settings','addons'=>'Add-ons','addon'=>addonPageTitle(),
         'blocks'=>'Sidebar blocks','languages'=>'Languages',
         'site-controls'=>'IP blocks & embeds','site-cache'=>'Caching','posting-controls'=>'Posting controls',
         'rss-import'=>'Import RSS','following-downloads'=>'Following downloads',
@@ -216,7 +225,7 @@ function render(string $route,int $id): void {
         'login'=>'Sign in','register'=>'Create an account','settings'=>'Account settings','alerts'=>'Notifications',
         'inbox'=>'Private messages','compose'=>'New message','downloads'=>'Downloads','migration'=>'Migration review','events'=>'Events','event-edit'=>'Edit event','guard'=>'Registration & spam','activate','activate-confirm'=>'Activate account','confirm'=>'Confirm email','second'=>'Two-step sign-in','storage'=>'File storage','appearance'=>'Appearance',default=>throw new Problem('Page not found.',404)
     };
-    if (!in_array($route,['board','topic','page','album','homepage'],true)) $title=cxText($title);
+    if (!in_array($route,['board','topic','page','album','homepage','addon'],true)) $title=cxText($title);
     if (Assurance::restricted() && !$me) {
         echo '<!doctype html><html lang="'.cxLocale().'"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'.
             esc($title).'</title><meta name="robots" content="noindex, nofollow"><link rel="stylesheet" href="theme.css"><main class="wrap narrow">';
@@ -232,6 +241,10 @@ function render(string $route,int $id): void {
     if ($panel) adminNav($route);
     switch ($route) {
         case 'languages': UiLanguage::settings();break;
+        case 'chat': chatPage($id);break;
+        case 'chat-admin': chatAdminPage();break;
+        case 'addons': addonAdminPage();break;
+        case 'addon': addonPage();break;
         case 'blocks': blockAdminPage($id);break;
         case 'site-controls': siteControlsPage();break;
         case 'site-cache': siteCachePage();break;
@@ -292,5 +305,7 @@ function render(string $route,int $id): void {
     }
     if ($panel) echo '</div></div>';
     echo $social;
+    if (in_array($route,['home','homepage','page','topic','board','blogs','blog','events','gallery','downloads','members','member','activity'],true))
+        echo addonRender('site.footer');
     echo '</main><footer class="wrap row"><span>'.cxHtml('Powered by').' <b>CommunityEx</b> '.VERSION.'</span>';UiLanguage::picker();themePicker();echo privacyFooter();echo '<a href="#main">'.cxHtml('Back to top ↑').'</a></footer></body></html>';
 }

@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.13** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.14** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 When changing [interface translations](LANGUAGES.md), keep catalog columns aligned with `UiLanguage::NAMES` and preserve interpolation tokens. Run `php tests.php` to check each picker choice, regional matching, translated editor labels and the unchanged member content. The regional identifier `pt-BR` must survive both the cookie and the HTML language attribute.
 
@@ -44,6 +44,28 @@ To trace **General settings**, follow `?p=general` from the title map and render
 Keep [PHP capability checks](PhpSafety.php) read-only and limited to an unlocked administrator session. The report describes the PHP process handling the web request. A separate CLI process can load a different configuration. Never include credentials, environment dumps or private filesystem paths in alerts.
 
 [Routing downloads](RoutingDownloads.php) generate configuration text for an administrator to review. Keep downloads behind the same authorization as General settings. Treat path input as untrusted. Avoid copying request headers or submitted configuration into server directives. Test a root installation and a nested installation with the normal routing probe before enabling readable URLs. See [friendly URL setup](URLS.md) and [PHP deployment checks](PHP-SAFETY.md).
+
+## Build a native add-on
+
+Start with the [package example](ADDONS.md#build-a-package) and [dispatcher](Addons.php). A package lives in `addons/package-id/` outside `public/`. The manifest declares the API version, supported releases, settings, dependencies, hooks and actions. The PHP entry point returns closures keyed by the declared operation. Keep package files read-only to the web worker.
+
+- Render permitted data only. Escape every label and value and recheck access before looking up a related record. Never assume that a visitor who can see a widget can see every item it references.
+- Use `AddonContext::button()` for member actions. Recheck ownership and permissions for the target in the write transaction. Reserve `get()` and `put()` for small package values. Keep personal information and credentials out of this storage.
+- Review each release of the PHP and its dependencies. The fingerprint detects changes. A package has the same privileges as the forum process. Test with `CX_ADDONS_OFF=1` and with restricted mode to verify recovery without package callbacks.
+
+The [CLI tools](ADDON-TOOLS.md) can scaffold and validate a package in a development checkout. Use `php console.php addon-create my-community` for a new package and `php console.php addon-validate my-community` after editing it. Build a new archive outside the web root with `php console.php addon-build my-community /private/my-community.zip` and review it with `php console.php addon-inspect /private/my-community.zip`. Enable the PHP tokenizer for code checks and ZIP support for archives. Inspection reads package bytes without running the PHP. See the [implementation](AddonTools.php) and [packaging tests](AddonToolsTests.php).
+
+Declare lifecycle callbacks when installing, upgrading or uninstalling package data. Increment the package data schema when the stored format changes, provide an upgrade handler and rehearse restoration. Test publication events, optional pages and scheduled tasks separately. The operator runs `php console.php addon-tasks` to process due work. Make tasks safe to retry and never assume a signed-in browser or access to a member's session.
+
+Invision add-ons cannot run on CommunityEx. The importer does not convert plugin code. Implement equivalent behavior independently against the native API. For data migration, document each source field and target, remap member and group identifiers, preview skipped records and test rollback against a disposable database. Leave unmapped private content inaccessible.
+
+## Trace a chat request
+
+Read the [chat guide](CHAT.md), then follow [ChatViews.php](ChatViews.php) and [chat.js](chat.js) through the signed-in page and poll endpoint. Both call `chatState()` in [Chat.php](Chat.php). Apply the same room visibility rules to unread counts, replies, search, pins and reports. Recheck the session and room for each poll. A visitor who loses a role, group membership or direct chat access must lose access to subsequent responses.
+
+Run changes through the normal POST gate and `chatChange()` inside `atomic()`. The client acknowledges the last displayed message using a separate form. Keep the read cursor monotonic and verify the message belongs to that room. Background poll, read and typing traffic must not extend the authenticated session. A direct chat uses the inbox's conversation allowance when opened for the first time and its message allowance on each send.
+
+[ChatSchema.php](ChatSchema.php) provisions storage during a fresh installation or via `php console.php chat-setup` on an upgraded site. Run it outside a MySQL write transaction. Core schema 20 does not imply that chat storage exists. Check `chatInstalled()` before using optional tables. Apply retention on reads, exports and cleanup. Include changes in the [erasure review](PRIVACY-ERASURE.md) and test preservation holds.
 
 ## Add a small feature
 
@@ -125,11 +147,16 @@ Run these commands in a separate clean checkout. Leave `CX_DATA` unset. Enable `
 php console.php build
 php tests.php
 php SecurityFlowTests.php
+php AddonTests.php
+php AddonToolsTests.php
+php ChatTests.php
 php MysqlTests.php --sqlite
 php ManualChecks.php
 ```
 
 Repeat `php MysqlTests.php` in a separate test environment for each server engine. Set `CX_DB_DRIVER` to `mysql`, `mariadb` or `pgsql`. Set `CX_DB_HOST` explicitly to `127.0.0.1`, `::1` or `localhost`. Use a fresh, dedicated `CX_DB_NAME` starting with `cx_` followed by 1–52 ASCII letters, digits or underscores. Supply the test port and account through the [installer variables](README.md#unattended-terminal-setup). Leave `CX_DATA` unset. The suite cleans its own temporary files and leaves the test database on the server. Have the operator retire each disposable database after review.
+
+[ChatHttpTests.php](ChatHttpTests.php) runs inside [MysqlTests.php](MysqlTests.php) on the selected engine. It uses separate guest, administrator and member sessions. Run [AddonTests.php](AddonTests.php) for the package lifecycle and failure cases. [ChatTests.php](ChatTests.php) defaults to in-memory SQLite. For each server engine, give `php ChatTests.php --server` a **different, fresh, empty `cx_` database** using the same connection variables. The chat suite installs its own schema and fixtures and leaves that database for operator review.
 
 Use `php -l File.php` for each changed PHP file. Run the tests with and without optional extensions when relevant. Keep real email delivery and live payment credentials off. Test integrations separately in the provider's sandbox, including duplicate callbacks, failed payments and verification errors. See [commerce](COMMERCE.md), [PayPal](PAYPAL.md) and [mail](MAIL.md).
 

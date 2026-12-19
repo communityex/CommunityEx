@@ -166,6 +166,8 @@ function change(string $action,int $id): string {
     if (in_array($action,['notification-save','notification-confirm','notification-stop'],true)) return notificationMailAction($action,$uid);
     if (in_array($action,['download-follow','download-unfollow'],true)) return downloadFollowAction($action,$id);
     if (str_starts_with($action,'block-')) return blockAction($action,$id);
+    if (str_starts_with($action,'chat-')) return chatChange($action,$id);
+    if (str_starts_with($action,'addon-')) return addonChange($action,$id);
     if (in_array($action,['post-image-hide','post-image-restore'],true)) return postImageAction($action,$id);
     if (str_starts_with($action,'moderation-')) return moderationAction($action,$id);
     if (str_starts_with($action,'status-')) return statusAction($action,$id);

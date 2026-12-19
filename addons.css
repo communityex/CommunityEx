@@ -1,0 +1,23 @@
+.ax-manage,.ax-package,.ax-notice,.ax-goal{min-width:0}
+.ax-package,.ax-goal,.ax-notice{scroll-margin-top:6rem}
+.ax-head,.ax-notice{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+.ax-package .tools:not(:empty){margin-block:16px 4px}
+.ax-package .muted,.ax-notice p{margin-block:6px 0}
+.ax-config{margin-block-start:14px;border-block-start:1px solid var(--line);padding-block-start:14px}
+.ax-config[open]>summary{margin-block-end:14px;color:var(--accent)}
+.ax-config form{max-width:48rem}
+.ax-fields{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(14rem,100%),1fr))}
+.ax-fields label,.ax-fields select,.ax-manage code{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.ax-notice{border-inline-start:4px solid var(--accent)}
+.ax-notice>div{flex:1 1 18rem}
+.ax-notice h2,.ax-reading{display:flex;align-items:center;gap:8px}
+.ax-notice h2 svg,.ax-reading svg{color:var(--accent)}
+.ax-goal progress{width:100%;height:14px;accent-color:var(--accent);display:block;margin-block:12px}
+.ax-count{display:block;color:var(--accent);margin:15px 0 4px;font-size:1.3em;font-weight:700}
+.ax-reading{font-size:.9rem;margin-block:8px 14px}
+.ax-package code{word-break:break-all}
+.ax-day{display:grid;grid-template-columns:auto 1fr minmax(12rem,auto);gap:1rem;align-items:center;padding:14px 0;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.ax-day meter{width:100%;min-width:0;height:18px}
+.ax-day time{font-size:.88rem;color:var(--dim)}
+.ax-pulse h2{margin-bottom:12px}
+@media(max-width:720px){.ax-day{grid-template-columns:1fr;gap:4px}}

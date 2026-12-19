@@ -133,6 +133,8 @@ function postUploadLimits(int $uid): array {
     $retained=$daily=null;
     if (isset($rules['attachment_storage_mib'])) {
         $used=(int)value('SELECT COALESCE(SUM(f.bytes),0) FROM files f JOIN posts p ON p.id=f.post WHERE p.author=?',[$uid]);
+        if (setting('chat_audio_schema')==='1') $used+=(int)value(
+            'SELECT COALESCE(SUM(a.bytes),0) FROM chat_audio a JOIN chat_messages m ON m.id=a.message_id WHERE m.author=?',[$uid]);
         $retained=max(0,$rules['attachment_storage_mib']*1048576-$used);
     }
     if ($uid>0) {

@@ -20,7 +20,8 @@ function buildWeb(): void {
     ensure(!$data || !str_starts_with(strtolower($data.DIRECTORY_SEPARATOR),strtolower($root.DIRECTORY_SEPARATOR)), 'Keep the data outside the public folder.');
     $index = "<?php\ndeclare(strict_types=1);\nrequire dirname(__DIR__).'/Forum.php';\n";
     ensure(file_put_contents($web.'/index.php',$index)!==false,'Cannot build entry point.');
-    foreach (['theme.css','app.js','editor.js','editor.css','panels.css','theme-studio.css','theme-studio.js','admin.css','gallery.css','gallery.js','landscape.svg','mark.svg'] as $name) {
+    foreach (['theme.css','app.js','editor.js','editor.css','panels.css','theme-studio.css','theme-studio.js','admin.css','gallery.css','gallery.js','chat.css','chat.js',
+        'voice-notes.js','turn-relay.js','voice-calls.js','addons.css','landscape.svg','mark.svg'] as $name) {
         ensure(copy(__DIR__.'/'.$name,$web.'/'.$name),'Cannot build static assets.');
         chmod($web.'/'.$name,0644);
     }
@@ -61,6 +62,11 @@ function command(array $args): void {
         return;
     }
     if ($cmd==='build') {buildWeb();return;}
+    if (in_array($cmd,['addon-create','addon-validate','addon-build','addon-inspect'],true)) {
+        require_once __DIR__.'/AddonTools.php';
+        addonTools($args);
+        return;
+    }
     if ($cmd==='other') {
         $result=(new OtherForums($args[2]??'',$args[5]??null))->convert($args[3]??'',$args[4]??'');
         echo json_encode($result,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR)."\n";
@@ -119,6 +125,13 @@ CommunityEx • PHP forum software
   abuse-refresh                   Update enabled registration network lists
   check                           Run database consistency checks
   backup FILE                     Create a new SQLite snapshot
+  addon-create ID                 Create an add-on starter package
+  addon-validate ID               Validate a local package manifest
+  addon-build ID OUTPUT.zip       Package an add-on for distribution
+  addon-inspect FILE.zip          Read package metadata without loading PHP
+  addon-tasks                     Run scheduled add-on tasks that are due
+  chat-setup                      Prepare chat tables on an existing site
+  chat-prune                      Remove expired chat messages
   social-setup                    Prepare optional sign-in provider storage
   activation-mail                 Process imported account activation requests
   recover-email ID                Assign CX_VERIFIED_EMAIL to an import missing an address
@@ -135,6 +148,25 @@ TXT;
     }
     $db=connect();
     switch ($cmd) {
+        case 'addon-tasks':
+            ensure(count($args)===2,'No extra arguments expected.');
+            require_once __DIR__.'/Addons.php';
+            echo addonTasks()." add-on tasks completed.\n";
+            break;
+        case 'chat-setup':
+        case 'chat-prune':
+            ensure(count($args)===2,'No extra arguments expected.');
+            require_once __DIR__.'/Chat.php';
+            if ($cmd==='chat-setup') {
+                chatInstall($db);
+                echo "Chat storage ready. Review Administration → Chat before enabling it.\n";
+            } else {
+                ensure(chatInstalled(),'Prepare storage with chat-setup first.');
+                require_once __DIR__.'/VoiceCalls.php';
+                callCleanup();
+                echo atomic(static fn()=>chatPrune())." expired chat messages removed.\n";
+            }
+            break;
         case 'social-setup':
             ensure(count($args)===2,'Use social-setup without arguments.');
             require_once __DIR__.'/SocialLogin.php';

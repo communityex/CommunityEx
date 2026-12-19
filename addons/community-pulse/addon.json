@@ -1,0 +1,114 @@
+{
+  "id": "community-pulse",
+  "api": 1,
+  "name": "Community pulse",
+  "summary": "A seven-day activity page with live public counts and the latest public contribution. Hidden and private material is excluded.",
+  "version": "1.0.0",
+  "minimum": "0.3.14",
+  "php": "8.3.0",
+  "extensions": [
+    "pdo"
+  ],
+  "page": {
+    "title": "Community pulse",
+    "menu": true
+  },
+  "schema": 1,
+  "events": [
+    "topic.published",
+    "reply.published"
+  ],
+  "tasks": {
+    "expire": 3600
+  },
+  "settings": {
+    "recent": {
+      "type": "choice",
+      "label": "Latest public contribution",
+      "items": {
+        "show": "Show for up to 24 hours",
+        "hide": "Hide"
+      },
+      "default": "show"
+    }
+  },
+  "phrases": {
+    "en": {
+      "page-title": "Community pulse",
+      "heading": "Public posts in the last seven days",
+      "posts": "Posts",
+      "topics": "Active topics",
+      "recent": "Most recent contribution"
+    },
+    "de": {
+      "page-title": "Community-Aktivität",
+      "heading": "Öffentliche Beiträge der letzten sieben Tage",
+      "posts": "Beiträge",
+      "topics": "Aktive Themen",
+      "recent": "Neuester Beitrag"
+    },
+    "es": {
+      "page-title": "Pulso de la comunidad",
+      "heading": "Publicaciones públicas de los últimos siete días",
+      "posts": "Publicaciones",
+      "topics": "Temas activos",
+      "recent": "Última contribución"
+    },
+    "fr": {
+      "page-title": "Activité de la communauté",
+      "heading": "Messages publics des sept derniers jours",
+      "posts": "Messages",
+      "topics": "Sujets actifs",
+      "recent": "Dernière contribution"
+    },
+    "it": {
+      "page-title": "Attività della community",
+      "heading": "Messaggi pubblici degli ultimi sette giorni",
+      "posts": "Messaggi",
+      "topics": "Discussioni attive",
+      "recent": "Ultimo contributo"
+    },
+    "nl": {
+      "page-title": "Activiteit van de community",
+      "heading": "Openbare berichten in de afgelopen zeven dagen",
+      "posts": "Berichten",
+      "topics": "Actieve onderwerpen",
+      "recent": "Nieuwste bijdrage"
+    },
+    "pt": {
+      "page-title": "Atividade da comunidade",
+      "heading": "Publicações públicas nos últimos sete dias",
+      "posts": "Publicações",
+      "topics": "Tópicos ativos",
+      "recent": "Contribuição mais recente"
+    },
+    "pl": {
+      "page-title": "Aktywność społeczności",
+      "heading": "Publiczne wpisy z ostatnich siedmiu dni",
+      "posts": "Wpisy",
+      "topics": "Aktywne tematy",
+      "recent": "Najnowszy wpis"
+    },
+    "tr": {
+      "page-title": "Topluluk etkinliği",
+      "heading": "Son yedi gündeki herkese açık iletiler",
+      "posts": "İletiler",
+      "topics": "Etkin konular",
+      "recent": "Son katkı"
+    },
+    "ja": {
+      "page-title": "コミュニティの動き",
+      "heading": "過去7日間の公開投稿",
+      "posts": "投稿",
+      "topics": "アクティブなトピック",
+      "recent": "最新の投稿"
+    },
+    "pt-BR": {
+      "page-title": "Atividade da comunidade",
+      "heading": "Postagens públicas nos últimos sete dias",
+      "posts": "Postagens",
+      "topics": "Tópicos ativos",
+      "recent": "Contribuição mais recente"
+    }
+  }
+}

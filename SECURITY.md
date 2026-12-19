@@ -1,6 +1,6 @@
 # Security and deployment
 
-CommunityEx 0.3.13 is an early self-hosted release using schema 20. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
+CommunityEx 0.3.14 is an early self-hosted release using schema 20. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
 
 ## Deployment boundaries
 
@@ -51,6 +51,20 @@ Run `php console.php setup` privately or use `php console.php setup-web` on a fr
 Limit write access to the private import inbox to trusted operators. Check backup provenance and integrity, use a blank destination and keep registration closed. [Review the migration procedure](MIGRATION.md) before granting forum access or publishing staged content. Remove obsolete working copies according to your retention policy.
 
 Maintenance mode pauses ordinary forum access while allowing administrators to sign in and work. For an offline snapshot, also stop administrative writes, scheduled jobs and command-line changes.
+
+### Native packages
+
+[Add-ons](ADDONS.md) execute native PHP with the forum worker's privileges. A malicious package could read credentials or change any data available to the worker. Audience controls, manifest validation and file fingerprints do not isolate PHP or establish who published it. Review the source and dependencies before deployment. Protect the application tree from writes by the web process. Expose only `public/`. Keep reviewed files, checksums and a matching database recovery copy.
+
+Use **Administration → Configuration → Add-ons** to install, configure and enable packages separately. A package can run code during installation, upgrade or removal. Review every lifecycle operation before installation and test a narrow audience before wider rollout. Changed files require review. To pause execution, set `CX_ADDONS_OFF=1` and reload all affected workers, including the environment that runs scheduled jobs. The restricted security profile pauses packages too. Review logs, correct the installation and retest on an isolated copy before resuming. Include each package's data and external services in your privacy inventory.
+
+### Member chat
+
+[Chat](CHAT.md) and direct conversations start disabled. Members need a current sign-in for pages, history, polls and changes. Keep these responses out of shared caches. Avoid logging query strings, which can include search terms. Include chat polling in your traffic budget and check that a background tab cannot prolong a session. Review the roster with online visibility turned off and with a member who has opted out of public statistics.
+
+A group room grants current members access to retained history. Unlocked administrators can access all shared rooms. A moderator needs membership to enter a group room. Direct chat access is limited to the two eligible participants in the application. Database and backup operators can still read stored messages. Inform members that chat lacks end-to-end encryption. A direct block hides the conversation from both people and can be reversed.
+
+Choose a retention window under **Administration → Community → Chat** and schedule `php console.php chat-prune`. The default is 30 days. Expired messages are hidden before physical cleanup. A case hold protects the affected author's chat messages against editing, deletion and expiry cleanup. To suspend these changes across the site, set `CX_ERASURE_HOLD=1` in both the web and worker environments. Preserve any additional evidence separately, including reports, logs and backups. See [erasure scope](PRIVACY-ERASURE.md) and [export scope](PRIVACY-EXPORT.md).
 
 ### External services and public content
 
@@ -184,7 +198,7 @@ Treat the optional [Commerce history](COMMERCE-IMPORT.md) and its backups as pri
 
 ## Operational checks
 
-1. Before upgrading, take a recovery copy with the installed version. The first connection from 0.3.5 migrates supported databases to schema 20. Follow the [upgrade guide](UPGRADE.md).
+1. Before upgrading, take a recovery copy with the installed version. Version 0.3.14 keeps core schema 20. A first connection can upgrade an older SQLite schema. Run `php console.php chat-setup` in the rehearsal environment before rebuilding assets. Follow the [upgrade guide](UPGRADE.md).
 2. For SQLite, back up to a new protected file with `php console.php backup PATH`. For server databases, use the engine’s native backup tools and preserve the matching private configuration. Preserve linked libraries, native upload folders, path configuration, authenticator and audit keys, and applicable private operational keys separately. Test an isolated restore.
 3. Run `php console.php check` and compare source totals. Run `php tests.php` in an isolated checkout. Check denied access through search, direct links, private messages, profiles, files and notifications using separate roles.
 4. Measure a representative workload on the intended host. SQLite serializes writers. Keep the original system available for rollback until cutover is accepted.

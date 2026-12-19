@@ -6,7 +6,7 @@ const MENU_KINDS=[
     'dropdown'=>'Dropdown', 'page'=>'Page', 'external'=>'External website (HTTPS)',
     'homepage'=>'Site homepage','forums'=>'Forum directory', 'board'=>'Forum', 'topic'=>'Topic', 'pages'=>'All pages',
     'store'=>'Store','donate'=>'Donate','subscriptions'=>'Subscriptions','leaderboard'=>'Leaderboard',
-    'clubs'=>'Clubs','blogs'=>'Blogs','courses'=>'Courses',
+    'chat'=>'Chat','clubs'=>'Clubs','blogs'=>'Blogs','courses'=>'Courses',
     'calendar'=>'Events', 'gallery'=>'Gallery', 'downloads'=>'Downloads', 'category'=>'Download category', 'download'=>'Download listing',
     'activity'=>'Activity', 'members'=>'Members', 'online'=>'Online members', 'staff'=>'Staff',
     'search'=>'Search forums', 'unread'=>'Unread activity', 'mine'=>'My topics',
@@ -224,6 +224,7 @@ function menuUrl(array $r,int $homepage=0): ?string {
         'leaderboard'=>achievementDirectoryVisible()?'?p=leaderboard':null,
         'clubs'=>clubDirectoryVisible()?'?p=clubs':null,
         'courses'=>courseDirectoryVisible()?'?p=courses':null,
+        'chat'=>$me && chatEnabled()?'?p=chat':null,
         'blogs'=>blogDirectoryVisible()?'?p=blogs':null,
         'calendar'=>'?p=events','forums'=>'?p=home','pages','activity','members','gallery'=>'?p='.$kind,
         'online'=>onlinePolicy()!=='off'?'?p=members&filter=online':null,'staff'=>'?p=members&filter=staff',
@@ -239,7 +240,7 @@ function menuUrl(array $r,int $homepage=0): ?string {
 }
 function siteNavigation(string $route,?array $homepage=null): void {
     global $me;
-    $links=[];$children=[];$forumLinks=[];
+    $links=[];$children=[];$forumLinks=[];$moreSlot=null;
     $mode=setting('navigation','append');
     if ($mode!=='standard') {
         $items=rows('SELECT * FROM menu_items WHERE enabled=1 ORDER BY position,id');
@@ -259,6 +260,9 @@ function siteNavigation(string $route,?array $homepage=null): void {
             if ($r['kind']==='dropdown') {
                 if (!isset($children[$r['id']]) || !siteAccess($r)) continue;
                 if (isset($forumLinks[$r['id']])) $forumLinks[0]=true;
+                // Extend an existing visible More dropdown in place. Never
+                // reintroduce menu entries that failed their access checks.
+                if (in_array($r['label'],['More',cxText('More')],true)) $moreSlot=count($ordered);
                 $ordered[]='<details class="drop" name="site-nav"><summary>'.esc($r['label']).icon('down',14).'</summary><div class="card">'.implode('',$children[$r['id']]).'</div></details>';
             } elseif (isset($links[$r['id']])) $ordered[]=$links[$r['id']];
         }
@@ -279,6 +283,14 @@ function siteNavigation(string $route,?array $homepage=null): void {
             foreach (rows("SELECT access,team FROM site_pages WHERE state='published'") as $page)
                 if (siteAccess($page)) {$nav['pages']=['Pages','book'];break;}
         }
+        foreach ($nav as $path=>[$label,$glyph]) {
+            $active=$route===$path || ($path==='home' && in_array($route,['board','topic','new'],true));
+            $href=$path==='homepage'?'./':'?p='.$path;
+            echo '<a href="'.$href.'"'.($active?' aria-current="page"':'').'>'.icon($glyph,17).cxHtml($label).'</a>';
+        }
+    }
+    $custom=$mode==='custom' && (bool)$links;
+    if (!$custom || setting('custom_more','0')==='1') {
         $extras=[];
         if (clubDirectoryVisible()) $extras[]='<a href="?p=clubs">'.cxHtml('Clubs').'</a>';
         if (courseDirectoryVisible()) $extras[]='<a href="?p=courses">'.cxHtml('Courses').'</a>';
@@ -286,11 +298,18 @@ function siteNavigation(string $route,?array $homepage=null): void {
         if (statusDirectoryVisible()) $extras[]='<a href="?p=statuses">'.cxHtml('Status updates').'</a>';
         if (achievementDirectoryVisible()) $extras[]='<a href="?p=leaderboard">'.cxHtml('Leaderboard').'</a>';
         if (commerceDirectoryVisible()) $extras[]='<a href="?p=shop">'.cxHtml('Store').'</a>';
-        if ($extras) array_unshift($links,'<details class="drop" name="site-nav"><summary>'.cxHtml('More').icon('down',14).'</summary><div class="card">'.implode('',$extras).'</div></details>');
-        foreach ($nav as $path=>[$label,$glyph]) {
-            $active=$route===$path || ($path==='home' && in_array($route,['board','topic','new'],true));
-            $href=$path==='homepage'?'./':'?p='.$path;
-            echo '<a href="'.$href.'"'.($active?' aria-current="page"':'').'>'.icon($glyph,17).cxHtml($label).'</a>';
+        if ($me && function_exists('chatEnabled') && chatEnabled()) $extras[]='<a href="?p=chat">'.cxHtml('Chat').'</a>';
+        if (function_exists('addonNavigation')) foreach (addonNavigation() as $slug=>$label)
+            $extras[]='<a href="?p=addon&amp;slug='.rawurlencode($slug).'">'.esc($label).'</a>';
+        if ($extras && $moreSlot!==null) {
+            $closing='</div></details>';
+            $links[$moreSlot]=substr($links[$moreSlot],0,-strlen($closing)).implode('',$extras).$closing;
+            $extras=[];
+        }
+        if ($extras) $more='<details class="drop" name="site-nav"><summary>'.cxHtml('More').icon('down',14).'</summary><div class="card">'.implode('',$extras).'</div></details>';
+        if (isset($more)) {
+            if ($custom) $links[]=$more;
+            else array_unshift($links,$more);
         }
     }
     echo implode('',$links).'</nav>';
@@ -303,6 +322,7 @@ function changeNavigation(int $id): string {
         $mode=field('mode');
         ensure(in_array($mode,['standard','append','custom'],true),'Unknown navigation mode.');
         configure('navigation',$mode);
+        configure('custom_more',isset($_POST['custom_more'])?'1':'0');
         audit(member(),'Navigation mode changed to '.$mode);
         $_SESSION['notice']='Navigation updated.';
         return '?p=menus';
@@ -348,6 +368,7 @@ function menuEditor(int $id): void {
     titleBar('Navigation menus','<a class="btn soft" href="?p=pages">'.cxHtml('Pages').'</a><a class="btn primary" href="?p=menus#edit-menu">Add item</a>');
     echo '<div class="columns admin"><div class="stack"><section class="card pad">'.form('save-menu');
     echo '<label>Header navigation<select name="mode">'.options(['standard'=>'Standard links','append'=>'Standard and custom links','custom'=>'Custom links only'],setting('navigation','append')).'</select></label>';
+    echo box('custom_more','Include the More menu with custom navigation',setting('custom_more','0')==='1');
     echo '<small>Links to drafts and inaccessible destinations are hidden. Empty dropdowns disappear automatically.</small><button class="soft">Apply navigation</button></form></section>';
     echo '<section class="card list"><div class="line"><h2>Menu structure</h2></div>';
     $groups=[];$dropdowns=[0=>'Top level'];

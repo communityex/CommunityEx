@@ -1,0 +1,35 @@
+{
+  "id": "event-clock",
+  "api": 1,
+  "name": "Event clock",
+  "summary": "Count down to the next accessible event, including recurring events. Show when an event is underway.",
+  "version": "1.0.0",
+  "minimum": "0.3.14",
+  "hooks": [
+    "home.aside"
+  ],
+  "settings": {
+    "heading": {
+      "type": "text",
+      "label": "Heading",
+      "max": 72,
+      "default": "Up next"
+    },
+    "days": {
+      "type": "integer",
+      "label": "Look ahead this many days",
+      "min": 1,
+      "max": 365,
+      "default": "30"
+    },
+    "when": {
+      "type": "choice",
+      "label": "Timing details",
+      "items": {
+        "short": "Countdown only",
+        "full": "Countdown, date and local time"
+      },
+      "default": "full"
+    }
+  }
+}

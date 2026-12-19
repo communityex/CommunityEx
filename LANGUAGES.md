@@ -1,6 +1,6 @@
 # Interface languages
 
-CommunityEx 0.3.13 includes English, German, Spanish, French, Italian, Dutch, Portuguese, Polish, Turkish, Japanese and Brazilian Portuguese. The default installation enables all eleven and starts in English. Browser language detection starts off.
+CommunityEx 0.3.14 includes English, German, Spanish, French, Italian, Dutch, Portuguese, Polish, Turkish, Japanese and Brazilian Portuguese. The default installation enables all eleven and starts in English. Browser language detection starts off.
 
 ## Choose a language
 
@@ -26,13 +26,15 @@ The picker submits a CSRF-protected POST request. A manual choice sets a cookie 
 
 ## Translation coverage
 
-The interface uses translated labels where available. Missing entries fall back to English, even when the site default is another language. Some administration screens, detailed instructions, validation messages and tools still use English. Review your main workflows before offering a language to members.
+The interface uses translated labels where available. Missing entries fall back to English, even when the site default is another language. Some administration screens, detailed instructions, validation messages and tools still use English. Review your main workflows before offering a language to members. Chat controls can use the interface catalog. Package names, option labels and instructions come from each package and may use English.
 
-Posts, private messages, signatures, homepage titles, custom menus, HTML blocks, product descriptions, campaign text, imported records and other site content keep their original text. Changing language leaves search terms, permissions, currency and event time zones unchanged. The site uses the same [public URLs](URLS.md) for all interface languages.
+Posts, inbox messages, [chat](CHAT.md) messages, room names, signatures, [add-on](ADDONS.md) settings, homepage titles, custom menus, HTML blocks, product descriptions, campaign text, imported records and other site content keep their original text. Changing language leaves search terms, permissions, currency and event time zones unchanged. The site uses the same [public URLs](URLS.md) for all interface languages.
 
 ## Contribute translations
 
 The PHP catalogs are `LanguageForum.php`, `LanguageAdmin.php`, `LanguageAccount.php` and `LanguageContent.php`. Each English key maps to ten plain-text strings in the order German, Spanish, French, Italian, Dutch, Portuguese, Polish, Turkish, Japanese and Brazilian Portuguese. The first catalog containing a key takes precedence. Reuse existing keys and keep placeholders such as `{count}` intact.
+
+A native [add-on](ADDONS.md) can define `phrases` in `addon.json`. Include every key in `en` and use supported language codes for translations. `$ctx->text()` checks the exact language, then its base language, then English. Preserve placeholders and escape the result when rendering HTML.
 
 Use `cxHtml()` for text or quoted attributes in HTML. Use `cxText()` when another function will escape the result. Pass variable values as named placeholders. Keep saved content, identifiers, form values and permission checks independent of translations.
 

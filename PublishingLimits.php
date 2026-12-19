@@ -64,7 +64,6 @@ function savePublishingLimits(): void {
 }
 
 function enforcePublishingLimits(string $action,int $target): void {
-    global $db,$me;
     $kinds=match($action) {
         'create'=>['topics','posts'],
         'reply'=>['posts'],
@@ -73,12 +72,19 @@ function enforcePublishingLimits(string $action,int $target): void {
         default=>[]
     };
     if (!$kinds) return;
+    enforcePublishingKinds($kinds,$action==='send');
+}
+
+// Private chat opens a room before the first message is sent. Share the
+// daily counters with the inbox while charging each operation exactly once.
+function enforcePublishingKinds(array $kinds,bool $private): void {
+    global $db,$me;
     ensure($db->inTransaction(),'Check publishing limits in the write transaction.',500);
     $uid=member();
     if (in_array($me['role'],['admin','moderator'],true)) return;
     $now=time();
     $new=$me['joined']>$now-7*86400;
-    if ($new && $action==='send') {
+    if ($new && $private) {
         ensure(setting('daily_new_pm_off')!=='1','Private messaging is unavailable during the first seven days.',403);
     }
     $midnight=(intdiv($now,86400)+1)*86400;

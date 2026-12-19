@@ -1,4 +1,4 @@
-# CommunityEx 0.3.13 administrator guide
+# CommunityEx 0.3.14 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
@@ -26,9 +26,9 @@ The administrator controls community settings in the browser. The server operato
 - For browser setup, run `php console.php setup-web` instead. Open `?p=setup`, enter the single-use key within 30 minutes and finish the database and owner form within 15 minutes. Supply the database password in that form. Keep the key and passwords out of URLs and logs.
 - For a migration, use an owner email distinct from imported addresses and leave the installation empty.
 
-**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Version 0.3.13 keeps schema 20 for all four database engines in 0.3.7 through 0.3.12. SQLite sites on 0.3.5 and 0.3.6 also use schema 20. The first connection to an older database can migrate it, including a connection made by `check`. Drain traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php build` and `php console.php check`. Skip setup and import.
+**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Version 0.3.14 keeps schema 20 for all four database engines in 0.3.7 through 0.3.13. SQLite sites on 0.3.5 and 0.3.6 also use schema 20. The first connection to an older database can migrate it, including a connection made by `check`. Drain traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php chat-setup` to prepare chat storage, then `php console.php build` and `php console.php check`. Keep the existing installation and skip the fresh installer and core import.
 
-**Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only.
+**Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only. Invision add-ons cannot run here. The importer does not convert plugin code. Identify which functions you still need, find or commission a [native package](ADDONS.md) and arrange separate data mapping where necessary.
 
 1. Put a trusted UTF-8 `.sql` or `.sql.gz` copy directly under `CX_DATA/import-inbox/`. Give PHP read access. Keep the originals and matching media separate.
 2. In **Configuration → Import forums**, select the source, file and exact table prefix. **Run preview** and compare counts, skipped records and checksums. Use the console workflow for large imports.
@@ -139,6 +139,33 @@ In **General settings → Social links and sharing**, expand **Community profile
 2. Enable rich previews to include Open Graph and social card metadata. For an image, place a public JPG, PNG or WebP in your site's public files and enter a relative path such as `images/share.jpg`. Check it in a signed-out browser. External services may cache previews after a page changes.
 3. Check a public topic, a published page and a private discussion. Only public home, forum, topic, page and published native blog entry views qualify. Member profiles, private areas, hidden topics and administrative screens do not offer sharing. Sharing and preview tags stay off in maintenance, restricted mode, local-only installations and authenticated previews.
 
+## Enable and moderate chat
+
+[Chat](CHAT.md) and direct conversations start off. Fresh installations include the tables. Upgrading sites should follow the [backup and storage steps](UPGRADE.md) first.
+
+1. Open **Administration → Community → Chat**. Review **General** under **Manage rooms**. Every signed-in member can read it. Use **New room** for a separate staff or group audience. The audience is fixed at creation and new group members can see retained history.
+2. Choose your retention period and slow mode. The defaults are 30 days and two seconds between messages for ordinary members. A zero retention period keeps history indefinitely. Review the consequences of a shorter window before scheduling cleanup.
+3. Select **Enable member chat** and **Save settings**. Use **Open chat** to try the room. Check a guest, an ordinary member, a moderator and a member outside a restricted group in separate sessions. Verify that removing the group membership revokes access on refresh.
+4. Optionally select **Allow direct chats between members**. Participants must be eligible listed members. Direct chats share daily conversation and message allowances with the inbox. Either participant can block the conversation. Staff tools cannot open another person's direct chat.
+5. Open a shared room to review reports, pin a message, lock the room or mute a member across chat. Unlocking Administration grants access to all shared rooms. Moderators need group membership for group rooms. Deleting a message also removes its reports and reactions. Preserve required records first.
+
+Under **Administration → Publishing → Menus**, add a **Chat** item or select **Include the More menu with custom navigation** and choose **Apply navigation**. With custom links only, this option adds the available built-in destinations to **More**. The chat link appears for signed-in members while chat is enabled.
+
+## Voice
+
+Open **Administration → Community → Chat**. Enable [voice notes](VOICE-NOTES.md) for stored recordings up to 30 seconds. For [live calls](VOICE-CALLS.md), enable direct chats and calls, then choose the forum HTTPS relay, [TURN only](TURN.md) or direct connections. Confirm the privacy notice and test with two browsers. Calls and recordings start disabled.
+
+## Manage add-ons
+
+**Only install reviewed PHP.** Each package runs with the forum's access to the database and files. Ask the server operator to approve and stage new packages outside the web root. All six [bundled add-ons](ADDONS.md) start off.
+
+1. Open **Administration → Configuration → Add-ons**. Check **Package details** before choosing **Install**. A package can run PHP during installation, updates and removal. A newly installed package remains disabled.
+2. Under **Settings**, choose the audience, order and options before enabling it. Start with administrators or a test group. Lower order numbers appear first. Check the intended pages with a member and a guest.
+3. For announcements try **Notice board**. **Open questions** lists discussions awaiting a first reply. **Event clock** shows the next visible event and **Reading time** estimates how long a post takes. **Community goal** counts contributions toward a target. Give it a signed-in audience to let members participate. **Community pulse** shows a week of public activity under **More**.
+4. **Disable** keeps stored data. To upgrade, disable dependent packages first, have the operator replace the package with a reviewed higher version and refresh PHP's cache, then select **Update**. Check the options and enable dependencies first. **Uninstall** permanently removes the package's managed settings and stored data. The files remain on disk.
+
+Use **Pause all add-ons** to suspend packages without changing their individual settings. For recovery, the operator can set `CX_ADDONS_OFF=1` and reload the web workers and apply the setting to scheduled tasks. The restricted profile also pauses packages. Consult [package recovery](ADDONS.md#recovery) before resuming.
+
 ## Set audiences and publish
 
 | Task | Where to work | What to verify |
@@ -160,10 +187,12 @@ In **General settings → Social links and sharing**, expand **Community profile
 
 ## Schedule jobs and verify delivery
 
-Configure [mail](MAIL.md) for both PHP environments. Run each enabled command once on a test installation with controlled recipients or sources. Schedule one worker per task using absolute paths and a low-privilege account. Keep worker output private.
+Configure [mail](MAIL.md) for both PHP environments. Try each enabled command on an isolated installation with synthetic records and controlled recipients or sources. Schedule one worker per task using absolute paths and a low-privilege account. Keep worker output private.
 
 | Command | When to enable | Check |
 | --- | --- | --- |
+| `php console.php chat-prune` | After preparing [chat storage](CHAT.md) and reviewing preservation requirements | Run daily. Check the removed message count. Cleanup still applies when chat is turned off. |
+| `php console.php addon-tasks` | A reviewed package declares scheduled tasks | Check the intervals under **Package details**. Use a single worker and monitor failures. |
 | `php console.php activation-mail` | Imported account activation with `CX_IMPORT_ACTIVATION=1` | Start with a one-minute schedule so codes arrive before expiry. |
 | `php console.php notification-mail` | [Opt-in digests](NOTIFICATIONS.md) with `CX_NOTIFICATION_MAIL=1` | Try every five minutes. Review failures and confirm a verified subscriber receives the digest. |
 | `php console.php rss-refresh` | [Scheduled feeds](RSS-SCHEDULES.md) after operator approval and forum selection | Check **Import RSS** for results. The first run can publish existing entries under the approving administrator’s name. |

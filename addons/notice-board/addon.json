@@ -1,0 +1,60 @@
+{
+  "id": "notice-board",
+  "api": 1,
+  "name": "Notice board",
+  "summary": "Schedule an announcement for the forums and topic pages, with an optional call to action.",
+  "version": "1.0.0",
+  "minimum": "0.3.14",
+  "hooks": [
+    "home.top",
+    "topic.top"
+  ],
+  "settings": {
+    "headline": {
+      "type": "text",
+      "label": "Headline",
+      "max": 100,
+      "default": "Welcome to our community"
+    },
+    "message": {
+      "type": "textarea",
+      "label": "Announcement",
+      "max": 1400,
+      "default": "Take a look around, meet the members and join a discussion."
+    },
+    "link": {
+      "type": "url",
+      "label": "Link address · HTTPS only",
+      "optional": true,
+      "default": ""
+    },
+    "button": {
+      "type": "text",
+      "label": "Link label",
+      "max": 50,
+      "default": "Learn more"
+    },
+    "placement": {
+      "type": "choice",
+      "label": "Show on",
+      "items": {
+        "directory": "Forum directory",
+        "topics": "Topics",
+        "both": "Forum directory and topics"
+      },
+      "default": "directory"
+    },
+    "start": {
+      "type": "date",
+      "label": "First day · UTC, optional",
+      "optional": true,
+      "default": ""
+    },
+    "end": {
+      "type": "date",
+      "label": "Last day · UTC, optional",
+      "optional": true,
+      "default": ""
+    }
+  }
+}

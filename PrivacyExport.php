@@ -109,7 +109,8 @@ final class PrivacyExport {
                 JOIN posts p ON p.id=r.post JOIN topics t ON t.id=p.topic
                 WHERE r.editor=:uid AND $posts $ownBody ORDER BY r.id";
         }
-        return $queries;
+        require_once __DIR__.'/Chat.php';
+        return $queries+chatExportQueries();
     }
 
     private static function write($handle,string $text): void {

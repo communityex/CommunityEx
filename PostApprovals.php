@@ -42,6 +42,8 @@ final class PostApprovals {
         updateTopic($topic);
         query('INSERT INTO alerts(user,post) SELECT user,? FROM follows WHERE topic=? AND user!=?',[$post,$topic,$author]);
         if ($board!==null) query('INSERT INTO alerts(user,post) SELECT user,? FROM board_follows WHERE board=? AND user!=?',[$post,$board,$author]);
+        // A held post reaches this point only after an administrator publishes it.
+        if (function_exists('addonPublished')) addonPublished($post,$board!==null);
     }
 
     // A digest may have advanced past this ID while the post was held. Reopen

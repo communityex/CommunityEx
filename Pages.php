@@ -83,6 +83,7 @@ function homePage(): void {
     if ($sidebar!=='') echo '<div class="columns">';
     ?><div class="stack"><?php
     if ($midnight && !$sky) featureBanner();
+    echo addonRender('home.top');
     if ($boards) boardList();
     else echo '<section class="card pad"><h2>'.($admin?'Set up your community':'No visible forums yet').'</h2><p>'.($admin?'Create a category and a discussion forum, or use the command-line importer before adding any forums.':'Check back later or sign in to see member areas.').'</p><a class="btn primary" href="?p='.($admin?'admin':'login').'">'.($admin?'Manage forums':'Sign in').'</a></section>';
     ?></div><?php if ($sidebar!=='') echo $sidebar.'</div>';
@@ -201,6 +202,7 @@ function discussion(int $id): void {
         }
     }
     titleBar($t['title'],$tools);
+    echo addonRender('topic.top',['topic'=>$t]);
     ?><p class="muted"><a href="?p=board&amp;id=<?=$b['id']?>"><?=esc($b['name'])?></a> · <?=ago($t['created'])?> · <?=number_format($t['views'])?> views <?=esc($t['tags'])?></p>
     <?php if ($staff && !$managed):?><details class="mod"><summary><?=cxHtml('Moderator tools')?></summary><div class="tools">
     <?php foreach (['locked'=>['Lock','Unlock'],'pinned'=>['Pin','Unpin'],'hidden'=>['Hide','Restore']] as $key=>$labels) echo actionBtn($key,$id,$labels[(int)(bool)$t[$key]]);
@@ -245,6 +247,7 @@ function discussion(int $id): void {
         <a class="muted" href="?p=jump&amp;id=<?=$pid?>">#<?=$offset+$idx+1?></a></div>
         <div class="body"><?=bodyHtml($p['body'],true)?></div>
         <?php renderAttachmentList('post',$files[$pid]??[]);
+        echo addonRender('post.footer',['post'=>$p]);
         if ($signatures && !$p['hidden'] && $p['signature']!==null) echo profileSignatureHtml($p['signature']);?>
         <div class="tools postbar">
         <?php foreach ($likes as $like) echo '<span class="badge">'.esc($like['label']).' '.$like['n'].'</span>';
@@ -328,6 +331,8 @@ function peoplePage(string $route,int $id): void {
         $count=value("SELECT COUNT(*) FROM posts p JOIN topics t ON t.id=p.topic WHERE p.author=? AND p.hidden=0 AND t.hidden=0 AND t.board IN ($scope)",[$id]);
         echo '<section class="card pad narrow"><div class="row">'.avatar($u['name'],$id).'<h1>'.esc($u['name']).'</h1></div>';
         echo '<p class="muted">'.(cxLocale()==='en'?esc(ucfirst($u['role'])):cxHtml($u['role'])).(privacyShowStats($id)?' · '.cxHtml('Joined').' '.siteDate(cxLocale()==='en'?'F Y':'m/Y',$u['joined']).' · '.number_format($count).' '.cxHtml('posts'):'').'</p><p class="body">'.esc($u['bio']).'</p>';
+        if ($u['listed'] && !$u['blocked'])
+            echo addonRender('member.top',['profile'=>array_intersect_key($u,array_flip(['id','name','role','bio']))]);
         if ($u['listed'] && !$u['blocked'] && profileSignatureEnabled()) {
             $identity=profileIdentity($id);
             if ($identity['signature_visible']) echo profileSignatureHtml($identity['signature']);

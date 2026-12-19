@@ -60,6 +60,11 @@ function installStorageBudgets(PDO $db): void {
 function storageBudget(): array {
     $row=one('SELECT *,database_bytes+folder_bytes+gallery_bytes AS used FROM storage_budget WHERE id=1');
     ensure($row,'Storage accounting is unavailable. Contact an administrator.',503);
+    if (setting('chat_audio_schema')==='1') {
+        $voice=(int)value('SELECT COALESCE(SUM(stored_bytes),0) FROM chat_audio');
+        $row['used']+=$voice;
+        $row['database_bytes']+=$voice;
+    }
     return $row;
 }
 

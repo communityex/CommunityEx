@@ -44,7 +44,8 @@ SiteControls.sql SocialLogin.php Source.php StatusImport.php Statuses.php Status
 StorageBudgets.php StripeBilling.php StripeBillingEvents.php StripeCheckout.php Subscriptions.php
 ThemeBackup.php ThemeImport.php ThemePalette.php Themes.php Themes.sql TimedBans.sql Traffic.php
 TwoStep.php UploadTypes.php Views.php admin.css app.js console.php editor.css editor.js gallery.css
-gallery.js landscape.svg mark.svg panels.css schema.sql tests.php theme-studio.css theme-studio.js
+gallery.js chat.js chat.css Chat.php ChatSchema.php ChatViews.php VoiceNotes.php TurnRelay.php VoiceCalls.php
+voice-notes.js turn-relay.js voice-calls.js Addons.php addons.css landscape.svg mark.svg panels.css schema.sql tests.php theme-studio.css theme-studio.js
 theme.css
 FILES;
     foreach (preg_split('/\s+/',trim($files)) as $name) {

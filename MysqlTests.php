@@ -454,6 +454,8 @@ function sqlTestForum(string $base,#[SensitiveParameter] string $password): void
     sqlTestAttachments($owner,$guest,$board);
     sqlTestWriters($owner,$guest);
     sqlTestSocialStorage();
+    require_once __DIR__.'/ChatHttpTests.php';
+    chatHttpTests($owner,$guest);
     $owner->action('admin-lock');
     $owner->request('?p=settings');
     check(str_contains($owner->request('?p=admin'),'admin-unlock'),'admin area locked independently');

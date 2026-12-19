@@ -64,6 +64,7 @@ final class PrivacyErasure {
     }
 
     private static function report(array $case): array {
+        require_once __DIR__.'/Chat.php';
         $uid=$case['user'];
         $kept=[];
         foreach ([
@@ -76,7 +77,8 @@ final class PrivacyErasure {
         ] as $item=>$from) $kept[$item]=(int)value("SELECT COUNT(*) FROM $from",[$uid]);
         return [
             'case_id'=>$case['id'],'case_revision'=>$case['revision'],'account_id'=>$uid,'account_version'=>$case['version'],
-            'operation'=>'Replace account identity, clear contact and profile fields, block sign-in and revoke sessions.',
+            'operation'=>'Replace account identity, clear chat data, contact and profile fields, block sign-in and revoke sessions.',
+            'chat_reset'=>chatErasureSummary($uid)['counts'],
             'profile_reset'=>[
                 'signatures'=>(int)value("SELECT count(*) FROM profile_identity WHERE member=? AND signature<>''",[$uid]),
                 'uploaded_avatars'=>(int)value('SELECT count(*) FROM profile_identity WHERE member=? AND avatar_file IS NOT NULL',[$uid])
@@ -97,6 +99,7 @@ final class PrivacyErasure {
         // account version bump. Raw names, secrets and case text stay local.
         $context=hash_init('sha256');
         hash_update($context,serialize(['communityex-account-erasure-v1',$root,$case,$report]));
+        hash_update($context,chatErasureSummary($case['user'])['digest']);
         foreach ([
             'SELECT * FROM users WHERE id=?',
             'SELECT * FROM profile_identity WHERE member=?',
@@ -148,6 +151,8 @@ final class PrivacyErasure {
             clearProfileIdentity($uid);
             require_once __DIR__.'/SocialLogin.php';
             SocialLogin::forget($uid);
+            require_once __DIR__.'/Chat.php';
+            chatForget($uid);
             query('DELETE FROM settings WHERE name=?',['blog_intro_'.$uid]);
             foreach (['topics','replies','edits','downloads'] as $kind) query('DELETE FROM settings WHERE name=?',["review_{$kind}_member_$uid"]);
             foreach (['activation_requests','recovery_codes','two_step','download_follows'] as $table)
