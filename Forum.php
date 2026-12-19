@@ -211,6 +211,13 @@ try {
         if (in_array($_SERVER['REQUEST_METHOD'],['GET','HEAD'],true) && AdminSession::promptFor($route)) AdminSession::prompt();
         maintenanceGate($route);
     }
+    if (in_array($route,['oauth-continue','oauth-return'],true)) {
+        ensure($_SERVER['REQUEST_METHOD']==='GET' && $requestPath==='','Not available.',405);
+        header('Referrer-Policy: no-referrer');
+        if ($route==='oauth-continue') SocialLogin::proceed();
+        $action='login';
+        redirectTo(SocialLogin::callback());
+    }
     $id=(int)param('id','0');
     $page=min(1000000,max(1,(int)param('page','1')));
     $offset=($page-1)*PAGE;
@@ -236,8 +243,15 @@ try {
             if ($action==='register') throttle('signup:'.$remote,6,3600);
             if ($action==='register') ensure(setting('registration')==='open','Registration is closed.',403);
             requireChallenge($action);
+            if ($action==='login' && isset($_POST['identity_login']))
+                redirectTo(SocialLogin::begin(field('identity_login',16),'login'));
             redirectTo(authenticate($action));
         }
+        if ($action==='social-register') {
+            throttle('social-register:'.$remote,12,600);
+            redirectTo(SocialLogin::begin(field('provider',16),'register'));
+        }
+        if ($action==='social-link' || $action==='social-unlink') redirectTo(SocialLogin::manage($action,$remote));
         if ($action==='activate' || $action==='activate-confirm') redirectTo(activationAction($action));
         if ($action==='confirm' || $action==='second') {
             throttle('confirm:'.$remote,15,300);

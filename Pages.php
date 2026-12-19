@@ -283,11 +283,17 @@ function authPage(string $route): void {
         echo '<p class="notice">Moved here from another forum? '.$advice.' '.$help.'</p>';
     }
     if (!$new) echo privacyCollectionNotice();
+    $hint=$new?SocialLogin::signupHint():null;
+    if ($new) SocialLogin::choices(true);
     echo form($route);
+    if ($hint) {
+        echo '<input type="hidden" name="social_finish" value="1"><p class="notice">Connected to '.esc(ProviderClient::NAMES[$hint['provider']]).
+            '. Complete registration with a community passphrase. If you already have an account, sign in and connect the provider in Account settings.</p>';
+    }
     if ($new) echo SignupPolicies::form();
     if ($new) echo input('name','Display name','','text',40);
     $mode=$new?'email':loginIdentityMode();
-    if ($mode==='email') echo input('email','Email address','','email',254);
+    if ($mode==='email') echo input('email','Email address',$hint['email']??'','email',254);
     else echo '<label>'.cxHtml(loginIdentityChoices()[$mode]).
         '<input type="text" name="email" maxlength="254" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>';
     ?><label><?=cxHtml('Password')?><input name="password" type="password" <?=$new?'minlength="15" ':''?>maxlength="512" autocomplete="<?=$new?'new':'current'?>-password" required></label>
@@ -298,7 +304,7 @@ function authPage(string $route): void {
     echo challengeMarkup($route);
     if (!$new && param('next')==='reply') echo '<input type="hidden" name="reply" value="'.(int)param('id').'"><input type="hidden" name="page" value="'.max(1,(int)param('page')).'">';
     if (!$new && param('next')==='new') echo '<input type="hidden" name="new" value="'.(int)param('id').'">';
-    ?><button class="primary"><?=cxHtml($new?'Create account':'Sign in')?></button></form>
+    ?><button class="primary"><?=cxHtml($new?'Create account':'Sign in')?></button><?php if (!$new) SocialLogin::choices(false);?></form>
     <?php if ($new) echo '<p>'.cxHtml('Already registered?').' <a href="?p=login">'.cxHtml('Sign in').'</a></p>';
     elseif ($open) echo '<p>'.cxHtml('New here?').' <a href="?p=register">'.cxHtml('Create an account').'</a></p>';
     echo '</div>';
@@ -310,6 +316,7 @@ function peoplePage(string $route,int $id): void {
         echo '<div class="stack narrow"><section class="card pad"><h1>'.cxHtml('Account settings').'</h1>'.form('profile');
         echo '<label>'.cxHtml('About me').'<textarea name="bio" maxlength="1000" rows="5">'.esc($me['bio']).'</textarea></label>'.box('listed','Show my profile in the member directory',(bool)$me['listed']).'<button class="primary">'.cxHtml('Save changes').'</button></form></section>';
         profileIdentityControls();
+        SocialLogin::memberPanel();
         echo '<section class="card pad"><h2>'.cxHtml('Change password').'</h2>'.form('password').input('current','Current password','','password',512).input('password','New password (15 or more characters)','','password',512).'<button class="primary">'.cxHtml('Change and sign out').'</button></form></section>';
         echo '<section class="card pad"><h2>'.cxHtml('Privacy').'</h2>'.privacyFooter().'</section>';
         twoStepSettings();

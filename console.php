@@ -119,6 +119,7 @@ CommunityEx • PHP forum software
   abuse-refresh                   Update enabled registration network lists
   check                           Run database consistency checks
   backup FILE                     Create a new SQLite snapshot
+  social-setup                    Prepare optional sign-in provider storage
   activation-mail                 Process imported account activation requests
   recover-email ID                Assign CX_VERIFIED_EMAIL to an import missing an address
   password ID                     Reset a verified account using CX_PASSWORD
@@ -134,6 +135,12 @@ TXT;
     }
     $db=connect();
     switch ($cmd) {
+        case 'social-setup':
+            ensure(count($args)===2,'Use social-setup without arguments.');
+            require_once __DIR__.'/SocialLogin.php';
+            SocialLogin::install();
+            echo "External sign-in storage ready. Enable configured providers under General settings.\n";
+            break;
         case 'abuse-refresh':
             ensure(count($args)===2,'Use abuse-refresh without arguments.');
             require_once __DIR__.'/SignupNetworks.php';

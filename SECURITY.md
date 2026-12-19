@@ -1,6 +1,6 @@
 # Security and deployment
 
-CommunityEx 0.3.12 is an early self-hosted release using schema 20. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
+CommunityEx 0.3.13 is an early self-hosted release using schema 20. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
 
 ## Deployment boundaries
 
@@ -192,3 +192,7 @@ Treat the optional [Commerce history](COMMERCE-IMPORT.md) and its backups as pri
 ## Reporting
 
 Please keep vulnerability reports and reproduction details private. Use the repository’s private security reporting channel if enabled. Do not include live data, credentials or member information.
+
+## Optional sign-in providers
+
+[Social sign-in](SOCIAL-LOGIN.md) is off by default. Register distinct callback URLs, use strict HTTPS, suppress callback query strings in logs, and restrict the PHP environment and outbound access. Review consent, retention and account recovery. Revoke the application at the provider if it is compromised. Keep an independent password login for administrators.

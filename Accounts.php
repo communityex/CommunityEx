@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/PublishingLimits.php';
 require_once __DIR__.'/SignupGuard.php';
+require_once __DIR__.'/SocialLogin.php';
 require_once __DIR__.'/SignupNetworks.php';
 require_once __DIR__.'/SignupPolicies.php';
 require_once __DIR__.'/TwoStep.php';
@@ -86,20 +87,25 @@ function registerMember(string $email,#[SensitiveParameter] string $password,?ca
     $code=$method==='email'?(string)random_int(10000000,99999999):null;
     // SQLite may reuse a deleted integer ID. Bind each manual decision to this application.
     $digest=$code?password_hash($code,PASSWORD_ARGON2ID):($method==='review'?bin2hex(random_bytes(32)):null);
-    $id=atomic(function() use($method,$details,&$digest) {
+    $identity=SocialLogin::signupProof();
+    $id=atomic(function() use($method,$details,&$digest,$identity) {
         ensure(setting('registration')==='open' && activationMode()===$method,cxText('Registration settings changed. Try again.'),403);
         query('DELETE FROM registration_requests WHERE expires<=?',[time()]);
         $receipt=SignupPolicies::validate();
         if ($method==='direct') {
             $uid=makeMember($details);
             SignupPolicies::record($uid,$receipt);
+            if ($identity) SocialLogin::save($identity,$uid,null);
             return $uid;
         }
         $digest=SignupPolicies::wrap($digest,$receipt);
         ensure(!value('SELECT 1 FROM users WHERE name=? OR email=?',[$details['name'],$details['email']]),cxText('Name or email unavailable.'));
         if ($method==='review') ensure(!value("SELECT 1 FROM registration_requests WHERE method='review' AND (name=? COLLATE NOCASE OR email=? COLLATE NOCASE)",[$details['name'],$details['email']]),cxText('An application is already pending.'));
-        return add('registration_requests',$details+['method'=>$method,'digest'=>$digest,'created'=>time(),'expires'=>time()+($method==='email'?900:604800)]);
+        $request=add('registration_requests',$details+['method'=>$method,'digest'=>$digest,'created'=>time(),'expires'=>time()+($method==='email'?900:604800)]);
+        if ($identity) SocialLogin::save($identity,null,$request);
+        return $request;
     });
+    unset($_SESSION['social_signup']);
     if ($method==='direct') {
         sessionFor(one('SELECT * FROM users WHERE id=?',[$id]));
         return '';
@@ -130,6 +136,7 @@ function confirmSignup(): string {
         }
         $id=makeMember($row);
         SignupPolicies::record($id,$receipt);
+        SocialLogin::activate((int)$row['id'],$id);
         query('DELETE FROM registration_requests WHERE email=?',[$row['email']]);
         return $id;
     });
@@ -195,7 +202,9 @@ function registrationAdmin(string $action,int $id): string {
         if ($action==='approve-signup') {
             ensure(setting('registration')==='open' && activationMode()==='review','Manual registration is closed.',403);
             [, $receipt]=SignupPolicies::unwrap($row['digest']);
-            SignupPolicies::record(makeMember($row),$receipt);
+            $uid=makeMember($row);
+            SignupPolicies::record($uid,$receipt);
+            SocialLogin::activate($id,$uid);
         }
         query('DELETE FROM registration_requests WHERE id=?',[$id]);
         audit(member(),"$action #$id");

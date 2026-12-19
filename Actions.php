@@ -53,6 +53,10 @@ function authenticate(string $action): string {
         // Rehashing doesn't change the minimum length for an existing account.
         query('UPDATE users SET password=? WHERE id=? AND version=?',[password_hash($password,PASSWORD_ARGON2ID),$user['id'],$user['version']]);
     }
+    return completeCommunityLogin($user,$next);
+}
+// Password and provider sign-ins share session rotation and second-factor checks.
+function completeCommunityLogin(array $user,string $next): string {
     if (value('SELECT 1 FROM two_step WHERE user=?',[$user['id']])) {
         sessionFor(null);
         $_SESSION['second']=['uid'=>$user['id'],'version'=>$user['version'],'expires'=>time()+300,'next'=>$next];

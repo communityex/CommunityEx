@@ -1,4 +1,4 @@
-# CommunityEx 0.3.12 administrator guide
+# CommunityEx 0.3.13 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
@@ -26,7 +26,7 @@ The administrator controls community settings in the browser. The server operato
 - For browser setup, run `php console.php setup-web` instead. Open `?p=setup`, enter the single-use key within 30 minutes and finish the database and owner form within 15 minutes. Supply the database password in that form. Keep the key and passwords out of URLs and logs.
 - For a migration, use an owner email distinct from imported addresses and leave the installation empty.
 
-**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Version 0.3.12 keeps schema 20 for all four database engines in 0.3.7 through 0.3.11. SQLite sites on 0.3.5 and 0.3.6 also use schema 20. The first connection to an older database can migrate it, including a connection made by `check`. Drain traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php build` and `php console.php check`. Skip setup and import.
+**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Version 0.3.13 keeps schema 20 for all four database engines in 0.3.7 through 0.3.12. SQLite sites on 0.3.5 and 0.3.6 also use schema 20. The first connection to an older database can migrate it, including a connection made by `check`. Drain traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php build` and `php console.php check`. Skip setup and import.
 
 **Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only.
 
@@ -126,6 +126,10 @@ Open **Moderation → Publishing approvals** and choose **Approval settings**. N
 ### Screen registrations by IP address
 
 Under **Configuration → Registration & spam**, optionally enable the [registration IP lists](ABUSE-LISTS.md). Both start off. The operator can provide `CX_DATA/signup-deny.txt` or schedule Spamhaus DROP updates. Verify the client address behind any proxy, save your choices and review the list status and refusal counts. Exceptions apply only to the two lists. Sign-in, site-wide IP blocks and the general spam filter retain their own settings.
+
+## Social registration and sign-in
+
+Back up your installation. Run `php console.php social-setup` and follow the [sign-in guide](SOCIAL-LOGIN.md) to set the HTTPS callback addresses and [provider credentials](PROVIDERS.md). Use **General settings → Social sign-in** to choose Google, Facebook or GitHub. The separate sharing controls below do not enable login. Existing members can connect or disconnect a provider with a local password in **Account settings**. New members complete your usual signup process.
 
 ## Social links and sharing
 

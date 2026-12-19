@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.12** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.13** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 When changing [interface translations](LANGUAGES.md), keep catalog columns aligned with `UiLanguage::NAMES` and preserve interpolation tokens. Run `php tests.php` to check each picker choice, regional matching, translated editor labels and the unchanged member content. The regional identifier `pt-BR` must survive both the cookie and the HTML language attribute.
 
@@ -154,3 +154,9 @@ Run the HTTP cases in `MysqlTests.php` on each engine. Verify successful topics 
 ## Social sharing
 
 See [Seo.php](Seo.php) and [SeoTests.php](SeoTests.php). Keep preview metadata and sharing links behind the same guest visibility checks. Derive links from the configured HTTPS site address. A member session, request host or private upload must never supply a preview URL. Test a public installation with sharing on, then restrict the source and verify that both links and metadata disappear.
+
+## Optional sign-in providers
+
+[SocialLogin.php](SocialLogin.php) binds the browser session, flow purpose, current account version and provider to a single-use callback. [ProviderClient.php](ProviderClient.php) uses fixed HTTPS endpoints. The application keys identities to the provider, client ID and subject. Never substitute an email match. Keep network requests outside database transactions. Pending associations use foreign keys and move into the new member account within the activation transaction.
+
+Run `php ProviderClientTests.php` and `php SocialLoginTests.php` against the release sources. Both use offline fixtures. Run the four database checks and the [provider sandbox checklist](SOCIAL-LOGIN.md) before deployment.

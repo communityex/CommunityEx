@@ -453,9 +453,38 @@ function sqlTestForum(string $base,#[SensitiveParameter] string $password): void
     sqlTestOrders($owner,$reader,$guest);
     sqlTestAttachments($owner,$guest,$board);
     sqlTestWriters($owner,$guest);
+    sqlTestSocialStorage();
     $owner->action('admin-lock');
     $owner->request('?p=settings');
     check(str_contains($owner->request('?p=admin'),'admin-unlock'),'admin area locked independently');
+}
+
+function sqlTestSocialStorage(): void {
+    require_once __DIR__.'/SocialLogin.php';
+    SocialLogin::install();
+    SocialLogin::install();
+    check(setting('social_schema')==='1' && setting('social_providers')==='','optional sign-in setup is repeatable and leaves providers off');
+    $uid=(int)value("SELECT id FROM users WHERE name='Journalist'");
+    $pending=['name'=>'Pending identity','email'=>'pending-identity@example.test','password'=>passwordFor(bin2hex(random_bytes(25))),
+        'method'=>'review','digest'=>bin2hex(random_bytes(32)),'created'=>time(),'expires'=>time()+500];
+    $key=bin2hex(random_bytes(32));
+    $insert=static function(int $request) use ($key) {
+        query('INSERT INTO social_accounts(identity_key,provider,owner_id,request_id,linked_at) VALUES(?,?,?,?,?)',
+            [$key,'github',null,$request,time()]);
+    };
+    $id=add('registration_requests',$pending);
+    $insert($id);
+    query('DELETE FROM registration_requests WHERE id=?',[$id]);
+    check(!value('SELECT 1 FROM social_accounts WHERE identity_key=?',[$key]),'rejected registrations release the provider identity');
+    $id=add('registration_requests',$pending);
+    $insert($id);
+    atomic(static function()use($id,$uid){
+        SocialLogin::activate($id,$uid);
+        query('DELETE FROM registration_requests WHERE id=?',[$id]);
+    });
+    check((int)value('SELECT owner_id FROM social_accounts WHERE identity_key=? AND request_id IS NULL',[$key])===$uid,'activation moves the identity before request cleanup');
+    SocialLogin::forget($uid);
+    check(!value('SELECT 1 FROM social_accounts WHERE identity_key=?',[$key]),'erasure detaches provider access');
 }
 
 function sqlTestRun(bool $sqlite): void {
