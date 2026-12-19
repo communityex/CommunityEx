@@ -20,6 +20,12 @@ function feedbackSourceText(string $input,int $limit,array &$notes,bool $downloa
     return mb_substr($text,0,$limit);
 }
 
+function importedReviewByline(mixed $byline,?string $name,bool $usesMember=false): bool {
+    if (!$name || preg_match('/^(?:guest|anonymous|deleted user|anonymous user)$/iD',$name)) return false;
+    if ($usesMember && ($byline===null || $byline==='')) return true;
+    return $byline===$name;
+}
+
 function stageImportedFeedback(): array {
     global $db;
     ensure($db->inTransaction(),'Stage feedback inside the import transaction.',500);
@@ -61,11 +67,14 @@ function stageImportedFeedback(): array {
         $anonymous=$get($prefix.'is_anon');
         $user=null;
         if (($anonymous==='0' || $anonymous==='') && preg_match('/^[1-9][0-9]*$/D',$get($prefix.'mid'))) {
-            $user=value("SELECT u.id FROM legacy l JOIN users u ON u.id=l.local_id
-                WHERE l.kind='members' AND l.source_id=? AND u.id<>1",[$get($prefix.'mid')])?:null;
+            $matched=one("SELECT u.id,u.name FROM legacy l JOIN users u ON u.id=l.local_id
+                WHERE l.kind='members' AND l.source_id=?",[$get($prefix.'mid')]);
+            $named=$review && $anonymous==='' && importedReviewByline($data['review_author_name']??null,
+                $matched['name']??null,($data['review_member_byline']??false)===true);
+            if ($named) $anonymous='0';
+            if ($matched && ($matched['id']!==1 || $named)) $user=$matched['id'];
         }
-        // Several export versions omit the anonymity flag. Keep the mapping
-        // privately in that case, without displaying a name or profile link.
+        // Missing flags without a verified public byline remain anonymous.
         if (!$user || $anonymous!=='0') $counts['unattributed']++;
         $rawState=$get($dataset==='downloads_comments'?'comment_open':$prefix.'approved');
         $state=filter_var($rawState,FILTER_VALIDATE_INT);
@@ -257,17 +266,22 @@ function feedbackAction(string $action,int $id,int $uid): string {
 
 function feedbackEntry(array $item): void {
     $author=$item['anonymous']?cxHtml('Anonymous'):personLink($item);
-    echo '<div class="row"><strong>'.$author.'</strong>';
+    echo '<div class="row feedback-meta"><strong>'.$author.'</strong>';
     if ($item['created']) echo '<small>'.ago($item['created']).'</small>';
     if ($item['kind']==='review') {
-        echo '<span class="badge">'.($item['rating']?cxHtml('{n} out of 5 stars',['n'=>$item['rating']]):cxHtml('Unrated review')).'</span>';
+        $stars=max(0,min(5,(int)$item['rating']));
+        if ($stars) echo '<span class="feedback-stars" role="img" aria-label="'.cxHtml('{n} out of 5 stars',['n'=>$stars]).'">'.
+            str_repeat('★',$stars).str_repeat('☆',5-$stars).'</span>';
+        else echo '<span class="badge">'.cxHtml('Unrated review').'</span>';
         if ($item['version']!=='') echo '<small>'.cxHtml('Version').' '.esc($item['version']).'</small>';
     }
     echo '</div>';
     $plainEvent=$item['source_id'] && !empty($item['event']);
-    if ($item['body']!=='') echo '<div class="body">'.($plainEvent?esc($item['body']):bodyHtml($item['body'])).'</div>';
-    if ($item['response']!=='') echo '<blockquote class="body"><strong>'.cxHtml('Response from the download author').'</strong><div>'.
-        bodyHtml($item['response']).'</div></blockquote>';
+    $download=!empty($item['download']);
+    if ($item['body']!=='') echo '<div class="body'.($download?' feedback-text':'').'">'.
+        ($plainEvent?esc($item['body']):bodyHtml($item['body'],paragraphs:$download)).'</div>';
+    if ($item['response']!=='') echo '<blockquote class="body feedback-text feedback-reply"><strong>'.cxHtml('Response from the download author').'</strong>'.
+        bodyHtml($item['response'],paragraphs:true).'</blockquote>';
 }
 
 function feedbackPanel(string $type,int $id): void {
@@ -303,7 +317,7 @@ function feedbackPanel(string $type,int $id): void {
     if (!$stats['total']) echo '<p class="muted">'.cxHtml('No feedback has been published yet.').'</p>';
     foreach (query("SELECT f.*,u.name username FROM feedback f LEFT JOIN users u ON u.id=f.author
         WHERE $where ORDER BY f.created DESC,f.id DESC LIMIT ".PAGE." OFFSET $offset",[$id]) as $item) {
-        echo '<article class="stack" id="feedback-'.$item['id'].'">';
+        echo '<article class="stack'.($download?' feedback-entry':'').'" id="feedback-'.$item['id'].'">';
         feedbackEntry($item);
         echo '</article>';
     }

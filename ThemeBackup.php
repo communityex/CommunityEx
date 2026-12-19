@@ -99,6 +99,65 @@ final class ThemeBackup {
             elseif (is_string($key)) self::collect($values,$key,$v,$mode);
         }
     }
+    // Some custom designs package their artwork in named CSS variables and
+    // their support links in the header. Recover data only. Never install the
+    // stylesheet, HTML, template code, event handlers or remote assets.
+    private static function customDesign(string $css,string $header,bool $dark): array {
+        $out=[];$fields=[];$colors=[];
+        if (strlen($css)<=4194304 && !str_contains($css,'<?')) {
+            $css=preg_replace('~/\*.*?\*/~s','',$css)??'';
+            foreach (explode(';',$css) as $chunk) {
+                if (!preg_match('/--(?:[a-z0-9_]+-){0,4}(page|canvas|ink|surface|paper|title|copy|primary|link|accent|button|blue|orange)\s*:\s*(#[a-f0-9]{6})\s*$/iD',$chunk,$m)) continue;
+                $colors[strtolower($m[1])]??=$m[2];
+            }
+            // Reading a data URI from a precise property excludes tile icons,
+            // arbitrary background URLs and external resources.
+            if (preg_match_all('~--(?:[a-z0-9_]+-){0,4}(logo|wordmark|banner|hero|art)\s*:\s*url\(\s*(["\']?)(data:image/(?:png|jpeg|gif|webp|svg\+xml);base64,[a-z0-9+/=]++)\2\s*\)\s*(?=[;}])~i',$css,$matches,PREG_SET_ORDER)) {
+                foreach (array_slice($matches,0,12) as $m) {
+                    $key=in_array(strtolower($m[1]),['logo','wordmark'],true)?'logo':'banner';
+                    if (isset($out[$key]) || strlen($m[3])>2800000) continue;
+                    try {$out[$key]=artwork($m[3]);}
+                    catch (Problem) {continue;}
+                }
+            }
+            // Only map clearly contrasting surfaces. Color names alone are
+            // ambiguous across light and dark custom palettes.
+            $base=$colors['page']??$colors['canvas']??($dark?($colors['ink']??null):null);
+            $paper=$colors['surface']??$colors['paper']??null;
+            $ink=$colors['copy']??$colors['title']??null;
+            $accent=$colors['link']??$colors['accent']??$colors['blue']??null;
+            $button=$colors['button']??$colors['orange']??$colors['primary']??null;
+            if ($base && $paper && $ink && $accent && $button && ($out || isset($colors['page'])))
+                $out['colors']=compact('base','paper','ink','accent','button');
+        }
+        if ($header==='' || strlen($header)>262144 || str_contains($header,'<?')) return $out;
+        $header=preg_replace('~<!--.*?-->|<(style|script|template|noscript)\b[^>]*>.*?</\1\s*>~is','',$header)??'';
+        if (stripos($header,'<a')===false || !class_exists(DOMDocument::class)) return $out;
+        $doc=new DOMDocument();
+        if (!@$doc->loadHTML('<meta charset="utf-8">'.$header,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING)) return $out;
+        $links=[];
+        foreach ($doc->getElementsByTagName('a') as $anchor) {
+            $url=trim($anchor->getAttribute('href'));
+            $title=trim(preg_replace('/[\p{Z}\p{C}\p{So}]+/u',' ',$anchor->textContent)??'');
+            if ($title==='' || mb_strlen($title)>90 || strlen($url)>350 ||
+                !str_starts_with($url,'https://') || !filter_var($url,FILTER_VALIDATE_URL) ||
+                preg_match('/[\\\\\s@?#]/',$url) || parse_url($url,PHP_URL_USER)!==null) continue;
+            if (preg_match('/\b(?:donat(?:e|ion|ions)|contribute|help fund|support us)\b/iu',$title)) {
+                if (preg_match('/\b(?:annual|annually|yearly|recurring|monthly)\b/iu',$title)) $fields['annual_url']??=$url;
+                elseif (preg_match('/\b(?:once|lifetime|one[- ]time)\b/iu',$title)) $fields['support_url']??=$url;
+                else $fields['support']??=$title;
+            } elseif (mb_strlen($title)<=30 && in_array(parse_url($url,PHP_URL_PATH),['/',null,''],true)) $links[$url]=$title;
+        }
+        if (!empty($fields['support']) && (!empty($fields['support_url']) || !empty($fields['annual_url']))) {
+            foreach (array_slice($links,0,2,true) as $url=>$title) {
+                $field=isset($fields['product'])?'second':'product';
+                $fields[$field]=$title;$fields[$field.'_url']=$url;
+            }
+            $out['fields']=$fields;
+        }
+        return $out;
+    }
+
     private static function paths(array $map): array {
         $paths=[];
         foreach (['front','front-dark','mobile','mobile-dark'] as $variant) {
@@ -151,7 +210,13 @@ final class ThemeBackup {
                     self::options(self::map($r[$field]??null),$values);
                 $paths=self::paths(self::map($r['set_logo_data']??null));
                 $parent=self::number($r['set_parent_id']??null);
-                $this->sets[$id]=compact('name','values','parent','paths');
+                $custom=self::customDesign((string)($r['set_custom_css']??''),(string)($r['set_custom_header']??''),($values['layout']??'')==='midnight');
+                if (isset($custom['colors'])) {
+                    $mode=($values['layout']??'')==='midnight'?'dark':'light';
+                    $values[$mode]=($values[$mode]??[])+$custom['colors'];
+                    unset($custom['colors']);
+                }
+                $this->sets[$id]=compact('name','values','parent','paths','custom');
             };
             if ($table===$prefix.'core_theme_settings_values') return function(array $r) {
                 $id=self::number($r['sv_id']??null);
@@ -278,8 +343,10 @@ final class ThemeBackup {
             foreach ($order as $type) if (isset($paths[$type]) && ($logo=self::logo($root,$paths[$type]))) break;
             if (!$logo) $this->report['logosUnavailable']++;
         } elseif ($paths) $this->report['logosNotRequested']++;
-        if (!$mapped && !$logo) {$this->report['unsupportedThemes']++;return null;}
-        return compact('palette','mapped','adjusted','layout','logo');
+        $custom=$this->sets[$id]['custom']??[];
+        $logo??=$custom['logo']??null;
+        if (!$mapped && !$logo && !$custom) {$this->report['unsupportedThemes']++;return null;}
+        return compact('palette','mapped','adjusted','layout','logo')+$custom;
     }
     public function run(string $version,string $file,string $prefix,?string $directory,bool $apply): array {
         $root=$directory===null?null:self::logoRoot($directory);
@@ -356,8 +423,15 @@ final class ThemeBackup {
                     add('theme_fields',['theme'=>$local,'name'=>'art_banner','value'=>$design['banner']]);
                     add('theme_fields',['theme'=>$local,'name'=>'art_banner_key','value'=>substr(hash('sha256',$design['banner']),0,16)]);
                 }
+                foreach ($design['fields']??[] as $key=>$value)
+                    add('theme_fields',['theme'=>$local,'name'=>$key,'value'=>$value]);
                 if ($this->defaults===[$id]) {
                     $this->report['defaultName']=$name;
+                    $this->report['headerFields']=count($design['fields']??[]);
+                    $this->report['banner']=!empty($design['banner']);
+                    $this->report['linkHosts']=array_values(array_unique(array_map(
+                        static fn($url)=>parse_url($url,PHP_URL_HOST),
+                        array_filter($design['fields']??[],static fn($k)=>str_ends_with($k,'_url'),ARRAY_FILTER_USE_KEY))));
                     if ($activate) {
                         // Only a successful activation on an initial import
                         // retires the installer choices. Keep every design editable.

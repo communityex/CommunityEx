@@ -204,6 +204,7 @@ final class AdminImport {
             @rmdir($snapshot);
         }
         if (is_file($work.'/copy.tar.gz')) @unlink($work.'/copy.tar.gz');
+        if (is_file($work.'/copy.sql.gz')) @unlink($work.'/copy.sql.gz');
         if (is_file($work.'/copy.sql')) @unlink($work.'/copy.sql');
         @rmdir($work);
     }
@@ -244,10 +245,13 @@ final class AdminImport {
                 ensure(($_POST['confirm']??null)==='on','Confirm the private import after reviewing the preview.');
             } else {
                 $decision=$_POST['owner_choice']??'';
-                ensure(!empty($state['ownerConflict']) && in_array($decision,['separate','link'],true),
+                ensure(!empty($state['ownerConflict']) && in_array($decision,['separate','link','source'],true),
                     'Choose how to handle the matching account.');
-                ensure($decision!=='link' || !empty($state['ownerConflict']['id']),'This account cannot be linked.',409);
-                $options['owner']=$decision==='link';
+                ensure($decision==='separate' || !empty($state['ownerConflict']['id']),'This account cannot be linked.',409);
+                ensure($decision!=='source' || (!empty($options['complete']) && !empty($options['logins']) && !empty($options['staff'])),
+                    'Source sign-in requires a full migration with verified staff.',409);
+                $options['owner']=$decision!=='separate';
+                $options['source_owner']=$decision==='source';
             }
         } else {
             $options=['rights'=>($_POST['source_rights']??'')==='on',
@@ -256,6 +260,15 @@ final class AdminImport {
                 'directory'=>($_POST['directory_names']??'')==='on','feedback'=>($_POST['approved_feedback']??'')==='on','activate'=>($_POST['activate_theme']??'')==='on',
                 'youtube'=>($_POST['load_youtube']??'')==='on',
                 'events'=>($_POST['public_events']??'')==='on','themes'=>!isset($_POST['skip_themes'])];
+            if (($_POST['invision_full']??'')==='on') {
+                $options['complete']=true;
+                $options['readers']=($_POST['invision_readers']??'')==='on';
+                foreach (['navigation','directory','portraits','activate','events','themes','feedback','rights'] as $key)
+                    $options[$key]=true;
+                $options['packages']=($_POST['invision_packages']??'')==='on';
+                $options['logins']=($_POST['invision_accounts']??'')==='on';
+                $options['staff']=$options['logins'] && ($_POST['invision_staff']??'')==='on';
+            }
             $platform=field('platform',20);
             ensure($platform==='auto' || isset(self::PLATFORMS[$platform]),'Choose a supported forum platform.');
             $name=field('backup',100);
@@ -342,6 +355,14 @@ final class AdminImport {
             [$prefix,$databases]=$selection;
             if ($platform==='auto') $platform=$selection[2];
             $options=$job['options']??[];
+            if ($apply) ensure($options===($state['options']??[]),self::CHANGED,409);
+            if (!empty($options['source_owner'])) {
+                ensure(!empty($options['owner']) && !empty($options['complete']) && !empty($options['logins'])
+                    && !empty($options['staff']) && str_starts_with($platform,'invision'),
+                    'Choose an eligible source administrator first.',409);
+            }
+            if (!empty($options['complete']) && str_starts_with($platform,'invision'))
+                ensure(PHP_SAPI==='cli','Full migrations need the private import worker. Start the worker and retry.',409);
             $hints=$root!=='' || !empty($options['detect_root'])?new ImportMediaHints():null;
             $themes=null;
             $snapshot=$work.'/snapshot';
@@ -412,13 +433,13 @@ final class AdminImport {
                 if ($apply && $ownerConflict) ensure(isset($options['owner']) && $options['owner']===($state['options']['owner']??null),
                     'Choose what to do with the matching account and review the preview first.',409);
                 if ($apply) ensure(($state['extras']['owner']??null)===$owner,self::CHANGED,409);
-                $finish=static function() use($platform,$apply,$themes,$options,$owner,$invision,$state,$plan): array {
+                $finish=static function() use($platform,$apply,$themes,$options,$owner,$invision,$state,$plan,$work,$prefix,$inventory): array {
                     $copyLocal=!empty($options['copy_local']);
                     ensure(!$copyLocal || $plan,'No approved local libraries to copy. Select the original forum folder.',409);
                     $remote=ImportJobs::remotePlan($copyLocal?array_fill_keys(array_keys($plan),null):($options['remote']??[]));
                     if ($state) ensure(($state['extras']['remote']??[])===$remote,self::CHANGED,409);
                     $rights=$invision && !empty($options['rights'])?restoreImportedForumRights():null;
-                    $navigation=$invision && !empty($options['navigation'])?restoreImportedNavigation():null;
+                    $navigation=$invision && !empty($options['navigation'])?restoreImportedNavigation(!empty($options['packages'])):null;
                     $designs=$themes?->save(substr($platform,-1),$apply,!empty($options['activate']));
                     $public=str_starts_with($platform,'invision') && !empty($options['events'])?restorePublicCalendar():0;
                     $events=(int)value('SELECT COUNT(*) FROM events WHERE source_id IS NOT NULL');
@@ -444,7 +465,13 @@ final class AdminImport {
                         configure('imported_directory',$directory);
                         configure('imported_portraits',!empty($options['portraits']) && $directory!=='private'?'1':'0');
                     }
-                    return compact('designs','public','events','feedback','directory','owner','rights','navigation','remote');
+                    $modules=[];
+                    if ($invision && !empty($options['complete'])) {
+                        require_once __DIR__.'/InvisionMigration.php';
+                        $modules=InvisionMigration::run((int)substr($platform,-1),$work.'/copy.sql',$prefix,$inventory,$options,$owner);
+                        if ($apply) ensure($modules===($state['extras']['modules']??null),'The module results changed. Run a new preview.',409);
+                    }
+                    return compact('designs','public','events','feedback','directory','owner','rights','navigation','remote','modules');
                 };
                 $result=(new Migrator($owner['id']??null))->run($snapshot,!$apply,$guard,$finish);
             } catch (Throwable $error) {
@@ -506,7 +533,7 @@ function adminImportsPage(): void {
     <?php if ($ask): ?>
     <section class="card pad stack" id="review">
         <h2>Administrator email found in the backup</h2>
-        <p>No records have been saved. Your current email, password and administrator access will stay with this login.</p>
+        <p>No records have been saved. Your current email and administrator access will stay with this login.</p>
         <?php if (isset($match['id'])): ?>
             <p>The email matches <strong><?=esc($match['name'])?></strong> in the backup. Link the account only if it belongs to you.</p>
         <?php elseif (!empty($match['unsupported'])): ?>
@@ -524,7 +551,11 @@ function adminImportsPage(): void {
                 <small>Your installer profile stays as it is. The imported history stays with a separate account without a login or the duplicate email.</small>
                 <?php if (isset($match['id'])): ?>
                 <label class="check"><input type="radio" name="owner_choice" value="link" required>Link my account and history</label>
-                <small>Use the original display name and attach its posts, groups and private conversations to your administrator login.</small>
+                <small>Use the original display name and attach its posts, groups and private conversations. Keep your installer password.</small>
+                <?php if (!empty($state['options']['complete']) && !empty($state['options']['staff']) && !empty($state['options']['logins'])): ?>
+                <label class="check"><input type="radio" name="owner_choice" value="source" required>Link my history and use my original forum password</label>
+                <small>This replaces the installer password and ends your current session. It requires a verified unrestricted source administrator with a supported password. Choose it only if you can still sign in to that account.</small>
+                <?php endif;?>
                 <?php endif;?>
             </fieldset>
             <button class="primary">Preview this choice</button>
@@ -552,8 +583,16 @@ function adminImportsPage(): void {
     <p><?=esc(STORAGE[$kind])?> · <?=esc($copy['profile']??'Original folder')?> (<?=esc(strtoupper($copy['protocol']))?>) · <?=number_format($copy['paths'])?> files · <?=number_format($copy['expected_bytes'])?> known bytes · <?=number_format($copy['unresolved'])?> need review</p>
     <?php if ($copy['protocol']==='ftp'):?><strong>Plain FTP sends credentials and media without encryption.</strong><?php endif;?>
     <?php endforeach; endif;
-    if (!empty($extra['owner'])): ?>
-    <h3>Installer account</h3><p>Your existing login will become <strong><?=esc($extra['owner']['name'])?></strong> (source member #<?=(int)$extra['owner']['id']?>), including posts, groups and private conversations. Your password and administrator role stay unchanged.</p>
+    if (!empty($extra['modules'])): ?>
+    <h3>Full migration</h3>
+    <?php foreach ($extra['modules'] as $module=>$result): ?>
+    <p><strong><?=esc($module)?></strong> · <?=esc($result['status']==='review'?'Held for review':'Included')?>
+    <?php foreach ($result['counts'] as $name=>$count): if (!$count) continue; ?>
+        · <?=esc(str_replace('_',' ',$name))?> <?=number_format($count)?>
+    <?php endforeach;?></p>
+    <?php endforeach;endif;?>
+    <?php if (!empty($extra['owner'])): ?>
+    <h3>Installer account</h3><p>Your existing login will become <strong><?=esc($extra['owner']['name'])?></strong> (source member #<?=(int)$extra['owner']['id']?>), including posts, groups and private conversations. <?=!empty($state['options']['source_owner'])?'Your original forum password will replace the installer password. Sign in again after import.':'Your installer password and administrator role stay unchanged.'?></p>
     <?php elseif ($match): ?>
     <h3>Installer account</h3><p>The matching account and its history will remain separate from your administrator login.</p>
     <?php endif; if ($match): ?>
@@ -564,12 +603,13 @@ function adminImportsPage(): void {
     if (isset($extra['navigation'])): $nav=$extra['navigation'];?>
     <h3>Navigation and visibility</h3>
     <p><?=$nav['links']?> menu entries enabled · <?=$nav['pages']?> public pages · <?=$nav['categories']?> download categories with audience rules.
-    Verify public page contents before applying. File packages require a separate review in Download categories.</p>
+    Verify public page contents before applying. <?=!empty($state['options']['packages'])?'Verified signed-in groups can download eligible files.':'Packages stay restricted until reviewed.'?></p>
     <?php endif;
     if ($designs && ($designs['themes'] || $designs['unsupportedThemes'])): ?>
     <h3>Imported designs</h3>
     <p><?=number_format($designs['themes'])?> themes · <?=number_format($designs['logos'])?> logos · <?=number_format($designs['unsupportedThemes'])?> unsupported.
     <?=!empty($designs['activated'])?'New default is '.esc($designs['defaultName']).'. Other designs stay in Administration → Themes until you offer them to members.':'Review private designs under Themes.'?></p>
+    <?php if (!empty($designs['linkHosts'])): ?><p>Imported header links · <?=esc(implode(', ',$designs['linkHosts']))?></p><?php endif;?>
     <?php endif; if (!empty($extra['events'])): ?>
     <?php if (!empty($state['options']['youtube'])): ?><p>Click-to-load YouTube players will be enabled site-wide.</p><?php endif; ?>
     <h3>Calendar</h3><p><?=number_format($extra['public'])?> public events · <?=number_format($extra['events']-$extra['public'])?> administrator drafts.</p>
@@ -675,6 +715,17 @@ function adminImportsPage(): void {
     <?php if (!$roots):?><small>To approve a parent folder, set <code>CX_FORUM_ROOT</code> or add it to <code>forum-roots.json</code> in the private data folder.</small><?php endif;?>
     </div>
     <?php $local=getenv('CX_LOCAL_ONLY')==='1'; ?>
+    <fieldset class="stack"><legend>Invision 4 and 5 migration</legend>
+    <?=box('invision_full','Import the complete community in one job',!empty($state['options']['complete']))?>
+    <small>Includes supported modules, history, menus, permissions, theme, calendars, feedback, names and portraits. A public store can reopen with eligible products and new subscription offers. Check the preview counts. Checkout requires your own gateway. Existing subscriptions and keys stay out.</small>
+    <?=box('invision_packages','Allow signed-in groups with matching source permissions to download free files',!empty($state['options']['packages']))?>
+    <?=box('invision_readers','Import matched download history for administrators and retain new member downloads beyond 30 days',!empty($state['options']['readers']))?>
+    <small>Guests remain anonymous. Without this option the import keeps daily totals and new member history expires after 30 days.</small>
+    <?=box('invision_accounts','Keep eligible member sign-ins from this trusted backup',!empty($state['options']['logins']))?>
+    <small>This stores a second copy of supported password hashes. Use only your own trusted backup. Password changes will not sync. Restricted accounts stay locked.</small>
+    <?=box('invision_staff','Also restore verified unrestricted administrator and moderator group roles',!empty($state['options']['staff']))?>
+    <small>These three choices only apply to a full import. Staff access requires sign-in migration. You can choose how to handle a matching installer account after validation.</small>
+    </fieldset>
     <details id="advanced-import"><summary>Advanced settings</summary>
     <div class="stack">
     <?=input('prefix','Custom table prefix',$state['prefix']??'','text',64,false)?>

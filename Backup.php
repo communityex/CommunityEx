@@ -9,6 +9,12 @@ require_once __DIR__.'/InvisionGroupLimits.php';
  */
 final class Backup {
     private array $words=[];
+    private string $policy='';
+    public static function privacyText(string $raw): string {
+        if ($raw==='' || strlen($raw)>500000 || preg_match('~<\?|\{\{|\{%|\{\$|\{(?:template|expression|include|plugin)\b~i',$raw)) return '';
+        $text=importedDownloadText($raw,false);
+        return mb_strlen($text)<=100000?$text:'';
+    }
     private array $groups=[];
     private array $polls=[];
     private array $report=[];
@@ -63,6 +69,9 @@ final class Backup {
     private function setup(): void {
         $lang=(int)(getenv('CX_LANGUAGE_ID')?:$this->s->all('SELECT lang_id FROM core_sys_lang_words GROUP BY lang_id ORDER BY count(*) DESC LIMIT 1')->fetchColumn());
         foreach ($this->s->all("SELECT word_key,word_default,word_custom FROM core_sys_lang_words WHERE lang_id='$lang'") as $row) {
+            if ($row['word_key']==='privacy_text_value' && $this->s->hasInternalPolicy()) {
+                $this->policy=self::privacyText(($row['word_custom']??'')!==''?$row['word_custom']:($row['word_default']??''));
+            }
             if (!preg_match('/^(forums_forum_|downloads_category_|core_group_|reaction_|core_reaction_|calendar_calendar_|nexus_package_[0-9]+$|menu_item_[0-9]+$)/',$row['word_key'])) continue;
             // Editor markup can leave a visually empty override, including a non-breaking space.
             $word=plain($row['word_custom']??'');
@@ -86,7 +95,14 @@ final class Backup {
         }
     }
     private function members(): Generator {
-        $sql="SELECT m.*,EXISTS(SELECT 1 FROM core_validating v WHERE v.member_id=m.member_id AND v.new_reg='1') validating FROM core_members m";
+        // A visit can be an existing session. Only use actual login records
+        // for the profile's successful sign-in field.
+        $now=time();
+        $sql="SELECT m.*,logins.latest,EXISTS(SELECT 1 FROM core_validating v WHERE v.member_id=m.member_id AND v.new_reg='1') validating
+            FROM core_members m LEFT JOIN (SELECT member_id,MAX(CAST(member_timestamp AS INTEGER)) latest
+                FROM core_members_logins WHERE member_timestamp NOT GLOB '*[^0-9]*'
+                AND CAST(member_timestamp AS INTEGER) BETWEEN 1 AND $now GROUP BY member_id) logins
+            ON logins.member_id=m.member_id";
         foreach ($this->s->all($sql) as $m) {
             $primary=(int)$m['member_group_id'];
             if (!isset($this->groups[$primary])) $this->review('members missing a primary group');
@@ -96,8 +112,10 @@ final class Backup {
             }
             $ban=(int)$m['temp_ban'];
             $restricted=(int)$m['restrict_post'];
+            $login=max(array_map(static fn($t)=>ctype_digit((string)$t) && (int)$t<=$now?(int)$t:0,[$m['last_login'],$m['latest']]));
             yield ['id'=>(int)$m['member_id'],'name'=>$m['name'],'email'=>$m['email'],'joined'=>(int)$m['joined'],
-                'lastActivity'=>(int)$m['last_activity'],'lastLogin'=>(int)($m['last_login']??0),'primaryGroup'=>isset($this->groups[$primary])?$primary:null,
+                'lastActivity'=>(int)$m['last_activity'],'lastLogin'=>$login>=(int)$m['joined']?$login:0,
+                'primaryGroup'=>isset($this->groups[$primary])?$primary:null,
                 'secondaryGroups'=>$other,'reputationPoints'=>(int)$m['pp_reputation_points'],
                 'validating'=>(bool)$m['validating'],'banned'=>!isset($this->groups[$primary]) || $ban===-1 || $ban>time() || $restricted===-1 || $restricted>time(),
                 'profile'=>array_intersect_key($m,array_flip(['pp_main_photo','pp_thumb_photo','signature','member_title','member_posts','restrict_post','temp_ban','members_bitoptions','members_bitoptions2','member_group_id','mgroup_others']))];
@@ -303,12 +321,40 @@ final class Backup {
                 'openCategory'=>$this->s->has('downloads_categories','cclub_id') && in_array($r['cclub_id'],[null,'0'],true) && $r['copen']==='1'];
         }
     }
+    // A purchasable flag can be on for every file, including free ones.
+    // Require an explicit price and store projection before treating it as
+    // free. A missing field in a partial dump must not unlock a paid file.
+    public static function downloadRequiresPurchase(array $row): bool {
+        $flag=(string)($row['file_purchasable']??'');
+        if (!in_array($flag,['','0','1',"\0","\1"],true)) return true;
+        if (in_array($flag,['1',"\1"],true)) {
+            foreach (['file_cost','file_nexus','file_renewal_term','file_renewal_price'] as $field)
+                if (!array_key_exists($field,$row) || $row[$field]==='__not_exported__') return true;
+        }
+        foreach (['file_nexus','file_renewal_term'] as $field)
+            if (!in_array(trim((string)($row[$field]??'')),['','0','[]','{}','__not_exported__'],true)) return true;
+        foreach (['file_cost','file_renewal_price'] as $field) {
+            $raw=trim((string)($row[$field]??''));
+            if ($raw==='__not_exported__' && !in_array($flag,['1',"\1"],true)) continue;
+            if ($raw==='' || preg_match('/^0(?:\.0+)?$/D',$raw)) continue;
+            if (strlen($raw)>8192) return true;
+            $amounts=json_decode($raw,true,5);
+            if (!is_array($amounts)) return true;
+            foreach ($amounts as $currency=>$entry) {
+                if (!preg_match('/^[A-Z]{3}$/D',(string)$currency) || !is_array($entry)
+                    || count($entry)!==2 || ($entry['currency']??null)!==$currency
+                    || !isset($entry['amount']) || (!is_string($entry['amount']) && !is_int($entry['amount']))
+                    || !preg_match('/^0(?:\.0+)?$/D',(string)$entry['amount'])) return true;
+            }
+        }
+        return false;
+    }
     private function downloads(): Generator {
         foreach ($this->s->all('SELECT f.*,m.member_id,t.tid FROM downloads_files f LEFT JOIN core_members m ON m.member_id=f.file_submitter LEFT JOIN forums_topics t ON t.tid=f.file_topicid') as $r)
             yield ['id'=>$r['file_id'],'collection'=>$r['file_cat'],'title'=>$r['file_name']??'(untitled)','content'=>$r['file_desc']??'',
                 'author'=>!empty($r['file_is_anon'])?0:(int)$r['member_id'],'created'=>(int)$r['file_submitted'],'updated'=>(int)($r['file_updated']?:$r['file_submitted']),
-                'version'=>$r['file_version'],'topic'=>(int)$r['tid'],'hits'=>(int)$r['file_downloads'],'views'=>(int)($r['file_views']??0),'hidden'=>$r['file_open']!=='1',
-                'paid'=>!empty($r['file_cost']) || (float)$r['file_purchasable']>0];
+                'version'=>$r['file_version'],'topic'=>(int)$r['tid'],'hits'=>(int)$r['file_downloads'],'views'=>(int)($r['file_views']??0),'hidden'=>$r['file_open']!=='1' || (int)$r['file_published']>time(),
+                'paid'=>self::downloadRequiresPurchase($r)];
     }
     // Keep exact storage keys, including case, spaces and literal '#' characters.
     // Never fetch a URL or guess a parent from the original filename.
@@ -454,10 +500,16 @@ final class Backup {
             'core_attachments','core_attachments_map','downloads_files_records','downloads_comments','downloads_reviews',
             'calendar_calendars','calendar_events','calendar_event_comments'];
         $id=0;
+        if ($this->policy!=='') yield ['id'=>++$id,'dataset'=>'community_privacy','item'=>1,'data'=>['text'=>$this->policy]];
         foreach ($tables as $table) {
             $row=0;
-            foreach ($this->s->all("SELECT * FROM $table") as $r)
+            foreach ($this->s->all("SELECT * FROM $table") as $r) {
+                // In exports with a byline column but no anonymity feature,
+                // older reviews can have only a member reference.
+                if ($table==='downloads_reviews' && !$this->s->has($table,'review_is_anon')
+                    && $this->s->has($table,'review_author_name')) $r['review_member_byline']=true;
                 yield ['id'=>++$id,'dataset'=>$table,'item'=>++$row,'data'=>$r];
+            }
         }
     }
 }

@@ -4,6 +4,12 @@
 
 **Administration → Import forums** converts supported Invision design settings alongside the forum. Preview the theme count and default. **Use the original default theme** activates one identifiable default after you apply. All other designs remain private. **Skip all theme imports** lets you defer design work. Enable GD and fileinfo in the worker and select the approved forum root for supported logo files. Review the artwork and any missing assets in **Appearance**. Unavailable templates, arbitrary CSS and executable code are excluded. A converted design may need visual adjustments.
 
+### Custom branding from a SQL backup
+
+The importer also recognizes a limited set of static color values, embedded logo and banner data and plain HTTPS links from a custom header. It reads data without running the old theme. Check the proposed header hostnames before applying. The destination may still belong to the original site. A header link can point to a payment service even with checkout disabled in CommunityEx.
+
+Use the original default design in a [complete migration](MIGRATION.md#one-job-for-invision-4-and-5) or select it explicitly in Advanced settings. Review the name, colors, header links and enabled designs afterward. CommunityEx renders the result with its own templates. Scripts, arbitrary CSS rules and dynamic header components do not transfer.
+
 ## Standalone import
 
 The optional `theme-backup` command creates disabled designs in **Administration → Appearance**. Your default theme and existing member choices remain unchanged. Use a private rehearsal installation and back up its database first.

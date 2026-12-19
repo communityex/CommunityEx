@@ -93,13 +93,33 @@ function shopProductSave(int $id,int $uid): string {
     return '?p=commerce-products&id='.$id;
 }
 
+function shopGatewayReady(array $product): bool {
+    if (empty($product['source_id'])) return true;
+    $listing=json_decode(setting('invision_store','{}'),true)[$product['source_id']]??null;
+    if (!$listing || ($listing['product']??null)!==(int)$product['id']) return true;
+    $order=['currency'=>$product['currency'],'total'=>$product['price']];
+    return (in_array('Stripe',$listing['gateways'],true) && StripeCheckout::mode()!=='' && StripeCheckout::eligible($order))
+        || (in_array('PayPal',$listing['gateways'],true) && PayPalCheckout::mode()!=='' && PayPalCheckout::eligible($order));
+}
+// The order can outlive the cart. Keep the intersection of the imported
+// methods at confirmation, even if the site's gateway configuration changes.
+function shopOrderMethods(int $order): array {
+    $map=json_decode(setting('invision_store','{}'),true);
+    $allowed=['Stripe','PayPal','manual'];
+    if (!$map) return $allowed;
+    foreach (query('SELECT p.source_id,p.id FROM shop_items i JOIN shop_products p ON p.id=i.product WHERE i.order_id=?',[$order]) as $row) {
+        $source=$map[$row['source_id']]??null;
+        if ($source && ($source['product']??null)===(int)$row['id']) $allowed=array_intersect($allowed,$source['gateways']);
+    }
+    return $allowed;
+}
 function shopAvailable(array $product,int $quantity): bool {
-    return $product['price']!==null && $product['access']!=='hidden' && (!$product['days'] || $quantity===1)
+    return $product['price']!==null && $product['access']!=='hidden' && shopGatewayReady($product) && (!$product['days'] || $quantity===1)
         && ($product['stock']===null || $quantity<=$product['stock']);
 }
 function shopCartRows(int $uid): array {
     // Only these products and quantities participate in the review token.
-    return rows('SELECT p.id,p.name,p.price,p.currency,p.access,p.stock,p.days,p.revision,
+    return rows('SELECT p.id,p.name,p.price,p.currency,p.access,p.stock,p.days,p.revision,p.source_id,
         c.quantity,c.token,c.revision AS accepted FROM shop_cart c JOIN shop_products p ON p.id=c.product
         WHERE c.member=? ORDER BY p.id',[$uid]);
 }
@@ -149,7 +169,7 @@ function shopCheckout(int $uid): string {
             'This membership is already active or awaiting fulfillment.');
         $total+=$row['price']*$row['quantity'];
     }
-    // BEGIN IMMEDIATE serializes this check and the reservation. Neither
+    // The SQLite write reservation serializes this check and the reservation. Neither
     // totals, units, member IDs nor item terms are accepted from the browser.
     $order=add('shop_orders',['member'=>$uid,'state'=>'submitted','currency'=>$currency,'total'=>$total,'created'=>$now,'updated'=>$now]);
     foreach ($rows as $row) {
@@ -190,6 +210,8 @@ function shopOrderChange(int $id,int $uid,bool $manage): string {
     PayPalCheckout::checkTransition($paypal,$order,$state);
     $wallet=field('paypal',7,false);
     $gateway=field('stripe',5,false);
+    if ($state==='confirmed') ensure(in_array($wallet!==''?'PayPal':($gateway!==''?'Stripe':'manual'),shopOrderMethods($id),true),
+        'This order requires an eligible payment gateway.',409);
     if ($wallet!=='') {
         ensure($gateway==='' && $manage && $state==='confirmed','Check the selected payment method.',403);
         PayPalCheckout::confirm($order,$wallet);
@@ -392,6 +414,7 @@ function shopProductPage(int $id): void {
     echo '<h2>'.shopMoney($row['price'],$row['currency']).'</h2><b>'.shopPlan($row['days']).'</b>';
     if ($row['days']) echo '<p>'.cxHtml('Starts when staff complete the order. This term expires automatically. There is no automatic renewal.').'</p>';
     if ($row['stock']===0) echo '<p class="notice">'.cxHtml('Out of stock').'</p>';
+    elseif (!shopGatewayReady($row)) echo '<p class="muted">'.cxHtml('Online checkout is currently unavailable.').'</p>';
     elseif (!$me) echo '<a class="btn primary" href="?p=login">'.cxHtml('Sign in to order').'</a>';
     elseif (commerceOpen()) {
         if ($row['stock']!==null) echo '<small>'.number_format($row['stock']).' '.cxHtml('available').'</small>';
@@ -453,7 +476,8 @@ function shopPaymentPanel(array $order,?array $p,bool $manage): void {
     $mode=StripeCheckout::mode();
     $currency=$order['currency'];
     if (!$p) {
-        $offer=$order['state']==='submitted' && $mode && commerceOpen() && StripeCheckout::eligible($order);
+        $methods=shopOrderMethods($id);
+        $offer=$order['state']==='submitted' && $mode && in_array('Stripe',$methods,true) && commerceOpen() && StripeCheckout::eligible($order);
         echo '<h2>'.($offer && StripeCheckout::tax()?cxHtml('Subtotal'):cxHtml('Total')).' · '.shopMoney($order['total'],$currency).'</h2>';
         if ($offer) {
             echo '<p>'.shopPaymentNotice().'</p>';
@@ -463,7 +487,7 @@ function shopPaymentPanel(array $order,?array $p,bool $manage): void {
                 .($mode==='test'?'test checkout':'payment').'</button></form>';
         }
         $wallet=PayPalCheckout::mode();
-        if ($order['state']==='submitted' && $wallet && commerceOpen() && PayPalCheckout::eligible($order)) {
+        if ($order['state']==='submitted' && $wallet && in_array('PayPal',$methods,true) && commerceOpen() && PayPalCheckout::eligible($order)) {
             echo '<p>PayPal '.($wallet==='sandbox'?'sandbox · No real payments':'checkout available').'</p>';
             if ($manage) echo form('commerce-order',$id).shopRevision([$order,'paypal',$wallet])
                 .'<input type="hidden" name="previous" value="submitted"><input type="hidden" name="state" value="confirmed">'
@@ -607,7 +631,7 @@ function commercePage(string $route,int $id): void {
         'orders'=>shopOrdersPage(member(),false,$id),'memberships'=>shopMembershipsPage(member(),false),
         'commerce-admin'=>shopAdmin(),
         'commerce-plans'=>billingPlansPage($id),
-        'donate'=>donatePage(),'commerce-donations'=>donationAdminPage(),
+        'donate'=>donatePage($id),'commerce-donations'=>donationAdminPage(),
         'commerce-subscriptions'=>billingPage(member(),true,$id),
         'subscriptions'=>billingPage(member(),false,$id),
         'commerce-history'=>shopHistoryPage($id),

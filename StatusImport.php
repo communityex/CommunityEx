@@ -66,7 +66,7 @@ function importStatuses(int $version,string $file,string $prefix='',bool $apply=
 
     // Resolve source IDs only through explicit member mappings. Process replies
     // last and require the approved parent from this same source projection.
-    return atomic(static function() use($db,$source,$apply,$counts,$version): array {
+    return importModule(static function() use($db,$source,$apply,$counts,$version): array {
         $lookup=$db->prepare("SELECT u.id FROM legacy l JOIN users u ON u.id=l.local_id WHERE l.kind='members' AND l.source_id=? AND u.id<>1");
         $resolve=static function(int $id) use($lookup): int {
             $lookup->execute([(string)$id]);

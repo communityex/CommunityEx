@@ -69,8 +69,18 @@ ini_set('session.use_trans_sid','0');
 $secure=(!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS']!=='off') || getenv('CX_HTTPS')==='1';
 // Cookies are shared across localhost ports. Keep parallel local installations independent.
 $localCookie=PHP_SAPI==='cli-server' && getenv('CX_LOCAL_ONLY')==='1' ? (string)getenv('CX_LOCAL_COOKIE') : '';
-session_name($secure?'__Host-communityex':(preg_match('/^communityex[A-Za-z0-9]{1,24}$/D',$localCookie)?$localCookie:'communityex'));
-session_set_cookie_params(['path'=>'/','secure'=>$secure,'httponly'=>true,'samesite'=>'Lax']);
+// Give sibling installations separate session names. Only the server-side
+// installation path supplies the cookie path. Never trust a forwarded prefix.
+$sessionScope=$secure?trim((string)getenv('CX_SESSION_SCOPE')):'';
+if ($secure && $sessionScope==='' && is_file(dataDir().'/session-scope.txt'))
+    $sessionScope=trim((string)file_get_contents(dataDir().'/session-scope.txt',false,null,0,80));
+if ($sessionScope!=='' && !preg_match('/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$/D',$sessionScope)) {
+    http_response_code(503);exit('Invalid session configuration.');
+}
+$cookiePath=$sessionScope!==''?FriendlyUrls::installationPath($_SERVER):'/';
+$cookieName=$sessionScope!==''?'__Secure-'.$sessionScope:'__Host-communityex';
+session_name($secure?$cookieName:(preg_match('/^communityex[A-Za-z0-9]{1,24}$/D',$localCookie)?$localCookie:'communityex'));
+session_set_cookie_params(['path'=>$cookiePath,'secure'=>$secure,'httponly'=>true,'samesite'=>'Lax']);
 $sessions=dataDir().'/sessions';
 if (!is_dir($sessions) && !@mkdir($sessions,0700) && !is_dir($sessions)) {
     http_response_code(503); exit('Private session storage unavailable. Run the installer first.');

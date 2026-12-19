@@ -1,4 +1,4 @@
-# Upgrading CommunityEx to 0.3.25
+# Upgrading CommunityEx to 0.3.26
 
 **Take the recovery snapshot with the currently installed release.** The first database connection from newer code can upgrade the database, even during `check`, `backup` or an import preview. Keep traffic and jobs stopped until a single operator has completed the upgrade.
 
@@ -7,7 +7,7 @@
 Releases through 0.3.18 predate the update screen. Use a verified release asset for the first upgrade. This procedure also works when PHP has read-only access to the installed source.
 
 1. Read the compatibility table below. Pause traffic and all jobs. Use the installed release to back up the database, private data, third-party packages, media, configuration and current source. Verify a restore before continuing.
-2. Obtain `CommunityEx-0.3.25.zip` and its checksum from the maintainer or, once published, [GitHub releases](https://github.com/communityex/CommunityEx/releases). Verify the digest against a trusted copy. Extract the package into a fresh directory outside the old tree. Keep the original tree intact.
+2. Obtain `CommunityEx-0.3.26.zip` and its checksum from the maintainer or, once published, [GitHub releases](https://github.com/communityex/CommunityEx/releases). Verify the digest against a trusted copy. Extract the package into a fresh directory outside the old tree. Keep the original tree intact.
 3. Set `CX_DATA` to the existing private directory. Check the selected database, configuration and worker permissions. Run these commands from the new source directory.
 
 ```sh
@@ -38,8 +38,8 @@ php console.php upgrade X.Y.Z "/private/CommunityEx-X.Y.Z.zip" --backup-confirme
 **Windows CLI.** PHP for Windows can lock its main script while it runs. When updating from 0.3.19, load the console with `-r` so the updater can replace `console.php`. From the installed directory in PowerShell, after the same backup and verification steps, choose one command.
 
 ```powershell
-php -r "require 'console.php';" -- upgrade-github 0.3.25 --backup-confirmed
-php -r "require 'console.php';" -- upgrade 0.3.25 "C:\private\CommunityEx-0.3.25.zip" --backup-confirmed
+php -r "require 'console.php';" -- upgrade-github 0.3.26 --backup-confirmed
+php -r "require 'console.php';" -- upgrade 0.3.26 "C:\private\CommunityEx-0.3.26.zip" --backup-confirmed
 ```
 
 If an earlier attempt reported a file lock, check the recovery instructions below and confirm the original installation is intact before retrying.
@@ -50,16 +50,17 @@ If an earlier attempt reported a file lock, check the recovery instructions belo
 
 ## Compatibility
 
-**SQLite remains the default.** Version 0.3.25 uses schema 21. MySQL, MariaDB and PostgreSQL are available for [new installations](README.md#install-communityex). Changing `CX_DB_DRIVER` or pointing setup at another directory does not convert an installed database. Preserve the original `CX_DATA` path during an upgrade.
+**SQLite remains the default.** Version 0.3.26 uses schema 21. MySQL, MariaDB and PostgreSQL are available for [new installations](README.md#install-communityex). Changing `CX_DB_DRIVER` or pointing setup at another directory does not convert an installed database. Preserve the original `CX_DATA` path during an upgrade.
 
 | Starting point | SQLite `user_version` | Upgrade path |
 | --- | --- | --- |
-| 0.1.0 or 0.2.0 | 8 | Upgrade directly to 0.3.25 using the existing database. |
+| 0.1.0 or 0.2.0 | 8 | Upgrade directly to 0.3.26 using the existing database. |
 | Earlier development database | 1–7 or 9–15 | The migrator recognizes these numbers. Rehearse against a copy and check for divergent development schemas. |
-| 0.3.0 | 16 | Upgrade directly to schema 21 with 0.3.25. Existing manual orders remain manual. |
-| 0.3.1 | 17 | Upgrade directly to schema 21 with 0.3.25. Existing follows stay in place. |
-| 0.3.2 or 0.3.3 | 18 | Upgrade directly to schema 21 with 0.3.25. |
-| 0.3.4 | 19 | Upgrade directly to schema 21 with 0.3.25. Preserve existing keys and sign-in settings. |
+| 0.3.0 | 16 | Upgrade directly to schema 21 with 0.3.26. Existing manual orders remain manual. |
+| 0.3.1 | 17 | Upgrade directly to schema 21 with 0.3.26. Existing follows stay in place. |
+| 0.3.2 or 0.3.3 | 18 | Upgrade directly to schema 21 with 0.3.26. |
+| 0.3.4 | 19 | Upgrade directly to schema 21 with 0.3.26. Preserve existing keys and sign-in settings. |
+| 0.3.25 | 21 | Keep the database and storage configuration. Update the application files, rebuild public assets and check the installation. |
 | 0.3.7 through 0.3.24 | 20 | Keep the existing database and private configuration on SQLite, MySQL, MariaDB or PostgreSQL. Run the confirmed upgrade from the new tree and rebuild assets. |
 | 0.3.5 or 0.3.6 | 20 | Keep the database. Deploy all application files and rebuild public assets. Confirm the administrator password again on entering Administration. |
 | Unknown, zero or newer than 21 | Outside this build's range | Stop. Identify the originating release and check the supported range in its `Database.php`. |
@@ -76,7 +77,7 @@ The schema number is independent of the application version. Schemas 9–10 add 
 
 **Schema 21** adds `users.last_login` and `downloads.views` with zero defaults. Existing password and download records are preserved. An unknown login appears as “Not recorded”. Server upgrades from schema 20 require permission to alter both tables. Use a maintenance window and the confirmed command above. MySQL and MariaDB may commit each change independently. Investigate a failed operation before retrying. Keep the site offline until verification succeeds. Restore the matching application and database together if rollback is necessary.
 
-## Review 0.3.25 defaults
+## Review 0.3.26 defaults
 
 Existing post attachment settings remain unchanged. Preserve `CX_DATA/attachments` and every custom folder. If using protected web storage, copy `public/attachments` including guard files to the new release and verify direct requests remain denied before switching. A release ZIP contains no uploaded files. [Storage instructions](ADMINISTRATOR.md#choose-where-post-attachments-go).
 
@@ -119,7 +120,7 @@ The administration dashboard can flag [PHP functions for review](PHP-SAFETY.md).
 ## Schedule the maintenance window
 
 - Name an operator and a rollback decision maker. Agree on maximum downtime, acceptable data loss and the latest safe time to start recovery. Allow for copying external files, verification and a complete restore.
-- Use patched 64-bit PHP 8.5 or later with the [required extensions](README.md#install-communityex). Check the selected PDO driver in both CLI and web configurations. Keep `pdo_sqlite` for SQLite sites and SQL import staging. Preserve the crypto provider used for two-step sign-in. Enable GD for avatar uploads, gallery processing and logo conversion. Payment integrations need cURL.
+- Use patched 64-bit PHP 8.3 or later with the [required extensions](README.md#install-communityex). Check the selected PDO driver in both CLI and web configurations. Keep `pdo_sqlite` for SQLite sites and SQL import staging. Preserve the crypto provider used for two-step sign-in. Enable GD for avatar uploads, gallery processing and logo conversion. Payment integrations need cURL.
 - Stage the full release in a fresh directory. Keep the old release intact. Record the web root, rewrite rules, job definitions, environment and filesystem permissions. Only `public/` should be web accessible.
 - Set `CX_DATA` explicitly for both PHP environments. Confirm the directory contains the intended `community.sqlite` or the matching server configuration `database.json`. Check this especially if the old installation used its source-relative `data/` folder. Keep active data and session files on private, unsynchronized local storage. Allow free space for snapshots, a restored copy, temporary files and database logs.
 - Announce the outage. For each consistent snapshot, serve a maintenance page at the web server, drain running PHP requests, stop schedulers including `activation-mail`, `notification-mail`, `rss-refresh`, `chat-prune` and `addon-tasks` where configured and stop writes to associated media. The forum's maintenance setting still permits some requests. On installations already using Stripe, resolve outstanding hosted sessions and reconcile webhook delivery before taking the snapshot.

@@ -75,6 +75,7 @@ return [
     'Restore draft'=>['Entwurf wiederherstellen','Restaurar borrador','Restaurer le brouillon','Ripristina bozza','Concept herstellen','Restaurar rascunho','Przywróć szkic','Taslağı geri yükle','下書きを復元','Restaurar rascunho'],
     'Discard draft'=>['Entwurf verwerfen','Descartar borrador','Supprimer le brouillon','Elimina bozza','Concept weggooien','Descartar rascunho','Odrzuć szkic','Taslağı sil','下書きを破棄','Descartar rascunho'],
     'Send reply'=>['Antwort senden','Enviar respuesta','Envoyer la réponse','Invia risposta','Reactie versturen','Enviar resposta','Wyślij odpowiedź','Yanıtı gönder','返信を送信','Enviar resposta'],
+    'Send'=>['Senden','Enviar','Envoyer','Invia','Versturen','Enviar','Wyślij','Gönder','送信','Enviar'],
     'Send message'=>['Nachricht senden','Enviar mensaje','Envoyer le message','Invia messaggio','Bericht versturen','Enviar mensagem','Wyślij wiadomość','Mesaj gönder','メッセージを送信','Enviar mensagem'],
     'Publish topic'=>['Thema veröffentlichen','Publicar tema','Publier le sujet','Pubblica discussione','Onderwerp plaatsen','Publicar tópico','Opublikuj temat','Konuyu yayımla','トピックを公開','Publicar tópico'],
     'Post reply'=>['Antwort veröffentlichen','Publicar respuesta','Publier la réponse','Pubblica risposta','Reactie plaatsen','Publicar resposta','Opublikuj odpowiedź','Yanıtı yayımla','返信を投稿','Publicar resposta'],

@@ -35,6 +35,7 @@ final class CommunitySetup {
     }
 
     private static function fresh(string $root,bool $cli): void {
+        requireSupportedPhp();
         clearstatcache(true);
         ensure(!DatabaseConfig::installed($root),$cli?'Database already exists. Use a new data directory.':self::OFF,404);
         foreach (['','-wal','-shm','-journal'] as $suffix) {

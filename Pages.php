@@ -356,7 +356,7 @@ function peoplePage(string $route,int $id): void {
         // The current forum session identifies administrators. Allow email on
         // readable profiles without granting control-panel or moderation rights.
         $showEmail=$admin || ($me && class_exists(AdminSession::class) && AdminSession::eligible());
-        $u=one('SELECT id,name,role,bio,listed,blocked,public_stats,joined,last_login,
+        $u=one('SELECT id,name,role,bio,listed,blocked,public_stats,joined,last_login,seen,
             CASE WHEN password IS NULL THEN 0 ELSE 1 END can_message'.($showEmail?',email':'').' FROM users WHERE id=?',[$id]);
         $own=$me && $me['id']===$id;
         $listed=$u && $u['listed'] && !$u['blocked'];

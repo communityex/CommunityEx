@@ -182,7 +182,7 @@ final class CmsImporter {
 
     public function run(string $version,string $path,string $prefix,bool $apply): array {
         $digest=OfflineSource::read($path,fn($file)=>$this->stage($file,$prefix,$version));
-        return atomic(function() use ($version,$digest,$apply) {
+        return importModule(function() use ($version,$digest,$apply) {
             ensure(setting('cms_import_digest')==='' && !value("SELECT 1 FROM legacy WHERE kind='cms-records' LIMIT 1"),
                 'CMS records already imported. Restore the pre-import copy before retrying.');
             $tags=$this->stage->prepare('SELECT tag FROM tags WHERE db=? AND id=? ORDER BY tag');

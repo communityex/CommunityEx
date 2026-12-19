@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.25 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.26 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 When changing [interface translations](LANGUAGES.md), keep catalog columns aligned with `UiLanguage::NAMES` and preserve interpolation tokens. Run `php tests.php` to check each picker choice, regional matching, translated editor labels and the unchanged member content. The regional identifier `pt-BR` must survive both the cookie and the HTML language attribute.
 
@@ -10,7 +10,7 @@ Use this guide to set up a disposable forum, trace a request, add a feature and 
 
 ## Run a development copy
 
-Use a current patched 64-bit PHP 8.5 build. Check the [extension list](README.md#install-communityex) and run `php -m` with the same binary you use for the CLI. The tests also need cURL, local loopback access and `proc_open`. Install GD to cover image processing. No package build step is required.
+Use a patched 64-bit PHP 8.3 or later build. Test the oldest supported PHP minor release as well as the current release. For SQLite, start transactions through PDO and call reserveSqliteWriter before reading data that will inform a write. Check the [extension list](README.md#install-communityex) and run `php -m` with the same binary you use for the CLI. The tests also need cURL, local loopback access and `proc_open`. Install GD to cover image processing. No package build step is required.
 
 In a clean checkout, set `CX_DATA` to a new, private, writable directory. Use `export CX_DATA=/absolute/path/to/scratch` in a POSIX shell or `$env:CX_DATA = 'C:\dev\scratch'` in PowerShell. Pick a directory that is empty and is outside the web root. Unset any production service configuration in the test shell.
 
@@ -150,6 +150,10 @@ The engine choice applies to a new `CX_DATA` directory. An existing `community.s
 For a structural change, update the SQLite initializer and migrations, [MysqlSchema.sql](MysqlSchema.sql) and [PgSchema.sql](PgSchema.sql) together. Preserve `-- cx-statement` boundaries between server statements, including complete trigger definitions. Add ordered migrations for supported installations and update the schema version. Test fresh setup, upgrades from supported snapshots, an interrupted or rejected change and a repeat connection. Verify foreign keys, hierarchy and post ownership with `php console.php check` and focused assertions. Follow [upgrade and rollback](UPGRADE.md) for a restore rehearsal.
 
 Test query changes on each engine. Pay particular attention to generated IDs, Unicode comparisons, binary attachments, writes that touch unique keys, nested transactions and permission checks after a rollback. Only adapt application-owned SQL. SQL backup readers use local SQLite staging, so keep `pdo_sqlite` available even when testing a server destination. Run the importer against synthetic data with private temporary storage.
+
+The [complete Invision job](InvisionMigration.php) shares the main transaction and installation lock. Optional readers use savepoints. Unsupported data can hold one module for review. Unexpected failures abort the job. The [account reader](InvisionAccounts.php) checks the original backup digest and matches source identity, group grants and eligibility before storing hashes. Keep credential material out of portable snapshots, reports, tests and logs. Run `php InvisionMigrationTests.php` for both SQL versions, directory rules, owner choices, theme activation, file grants and rollback.
+
+Full store projection runs in the same transaction as the private catalog import. The standalone command remains private. Review InvisionMigrationTests for both SQL versions, confirmed bylines, receipt mapping, privacy text, login history and gateway-off behavior.
 
 Review [migration mapping](MIGRATION.md) and [password transfer](PASSWORD-IMPORT.md) before touching adapters. Use tiny synthetic fixtures for prefixed tables, special characters, deleted members, hidden content and unsupported records. Compare preview and apply counts. Reconcile rejected rows without publishing private identifiers. Verify historical commerce records remain separate from active orders, payment secrets and provider billing agreements. See [commerce imports](COMMERCE-IMPORT.md).
 

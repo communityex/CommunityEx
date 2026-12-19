@@ -1,6 +1,6 @@
 # CommunityEx
 
-**Self-hosted PHP forum software · 0.3.25**
+**Self-hosted PHP forum software · 0.3.26**
 
 [Administrator manual](ADMINISTRATOR.md) · [Developer manual](DEVELOPER.md) · [Try the public demo](https://communityex.org/) · [Languages](#languages) · [Install](#install-communityex) · [Upgrade](UPGRADE.md) · [Import a forum](#import-a-forum) · [Security](SECURITY.md) · [Review and testing](#what-was-reviewed-and-what-worked)
 
@@ -72,7 +72,7 @@ Choose **Português (Brasil)** for the Brazilian interface. **Português** remai
 
 ## Install CommunityEx
 
-Use **64-bit PHP 8.5 or later** with current security updates, Argon2id, PDO, mbstring, DOM, fileinfo, filter, session and zlib. No Composer or Node build is required. Enable the PDO driver for your choice in both web and command-line PHP.
+Use **64-bit PHP 8.3 or later** with current security updates, Argon2id, PDO, mbstring, DOM, fileinfo, filter, session and zlib. No Composer or Node build is required. Enable the PDO driver for your choice in both web and command-line PHP.
 
 | Database | Setup choice | PHP driver | Preparation |
 | --- | --- | --- | --- |
@@ -160,13 +160,15 @@ Sign in to the forum with an administrator account and select **Administration**
 
 **Moving from 0.3.18 or earlier?** Start with the [one-time upgrade procedure](UPGRADE.md#first-upgrade-from-older-releases). For subsequent releases, see [Update from GitHub or a ZIP](UPGRADE.md#update-from-github-or-a-zip).
 
-**Back up with the installed release before connecting newer code.** This build uses schema 21. Schedule `php console.php download-prune` daily to remove private download records older than 30 days. Pause traffic and workers, verify the recovery copy and follow [Upgrade and rollback](UPGRADE.md). SQLite can upgrade on first connection. For an existing server database, run `php console.php upgrade-existing --backup-confirmed` from the fresh release with the existing private data directory. Changing the database driver does not convert a site.
+**Back up with the installed release before connecting newer code.** This build uses schema 21. Schedule `php console.php download-prune` daily for the default 30-day retention. Full-history imports explicitly retain member receipts. Pause traffic and workers, verify the recovery copy and follow [Upgrade and rollback](UPGRADE.md). SQLite can upgrade on first connection. For an existing server database, run `php console.php upgrade-existing --backup-confirmed` from the fresh release with the existing private data directory. Changing the database driver does not convert a site.
 
 Pause traffic and jobs. For SQLite, run `php console.php backup /private/before.sqlite` with a new private filename. For a server database, use the [native backup and restore tools](UPGRADE.md#server-database-snapshot). Save external media, configuration, keys and the matching code separately. Rehearse a restore. With `CX_DATA` set to the intended installation, run `php console.php chat-setup` from the new release to prepare chat storage, then `php console.php build` and `php console.php check`. Skip the fresh installer and core import during upgrades. See [Upgrade and rollback](UPGRADE.md) for the full sequence and recovery checks.
 
 ## Import a forum
 
 Start with one empty installation, a trusted UTF-8 MySQL or MariaDB backup and matching media. The [migration guide](MIGRATION.md) covers source preparation, Windows and Linux paths, CLI options, account recovery and cutover. A core import transfers one snapshot. Incremental synchronization and merging into an active forum are unsupported.
+
+**Invision 4 and 5 in one job.** In **Administration → Import forums**, choose **Import the complete community in one job** and select the original forum folder or a file source. The private worker rehearses the import, including supported modules, forum permissions, calendar entries, navigation, the default design and download feedback. Review header link destinations and every item held for review. Package access, sign-ins and staff privileges have separate opt-ins. [Follow the migration guide](MIGRATION.md#one-job-for-invision-4-and-5).
 
 | Source | Coverage |
 | --- | --- |
@@ -177,13 +179,13 @@ Start with one empty installation, a trusted UTF-8 MySQL or MariaDB backup and m
 | phpBB 3.x | Experimental core import, bookmarks, board subscriptions, global announcements and supported post attachments. Bot accounts are excluded. |
 | XenForo 2.x | Experimental core import, nodes, secondary groups, forum watches and saved topics. Supported post attachments from standard storage layouts. |
 
-The experimental adapters cover members, groups, boards, topics, posts, moderation flags and topic subscriptions. They exclude private messages, plug-ins and custom permissions. All ordinary imports leave accounts without usable passwords and never grant staff privileges.
+The experimental adapters cover members, groups, boards, topics, posts, moderation flags and topic subscriptions. They exclude private messages, plug-ins and custom permissions. Accounts start without usable passwords or staff privileges unless an eligible migration option is explicitly selected.
 
 **Group quota imports** use SQL data. The preview shows how many groups have limits and which rules need review. Invision imports cover supported posting and messaging caps, attachment space, daily, weekly and monthly download counts, transfer volume and minimum posts. [Review coverage for each platform](GROUP-LIMITS.md#import-group-quotas) and [update a previous SQL import](GROUP-LIMITS.md#existing-imports). Usage history starts fresh.
 
 **Invision add-ons cannot run on CommunityEx.** The importer does not convert plugin code. Recreate the required behavior independently with the [native add-on API](ADDONS.md#build-a-package). Where a feature has its own data, plan a separate migration and verify its permissions before enabling it.
 
-**Optional sign-in migration** for Invision 4 and 5 SQL backups, phpBB, SMF, MyBB and XenForo is a separate [operator procedure](PASSWORD-IMPORT.md). It needs the original backup and a list of reviewed source IDs. Compatible modern hashes are encrypted for up to seven days. The first successful sign-in upgrades the password to Argon2id. Standard MyBB 1.8 credentials, unsupported formats, old short passwords and privileged accounts need verified recovery.
+**Sign-in migration** has two paths. The complete Invision job can retain compatible hashes directly in the new account database. For a time-limited alternative on Invision 4 and 5, phpBB, SMF, MyBB and XenForo, use the separate [operator procedure](PASSWORD-IMPORT.md). It needs the original backup and a list of reviewed source IDs. Compatible modern hashes are encrypted for up to seven days. The first successful sign-in upgrades the password to Argon2id. Standard MyBB 1.8 credentials, unsupported formats, old short passwords and privileged accounts need verified recovery.
 
 ### Preview and apply
 
@@ -288,6 +290,10 @@ In **Pages → Homepage**, choose the forum directory or a published public page
 Under **Administration → Publishing → Blocks**, use [Safe HTML](BLOCKS.md#safe-html) for formatted text and HTTPS links. [Raw HTML](BLOCKS.md#raw-html) displays trusted layouts in a sandboxed frame. Check external images and stylesheets before making a block visible.
 
 ## What was reviewed and what worked
+
+### Import checks for 0.3.26
+
+On PHP 8.3, 94 migration checks passed against Invision 4 and 5 fixtures. They covered access rules, member sign-ins, store offers, download history, review authors and privacy notices. A separate SQLite run passed 129 chat checks. The import tests used test credentials for checkout and made no live charges. Back up your files and database before trying the importer on your own site.
 
 A private migration rehearsal used an Invision Community 5.1.1 backup. Other source adapters were exercised with synthetic fixtures. Windows testing with PHP 8.5 covered installation, imports, rollback, member and administrator workflows, private conversations, file permissions and moderation. Earlier layout checks used Chromium at widths from 320 to 1440 pixels and included editor testing in Brave. Browser coverage varies by feature.
 

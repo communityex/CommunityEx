@@ -88,7 +88,12 @@ function memberDate(int $timestamp,bool $exact=false): string {
 
 function memberFacts(array $user,bool $exact,bool $showLogin,bool $email=false): void {
     echo '<dl class="member-facts"><div><dt>'.cxHtml('Joined').'</dt><dd>'.memberDate((int)$user['joined']).'</dd></div>';
-    if ($showLogin) echo '<div><dt>'.cxHtml('Last login').'</dt><dd>'.memberDate((int)$user['last_login'],$exact).'</dd></div>';
+    if ($showLogin) {
+        $login=(int)$user['last_login'];
+        if ($login>0 && $login<=time()) echo '<div><dt>'.cxHtml('Last login').'</dt><dd>'.memberDate($login,$exact).'</dd></div>';
+        elseif (!empty($user['seen'])) echo '<div><dt>'.cxHtml('Last activity').'</dt><dd>'.memberDate((int)$user['seen'],$exact).'</dd></div>';
+        else echo '<div><dt>'.cxHtml('Last login').'</dt><dd>'.cxHtml('Not recorded').'</dd></div>';
+    }
     if ($email) echo memberEmail($user);
     echo '</dl>';
 }

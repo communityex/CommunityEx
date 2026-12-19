@@ -37,10 +37,12 @@ final class AdminSession {
         header('Content-Language: '.cxLocale());
         $title=cxHtml('Administrator sign-in');
         $next=['imports'=>'Import forums','migration'=>'Migration review'];
+        $listing=$route==='admin-login'?filter_var($_GET['listing']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]):0;
         echo '<!doctype html><html lang="'.cxLocale().'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'.
             '<title>'.$title.'</title><link rel="stylesheet" href="theme.css"></head><body><main class="wrap narrow"><section class="card pad stack">'.
             '<h1>'.$title.'</h1><p><strong>'.esc($me['name']).'</strong></p><p>'.cxHtml('Confirm your password to open administration for 20 minutes.').'</p>'.
             form('admin-unlock').(isset($next[$route])?'<input type="hidden" name="destination" value="'.$route.'"><strong>'.cxHtml($next[$route]).'</strong>':'').
+            ($listing?'<input type="hidden" name="listing" value="'.$listing.'">':'').
             '<label>'.cxHtml('Password').'<input type="password" name="password" maxlength="512" required autocomplete="current-password" autofocus></label>'.
             '<button class="primary">'.cxHtml('Open administration').'</button></form><a href="./">'.cxHtml('Back to forums').'</a>'.
             actionBtn('logout',0,'Sign out').'</section></main></body></html>';
@@ -72,6 +74,8 @@ final class AdminSession {
         Assurance::event('admin-unlock',$uid);
         $_SESSION['admin_grant']=['id'=>$uid,'version'=>$me['version'],'at'=>time()];
         // Only the known internal destination can change the post-unlock landing page.
+        $listing=filter_var($_POST['listing']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if ($listing) redirectTo('?p=downloads&id='.$listing.'&readers=1#readers');
         redirectTo(match($_POST['destination']??'') {
             'imports'=>'?p=imports','migration'=>'?p=migration',default=>'?p=admin'
         });

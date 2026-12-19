@@ -120,7 +120,7 @@ final class PrivacyErasure {
         ensure(PHP_SAPI==='cli' && $caseId>0,'Use an operator console and a positive case number.',403);
         if ($apply) ensure($token!==null && preg_match('/^([0-9]{10,11})\.([0-9a-f]{32})\.([0-9a-f]{64})$/D',$token),
             'Run a preview and set CX_ERASURE_CONFIRM to its confirmation token.',403);
-        // BEGIN IMMEDIATE prevents an approval, hold or login change between
+        // The SQLite write reservation prevents an approval, hold or login change between
         // rechecking the preview and committing the account update.
         return atomic(static function() use ($caseId,$apply,$token): array {
             $root=self::root();

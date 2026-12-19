@@ -124,7 +124,7 @@ final class BlogImporter {
     }
     public function run(string $version,string $path,string $prefix,bool $apply): array {
         $digest=OfflineSource::read($path,fn($file)=>$this->stage($file,$prefix,$version));
-        return atomic(function() use ($digest,$version,$apply) {
+        return importModule(function() use ($digest,$version,$apply) {
             ensure(setting('blog_import_digest')==='' && !value('SELECT 1 FROM blog_categories WHERE source_id IS NOT NULL'),
                 'Blogs already imported. Use a fresh rehearsal database for another source.');
             $this->copy();

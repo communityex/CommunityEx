@@ -174,6 +174,28 @@ function sqlTests(string $dir): void {
     file_put_contents("$dir/bad.sql","INSERT INTO demo_core_members (member_id,name) VALUES (1,FUNCTION());");
     rejects(fn()=>Source::open("$dir/bad.sql",'demo_'),'literal');
     sqlPrivacyTests($dir);
+    foreach ([4,5] as $version) {
+        $prices=sqlFixture($version,'prices_').<<<'SQL'
+INSERT INTO prices_downloads_files(file_id,file_cat,file_name,file_open,file_purchasable,file_cost,file_nexus,file_renewal_term,file_renewal_price,file_published) VALUES
+(2,1,'Free',1,1,NULL,NULL,0,'{"GBP":{"amount":"0","currency":"GBP"}}',1450000000),
+(3,1,'Store',1,1,NULL,'4',0,NULL,1450000000),
+(4,1,'Renewing',1,1,NULL,NULL,1,'{"GBP":{"amount":"3","currency":"GBP"}}',1450000000),
+(5,1,'Paid',1,0,'{"USD":{"amount":"1.00","currency":"USD"}}',NULL,0,NULL,1450000000),
+(6,1,'Unknown',1,1,'malformed',NULL,0,NULL,1450000000),
+(7,1,'Scheduled',1,1,'',NULL,0,NULL,4102444800),
+(8,1,'Hidden',0,1,NULL,NULL,0,NULL,1450000000);
+INSERT INTO prices_downloads_files(file_id,file_cat,file_name,file_open,file_purchasable) VALUES (9,1,'Incomplete',1,1);
+SQL;
+        $src=$dir.'/price'.$version.'.sql';
+        file_put_contents($src,$prices);
+        $path=$dir.'/prices'.$version;
+        (new Backup())->convert((string)$version,$src,$path,'prices_');
+        $records=array_column(array_map(fn($line)=>json_decode($line,true,flags:JSON_THROW_ON_ERROR),
+            file($path.'/downloads.jsonl',FILE_IGNORE_NEW_LINES)) ,null,'id');
+        check(count($records)===9 && !$records[1]['paid'] && !$records[2]['paid'],'zero renewal template is free');
+        foreach ([3,4,5,6,9] as $id) check($records[$id]['paid'],'restricted or uncertain pricing is held');
+        check($records[7]['hidden'] && $records[8]['hidden'] && !$records[2]['hidden'],'scheduled and hidden downloads');
+    }
 }
 
 function sqlPrivacyTests(string $dir): void {
@@ -507,6 +529,8 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         adapterLimitTests($dir);
         require_once __DIR__.'/InvisionGroupLimitsTests.php';
         invisionGroupLimitsTests($dir);
+        require_once __DIR__.'/InvisionMigrationTests.php';
+        completeMigrationTests($dir);
         require_once __DIR__.'/InvisionMediaTests.php';
         invisionMediaTests($dir);
         httpTests($dir);

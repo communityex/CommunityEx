@@ -190,7 +190,7 @@ final class DatabaseConfig {
                 ensure(extension_loaded('pdo_sqlite'),'Enable pdo_sqlite.');
                 $db=connect(true,$temp);
                 chatInstall($db);
-                $db->exec('BEGIN IMMEDIATE');
+                $db->beginTransaction();
             } else {
                 $create=$config['create']??false;
                 $creator=$config['creator']??[];
@@ -206,10 +206,11 @@ final class DatabaseConfig {
                 $db->beginTransaction();
             }
             try {
+                if ($sqlite) reserveSqliteWriter($db);
                 $seed($db);
-                if ($sqlite) $db->exec('COMMIT'); else $db->commit();
+                $db->commit();
             } catch (Throwable $e) {
-                if ($db->inTransaction()) $db->exec('ROLLBACK');
+                if ($db->inTransaction()) $db->rollBack();
                 throw $e;
             }
             if ($sqlite) {

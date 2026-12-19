@@ -43,7 +43,7 @@ function install(string $email,string $name,string $title,#[SensitiveParameter] 
 function command(array $args): void {
     global $db;
     $cmd=$args[1]??'help';
-    ensure(PHP_VERSION_ID>=80500 && PHP_INT_SIZE===8,'Use PHP 8.5+ (64-bit).');
+    requireSupportedPhp();
     foreach (['pdo','mbstring','dom'] as $ext) ensure(extension_loaded($ext),"Enable $ext.");
     ensure(defined('PASSWORD_ARGON2ID'),'Install PHP with Argon2 support.');
     if ($cmd==='upgrade' || $cmd==='upgrade-github' || $cmd==='update-check') {

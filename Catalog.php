@@ -121,6 +121,8 @@ function fileSummary(array $item): void {
     if ($item['version']) echo '<div><dt>'.cxHtml('Version').'</dt><dd>'.esc($item['version']).'</dd></div>';
     echo '<div><dt>'.cxHtml('Updated').'</dt><dd>'.ago((int)$item['updated']).'</dd></div></dl>';
     if ($admin) fileReaders((int)$item['id']);
+    elseif (class_exists(AdminSession::class,false) && AdminSession::eligible())
+        echo '<a class="btn soft" href="?p=admin-login&amp;listing='.(int)$item['id'].'">'.icon('lock',15).'Unlock download history</a>';
     echo '</aside>';
 }
 
@@ -129,12 +131,20 @@ function fileReaders(int $id): void {
     ensure($admin,'Administrator access required.',403);
     $page=min(100000,max(1,(int)param('readers','1')));
     $start=($page-1)*10;
+    $all=setting('download_reader_history')==='all';
+    $since=$all?0:time()-30*86400;
     $list=rows('SELECT u.id,u.name,MAX(r.recorded) latest,COUNT(*) total,SUM(r.handoff) redirects
         FROM download_receipts r JOIN users u ON u.id=r.reader_id
         WHERE r.listing=? AND r.recorded>=? GROUP BY u.id,u.name
-        ORDER BY latest DESC,u.id LIMIT 11 OFFSET '.$start,[$id,time()-30*86400]);
-    echo '<details class="file-readers" id="readers"'.($page>1?' open':'').'><summary>'.icon('lock',15).
-        cxHtml('Download history').'</summary><small>Signed-in members · Last 30 days</small>';
+        ORDER BY latest DESC,u.id LIMIT 11 OFFSET '.$start,[$id,$since]);
+    // Never label all unlinked activity as guests. Deleted accounts and old
+    // backups without member IDs also contribute to the daily totals.
+    $logged=(int)value('SELECT SUM(hits) FROM download_daily WHERE download=?',[$id]);
+    $linked=(int)value('SELECT COUNT(*) FROM download_receipts WHERE listing=? AND recorded>=?',[$id,$since]);
+    echo '<details class="file-readers" id="readers" open><summary>'.icon('lock',15).
+        cxHtml('Download history').'</summary><small>'.($all?'All recorded activity':'Member names for the last 30 days').'</small>';
+    echo '<div><b>'.number_format($linked).' linked to members</b>'.
+        '<small>'.number_format(max(0,$logged-$linked)).' guest or unlinked downloads · All time</small></div>';
     if (!$list) echo '<p class="muted">No recorded members on this page.</p>';
     foreach (array_slice($list,0,10) as $row) {
         $external=(int)$row['redirects'];
@@ -193,7 +203,8 @@ function catalogPage(int $id): void {
                     '<a href="?p=downloads&amp;id='.$id.'&amp;filter=comment#feedback">'.cxHtml('Comments').' · '.number_format($stats['total']-$stats['reviews']).'</a></div>';
             }
         }
-        if ($me) echo '<small>Administrators can see signed-in downloads and external redirects for 30 days.</small>';
+        if ($me) echo '<small>Administrators can see signed-in downloads and external redirects'.
+            (setting('download_reader_history')==='all'?' in the retained history.':' for 30 days.').'</small>';
         attachments('download',$id);
         ExternalPackages::render($d);
         echo '<div class="body">'.bodyHtml($d['description'],videosOnly:true).'</div>';

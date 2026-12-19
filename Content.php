@@ -459,7 +459,7 @@ function linkMenuParents(): int {
 
 // Called after original IDs have been mapped. The menu grants no access to
 // its destinations. menuUrl checks them again for the current visitor.
-function restoreImportedNavigation(): array {
+function restoreImportedNavigation(bool $packages=false): array {
     global $db;
     ensure($db->inTransaction(),'Navigation must be restored in an import transaction.',500);
     $groups=[];$guest=false;
@@ -507,6 +507,16 @@ function restoreImportedNavigation(): array {
         if (!query("UPDATE collections SET access=? WHERE id=? AND access='admin'",[$everyone?'public':'members',$id])->rowCount()) continue;
         if (!$everyone) foreach ($teams as $team) add('collection_groups',['collection'=>$id,'team'=>$team]);
         configure('imported_catalog_'.$id,'listings');
+        // For signed-in transfers intersect every applicable action grant.
+        // A missing or ambiguous permission leaves the category listing-only.
+        if ($packages) {
+            $transfer=$teams;
+            foreach (['perm_3','perm_4','perm_5','perm_6','perm_7'] as $key) {
+                if ($key==='perm_7' && ($p[$key]??null)===null) continue;
+                $transfer=array_intersect_key($transfer,$resolve($p[$key]??null));
+            }
+            if ($transfer) configure('source_packages_'.$id,json_encode(array_values($transfer),JSON_THROW_ON_ERROR));
+        }
         $categories++;
     }
     $items=rows("SELECT l.source_id,l.original,m.id,m.parent,m.kind FROM legacy l JOIN menu_items m ON m.id=l.local_id

@@ -4,6 +4,14 @@ This optional procedure is for the operator of a self-hosted CommunityEx install
 
 Use a trusted, current backup after freezing changes on the old forum. An outdated export can reinstate a password, account or permission that has since been revoked. Rehearse using synthetic users before the final cutover. For a community imported before 0.3.4, a missing backup fingerprint, an incompatible format or any uncertainty about identity, use [verified activation or operator recovery](MIGRATION.md#6-verify-accounts-and-rehearse-release). Never edit the migration metadata to authorize an old import.
 
+## Direct transfer in the complete Invision job
+
+The [complete Invision workflow](MIGRATION.md#one-job-for-invision-4-and-5) offers another option for a trusted, private SQL import. Unlike the temporary bridge below, it stores supported hashes on the imported accounts with no seven-day expiry. Registration must be closed. Use the private worker. The source email must be unique, valid and match the account, with matching name, ID mapping and groups. For older bcrypt exports with a second salt field, the field must encode the same salt as the stored hash. PHP verifies the original hash. Recognized bans, failed-login holds, pending validation, two-step flags, conflicting identities, external-login links and unsupported passwords can prevent transfer. A separate opt-in covers verified unrestricted staff groups. Existing sessions and second-factor secrets never transfer. Keep unverified accounts closed until recovered independently.
+
+If you choose to replace the installer password, rehearse with a verified full administrator. Ensure a recovery method is available. Keep the original and destination databases secure and revoke unwanted access on both sites.
+
+The remaining instructions cover the temporary bridge.
+
 ## Compatibility
 
 | Source | Eligible in this build | Requires verified recovery |

@@ -15,7 +15,7 @@ function downloadPeriod(mixed $requested): string {
     return isset($choices[$default])?$default:'all';
 }
 
-// Lifetime counts include guests. This separate, short-lived record never
+// Lifetime counts include guests. This separate member record never
 // stores an address, browser ID, file path, remote URL or guest identity.
 function recordMemberTransfer(int $listing,bool $handoff=false): void {
     global $me;
@@ -25,6 +25,7 @@ function recordMemberTransfer(int $listing,bool $handoff=false): void {
         [$listing,time(),(int)$handoff,(int)$me['id']]);
 }
 function pruneMemberTransfers(): int {
+    if (setting('download_reader_history')==='all') return 0;
     return query('DELETE FROM download_receipts WHERE recorded<?',[time()-30*86400])->rowCount();
 }
 

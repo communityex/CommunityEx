@@ -4,6 +4,7 @@ if (PHP_SAPI!=='cli') {http_response_code(404);exit;}
 
 require_once __DIR__.'/OfflineSource.php';
 require_once __DIR__.'/Import.php';
+require_once __DIR__.'/InvisionStore.php';
 
 function commerceImportCommand(array $args): array {
     $apply=end($args)==='--apply';
@@ -20,6 +21,7 @@ function commerceImportCommand(array $args): array {
 // The default remains a private catalog preview. Historical records are
 // opt-in, never inserted into live orders, subscriptions or payment tables.
 final class CommerceImporter {
+    use InvisionStore;
     private PDO $stage;
     private PDOStatement $historyWriter;
     private PDOStatement $invoiceMarker;
@@ -82,6 +84,16 @@ final class CommerceImporter {
         $this->inputDigest=(new DumpReader())->read($file,function(string $table,array $fields) use ($prefix,$version,$insert,$word) {
             if (!str_starts_with($table,$prefix)) return null;
             $name=substr($table,strlen($prefix));
+            if ($this->withStore && $name==='core_sys_conf_settings') return $this->storeOption(...);
+            if ($this->withStore && $name==='nexus_paymethods') {
+                return function(array $r) {
+                    $id=self::positive($r['m_id']??null);
+                    if (!$id) return;
+                    $this->storeMethods[$id]=!isset($this->storeMethods[$id]) && ($r['m_active']??'')==='1'
+                        && ($r['m_countries']??'')==='*' && in_array($r['m_gateway']??'',['Stripe','PayPal'],true)
+                        ?$r['m_gateway']:'';
+                };
+            }
             if (in_array($name,['nexus_billing_agreements','nexus_subscriptions','nexus_member_subscriptions',
                 'nexus_member_subscription_packages','nexus_paymethods','nexus_customer_cards','nexus_licensekeys'],true)) {
                 $this->excludedTables[$name]=true;
@@ -91,7 +103,9 @@ final class CommerceImporter {
                 return $this->historyReader($name,$fields);
             }
             if ($table===$prefix.'core_applications') {
-                return static function(array $row) use ($version) {
+                return function(array $row) use ($version) {
+                    if (($row['app_directory']??'')==='nexus') $this->storeApplication=($row['app_enabled']??'')==='1'
+                        && array_key_exists('app_disabled_groups',$row) && trim($row['app_disabled_groups']??'')==='';
                     if (in_array($row['app_directory']??null,['nexus','forums'],true) && preg_match('/^([45])\./',$row['app_version']??'',$m))
                         ensure($m[1]===$version,'Catalog source version mismatch.');
                 };
@@ -114,15 +128,16 @@ final class CommerceImporter {
             if (!$kind) return null;
             $key=match($kind) {'group'=>'pg_id','price'=>'id',default=>'p_id'};
             ensure(in_array($key,$fields,true),'Unsupported catalog source fields.');
-            return static function(array $r) use ($kind,$key,$insert) {
+            return function(array $r) use ($kind,$key,$insert) {
                 $id=self::id($r[$key]);
                 ensure($id>0,'Missing catalog source record number.');
                 $record=match($kind) {
-                    'group'=>['parent'=>self::id($r['pg_parent']??null),'name'=>self::text($r['pg_name']??null,120),
+                    'group'=>['parent'=>self::id($r['pg_parent']??null),'root'=>($r['pg_parent']??'')==='0','name'=>self::text($r['pg_name']??null,120),
                         'slug'=>self::text($r['pg_seo_name']??null,120)],
                     'price'=>self::prices($r),
                     'flags'=>['skip'=>self::marked($r['p_subscription']??null)],
-                    'product'=>['skip'=>self::marked($r['p_subscription']??null) || self::marked($r['p_renew_options']??null) ||
+                    'product'=>['offer'=>$this->withStore?self::offer($r):[],
+                        'skip'=>self::marked($r['p_subscription']??null) || self::marked($r['p_renew_options']??null) ||
                         in_array(strtolower($r['p_type']??''),['subscription','subscriptions','recurring'],true),
                         'name'=>self::text($r['p_name']??null,160),'slug'=>self::text($r['p_seo_name']??null,160),
                         'description'=>self::text($r['p_desc']??null,20000),'group'=>self::id($r['p_group']??null),
@@ -475,6 +490,7 @@ final class CommerceImporter {
     public function run(string $version,string $path,string $prefix,bool $apply,bool $history=false): array {
         ensure(PHP_SAPI==='cli' && !defined('HOSTED_PATH'),'Use a private operator console.',403);
         $this->history=$history;
+        $this->withStore=class_exists(InvisionMigration::class,false) && InvisionMigration::joining();
         if ($history) {
             $this->counts+=array_fill_keys(['excludedRecurringPurchases','excludedUnsettled','skippedCustomers',
                 'unsupportedPurchases','excludedRenewalDetails','unreadableItemLists','excludedItems','invalidAmounts',
@@ -485,7 +501,7 @@ final class CommerceImporter {
         }
         $digest=OfflineSource::read($path,fn($file)=>$this->stage($file,$prefix,$version));
         $this->counts['excludedSensitiveTables']=count($this->excludedTables);
-        return atomic(function() use ($digest,$apply,$version,$prefix,$history) {
+        return importModule(function() use ($digest,$apply,$version,$prefix,$history) {
             $existing=setting('commerce_import_digest');
             if ($history) {
                 ensure(setting('commerce_history_digest')==='' && !value('SELECT 1 FROM commerce_history'),
@@ -534,7 +550,9 @@ final class CommerceImporter {
                 configure('commerce_import_digest',$digest);
                 configure('commerce_import_prefix',$prefix);
             }
-            $event='Imported '.$this->counts['products'].' hidden catalog drafts';
+            if ($this->withStore) $this->counts+=$this->restoreStore();
+            $event='Imported '.$this->counts['products'].' catalog products';
+            if ($this->withStore) $event.=', opened '.$this->counts['publishedProducts'].' products and '.$this->counts['publishedPlans'].' plans';
             if ($history) $event.=' and '.$this->counts['historyRecords'].' private historical records';
             $audit=add('audit',['actor'=>null,'event'=>$event,'created'=>$now]);
             Assurance::event('admin-record',0,$audit,'ok',Assurance::recordDigest('audit',$audit));

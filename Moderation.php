@@ -294,7 +294,7 @@ function moderationNumber(mixed $value): int {
 
 function importModeration(bool $apply=false): array {
     ensure(PHP_SAPI==='cli','Run the moderation import from the console.',403);
-    return atomic(static function() use($apply): array {
+    return importModule(static function() use($apply): array {
         $counts=['warnings'=>0,'report_cases'=>0,'reports'=>0,'unmapped_members'=>0,'unlinked_reports'=>0,'already_staged'=>0,'invalid'=>0];
         $datasets=['core_members_warn_logs'=>'warning','core_rc_index'=>'report','core_rc_reports'=>'submission'];
         foreach ($datasets as $dataset=>$kind) {

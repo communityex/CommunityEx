@@ -151,7 +151,7 @@ final class PasswordBridge {
             if ($eligible!==$email) return null;
             // Lock and recheck exactly the grant we verified. MySQL forbids
             // reading it in the UPDATE whose trigger consumes it. SQLite's
-            // BEGIN IMMEDIATE already holds the writer lock.
+            // The SQLite write reservation already holds the writer lock.
             $current=one('SELECT sealed,expires FROM import_credentials WHERE user=? AND version=?'.
                 (isServerDb($db)?' FOR UPDATE':''),[$id,$version]);
             if (!$current || $current['expires']!==$expires || $expires<=time()

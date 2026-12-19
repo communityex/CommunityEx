@@ -175,4 +175,31 @@ function installerTests(string $dir): void {
     $pdo=new PDO('sqlite:'.$root.'/private/community.sqlite');
     $hash=$pdo->query("SELECT password FROM users WHERE name='Administrator' AND role='admin'")->fetchColumn();
     check(password_verify($generated[1][0],$hash),'generated password matches the installed account');
+
+    // A raw BEGIN IMMEDIATE is not visible to PDO on PHP 8.3. A competing
+    // connection must be excluded even before the first application write.
+    global $db;
+    $previous=$db??null;
+    try {
+        $db=connect(false,$root.'/private/community.sqlite');
+        $pdo->exec('PRAGMA busy_timeout=10');
+        $old=setting('title');
+        atomic(function() use ($db,$pdo) {
+            check($db->inTransaction(),'SQLite writer is tracked by PDO');
+            $busy=false;
+            try {$pdo->exec("UPDATE settings SET value=value WHERE name='title'");}
+            catch (PDOException $e) {$busy=($e->errorInfo[1]??0)===5;}
+            check($busy,'concurrent writes are excluded before the first read');
+            configure('title','Staged');
+        },true);
+        check(!$db->inTransaction() && setting('title')===$old,'preview releases the writer without committing');
+        try {atomic(function(){ configure('title','Interrupted'); throw new RuntimeException('cancel'); });}
+        catch (RuntimeException $e) {if ($e->getMessage()!=='cancel') throw $e;}
+        check(!$db->inTransaction() && setting('title')===$old,'interrupted write rolls back');
+        atomic(fn()=>configure('title','Committed'));
+        check(!$db->inTransaction() && setting('title')==='Committed','commit releases writer');
+    } finally {
+        $pdo=null;
+        $db=$previous;
+    }
 }

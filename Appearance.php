@@ -98,8 +98,13 @@ function supportBar(): void {
     if (!$label && !themeValue('product')) return;
     echo '<div class="ribbon"><div class="wrap row">';
     if ($label) echo '<strong><span>♥</span> '.esc($label).'</strong>';
+    $info=$label && function_exists('importedDonationInfo')?importedDonationInfo():null;
     foreach (['support_url'=>'Donate once','annual_url'=>'Donate yearly','product_url'=>themeValue('product'),'second_url'=>themeValue('second')] as $key=>$name) {
         $href=themeValue($key);
+        if ($info && ($local=importedSupportLink($key,$href,$info))!==null) {
+            if ($local!=='') echo '<a class="btn '.($key==='support_url'?'primary':'soft').'" href="'.esc($local).'">'.esc($name).'</a>';
+            continue;
+        }
         if ($name && str_starts_with($href,'https://')) echo '<a class="'.match($key){'support_url'=>'btn primary','annual_url'=>'btn soft',default=>'product'}.'" href="'.esc($href).'" target="_blank" rel="noopener noreferrer">'.esc($name).(str_contains($key,'product') || $key==='second_url'?' ↗':'').'</a>';
     }
     echo '</div></div>';

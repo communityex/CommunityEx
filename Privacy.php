@@ -72,6 +72,10 @@ function privacyContactLink(): string {
 }
 
 function privacyNoticeBody(): string {
+    if (($policy=setting('privacy_policy_body'))!=='') {
+        require_once __DIR__.'/Editor.php';
+        return '<div class="body feedback-text">'.bodyHtml($policy,paragraphs:true).'</div>';
+    }
     $controller=setting('privacy_controller')?:setting('title','Community operator');
     $html='<p><strong>'.esc($controller).'</strong> · '.privacyContactLink().'</p>';
     foreach (PRIVACY_NOTICE as $name=>[$label,$fallback]) {
@@ -85,6 +89,7 @@ function privacyNoticeBody(): string {
 // Also works on a guest sign-in screen that restricts navigation. The full
 // notice is readable in place, without credentials or client-side scripts.
 function privacyCollectionNotice(): string {
+    if (setting('privacy_policy_body')!=='') return '<details><summary>'.cxHtml('Privacy notice at collection').'</summary>'.privacyNoticeBody().'</details>';
     return '<details><summary>'.cxHtml('Privacy notice at collection').'</summary>'.privacyNoticeBody().
         '<p>These forums use a session cookie for sign-in and form security. Optional sign-in checks may contact a verification provider.</p>'.
         '<p>Sale and advertising sharing are off. <a href="?p=privacy">'.cxHtml('Privacy choices and requests').'</a></p></details>';
@@ -95,6 +100,13 @@ function privacySaveNotice(int $uid): string {
     ensure($admin,'Administrator access required.',403);
     $revision=setting('privacy_revision','0');
     ensure(field('revision',16)===$revision,'This notice changed. Reload the form.',409);
+    if (isset($_POST['policy_body']) && setting('privacy_policy_body')!=='') {
+        configure('privacy_policy_body',isset($_POST['standard_notice'])?'':field('policy_body',100000));
+        configure('privacy_revision',(string)((int)$revision+1));
+        configure('privacy_updated',(string)time());
+        audit($uid,'Updated community privacy policy');
+        return '?p=privacy-admin';
+    }
     $contact=field('contact',500);
     ensure(privacyContactValid($contact),'Enter a public email address or an HTTPS contact page without credentials, query or fragment.');
     $settings=['controller'=>field('controller',180),'contact'=>$contact];
@@ -236,7 +248,7 @@ function privacyCenter(): void {
     global $me,$admin,$offset;
     titleBar('Privacy and your choices',$admin?'<a class="btn soft" href="?p=privacy-admin">Manage requests and notice</a>':'');
     echo '<div class="stack narrow"><section class="card pad stack" id="notice"><h2>Privacy notice</h2>'.privacyNoticeBody().
-        '<p>Session cookies support sign-in and form security. Theme choices may be stored in your browser. Optional sign-in checks may contact a verification provider.</p></section>';
+        (setting('privacy_policy_body')===''?'<p>Session cookies support sign-in and form security. Theme choices may be stored in your browser. Optional sign-in checks may contact a verification provider.</p>':'').'</section>';
     echo SignupPolicies::published();
     echo '<section class="card pad stack"><h2>Do not sell or share my personal information</h2>';
     if (privacyNoSaleOrSharing()) echo '<p>Sale and advertising sharing are off for everyone, including visitors who are signed out. No opt-in switch is offered.</p>';
@@ -278,6 +290,14 @@ function privacyCenter(): void {
 function privacyNoticeEditor(): void {
     $updated=(int)setting('privacy_updated','0');
     echo SignupPolicies::adminLink();
+    if (($policy=setting('privacy_policy_body'))!=='') {
+        echo '<section id="public-notice" class="card pad stack"><h2>Community privacy policy</h2>'.
+            form('privacy-notice').'<input type="hidden" name="revision" value="'.esc(setting('privacy_revision','0')).'">'.
+            privacyTextArea('policy_body','Published policy',$policy,100000,true).
+            box('standard_notice','Remove this policy and return to the standard notice',false).
+            '<button class="primary">Publish notice</button></form></section>';
+        return;
+    }
     echo '<details id="public-notice" class="card pad"'.(!$updated?' open':'').'><summary>Public privacy notice</summary>'.
         '<p>Provide details for this installation, including hosting, mail, storage, verification and any outside services. The public notice is available before sign-in.</p>'.
         form('privacy-notice').'<input type="hidden" name="revision" value="'.esc(setting('privacy_revision','0')).'">'.

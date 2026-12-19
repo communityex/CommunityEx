@@ -159,19 +159,93 @@ function importedDonationInfo(): ?array {
         ORDER BY m.position,m.id") as $row) {
         $o=json_decode($row['original'],true,16);
         if (($o['kind']??'')!=='donate' || ($o['audience']??null)!=='*' || !empty($o['parent'])) continue;
-        return ['options'=>is_array($o['contributions']??null)?array_slice($o['contributions'],0,24):[]];
+        $info=['options'=>is_array($o['contributions']??null)?array_slice($o['contributions'],0,24):[]];
+        if (ctype_digit((string)($o['target']??''))) $info['category']=(int)$o['target'];
+        return $info;
     }
     return null;
 }
 
-function donatePage(): void {
+function importedStoreListings(int $category): array {
+    if ($category<1 || setting('commerce_access')!=='public') return [];
+    $items=[];
+    foreach (json_decode(setting('invision_store','{}'),true)??[] as $source=>$link) {
+        if ($link['category']!==$category) continue;
+        if (isset($link['plan'])) {
+            if (setting('billing_enabled')!=='1') continue;
+            $item=one('SELECT * FROM billing_plans WHERE id=? AND active=1',[$link['plan']]);
+        } else {
+            $item=one("SELECT * FROM shop_products WHERE id=? AND source_id=? AND access='public' AND price IS NOT NULL",
+                [$link['product'],$source]);
+        }
+        if (!$item) continue;
+        // After an administrator edits the offer, use only the new local terms.
+        if ($item['revision']>1) $link['prices']=[];
+        $items[$source]=$item+$link;
+    }
+    uasort($items,static fn($a,$b)=>$a['position']<=>$b['position']);
+    return $items;
+}
+
+function importedStorePage(array $items,int $selected): void {
+    global $me;
+    ensure(!$selected || isset($items[$selected]),'Product unavailable.',404);
+    $heading='';
+    foreach ($items as $item) {
+        if (!empty($item['category']) && is_string($item['category'])) {$heading=$item['category'];break;}
+    }
+    if (!$heading) $heading=cxText('Donate');
+    titleBar($selected?$items[$selected]['name']:$heading,$selected?'<a class="btn soft" href="?p=donate">'.esc($heading).'</a>':'');
+    echo '<div class="stack">';
+    foreach ($items as $source=>$item) {
+        if ($selected && $selected!==$source) continue;
+        $url='?p=donate&amp;id='.(int)$source;
+        $recurring=isset($item['plan']);
+        echo '<div class="columns"><article class="card pad stack">';
+        if (!$selected) echo '<h2><a href="'.$url.'">'.esc($item['name']).'</a></h2>';
+        echo '<span class="badge">'.($recurring?cxHtml('Recurring support'):cxHtml('One-time contribution')).'</span>';
+        $lines=preg_split('/\R+/u',$item['description'],-1,PREG_SPLIT_NO_EMPTY);
+        if ($lines) echo '<p>'.esc(array_shift($lines)).'</p>';
+        if ($lines) {
+            echo '<ul>';
+            foreach ($lines as $line) if (trim($line)!=='') echo '<li>'.esc(trim($line)).'</li>';
+            echo '</ul>';
+        }
+        echo '</article><aside class="card pad stack"><h2>'.($recurring?billingTerms($item):shopMoney($item['price'],$item['currency'])).'</h2>';
+        $other=[];
+        foreach ($item['prices'] as $code=>$minor) if ($code!==$item['currency']) $other[]=shopMoney($minor,$code);
+        if ($other) echo '<small>'.implode(' · ',$other).'</small>';
+        if (!$selected) echo '<a class="btn primary" href="'.$url.'">'.cxHtml('View product').'</a>';
+        elseif (($item['stock']??null)===0) echo '<p>'.cxHtml('Out of stock').'</p>';
+        elseif ($recurring?billingMode()==='':!shopGatewayReady($item)) echo '<p class="muted">'.cxHtml('Online checkout is currently unavailable.').'</p>';
+        elseif (!$me) echo '<a class="btn primary" href="?p=login">'.cxHtml('Sign in to order').'</a>';
+        elseif ($recurring) echo '<a class="btn primary" href="?p=subscriptions&amp;plan='.$item['id'].'">'.cxHtml('Review subscription').'</a>';
+        else echo form('commerce-add',$item['id']).shopQuantity($item).'<button class="primary">'.cxHtml('Add to cart').'</button></form>';
+        echo '</aside></div>';
+    }
+    echo '</div>';
+}
+
+function importedSupportLink(string $key,string $href,?array $info): ?string {
+    if (!isset($info['category']) || !in_array($key,['support_url','annual_url'],true)
+        || !preg_match('~^https://[^/?#@]+/(?:[^?#]+/)?store/product/([1-9][0-9]{0,17})(?:-[^/?#]*)?/?$~iD',$href,$m)) return null;
+    $map=json_decode(setting('invision_store','{}'),true);
+    $item=$map[$m[1]]??null;
+    if (!$item || $item['category']!==$info['category'] || isset($item['plan'])!==($key==='annual_url')) return null;
+    return isset(importedStoreListings($info['category'])[$m[1]])?'?p=donate&id='.$m[1]:'';
+}
+
+function donatePage(int $selected=0): void {
     global $me;
     if (!donationVisible()) {
         $info=importedDonationInfo();
         ensure($info!==null,'Page unavailable.',404);
+        $items=importedStoreListings($info['category']??0);
+        if ($items) {importedStorePage($items,$selected);return;}
+        ensure(!$selected,'Product unavailable.',404);
         titleBar(cxText('Donate'));
         echo '<section class="card pad stack"><h2>Support '.esc(setting('title','CommunityEx')).'</h2>';
-        if ($info['options']) {
+        if ($info['options'] && setting('invision_store')==='') {
             echo '<ul>';
             foreach ($info['options'] as $name) if (is_string($name)) echo '<li>'.esc($name).'</li>';
             echo '</ul>';

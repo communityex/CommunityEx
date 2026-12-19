@@ -1,5 +1,9 @@
 # Invision Commerce migration
 
+The full community importer reads store availability, published catalog flags, prices and eligible payment methods. A fresh, unconfigured store can open with unrestricted root-category products and simple monthly or yearly offers with matching renewal prices. Checkout relies on the destination’s own configured Stripe or PayPal gateway. New recurring enrollment requires Stripe Billing. Review inventory, tax, original permissions, fulfillment and the selected currency before connecting a gateway. Other products stay private or require review. Existing orders and recurring payment authority never move into active checkout.
+
+## Standalone command
+
 The command reads an Invision 4 or 5 MySQL or MariaDB dump on a self-hosted installation. By default it stages eligible one-time products as **hidden drafts** with no live price, access grants or membership days. The optional **`--history`** flag adds a private, read-only financial archive for administrators.
 
 **Recurring subscriptions and API keys are excluded.** Settled invoice and transaction totals can include past payments for any product. Those totals carry no renewal terms, billing agreements or authority to collect another payment. The import makes no payment calls, sends no email, and leaves any existing agreements with the original provider untouched.

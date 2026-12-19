@@ -16,8 +16,9 @@ final class Source {
         'cms_pages'=>'page_id page_name page_title page_seo_name page_full_path page_type page_content page_folder_id page_has_error',
         'cms_page_widget_areas'=>'area_page_id area_widgets',
         'core_groups'=>'g_id g_name g_title g_view_board g_use_search g_access_cp g_hide_from_list g_post_new_topics g_reply_own_topics g_reply_other_topics g_ppd_limit g_ppd_unit g_use_pm g_pm_perday g_pm_flood_mins g_attach_max g_attach_per_post idm_restrictions idm_wait_period idm_throttling',
-        'core_members'=>'member_id name email joined member_group_id mgroup_others last_activity last_visit last_login member_last_post temp_ban members_bitoptions members_bitoptions2 member_posts pp_reputation_points pp_main_photo pp_thumb_photo pp_photo_type signature member_title restrict_post',
+        'core_members'=>'member_id name email joined member_group_id mgroup_others last_activity last_visit last_login member_last_post temp_ban members_bitoptions members_bitoptions2 member_posts pp_reputation_points pp_main_photo pp_thumb_photo pp_photo_type signature member_title restrict_post achievements_points',
         'core_validating'=>'member_id new_reg',
+        'core_members_logins'=>'member_id member_timestamp',
         'core_pfields_content'=>'member_id',
         'core_pfields_data'=>'pf_id pf_type pf_member_hide pf_admin_only pf_topic_hide pf_group_id pf_contains_pii',
         'core_rc_index'=>'id class content_id perm_id status num_reports first_report_date last_updated author item_id node_id',
@@ -26,7 +27,7 @@ final class Source {
         'core_voters'=>'vid vote_date tid member_id forum_id member_choices poll',
         'core_clubs_memberships'=>'club_id member_id joined status',
         'downloads_comments'=>'comment_id comment_fid comment_mid comment_date comment_open comment_text comment_is_anon',
-        'downloads_reviews'=>'review_id review_fid review_mid review_date review_approved review_text review_rating review_author_response review_is_anon review_version',
+        'downloads_reviews'=>'review_id review_fid review_mid review_date review_approved review_text review_rating review_author_response review_is_anon review_version review_author_name',
         'calendar_calendars'=>'cal_id cal_position cal_title_seo cal_color cal_club_id',
         'calendar_events'=>'event_id event_calendar_id event_member_id event_content event_title event_approved event_start_date event_end_date event_all_day event_timezone event_is_anon event_url event_recurring event_recurring_end_date event_cover_photo',
         'calendar_event_comments'=>'comment_id comment_eid comment_mid comment_date comment_approved comment_text comment_is_anon',
@@ -47,7 +48,7 @@ final class Source {
         'core_polls'=>'pid tid choices start_date votes poll_question poll_only',
         'forums_polls'=>'pid tid choices start_date votes poll_question poll_only',
         'downloads_categories'=>'cid cparent cposition cname cdesc cclub_id copen',
-        'downloads_files'=>'file_id file_name file_desc file_cat file_submitter file_submitted file_updated file_version file_open file_downloads file_views file_topicid file_pinned file_cost file_is_anon file_purchasable',
+        'downloads_files'=>'file_id file_name file_desc file_cat file_submitter file_submitted file_updated file_version file_open file_downloads file_views file_topicid file_pinned file_cost file_is_anon file_purchasable file_nexus file_renewal_term file_renewal_price file_published',
         'downloads_files_records'=>'record_id record_file_id record_type record_location record_realname record_size record_backup record_hidden',
         'core_clubs'=>'id name type created about owner',
         'core_clubs_members'=>'club_id member_id status joined'
@@ -64,6 +65,8 @@ final class Source {
     private array $writers=[];
     private array $unknown=[];
     private ?string $inputDigest=null;
+    private ?bool $internalPolicy=null;
+    public function hasInternalPolicy(): bool {return $this->internalPolicy===true;}
     private string $prefix;
     private function __construct(string $prefix, private readonly ?ImportMediaHints $hints=null, private readonly ?ThemeBackup $themes=null) {
         ensure(preg_match('/^[a-zA-Z0-9_]*$/D',$prefix),'Table prefix must be alphanumeric or underscores.');
@@ -78,6 +81,11 @@ final class Source {
             // SQLite applies these defaults to missing columns in each INSERT
             // independently, even when a dump mixes different column lists.
             if ($name==='forums_forums') $cols=str_replace('club_id TEXT',"club_id TEXT DEFAULT 'unknown'",$cols);
+            if ($name==='downloads_files') {
+                // Distinguish an explicit SQL NULL from a price column omitted by the exporter.
+                foreach (['file_cost','file_nexus','file_renewal_term','file_renewal_price'] as $field)
+                    $cols=str_replace($field.' TEXT',$field." TEXT DEFAULT '__not_exported__'",$cols);
+            }
             $this->stage->exec("CREATE TABLE $name ($cols)");
         }
     }
@@ -89,6 +97,15 @@ final class Source {
         return null;
     }
     private function writer(string $table,array $names): ?Closure {
+        if ($table===$this->prefix.'core_sys_conf_settings') {
+            $media=$this->hints?->invision('core_sys_conf_settings',$names);
+            return function(array $row) use($media) {
+                if ($media) $media($row);
+                if (($row['conf_key']??null)!=='privacy_type') return;
+                $mode=($row['conf_value']??'')!==''?$row['conf_value']:($row['conf_default']??'');
+                $this->internalPolicy=$this->internalPolicy===null && $mode==='internal';
+            };
+        }
         // Feed the same SQL stream to the optional theme reader. Templates, scripts
         // and unrelated columns are never projected into the target database.
         if ($this->themes && $table!==$this->prefix.'core_applications') {
@@ -131,6 +148,9 @@ final class Source {
             $values=[];
             foreach ($columns as $field) {
                 $v=$r[$field]??null;
+                // Some review exports use a public byline instead of an
+                // anonymity column. Never infer a name over an explicit flag.
+                if ($field==='review_author_name' && array_key_exists('review_is_anon',$r)) $v=null;
                 // Only retain whether an individual override exists.
                 if ($name==='core_permission_index' && $field==='authorized_users') $v=($v===null || $v==='')?'0':'1';
                 // Import no renewal details. These flags only exclude recurring packages.
@@ -209,6 +229,6 @@ final class Source {
     public function inventory(): array {
         $counts=[];
         foreach ($this->seen as $table=>$fields) $counts[$table]=(int)$this->all("SELECT count(*) FROM $table")->fetchColumn();
-        return ['tables'=>$counts,'unmappedTables'=>array_keys($this->unknown)];
+        return ['tables'=>$counts,'unmappedTables'=>array_keys($this->unknown),'memberPoints'=>$this->has('core_members','achievements_points')];
     }
 }

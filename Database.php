@@ -9,7 +9,10 @@ require_once __DIR__.'/Assurance.php';
 
 require_once __DIR__.'/DatabaseConfig.php';
 
-const VERSION = '0.3.25';
+const VERSION = '0.3.26';
+function requireSupportedPhp(): void {
+    ensure(PHP_VERSION_ID>=80300 && PHP_INT_SIZE===8,'Use a patched 64-bit PHP 8.3 or later runtime.',503);
+}
 const ICONS = ['chat','announce','help','code','rocket','layers','coffee','globe','heart','tool','book'];
 const PAGE = 20;
 const DATABASE_SCHEMA_VERSION = 21;
@@ -59,8 +62,9 @@ function connect(bool $new = false, ?string $path = null, bool $importPoll = fal
     $db->exec('PRAGMA busy_timeout=10000');
     if ($new) $db->exec('PRAGMA journal_mode=WAL');
     if ($new || databaseSchemaVersion($db)<DATABASE_SCHEMA_VERSION) {
-        $db->exec('BEGIN IMMEDIATE');
+        $db->beginTransaction();
         try {
+            if (!$new) reserveSqliteWriter($db);
             if ($new) $db->exec(file_get_contents(__DIR__.'/schema.sql'));
             // A competing connection may have finished the upgrade while we
             // waited for the writer lock. Only the locked version is authoritative.
@@ -121,9 +125,9 @@ CREATE INDEX receipts_by_member ON download_receipts(reader_id);
 SQL);
             }
             if ($version<DATABASE_SCHEMA_VERSION) $db->exec('PRAGMA user_version='.DATABASE_SCHEMA_VERSION);
-            $db->exec('COMMIT');
+            $db->commit();
         } catch (Throwable $error) {
-            if ($db->inTransaction()) $db->exec('ROLLBACK');
+            if ($db->inTransaction()) $db->rollBack();
             throw $error;
         }
     }
@@ -170,20 +174,35 @@ function add(string $table, array $fields): int {
     query("INSERT INTO $table ($names) VALUES (".implode(',',array_fill(0,count($fields),'?')).')',array_values($fields));
     return (int)$db->lastInsertId();
 }
+// PHP 8.3 PDO SQLite does not track a manually issued BEGIN IMMEDIATE.
+// Start through PDO and reserve the writer before any read using a zero-row
+// update. This keeps inTransaction(), rollback and concurrent writers consistent.
+function reserveSqliteWriter(PDO $db): void {
+    $db->exec('UPDATE settings SET value=value WHERE 0');
+}
+// Standalone module commands own their transactions. A full migration has
+// already acquired the installation lock and controls the single rollback.
+function importModule(callable $fn,bool $preview): mixed {
+    global $db;
+    if (!$preview && PHP_SAPI==='cli' && class_exists('InvisionMigration',false) && InvisionMigration::joining()) {
+        ensure($db->inTransaction(),'Missing outer import transaction.',500);
+        return $fn();
+    }
+    return atomic($fn,$preview);
+}
 function atomic(callable $fn, bool $preview = false): mixed {
     global $db;
     $server=isServerDb($db);
-    if ($server) $db->beginTransaction(); else $db->exec('BEGIN IMMEDIATE');
+    $db->beginTransaction();
     try {
+        if (!$server) reserveSqliteWriter($db);
         // Use one row per installation to serialize decisions such as the
         // final inventory check, while ordinary reads remain concurrent.
         if ($server) ensure($db->query('SELECT id FROM cx_install WHERE id=1 FOR UPDATE')->fetchColumn(),'Missing installation lock.',503);
         $result = $fn();
-        if (!$server) $db->exec($preview ? 'ROLLBACK' : 'COMMIT');
-        elseif ($preview) $db->rollBack(); else $db->commit();
+        if ($preview) $db->rollBack(); else $db->commit();
     } catch (Throwable $e) {
-        if (!$server) $db->exec('ROLLBACK');
-        elseif ($db->inTransaction()) $db->rollBack();
+        if ($db->inTransaction()) $db->rollBack();
         nativeStorageFinish(false);
         throw $e;
     }
@@ -275,7 +294,14 @@ function collectionsFor(?array $user): array {
 // Keep this check on both the detail page and direct file/preview endpoints.
 function listingOnly(int $download): bool {
     $category=value('SELECT collection FROM downloads WHERE id=?',[$download]);
-    return $category && setting('imported_catalog_'.$category)==='listings';
+    global $me;
+    if (!$category || setting('imported_catalog_'.$category)!=='listings') return false;
+    if (!$me || !empty($me['blocked'])) return true;
+    $allowed=json_decode(setting('source_packages_'.$category,'[]'),true);
+    if (!is_array($allowed) || !$allowed || !array_is_list($allowed)) return true;
+    foreach ($allowed as $group) if (!is_int($group) || $group<1) return true;
+    $groups=array_column(rows('SELECT team FROM membership WHERE user=?',[$me['id']]),'team');
+    return !array_intersect($groups,$allowed);
 }
 function fileFor(int $id): array {
     global $me,$admin;

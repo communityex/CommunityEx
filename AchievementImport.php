@@ -153,7 +153,7 @@ function importAchievements(int $version,string $file,string $prefix='',bool $ap
     ensure(in_array($version,[4,5],true) && preg_match('/^[a-zA-Z0-9_]{0,64}$/D',$prefix),'Use version 4 or 5 and a valid table prefix.');
     $source=new AchievementSource();
     OfflineSource::read($file,static fn($path)=>$source->read($path,$version,$prefix));
-    return atomic(static function() use($source,$apply,$version): array {
+    return importModule(static function() use($source,$apply,$version): array {
         $counts=$source->apply();
         if ($apply && array_sum(array_intersect_key($counts,array_flip(['ranks','badges','member_totals','awards'])))) {
             add('audit',['actor'=>null,'event'=>"Staged private achievement records from version $version",'created'=>time()]);

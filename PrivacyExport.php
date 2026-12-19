@@ -75,7 +75,7 @@ final class PrivacyExport {
                 WHERE f.user=:uid AND $topics ORDER BY f.topic",
             'email_preferences'=>"SELECT topics,boards,downloads,staff,state FROM notification_mail WHERE user=:uid",
             'recent_transfers'=>"SELECT listing,recorded,handoff FROM download_receipts
-                WHERE reader_id=:uid AND recorded>=".(time()-30*86400)." ORDER BY recorded",
+                WHERE reader_id=:uid AND recorded>=".(setting('download_reader_history')==='all'?0:time()-30*86400)." ORDER BY recorded",
             'download_follows'=>"SELECT f.download,f.followed FROM download_follows f JOIN downloads d ON d.id=f.download
                 WHERE f.user=:uid AND d.hidden=0 AND d.paid=0 AND d.collection IN ($downloads) ORDER BY f.download",
             'board_follows'=>"SELECT board FROM board_follows WHERE user=:uid AND board IN ($boards) ORDER BY board",

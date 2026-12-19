@@ -251,6 +251,10 @@ final class Migrator {
                 && emailFor(trim((string)($r['email']??'')))===emailFor($owner['email']),'Installer account no longer matches.',409);
             query('UPDATE users SET name=?,joined=?,listed=0,reputation=? WHERE id=1',
                 [$name,stamp($r['joined']??0),(int)($r['reputationPoints']??0)]);
+            if (!empty($r['lastLogin'])) {
+                $login=stamp($r['lastLogin']);
+                if ($login>0 && $login<=time()) query('UPDATE users SET last_login=? WHERE id=1 AND last_login<?',[$login,$login]);
+            }
             $user=1;
         } else {
             $user=$this->newMember($r,$id,$name);

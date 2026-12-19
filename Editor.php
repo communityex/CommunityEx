@@ -59,7 +59,7 @@ PATTERN;
     return $html.esc(substr($text,$offset));
 }
 
-function bodyHtml(string $raw,bool $forumPost=false,bool $videosOnly=false): string {
+function bodyHtml(string $raw,bool $forumPost=false,bool $videosOnly=false,bool $paragraphs=false): string {
     $lines=explode("\n",str_replace(["\r\n","\r"],"\n",$raw));
     $embeds=$forumPost || $videosOnly?new PostEmbeds():null;
     $blocks=[];$code=null;$group='';$items=[];
@@ -99,6 +99,20 @@ function bodyHtml(string $raw,bool $forumPost=false,bool $videosOnly=false): str
     $flush();
     if ($code!==null) $blocks[]='<pre><code>'.esc(implode("\n",$code)).'</code></pre>';
     $embeds?->render($blocks);
+    if ($paragraphs) {
+        // Classify only the editor's escaped output. Blank lines between
+        // blocks set paragraph boundaries, never extra visible blank rows.
+        $output='';$prose=[];
+        foreach ([...$blocks,''] as $block) {
+            if (trim($block)!=='' && !preg_match('~^<(?:ul|ol|blockquote|pre|h[2-4])>~',$block)) {
+                $prose[]=$block;
+                continue;
+            }
+            if ($prose) {$output.='<p>'.implode('<br>',$prose).'</p>';$prose=[];}
+            if (trim($block)!=='') $output.=$block;
+        }
+        return $output;
+    }
     return implode("\n",$blocks);
 }
 
