@@ -74,6 +74,14 @@ function upload(int $pid): void {
     ensure(is_string($expected) && ($expected==='' || preg_match('/^(0|[1-9][0-9]?)$/D',$expected)),
         'Invalid attachment count.');
     $files=[];
+    if (isset($_POST['attachment_batch'])) {
+        ensure(!$input && !$_FILES,'Use one attachment transfer method.');
+        $author=(int)value('SELECT author FROM posts WHERE id=?',[$pid]);
+        ensure($author===member(),'Cannot attach files to this post.',403);
+        UploadChunks::consume(field('attachment_batch',48),$author,(int)$expected,
+            static fn($staged)=>savePostBatch($pid,$staged,true));
+        return;
+    }
     if ($input!==null) {
         ensure(is_array($input) && isset($input['error']),'Invalid attachment selection.');
         $errors=$input['error'];
@@ -97,8 +105,11 @@ function upload(int $pid): void {
     }
     ensure($expected==='' || (int)$expected===count($files),'Not all selected files arrived. Choose the files again.');
     if (!$files) return;
+    savePostBatch($pid,$files,false);
+}
+function savePostBatch(int $pid,array $files,bool $split): void {
     $author=(int)value('SELECT author FROM posts WHERE id=?',[$pid]);
-    $limits=postUploadLimits($author);
+    $limits=postUploadLimits($author,$split);
     ensure($limits['count'] && $limits['bytes'],'Uploads are unavailable for your group.',403);
     ensure(count($files)<=$limits['count'],'Too many attachments. Choose up to '.$limits['count'].' files.');
     $bytes=array_sum(array_column($files,'size'));
@@ -110,7 +121,8 @@ function upload(int $pid): void {
         $data=file_get_contents($f['tmp_name'],false,null,0,$limits['bytes']+1);
         ensure(is_string($data) && strlen($data)===$f['size'],'Could not read the complete attachment.');
         // All files share the post transaction, including quota accounting.
-        saveAttachment($pid,$f['name'],$data,$f['tmp_name']);
+        if ($split) UploadChunks::save($pid,$f,$data);
+        else saveAttachment($pid,$f['name'],$data,$f['tmp_name']);
         unset($data);
     }
 }

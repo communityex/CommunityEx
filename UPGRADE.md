@@ -1,20 +1,20 @@
-# Upgrading CommunityEx to 0.3.16
+# Upgrading CommunityEx to 0.3.17
 
 **Take the recovery snapshot with the currently installed release.** The first database connection from newer code can upgrade the database, even during `check`, `backup` or an import preview. Keep traffic and jobs stopped until a single operator has completed the upgrade.
 
 ## Compatibility
 
-**SQLite remains the default.** Version 0.3.16 keeps schema 20. MySQL, MariaDB and PostgreSQL are available for [new installations](README.md#install-communityex). Changing `CX_DB_DRIVER` or pointing setup at another directory does not convert an installed database. Preserve the original `CX_DATA` path during an upgrade.
+**SQLite remains the default.** Version 0.3.17 keeps schema 20. MySQL, MariaDB and PostgreSQL are available for [new installations](README.md#install-communityex). Changing `CX_DB_DRIVER` or pointing setup at another directory does not convert an installed database. Preserve the original `CX_DATA` path during an upgrade.
 
 | Starting point | SQLite `user_version` | Upgrade path |
 | --- | --- | --- |
-| 0.1.0 or 0.2.0 | 8 | Upgrade directly to 0.3.16 using the existing database. |
+| 0.1.0 or 0.2.0 | 8 | Upgrade directly to 0.3.17 using the existing database. |
 | Earlier development database | 1–7 or 9–15 | The migrator recognizes these numbers. Rehearse against a copy and check for divergent development schemas. |
-| 0.3.0 | 16 | Upgrade directly to schema 20 with 0.3.16. Existing manual orders remain manual. |
-| 0.3.1 | 17 | Upgrade directly to schema 20 with 0.3.16. Existing follows stay in place. |
-| 0.3.2 or 0.3.3 | 18 | Upgrade directly to schema 20 with 0.3.16. |
-| 0.3.4 | 19 | Upgrade directly to schema 20 with 0.3.16. Preserve existing keys and sign-in settings. |
-| 0.3.7 through 0.3.15 | 20 | Keep the existing database and private configuration on SQLite, MySQL, MariaDB or PostgreSQL. Deploy the full release, prepare chat storage and rebuild assets. |
+| 0.3.0 | 16 | Upgrade directly to schema 20 with 0.3.17. Existing manual orders remain manual. |
+| 0.3.1 | 17 | Upgrade directly to schema 20 with 0.3.17. Existing follows stay in place. |
+| 0.3.2 or 0.3.3 | 18 | Upgrade directly to schema 20 with 0.3.17. |
+| 0.3.4 | 19 | Upgrade directly to schema 20 with 0.3.17. Preserve existing keys and sign-in settings. |
+| 0.3.7 through 0.3.16 | 20 | Keep the existing database and private configuration on SQLite, MySQL, MariaDB or PostgreSQL. Deploy the full release, prepare chat storage and rebuild assets. |
 | 0.3.5 or 0.3.6 | 20 | Keep the database. Deploy all application files and rebuild public assets. Confirm the administrator password again on entering Administration. |
 | Unknown, zero or newer than 20 | Outside this build's range | Stop. Identify the originating release and check the supported range in its `Database.php`. |
 
@@ -28,7 +28,7 @@ The schema number is independent of the application version. Schemas 9–10 add 
 
 **Schema 20** adds member profile settings, Stripe subscription records, PayPal order processing, a private Commerce archive and donation campaigns. The migration keeps existing orders and sign-in credentials intact. It does not import purchases, enroll subscribers, initiate payments or publish signatures.
 
-## Review 0.3.16 defaults
+## Review 0.3.17 defaults
 
 ### Group membership and suggestions
 

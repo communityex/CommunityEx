@@ -1,4 +1,4 @@
-# CommunityEx 0.3.16 administrator guide
+# CommunityEx 0.3.17 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
@@ -26,7 +26,7 @@ The administrator controls community settings in the browser. The server operato
 - For browser setup, run `php console.php setup-web` instead. Open `?p=setup`, enter the single-use key within 30 minutes and finish the database and owner form within 15 minutes. Supply the database password in that form. Keep the key and passwords out of URLs and logs.
 - For a migration, use an owner email distinct from imported addresses and leave the installation empty.
 
-**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Version 0.3.16 keeps schema 20 for all four database engines in 0.3.7 through 0.3.15. SQLite sites on 0.3.5 and 0.3.6 also use schema 20. The first connection to an older database can migrate it, including a connection made by `check`. Drain traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php chat-setup` to prepare chat storage, then `php console.php build` and `php console.php check`. Keep the existing installation and skip the fresh installer and core import.
+**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Version 0.3.17 keeps schema 20 for all four database engines in 0.3.7 through 0.3.16. SQLite sites on 0.3.5 and 0.3.6 also use schema 20. The first connection to an older database can migrate it, including a connection made by `check`. Drain traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php chat-setup` to prepare chat storage, then `php console.php build` and `php console.php check`. Keep the existing installation and skip the fresh installer and core import.
 
 **Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only. Invision add-ons cannot run here. The importer does not convert plugin code. Identify which functions you still need, find or commission a [native package](ADDONS.md) and arrange separate data mapping where necessary.
 
@@ -114,7 +114,18 @@ Example — Allow a new member two files per reply, 1 MiB each, 4 MiB per day an
 
 Use **File storage** to select permitted formats, private storage and site budgets. The default selection of five files at 5 MiB each totals 25 MiB. A group can have more files and a larger combined allowance. PHP, the web server, the per-file limit and available storage still govern each request. If a file fails validation, the entire submission is rejected. Re-select the files before trying again. The same limits apply with JavaScript disabled.
 
-For the full default allowance, configure PHP with `file_uploads=On`, `upload_max_filesize=5M`, `post_max_size=26M` and `max_file_uploads=21`. The extra file slot lets the application detect selections above its 20-file ceiling. Give the server and proxy at least 26 MiB per request, keep the temporary upload directory private and writable by PHP, and verify the effective limits through a test post. Consider other forms such as theme imports before lowering shared server limits. Smaller host limits can restrict the picker or prevent a request from reaching PHP.
+### Attach files and preview images
+
+Click the single reply line, tab into it or quote a post to open the full editor. Choose **Attach a file** or drop files into the editor. The browser builds image thumbnails locally. A topic or reply starts uploading only when the author submits. Wait for confirmation before leaving. Cancel a transfer to keep editing. Retry starts a fresh transfer.
+
+With JavaScript, the topic editor can send files in parts of up to 512 KiB. A completed attachment must still fit the group, format, storage and daily limits. The browser falls back to a regular form where possible, including without JavaScript. Set `CX_UPLOAD_CHUNKS=0` in the web worker environment to require regular form transfers. Reload your PHP workers after changes.
+
+- Enable PHP file uploads and give the forum private data directory room for temporary files. A transfer needs at least 64 KiB per file part plus 16 KiB of room for form fields. The final text and poll must fit a separate request. Check web server and proxy limits separately.
+- A member can have one active batch at a time. Starting a new batch replaces the old one. Incomplete batches expire after 30 minutes. Each transfer checks for expired files. Schedule `php console.php upload-clean` to remove abandoned parts even when the site is quiet. Pending parts have a combined ceiling of 512 MiB and 512 files per installation. Exclude `upload-parts/` from media backups.
+- Parts count toward request flood controls. On a host with very small limits, increase the request size before allowing large batches. A server refusal can happen before PHP runs. Confirm the resulting post and retry only if it did not arrive.
+- Avatar, gallery, download submission, RSS and theme forms show upload progress in supported browsers. They use a single request and retain their own validation and size limits.
+
+For the full default allowance in one request, configure PHP with `file_uploads=On`, `upload_max_filesize=5M`, `post_max_size=26M` and `max_file_uploads=21`. The extra file slot lets the application detect selections above its 20-file ceiling. Give the server and proxy at least 26 MiB per request, keep the temporary upload directory private and writable by PHP, and verify the effective limits through a test post. Consider other forms such as theme imports before lowering shared server limits. Smaller host limits can restrict the picker or prevent a request from reaching PHP.
 
 ### Publish member blogs
 

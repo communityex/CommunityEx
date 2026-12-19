@@ -81,3 +81,185 @@ document.addEventListener('keydown', event => {
         links[event.key === 'ArrowDown' ? (i+1)%links.length : (i<=0?links.length:i)-1]?.focus();
     }
 });
+
+// Shared by the composer and the single-file previews.
+const cxAttachmentThumbnail = (() => {
+    // Check dimensions before asking the browser to decode even a small file.
+    // Unknown formats, animation and unusually large headers keep the type badge.
+    function previewDimensions(data) {
+        if (data.byteLength < 30) return;
+        if (data.getUint32(0) === 0x89504e47 && data.getUint32(4) === 0x0d0a1a0a &&
+            data.getUint32(12) === 0x49484452) {
+            for (let i=8; i+8<=data.byteLength; i+=data.getUint32(i)+12) {
+                if (data.getUint32(i+4) === 0x6163544c) return;
+                if (data.getUint32(i+4) === 0x49444154) return [data.getUint32(16), data.getUint32(20)];
+            }
+        }
+        if (data.getUint32(0) === 0x52494646 && data.getUint32(8) === 0x57454250) {
+            if (data.getUint32(12) === 0x56503820 && data.getUint16(23) === 0x9d01 && data.getUint8(25) === 0x2a)
+                return [data.getUint16(26,true)&16383, data.getUint16(28,true)&16383];
+            if (data.getUint32(12) === 0x5650384c && data.getUint8(20) === 0x2f) {
+                const dimensions = data.getUint32(21,true);
+                return [1+(dimensions&16383), 1+((dimensions>>>14)&16383)];
+            }
+        }
+        if (data.getUint16(0) === 0xffd8) {
+            for (let i=2; i+9<=data.byteLength && data.getUint8(i)===255;) {
+                const marker = data.getUint8(i+1), length = data.getUint16(i+2);
+                if (length<2 || marker===0xda || marker===0xd9) return;
+                if (marker>=0xc0 && marker<=0xc2 && length>=8)
+                    return [data.getUint16(i+7),data.getUint16(i+5)];
+                i+=2+length;
+            }
+        }
+    }
+    let nextThumbnail = Promise.resolve();
+    function attachmentThumbnail(file) {
+        const badge = document.createElement('span');
+        badge.className = 'compose-thumbnail';
+        badge.setAttribute('aria-hidden','true');
+        badge.textContent = file.name.split('.').pop().slice(0,4).toUpperCase();
+        if (!window.createImageBitmap || file.size>2097152 || !/\.(png|jpe?g|webp)$/i.test(file.name)) return badge;
+        // One decode at a time. The canvas owns only its thumbnail pixels, with
+        // no object URLs, external requests or CSP exceptions for previews.
+        nextThumbnail = nextThumbnail.then(async () => {
+            if (!badge.isConnected) return;
+            const head = new DataView(await file.slice(0,65536).arrayBuffer());
+            const [width,height] = previewDimensions(head) || [];
+            if (!width || !height || width>4096 || height>4096 || width*height>4194304 || !badge.isConnected) return;
+            const bitmap = await createImageBitmap(file);
+            try {
+                if (!badge.isConnected) return;
+                const thumb = document.createElement('canvas');
+                thumb.width = thumb.height = 96;
+                const scale = 96/Math.min(bitmap.width,bitmap.height);
+                const w = bitmap.width*scale, h = bitmap.height*scale;
+                thumb.getContext('2d').drawImage(bitmap,(96-w)/2,(96-h)/2,w,h);
+                badge.replaceChildren(thumb);
+            } finally { bitmap.close(); }
+        }).catch(() => { /* The extension badge also works without decoding. */ });
+        return badge;
+    }
+    return attachmentThumbnail;
+})();
+
+// These single-file forms keep ordinary browser validation and multipart
+// submission on clients without upload progress support.
+(() => {
+    if (!window.FormData || !window.XMLHttpRequest || !('upload' in new XMLHttpRequest())) return;
+    const actions = new Map([
+        ['image','gallery-upload'], ['package','submit-download'], ['avatar','identity-avatar'],
+        ['feed','rss-import-preview'], ['theme_package','theme-inspect']
+    ]);
+    document.querySelectorAll('input[type=file]').forEach(input => {
+        const form = input.form;
+        if (!form || form.method !== 'post' || form.enctype !== 'multipart/form-data' ||
+            !actions.has(input.name) || form.elements.namedItem('action')?.value !== actions.get(input.name)) return;
+        const gallery = input.closest('.ga-pick');
+        const panel = document.createElement('div');
+        panel.className = 'upload-meter';
+        panel.hidden = true;
+        panel.innerHTML = '<div class="upload-detail"></div><div class="upload-state" role="status" aria-live="polite"></div>' +
+            '<progress hidden max="100"></progress><button type="button" hidden class="soft"></button>';
+        const [detail,status,bar,cancel] = panel.children;
+        cancel.textContent = cxUi('Cancel upload');
+        bar.setAttribute('aria-label',cxUi('Uploading'));
+        (gallery || input.closest('label') || input).after(panel);
+        let current;
+        function selected() {
+            if (current) return;
+            const file = input.files[0];
+            panel.hidden = !file;
+            panel.classList.remove('upload-error');
+            detail.replaceChildren();
+            status.textContent = '';
+            if (!file) return;
+            const info = document.createElement('span');
+            const size = file.size >= 1048576 ? (file.size / 1048576).toFixed(2)+' MiB' : Math.ceil(file.size / 1024)+' KiB';
+            // The gallery already announces the file name and size, including drops.
+            info.textContent = gallery ? cxUi('Files upload when you submit.') : file.name+' · '+size;
+            detail.append(cxAttachmentThumbnail(file),info);
+        }
+        input.addEventListener('change',selected);
+        gallery?.addEventListener('drop',event => {
+            if (!current) return queueMicrotask(selected);
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        },true);
+        form.addEventListener('reset',() => setTimeout(selected,0));
+        selected();
+        cancel.addEventListener('click',() => current?.abort());
+        form.addEventListener('submit',event => {
+            if (event.defaultPrevented) return;
+            if (current) { event.preventDefault(); return; }
+            if (!input.files.length || !form.hasAttribute('action') || event.submitter?.hasAttribute('formaction')) return;
+            const endpoint = new URL(form.getAttribute('action'),location.href);
+            if (endpoint.origin !== location.origin || endpoint.username || endpoint.password) return;
+            const data = new FormData(form);
+            if (event.submitter?.name) data.append(event.submitter.name,event.submitter.value);
+            const xhr = new XMLHttpRequest();
+            xhr.open('POST',endpoint.href);
+            xhr.setRequestHeader('X-CommunityEx-Upload','1');
+            xhr.responseType = 'json';
+            xhr.timeout = 180000;
+            event.preventDefault();
+            current = xhr;
+            const controls = [...form.elements].filter(el => !el.disabled && el !== cancel && 'disabled' in el);
+            controls.forEach(el => { el.disabled = true; });
+            panel.hidden = cancel.hidden = bar.hidden = false;
+            panel.classList.remove('upload-error');
+            bar.value = 0;
+            status.textContent = cxUi('Uploading');
+            const failure = cxUi('Upload failed. Your files and text are still here. Try again.');
+            function finish(message) {
+                if (current !== xhr) return;
+                current = null;
+                controls.forEach(el => { el.disabled = false; });
+                bar.hidden = cancel.hidden = true;
+                if (!message) {
+                    input.value = '';
+                    selected();
+                    return;
+                }
+                panel.classList.add('upload-error');
+                status.textContent = message;
+            }
+            xhr.upload.onprogress = e => {
+                if (current !== xhr || !e.lengthComputable || !e.total) return;
+                bar.value = Math.floor(e.loaded * 100 / e.total);
+                status.textContent = cxUi('Uploading')+' · '+bar.value+'%';
+            };
+            xhr.upload.onload = () => {
+                // Once the request has arrived, stopping the browser cannot
+                // reliably cancel publication. Wait for the server verdict.
+                if (current !== xhr) return;
+                cancel.hidden = true;
+                bar.removeAttribute('value');
+                status.textContent = cxUi('Submitting…');
+            };
+            xhr.onabort = () => finish(cxUi('Upload canceled. Your files and text are still here.'));
+            xhr.onerror = xhr.ontimeout = () => finish(failure);
+            xhr.onload = () => {
+                if (current !== xhr) return;
+                const {next,error} = xhr.response || {};
+                if (xhr.status === 200 && typeof next === 'string' && /^\.\/(?:\?p=[a-z0-9-]+(?:[&#].*)?)?$/.test(next)) {
+                    const target = new URL(next,endpoint);
+                    if (target.origin === location.origin && target.pathname === endpoint.pathname) {
+                        // Returning via browser history must not leave controls
+                        // disabled or resubmit a successfully delivered file.
+                        window.addEventListener('pageshow',() => finish(),{once:true});
+                        // A fragment-only navigation would keep the old
+                        // avatar or theme form instead of loading its result.
+                        if (target.hash && target.pathname === location.pathname && target.search === location.search) {
+                            history.replaceState(history.state,'',target.href);
+                            location.reload();
+                        } else location.assign(target.href);
+                        return;
+                    }
+                }
+                finish(xhr.status >= 400 && typeof error === 'string' && error ? error : failure);
+            };
+            try { xhr.send(data); } catch { finish(failure); }
+        });
+    });
+})();

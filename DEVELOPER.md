@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.16** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.17** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 When changing [interface translations](LANGUAGES.md), keep catalog columns aligned with `UiLanguage::NAMES` and preserve interpolation tokens. Run `php tests.php` to check each picker choice, regional matching, translated editor labels and the unchanged member content. The regional identifier `pt-BR` must survive both the cookie and the HTML language attribute.
 
@@ -169,6 +169,12 @@ Report security concerns using the [private reporting instructions](SECURITY.md#
 ## Attachment submissions
 
 The editor posts `attachment[]` as multipart form data. The server still accepts a scalar `attachment` from older clients. When supplied, `attachment_count` must match the complete selection. Never use the browser count, extension or MIME declaration as authorization. `Actions.php` validates PHP upload results and calculates sizes before `saveAttachment()` validates each file and charges usage inside the post transaction. Keep the post and all files in that transaction so a later failure rolls back earlier files and charges.
+
+### Upload transport
+
+The editor sends sequential multipart pieces to the normal form endpoint. Each request carries the session form token. [UploadChunks.php](UploadChunks.php) binds the batch to a signed-in member, session version and random identifier. A private directory lock guards temporary files. The final create or reply request submits the batch identifier and file count. Only the post transaction may turn the batch into attachments. Recheck group limits, formats and bytes there. A failed batch must roll back all associated writes.
+
+Run `php UploadChunksTests.php` against a CLI environment that supports a loopback server. Test the regular multipart path as well. The smaller one-request forms in [app.js](app.js) request a JSON reply with the next local address. Their controllers still use the original form handlers.
 
 ### Access diagnostics, scheduled membership and topic discovery
 

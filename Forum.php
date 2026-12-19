@@ -4,6 +4,7 @@ declare(strict_types=1);
 require __DIR__.'/Database.php';
 require_once __DIR__.'/AdminSession.php';
 require_once __DIR__.'/SimilarTopics.php';
+require_once __DIR__.'/UploadChunks.php';
 require_once __DIR__.'/Traffic.php';
 require_once __DIR__.'/FriendlyUrls.php';
 require __DIR__.'/Actions.php';
@@ -144,13 +145,24 @@ function postUrl(int $id): string {
     $n=value("SELECT count(*) FROM posts WHERE topic=? AND (created,id)<(?,?) $cond",[$p['topic'],$p['created'],$id]);
     return '?p=topic&id='.$p['topic'].'&page='.(1+intdiv($n,postsPerPage())).'#post-'.$id;
 }
+function uploadResponse(string $action): bool {
+    return ($_SERVER['HTTP_X_COMMUNITYEX_UPLOAD']??'')==='1' && $_SERVER['REQUEST_METHOD']==='POST'
+        && in_array($action,['gallery-upload','submit-download','identity-avatar','rss-import-preview','theme-inspect'],true);
+}
 function redirectTo(string $target): never {
     global $action,$db;
     if ($db instanceof PDO && in_array($action??'',['login','second','register','confirm','activate','activate-confirm','theme-pick','test-email'],true)) {
         $kind=$action==='login' && isset($_SESSION['second'])?'login-challenge':$action;
         Assurance::event($kind,(int)($_SESSION['uid']??0));
     }
-    header('Location: '.FriendlyUrls::location($target),true,303);
+    $url=FriendlyUrls::location($target);
+    if (uploadResponse($action??'')) {
+        // Resolve against the same form endpoint, including for nested forums.
+        header('Content-Type: application/json; charset=UTF-8');
+        echo json_encode(['next'=>'./'.$target],JSON_THROW_ON_ERROR|JSON_HEX_TAG);
+        exit;
+    }
+    header('Location: '.$url,true,303);
     exit;
 }
 function download(int $id): never {
@@ -269,6 +281,7 @@ try {
             redirectTo($action==='confirm'?confirmSignup():secondLogin());
         }
         member();
+        if ($action==='attachment-chunk' || $action==='attachment-cancel') UploadChunks::handle($action);
         throttle('write:'.$me['id'],70,60);
         if ($action==='similar-topics') similarTopicsEndpoint();
         if ($action==='chat-call') callEndpoint($target);
@@ -364,6 +377,11 @@ try {
     http_response_code($status);
     header('X-Robots-Tag: noindex, nofollow');
     $msg=$e instanceof Problem ? $e->getMessage() : 'Something went wrong. Please try again.';
+    if (uploadResponse($action??'') || in_array($action??'',['attachment-chunk','attachment-cancel'],true)) {
+        header('Content-Type: application/json; charset=UTF-8');
+        echo json_encode(['error'=>mb_substr($msg,0,200)],JSON_INVALID_UTF8_SUBSTITUTE);
+        exit;
+    }
     echo '<!doctype html><html lang="'.cxLocale().'"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CommunityEx</title><link rel="stylesheet" href="theme.css"><main class="wrap narrow"><section class="card pad"><h1>'.cxHtml($msg).'</h1><p><a href="./">'.cxHtml('Back to forums').'</a> &nbsp; <a href="?p=login">'.cxHtml('Sign in').'</a></p></section></main></html>';
 }
 echo forumContentPolicy(FriendlyUrls::html(ob_get_clean()));

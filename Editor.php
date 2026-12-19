@@ -171,6 +171,10 @@ function cxScriptLabels(bool $composer=false): string {
         'struck text','code','Collapse editor','Enter a message.','Preparing preview…',
         'Preview unavailable. Your text is still here. Try again in a moment.','Guest','{author} wrote:',
         'Choose a permitted file.','Use “Attach a file” to choose this file.',
+        'Cancel upload','Retry upload','Upload canceled. Your files and text are still here.',
+        'Upload failed. Your files and text are still here. Try again.',
+        'Your post changed during upload. Review it and submit again.',
+        'Uploading','Submitting…','Ready to attach','Files upload when you submit.',
         'Tab storage is unavailable. Your message is still in the editor.',
         'Clear the current text before restoring a draft.','Draft restored. Attach files again if needed.',
         'This draft could not be restored.','Saved draft removed.',
@@ -182,6 +186,9 @@ function cxScriptLabels(bool $composer=false): string {
     ]:[
         'Use an image up to 2 MiB.','Reading artwork…','Cannot read this image.','Load YouTube video',
         'YouTube video','Close YouTube player',
+        'Cancel upload','Upload canceled. Your files and text are still here.',
+        'Upload failed. Your files and text are still here. Try again.',
+        'Uploading','Submitting…','Files upload when you submit.',
     ];
     $labels=[];
     // This label describes the emoji. The forum command “Pin” is a verb.
@@ -206,7 +213,8 @@ function editor(string $label,string $text='',bool $file=true): void {
     $shortcuts=['bold'=>'B','italic'=>'I','underline'=>'U','strike'=>'Shift+S','link'=>'K','inline'=>'E','undo'=>'Z','redo'=>'Shift+Z'];
     $hint=$private?'Write a private message…':($label==='Publish topic'?'Start the discussion…':'Write your reply…');
     $context=$private?'message':(in_array($route,['new','topic','edit'],true)?'post':'content');
-    ?><div class="composer" data-composer data-context="<?=$context?>"<?=$draft?><?=cxScriptLabels(true)?>>
+    $quick=$route==='topic' && $file && !$private && $text==='';
+    ?><div class="composer" data-composer data-context="<?=$context?>"<?=$quick?' data-quick-reply':''?><?=$draft?><?=cxScriptLabels(true)?>>
     <div class="compose-box">
         <div class="compose-tools" hidden>
             <div class="compose-modes" role="group" aria-label="<?=cxHtml('Editor mode')?>">
@@ -236,20 +244,42 @@ function editor(string $label,string $text='',bool $file=true): void {
         <div class="body compose-preview" role="region" aria-label="<?=cxHtml('Message preview')?>" tabindex="0" hidden></div>
         <div class="compose-meta">
         <?php if ($file && !$private && $formats):
-            $limits=postUploadLimits((int)($GLOBALS['me']['id']??0));
-            $available=min($limits['count']*$limits['bytes'],$limits['total'],$limits['daily']??PHP_INT_MAX,$limits['retained']??PHP_INT_MAX);
-            $perFile=min($limits['bytes'],$available);
-            if ($limits['count'] && $perFile):?>
-            <div class="compose-attachments">
+            $uid=(int)($GLOBALS['me']['id']??0);
+            // These values are only picker hints. The final post rechecks the
+            // user's policies and remaining allowances inside the transaction.
+            $policy=static function(array $limits) use($formats): array {
+                $count=$limits['count'];
+                $available=min($count*$limits['bytes'],$limits['total'],$limits['daily']??PHP_INT_MAX,$limits['retained']??PHP_INT_MAX);
+                $bytes=min($limits['bytes'],$available);
+                $hint=$count.' × '.postUploadSize($bytes).' · '.implode(', ',array_column($formats,0));
+                if ($available<$count*$bytes) $hint.=' · '.postUploadSize($available).' total';
+                if (isset($formats['zip'])) $hint.=' · '.cxText('ZIP contents must use these file types');
+                return compact('count','available','bytes','hint');
+            };
+            $limits=postUploadLimits($uid);
+            $native=$policy($limits);
+            $piece=function_exists('postChunkSize')?postChunkSize():0;
+            $chunk=$piece>0?$policy(postUploadLimits($uid,true)):null;
+            $chunked=$chunk && $chunk['bytes']>0;
+            if ($native['bytes'] || $chunked):?>
+            <div class="compose-attachments"<?=$native['bytes']?'':' hidden'?>>
                 <label class="compose-file"><?=icon('file',16)?><?=cxHtml('Attach a file')?>
                     <input name="attachment[]" type="file"<?=$limits['count']>1?' multiple':''?> accept=".<?=implode(',.',array_keys(postFileTypes($formats)))?>"
-                        data-count="<?=$limits['count']?>" data-bytes="<?=$perFile?>" data-total="<?=$available?>" aria-describedby="attachment-hint">
+                        data-count="<?=$native['count']?>" data-bytes="<?=$native['bytes']?>" data-total="<?=$native['available']?>"
+                        <?php if ($chunked):?>data-chunk-size="<?=$piece?>" data-chunk-count="<?=$chunk['count']?>" data-chunk-bytes="<?=$chunk['bytes']?>" data-chunk-total="<?=$chunk['available']?>" data-chunk-hint="<?=esc($chunk['hint'])?>"<?php endif;?>
+                        aria-describedby="attachment-hint">
                 </label>
                 <input name="attachment_count" type="hidden" value="">
-                <span id="attachment-hint" class="compose-hint"><?=$limits['count']?> × <?=esc(postUploadSize($perFile))?> · <?=esc(implode(', ',array_column($formats,0)))?><?php
-                    if ($available<$limits['count']*$perFile) echo ' · '.esc(postUploadSize($available)).' total';
-                    if (isset($formats['zip'])) echo ' · '.cxHtml('ZIP contents must use these file types');?></span>
+                <span id="attachment-hint" class="compose-hint"><?=esc($native['hint'])?></span>
                 <ul class="compose-files" data-files data-remove-label="<?=cxHtml('Remove file')?>" hidden></ul>
+                <?php if ($chunked):?>
+                <div class="compose-transfer" hidden>
+                    <span class="compose-transfer-label" role="status" aria-live="polite"></span>
+                    <progress value="0" max="100" aria-label="<?=cxHtml('Uploading')?>" hidden></progress>
+                    <button type="button" class="soft" data-upload-cancel hidden><?=cxHtml('Cancel upload')?></button>
+                    <button type="button" class="soft" data-upload-retry hidden><?=cxHtml('Retry upload')?></button>
+                </div>
+                <?php endif;?>
             </div>
             <?php else:?>
                 <span class="compose-hint"><?=cxHtml(!$limits['count']?'Uploads are unavailable for your group.':($limits['daily']===0?'Daily upload allowance reached. Try again after midnight UTC.':'No attachment space available.'))?></span>

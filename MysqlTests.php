@@ -266,6 +266,17 @@ function sqlTestAttachments(TestClient $owner,TestClient $guest,int $board): voi
     }
     check($usage()===$submitted,'daily usage charges each successful attachment once');
 
+    // Verify the same storage and delivery path after staged transfer on each engine.
+    $sample="Clouds at sunrise.\n";
+    $part=json_decode($member->action('attachment-chunk',['slot'=>0,'offset'=>0,'size'=>strlen($sample),
+        'name'=>'cloud.txt','piece'=>new CURLStringFile($sample,'piece.bin','application/octet-stream')],200),true,8,JSON_THROW_ON_ERROR);
+    check($part['offset']===strlen($sample) && strlen($part['batch'])===48,'temporary file accepted');
+    $member->action('reply',$reply+['attachment_batch'=>$part['batch'],'attachment_count'=>1,'body'=>'Observation for tomorrow.']);
+    $submitted+=strlen($sample);
+    $fid=value("SELECT id FROM files WHERE name='cloud.txt'");
+    check($fid && $guest->request('?p=file&id='.$fid)===$sample && $usage()===$submitted,'staged file delivery and single charge');
+    $member->action('attachment-cancel',['batch'=>$part['batch']],409);
+
     // Every rejected batch has a valid first file. Neither the preceding
     // bytes nor any associated content may survive the failed transaction.
     $first=['valid.txt'=>"Valid first file in a rejected batch.\n"];

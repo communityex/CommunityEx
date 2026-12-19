@@ -112,7 +112,7 @@ function groupPostLimitsForm(int $team): void {
     }
     $budget=postRequestBudget();
     $request=$budget===PHP_INT_MAX?'PHP has no configured POST size limit.':'PHP currently leaves about '.postUploadSize($budget).' for attachments per request.';
-    echo '<small>Defaults are 5 files of 5 MiB each. '.esc($request).' Web server limits can be smaller. The original group allowance is saved even when the server cannot accept that much. Stored space includes held posts and voice notes and does not reset daily.</small></fieldset>';
+    echo '<small>Defaults are 5 files of 5 MiB each. '.esc($request).' The post editor can send smaller parts where supported. The completed files still count against all group limits. Web server limits can be smaller. Stored space includes held posts and voice notes and does not reset daily.</small></fieldset>';
 }
 
 // The per-request budget is a constraint of this PHP host. Keep it separate
@@ -122,7 +122,7 @@ function postRequestBudget(?int $postMax=null): int {
     return $postMax>0?max(0,$postMax-min(1048576,intdiv($postMax,8))):PHP_INT_MAX;
 }
 
-function postUploadLimits(int $uid): array {
+function postUploadLimits(int $uid,bool $split=false): array {
     $rules=groupQuotasFor($uid);
     if ($uid>0) {
         $keys=array_map(static fn($id)=>'group_attachment_'.$id,array_column(rows(
@@ -136,12 +136,12 @@ function postUploadLimits(int $uid): array {
             }
         }
     }
-    $count=min($rules['attachment_count']??5,max(0,(int)ini_get('max_file_uploads')));
+    $count=min($rules['attachment_count']??5,$split?20:max(0,(int)ini_get('max_file_uploads')));
     $bytes=($rules['attachment_mib']??5)*1048576;
     if (isset($rules['attachment_kib'])) $bytes=min($bytes,$rules['attachment_kib']*1024);
     $phpFile=ini_parse_quantity((string)ini_get('upload_max_filesize'));
-    if ($phpFile>0) $bytes=min($bytes,$phpFile);
-    $total=postRequestBudget();
+    if (!$split && $phpFile>0) $bytes=min($bytes,$phpFile);
+    $total=$split?($count*$bytes):postRequestBudget();
     if (isset($rules['attachment_total_kib'])) $total=min($total,$rules['attachment_total_kib']*1024);
     $retained=$daily=null;
     $capacity=PHP_INT_MAX;

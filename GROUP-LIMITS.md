@@ -59,7 +59,18 @@ Use **File storage** to select permitted formats, private storage and site budge
 
 Use **Attachment sizes in KiB** for smaller or more precise limits. A per-file value of 512 KiB and a total of 768 KiB lets a member attach two 384 KiB files. When KiB and MiB fields are both set, the smaller allowance applies.
 
-For the full default allowance, configure PHP with `file_uploads=On`, `upload_max_filesize=5M`, `post_max_size=26M` and `max_file_uploads=21`. The extra file slot lets the application detect selections above its 20-file ceiling. Give the server and proxy at least 26 MiB per request, keep the temporary upload directory private and writable by PHP, and verify the effective limits through a test post. Consider other forms such as theme imports before lowering shared server limits. Smaller host limits can restrict the picker or prevent a request from reaching PHP.
+### Attach files and preview images
+
+Click the single reply line, tab into it or quote a post to open the full editor. Choose **Attach a file** or drop files into the editor. The browser builds image thumbnails locally. A topic or reply starts uploading only when the author submits. Wait for confirmation before leaving. Cancel a transfer to keep editing. Retry starts a fresh transfer.
+
+With JavaScript, the topic editor can send files in parts of up to 512 KiB. A completed attachment must still fit the group, format, storage and daily limits. The browser falls back to a regular form where possible, including without JavaScript. Set `CX_UPLOAD_CHUNKS=0` in the web worker environment to require regular form transfers. Reload your PHP workers after changes.
+
+- Enable PHP file uploads and give the forum private data directory room for temporary files. A transfer needs at least 64 KiB per file part plus 16 KiB of room for form fields. The final text and poll must fit a separate request. Check web server and proxy limits separately.
+- A member can have one active batch at a time. Starting a new batch replaces the old one. Incomplete batches expire after 30 minutes. Each transfer checks for expired files. Schedule `php console.php upload-clean` to remove abandoned parts even when the site is quiet. Pending parts have a combined ceiling of 512 MiB and 512 files per installation. Exclude `upload-parts/` from media backups.
+- Parts count toward request flood controls. On a host with very small limits, increase the request size before allowing large batches. A server refusal can happen before PHP runs. Confirm the resulting post and retry only if it did not arrive.
+- Avatar, gallery, download submission, RSS and theme forms show upload progress in supported browsers. They use a single request and retain their own validation and size limits.
+
+For the full default allowance in one request, configure PHP with `file_uploads=On`, `upload_max_filesize=5M`, `post_max_size=26M` and `max_file_uploads=21`. The extra file slot lets the application detect selections above its 20-file ceiling. Give the server and proxy at least 26 MiB per request, keep the temporary upload directory private and writable by PHP, and verify the effective limits through a test post. Consider other forms such as theme imports before lowering shared server limits. Smaller host limits can restrict the picker or prevent a request from reaching PHP.
 
 ## What counts
 

@@ -83,8 +83,10 @@ function checkPostFile(string $name,string $bytes,array $types,?string $uploadPa
     } elseif ($ext==='pdf') {
         ensure(str_starts_with($bytes,'%PDF-') && str_ends_with(rtrim($bytes),'%%EOF'),'Choose a complete PDF file.');
     } elseif ($ext==='zip') {
-        // Open only the PHP upload already compared to the exact stored bytes.
-        ensure($uploadPath!==null && is_uploaded_file($uploadPath) && hash_file('sha256',$uploadPath)===hash('sha256',$bytes),
+        // Open only PHP's uploaded file or the currently locked staging file.
+        ensure($uploadPath!==null && (is_uploaded_file($uploadPath) ||
+            (class_exists(UploadChunks::class,false) && UploadChunks::stagedArchive($uploadPath))) &&
+            hash_file('sha256',$uploadPath)===hash('sha256',$bytes),
             'Cannot verify this ZIP upload.');
         unset($types['zip']);
         checkPostArchive($uploadPath,$types);

@@ -422,3 +422,15 @@ html:not([lang=en]) .tools{flex-wrap:wrap}
 @media(max-width:1140px){.language-jump svg{display:none}}
 @media(max-width:650px){.language-jump{font-size:.72rem}.userbar{max-width:100%;flex-wrap:wrap}html:not([lang=en]) .userbar{gap:10px}html:not([lang=en]) .tabs{flex-basis:100%;order:3}html:not([lang=en]) .mast .search{flex:1 1 100%}}
 @media(max-width:420px){.language-jump{display:none}.language-picker label{font-size:.85rem}.language-picker{gap:.5rem}}
+
+/* Standalone file transfers use the same preview as the editor. */
+.upload-meter{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.5rem .75rem;align-items:center;min-width:0;padding:.75rem;border:1px solid var(--line);border-radius:10px;background:var(--shade)}
+.upload-meter[hidden],.upload-meter [hidden],.upload-state:empty{display:none}
+.upload-detail{grid-column:1/-1;display:flex;align-items:center;gap:.75rem;font-weight:600;overflow-wrap:anywhere;font-size:.9rem}
+.upload-detail .compose-thumbnail{flex:none;display:grid;place-items:center;overflow:hidden;width:54px;height:54px;border-radius:9px;background:var(--soft);color:var(--accent);font-size:.72rem}
+.upload-detail canvas{width:100%;height:100%}
+.upload-state{grid-column:1/-1;font-size:.87rem;overflow-wrap:anywhere;color:var(--dim)}
+.upload-meter progress{width:100%;height:.62rem;accent-color:var(--accent)}
+.upload-meter button{font-size:.83rem;padding:.42rem .68rem}
+.upload-error .upload-state{color:var(--ink);font-weight:600;border-inline-start:3px solid #d87538;padding-inline-start:.5rem}
+@media(max-width:460px){.upload-meter button,.upload-meter progress{grid-column:1/-1}.upload-meter button{justify-self:start}}

@@ -144,6 +144,7 @@ CommunityEx • PHP forum software
   revoke USER_ID GROUP_ID         Revoke group membership
   groups                          List group IDs
   promotions                      Process one scheduled batch of enabled group rules
+  upload-clean                    Remove expired temporary post transfers
   new-group NAME                  Create a group
 TXT;
         return;
@@ -346,6 +347,10 @@ TXT;
             echo "Group ".add('teams',['name'=>$name])."\n"; break;
         case 'groups':
             foreach (query('SELECT id,name FROM teams') as $g) echo json_encode($g)."\n";
+            break;
+        case 'upload-clean':
+            require_once __DIR__.'/UploadChunks.php';
+            echo UploadChunks::purge()." expired transfer files removed.".PHP_EOL;
             break;
         case 'promotions':
             ensure(count($args)===2,'Use promotions without arguments.');

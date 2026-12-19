@@ -642,6 +642,161 @@ document.addEventListener('click', event => {
         ['✅','Done'], ['⚠️','Warning'], ['📌','Pin'], ['🎮','Gamepad'], ['🕹️','Joystick'], ['🏆','Trophy']
     ];
 
+    function chunkUploader(area,form,input,count,error,size,t) {
+        const panel = area.querySelector('.compose-transfer');
+        const csrf = form.elements.namedItem('csrf');
+        const piece = Number(input.dataset.chunkSize);
+        const limits = [piece,Number(input.dataset.chunkCount),Number(input.dataset.chunkBytes),Number(input.dataset.chunkTotal)];
+        if (!panel || !csrf || !limits.every(n => Number.isSafeInteger(n) && n>0) ||
+            !window.fetch || !window.AbortController || !form.requestSubmit || !File.prototype.slice) return;
+        const progress = panel.querySelector('progress');
+        const status = panel.querySelector('.compose-transfer-label');
+        const cancel = panel.querySelector('[data-upload-cancel]');
+        const retry = panel.querySelector('[data-upload-retry]');
+        const submit = form.querySelector('button[type=submit]');
+        const failure = t('Upload failed. Your files and text are still here. Try again.');
+        const changed = t('Your post changed during upload. Review it and submit again.');
+        const digits = /^[a-f0-9]{48}$/;
+        let active = null;
+        function request(job,body,options) {
+            body.set('csrf',job.csrf);
+            body.set('batch',job.batch);
+            return fetch(job.target,{method:'POST',credentials:'same-origin',mode:'same-origin',
+                redirect:'error',cache:'no-store',body,...options});
+        }
+        function release(job) {
+            if (!job.batch) return;
+            const data = new FormData();
+            data.set('action','attachment-cancel');
+            request(job,data,{keepalive:true}).catch(() => {});
+        }
+        function busy(value) {
+            input.disabled = submit.disabled = value;
+            for (const button of area.querySelectorAll('[data-files] button')) button.disabled = value;
+            area.classList.toggle('is-uploading',value);
+            area.querySelector('[data-files]').setAttribute('aria-busy',String(value));
+        }
+        function ready() {
+            const files = Array.from(input.files);
+            panel.hidden = !files.length;
+            cancel.hidden = progress.hidden = retry.hidden = true;
+            status.textContent = files.length ? t('Ready to attach')+' · '+size(files.reduce((n,f)=>n+f.size,0))+
+                ' · '+t('Files upload when you submit.') : '';
+        }
+        function stop(message,failed=false) {
+            const job = active;
+            if (!job || job.sent) return;
+            active = null;
+            job.abort.abort();
+            release(job);
+            job.token?.remove();
+            busy(false);
+            ready();
+            retry.hidden = !failed;
+            if (failed) {
+                error.textContent = message;
+                retry.focus({preventScroll:true});
+            } else status.textContent = message;
+        }
+        // The hidden action input shadows form.action. Never copy the post text
+        // or additional form fields into an attachment request.
+        const target = () => form.getAttribute('action') || './';
+        const snapshot = () => JSON.stringify(Array.from(new FormData(form)).filter(([,v]) => typeof v==='string'));
+        async function send(job) {
+            let done = 0, problem = failure;
+            try {
+                for (const [slot,file] of job.files.entries()) {
+                    for (let start=0; start<file.size; start+=piece) {
+                        const end = Math.min(start+piece,file.size);
+                        const data = new FormData();
+                        data.set('action','attachment-chunk');
+                        data.set('slot',String(slot));
+                        data.set('name',file.name);
+                        data.set('offset',String(start));
+                        data.set('size',String(file.size));
+                        data.set('piece',file.slice(start,end),'chunk.bin');
+                        status.textContent = t('Uploading')+' '+(slot+1)+' / '+job.files.length+' · '+
+                            size(done)+' / '+size(job.bytes)+' · '+Math.floor(100*done/job.bytes)+'%';
+                        const timer = setTimeout(() => job.abort.abort(),90000);
+                        let response, result;
+                        try {
+                            response = await request(job,data,{signal:job.abort.signal});
+                            if (!response.headers.get('content-type')?.startsWith('application/json')) throw new Error();
+                            result = await response.json();
+                        } finally { clearTimeout(timer); }
+                        if (active!==job) return;
+                        if (!response.ok) {
+                            if (typeof result?.error==='string') problem = result.error.slice(0,300) || failure;
+                            throw new Error();
+                        }
+                        if (typeof result?.batch!=='string' || !digits.test(result.batch) ||
+                            (job.batch && result.batch!==job.batch)) throw new Error();
+                        job.batch = result.batch;
+                        if (result.offset!==end || job.abort.signal.aborted) throw new Error();
+                        done+=end-start;
+                        progress.value = done;
+                    }
+                }
+                // User input remains editable. Do not publish text or a changed
+                // destination that the user has not explicitly submitted.
+                if (active!==job || target()!==job.target || snapshot()!==job.before || !form.reportValidity()) {
+                    problem = changed;
+                    throw new Error();
+                }
+                const token = document.createElement('input');
+                token.type = 'hidden';
+                token.name = 'attachment_batch';
+                token.value = job.batch;
+                form.append(token);
+                job.token = token;
+                job.final = true;
+                cancel.hidden = true;
+                status.textContent = t('Submitting…');
+                form.requestSubmit();
+                if (!job.event || job.event.defaultPrevented) throw new Error();
+                job.sent = true;
+            } catch {
+                if (active===job) stop(problem,true);
+            }
+        }
+        form.addEventListener('submit',event => {
+            if (active?.final && !active.event) { active.event = event; return; }
+            if (active) { event.preventDefault(); return; }
+            if (event.defaultPrevented || !input.files.length) return;
+            const files = Array.from(input.files);
+            const bytes = files.reduce((n,f)=>n+f.size,0);
+            count.value = String(files.length);
+            // Use one native request when a very fragmented transfer would hit
+            // request throttles and the original multipart limits fit the batch.
+            if (files.reduce((n,f)=>n+Math.ceil(f.size/piece),0)>50 && files.length<=Number(input.dataset.count)
+                && bytes<=Number(input.dataset.total) && files.every(f=>f.size<=Number(input.dataset.bytes))) return;
+            event.preventDefault();
+            active = {files,bytes,batch:'',target:target(),csrf:csrf.value,abort:new AbortController(),before:snapshot()};
+            busy(true);
+            error.textContent = '';
+            cancel.hidden = panel.hidden = progress.hidden = false;
+            retry.hidden = true;
+            progress.max = bytes;
+            progress.value = 0;
+            send(active);
+        });
+        cancel.addEventListener('click',() => {
+            stop(t('Upload canceled. Your files and text are still here.'));
+            submit.focus({preventScroll:true});
+        });
+        retry.addEventListener('click',() => { if (!active) form.requestSubmit(); });
+        form.addEventListener('reset',() => stop(''));
+        window.addEventListener('pagehide',() => stop(''));
+        window.addEventListener('pageshow',event => {
+            if (!event.persisted || !active?.sent) return;
+            active.token.remove();
+            active = null;
+            busy(false);
+            ready();
+        });
+        return {ready};
+    }
+
     function attachmentPicker(box, form, t) {
         const area = box.querySelector('.compose-attachments');
         const input = area?.querySelector('input[type=file]');
@@ -649,8 +804,6 @@ document.addEventListener('click', event => {
         const hint = area?.querySelector('.compose-hint');
         const count = form?.querySelector('input[name=attachment_count]');
         if (!input || !list || !hint || !count) return;
-        const max = Number(input.dataset.count), perFile = Number(input.dataset.bytes), total = Number(input.dataset.total);
-        if (![max,perFile,total].every(n => Number.isSafeInteger(n) && n > 0)) return;
         const allowed = input.accept.toLowerCase().split(',').map(type => type.trim()).filter(Boolean);
         const format = new Intl.NumberFormat(document.documentElement.lang || 'en',{maximumFractionDigits:1});
         const size = bytes => bytes < 1024 ? format.format(bytes)+' B' :
@@ -661,6 +814,16 @@ document.addEventListener('click', event => {
         error.setAttribute('role','alert');
         area.insertBefore(error,list);
         list.setAttribute('aria-live','polite');
+        const uploader = chunkUploader(area,form,input,count,error,size,t);
+        const max = Number(uploader ? input.dataset.chunkCount : input.dataset.count);
+        const perFile = Number(uploader ? input.dataset.chunkBytes : input.dataset.bytes);
+        const total = Number(uploader ? input.dataset.chunkTotal : input.dataset.total);
+        if (![max,perFile,total].every(n => Number.isSafeInteger(n) && n > 0)) return;
+        if (uploader) {
+            area.hidden = false;
+            input.multiple = max>1;
+            hint.textContent = input.dataset.chunkHint;
+        }
         const choose = t('Choose a permitted file.')+' ';
         const pick = t('Use “Attach a file” to choose this file.');
         function problem(files) {
@@ -700,6 +863,7 @@ document.addEventListener('click', event => {
             input.setCustomValidity(warning);
             error.textContent = warning || message;
             count.value = String(input.files.length);
+            uploader?.ready();
             area.classList.toggle('has-picker',editable);
             list.replaceChildren();
             selected = editable && input.files.length <= max ? Array.from(input.files) : [];
@@ -721,11 +885,12 @@ document.addEventListener('click', event => {
                     const buttons = list.querySelectorAll('button');
                     (buttons[Math.min(index,buttons.length-1)] || input).focus();
                 });
-                row.append(name,bytes,remove);
+                row.append(cxAttachmentThumbnail(item),name,bytes,remove);
                 list.append(row);
             });
         }
         function add(files, picked) {
+            if (input.disabled) return;
             if (!editable) {
                 if (picked) render();
                 else error.textContent = pick;
@@ -743,7 +908,7 @@ document.addEventListener('click', event => {
         box.addEventListener('dragover',event => {
             if (!Array.from(event.dataTransfer?.types || []).includes('Files')) return;
             event.preventDefault();
-            if (editable) box.classList.add('is-over');
+            if (editable && !input.disabled) box.classList.add('is-over');
         });
         box.addEventListener('dragleave',event => {
             if (!box.contains(event.relatedTarget)) box.classList.remove('is-over');
@@ -1129,6 +1294,7 @@ document.addEventListener('click', event => {
         // Quote a selected passage when it belongs to this post. Otherwise quote
         // the rendered text, excluding signatures, menus and attachment controls.
         const privateMessage = box.dataset.context === 'message';
+        const openReply = () => box.classList.remove('is-compact-reply');
         const selector = privateMessage ? '[data-message-quote]' : '[data-quote]';
         if (privateMessage || box.closest('#reply')) {
             document.querySelectorAll(selector).forEach(trigger => {
@@ -1159,6 +1325,7 @@ document.addEventListener('click', event => {
                     const words = (event.detail && excerpt) || selectedExcerpt() || quotedBody();
                     excerpt = '';
                     if (!words) return;
+                    openReply();
                     const author = source.querySelector('.row strong,.row b')?.textContent.trim() || t('Guest');
                     const quote = '> ' + t('{author} wrote:').replace('{author}', () => author) + '\n' + words.split(/\r?\n/).map(line => '> ' + line).join('\n');
                     mode(false);
@@ -1240,7 +1407,9 @@ document.addEventListener('click', event => {
             });
             fields.forEach(field => field.addEventListener('input',store));
             board?.addEventListener('change', () => { status(); reset(); });
-            form.addEventListener('submit',() => { if (keep.checked) clearDraft(); });
+            form.addEventListener('submit',event => {
+                if (!event.defaultPrevented && keep.checked) clearDraft();
+            });
             reset();
         }
 
@@ -1265,6 +1434,19 @@ document.addEventListener('click', event => {
         box.classList.add('is-interactive');
         find('.compose-tools').hidden = count.hidden = false;
         refresh();
+
+        // Keep the real editing surface focusable. A restored text or file
+        // selection, saved draft, or non-scripted reply starts fully open.
+        if (box.hasAttribute('data-quick-reply') && !body.value && !box.contains(document.activeElement) &&
+            !find('input[type=file]')?.files.length && !find('.compose-drafts:not([hidden]) [data-restore]:not([hidden])')) {
+            box.classList.add('is-compact-reply');
+            for (const type of ['focusin','input','dragenter','drop']) box.addEventListener(type,openReply,{once:true});
+            box.addEventListener('click',() => {
+                if (!box.classList.contains('is-compact-reply')) return;
+                openReply();
+                focusEdit();
+            },{once:true});
+        }
     }
     document.querySelectorAll('[data-composer]').forEach(composer);
 })();

@@ -667,6 +667,8 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         promotionsTests($dir);
         require_once __DIR__.'/SimilarTopicsTests.php';
         similarTopicsTests($dir);
+        require_once __DIR__.'/UploadChunksTests.php';
+        uploadChunksTests($dir);
         require_once __DIR__.'/GroupAccessTests.php';
         groupAccessTests($dir);
         require_once __DIR__.'/AccountLifecycleTests.php';
