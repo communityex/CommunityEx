@@ -4,6 +4,41 @@ require_once __DIR__.'/Gallery.php';
 
 const PROFILE_AVATAR_MAX=2097152;
 
+// Keep only local storage keys. A member number is never a filename, and a
+// cover may never be served as a side effect of a public author card.
+function importedProfileCover(mixed $path,mixed $offset): ?array {
+    if (!is_string($path) || strlen($path)>512 || !mb_check_encoding($path,'UTF-8')
+        || !preg_match('~^monthly_[0-9]{4}_(?:0[1-9]|1[0-2])/[^\x00-\x1f\x7f/\\\\:]+\.(?:jpe?g|png|gif|webp)$~iD',$path)) return null;
+    $y=filter_var($offset,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>100000]]);
+    return ['path'=>$path,'offset'=>$y?:0];
+}
+
+function profileCover(int $member): ?array {
+    if (!visibleProfile($member) || setting('profile_avatars','1')!=='1') return null;
+    $raw=value("SELECT h.metadata FROM legacy l JOIN history h ON h.item=l.source_id AND h.dataset='core_member_covers'
+        JOIN users u ON u.id=l.local_id WHERE l.kind='members' AND l.local_id=? AND u.blocked=0
+        AND length(h.metadata)<=4096 LIMIT 1",[$member]);
+    if (!$raw || !chosenRoot('uploads')) return null;
+    $cover=json_decode($raw,true,8);
+    return importedProfileCover($cover['path']??null,$cover['offset']??null);
+}
+
+function serveProfileCover(int $member): never {
+    $cover=profileCover($member);
+    ensure($cover,'Cover unavailable.',404);
+    session_write_close();
+    $path=mediaPath('uploads',$cover['path']);
+    ensure($path && ($fp=@fopen($path,'rb')),'Cover unavailable.',404);
+    try {
+        $size=fstat($fp)['size']??0;
+        ensure($size>0 && $size<=12*1024*1024,'Cover unavailable.',404);
+        $data=stream_get_contents($fp,$size);
+        ensure(is_string($data) && strlen($data)===$size,'Cover unavailable.',404);
+    } finally {fclose($fp);}
+    header('Cache-Control: private, no-store');
+    serveRasterPreview($data,false);
+}
+
 function profileIdentity(int $member): array {
     return one('SELECT * FROM profile_identity WHERE member=?',[$member])?:[
         'member'=>$member,'avatar_override'=>0,'avatar_file'=>null,'signature'=>'','signature_visible'=>0,
@@ -23,11 +58,16 @@ function profileAvatarAllowed(int $member,int $file): bool {
 }
 
 function profileAvatarFile(int $member): int {
-    return (int)value("SELECT f.id FROM files f LEFT JOIN media m ON m.file=f.id
+    $photo=one("SELECT f.id,m.state FROM files f LEFT JOIN media m ON m.file=f.id
         LEFT JOIN profile_identity p ON p.member=f.avatar WHERE f.avatar=?
         AND COALESCE((SELECT value FROM settings WHERE name='profile_avatars'),'1')='1'
-        AND (p.avatar_file=f.id OR (COALESCE(p.avatar_override,0)=0 AND m.state IN ('present','verified')))
+        AND (p.avatar_file=f.id OR (COALESCE(p.avatar_override,0)=0 AND
+            (m.state IN ('present','verified') OR (m.state IN ('pending','size mismatch') AND m.root='uploads'))))
         ORDER BY f.id DESC LIMIT 1",[$member]);
+    // A direct import can finish without running the optional media scanner.
+    // Authorize the library here. Resolve and validate the file at preview time.
+    if (!$photo || (in_array($photo['state'],['pending','size mismatch'],true) && !chosenRoot('uploads'))) return 0;
+    return (int)$photo['id'];
 }
 
 function profileHasAvatar(array $identity): bool {
@@ -54,6 +94,8 @@ function clearProfileAvatar(int $member): void {
 
 function clearProfileIdentity(int $member): void {
     clearProfileAvatar($member);
+    query("DELETE FROM history WHERE dataset='core_member_covers'
+        AND item IN (SELECT source_id FROM legacy WHERE kind='members' AND local_id=?)",[$member]);
     query("UPDATE profile_identity SET signature='',signature_visible=0,show_signatures=1,legacy_reviewed=1 WHERE member=?",[$member]);
 }
 

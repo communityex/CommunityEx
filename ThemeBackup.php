@@ -145,10 +145,15 @@ final class ThemeBackup {
             if (preg_match('/\b(?:donat(?:e|ion|ions)|contribute|help fund|support us)\b/iu',$title)) {
                 if (preg_match('/\b(?:annual|annually|yearly|recurring|monthly)\b/iu',$title)) $fields['annual_url']??=$url;
                 elseif (preg_match('/\b(?:once|lifetime|one[- ]time)\b/iu',$title)) $fields['support_url']??=$url;
-                else $fields['support']??=$title;
+                elseif (!isset($fields['support'])) {
+                    // The heading can link to the whole category independently
+                    // of the one-time and recurring product buttons.
+                    $fields['support']=$title;
+                    $fields['support_page_url']=$url;
+                }
             } elseif (mb_strlen($title)<=30 && in_array(parse_url($url,PHP_URL_PATH),['/',null,''],true)) $links[$url]=$title;
         }
-        if (!empty($fields['support']) && (!empty($fields['support_url']) || !empty($fields['annual_url']))) {
+        if (!empty($fields['support'])) {
             foreach (array_slice($links,0,2,true) as $url=>$title) {
                 $field=isset($fields['product'])?'second':'product';
                 $fields[$field]=$title;$fields[$field.'_url']=$url;

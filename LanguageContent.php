@@ -3,6 +3,12 @@ declare(strict_types=1);
 
 // Translation order follows UiLanguage::NAMES, excluding the English source key.
 return [
+    'Quoted text'=>['Zitierter Text','Texto citado','Texte cité','Testo citato','Geciteerde tekst','Texto citado','Cytowany tekst','Alıntılanan metin','引用文','Texto citado'],
+    'Reply to'=>['Antwort auf','Respuesta a','Réponse à','Risposta a','Antwoord op','Resposta a','Odpowiedź na','Yanıt verilen ileti','返信先','Resposta a'],
+    'Submit reply'=>['Antwort senden','Enviar respuesta','Envoyer la réponse','Invia risposta','Antwoord plaatsen','Enviar resposta','Wyślij odpowiedź','Yanıtı gönder','返信を送信','Enviar resposta'],
+    'Your reply is awaiting approval.'=>['Deine Antwort wartet auf Freigabe.','Tu respuesta está pendiente de aprobación.','Votre réponse est en attente d’approbation.','La tua risposta è in attesa di approvazione.','Je antwoord wacht op goedkeuring.','A sua resposta aguarda aprovação.','Twoja odpowiedź czeka na zatwierdzenie.','Yanıtınız onay bekliyor.','返信は承認待ちです。','Sua resposta aguarda aprovação.'],
+    'Download author'=>['Autor des Downloads','Autor de la descarga','Auteur du téléchargement','Autore del download','Auteur van de download','Autor da transferência','Autor pliku','Dosyanın yazarı','ファイルの投稿者','Autor do download'],
+    'In reply to {name}'=>['Antwort auf den Beitrag von {name}','En respuesta a {name}','En réponse à {name}','In risposta a {name}','Als antwoord op {name}','Em resposta a {name}','W odpowiedzi na wpis użytkownika {name}','{name} adlı kullanıcıya yanıt','{name} への返信','Em resposta a {name}'],
     'Review hidden image'=>['Ausgeblendetes Bild prüfen','Revisar imagen oculta','Vérifier l’image masquée','Esamina immagine nascosta','Verborgen afbeelding controleren','Rever imagem oculta','Sprawdź ukryty obraz','Gizli görseli incele','非表示の画像を確認','Revisar imagem oculta'],
     'Unavailable'=>['Nicht verfügbar','No disponible','Indisponible','Non disponibile','Niet beschikbaar','Indisponível','Niedostępne','Kullanılamıyor','利用不可','Indisponível'],
     'Download'=>['Herunterladen','Descargar','Télécharger','Scarica','Downloaden','Baixar','Pobierz','İndir','ダウンロード','Baixar'],

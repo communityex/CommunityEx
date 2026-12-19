@@ -48,9 +48,23 @@ document.addEventListener('click', event => {
 });
 
 // A missing legacy preview falls back to the initials or the download link.
-document.querySelectorAll('.avatar img,.thumbnail img').forEach(image => {
+document.querySelectorAll('.avatar img,.thumbnail img,.member-cover').forEach(image => {
     image.addEventListener('error', () => { image.hidden = true; });
     if (image.complete && !image.naturalWidth) image.hidden = true;
+});
+
+// Preserve the imported crop in source pixels as the profile header resizes.
+document.querySelectorAll('.member-cover[data-cover-offset]').forEach(image => {
+    const position = () => {
+        if (!image.naturalWidth || !image.clientWidth) return;
+        const scale = image.clientWidth / image.naturalWidth;
+        const overflow = Math.max(0, image.naturalHeight * scale - image.clientHeight);
+        const shift = Math.min(overflow, Number(image.dataset.coverOffset) * scale);
+        image.style.objectPosition = 'center -' + shift + 'px';
+    };
+    image.addEventListener('load', position);
+    if (window.ResizeObserver) new ResizeObserver(position).observe(image);
+    position();
 });
 
 const databaseMode = document.querySelector('[data-db-mode]');

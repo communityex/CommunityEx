@@ -7,7 +7,7 @@ Voice notes are optional recorded messages for eligible chat members. Recording 
 ## Enable recording
 
 1. Review the room audiences, storage limits, retention period and your site's privacy notice. Explain who can listen, the rules for recording other people and how members can ask for help. Check applicable recording and preservation requirements before enabling the feature.
-2. Fresh installations include the tables. For upgrades, back up the installation, then run `php console.php chat-setup`, `php console.php build` and `php console.php check` from the new release. See [upgrade and recovery](UPGRADE.md).
+2. Fresh installations include the tables. For upgrades, take a verified backup and follow [upgrade and recovery](UPGRADE.md) to prepare the database and web assets. Check [chat storage](CHAT.md#set-up-chat) before enabling voice notes.
 3. In **Administration → Community → Chat**, enable member chat and **Allow voice notes in chat**, then save. Enable direct chats separately if required. Reload the chat page after changing the setting. Turning off voice notes hides the players and denies playback requests. Existing recordings still follow chat retention and deletion rules.
 4. Test with synthetic content and separate member sessions. Confirm that a guest cannot listen, a member outside a private room cannot open its recording and a direct chat block prevents playback. Confirm that deleting the chat message also removes the recording.
 

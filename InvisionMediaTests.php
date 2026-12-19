@@ -117,11 +117,11 @@ function invisionMediaTests(string $dir):void {
             if(!is_file(__DIR__.'/public/index.php'))child(['build']);
             $source="$test/backup.sql".($version===4?'.gz':'');
             $sql=sqlFixture($version,'demo_').<<<'SQL'
-                INSERT INTO demo_core_members(member_id,name,member_group_id,pp_photo_type,pp_main_photo,pp_thumb_photo) VALUES
-                    (20,'Icon',7,'custom',NULL,'monthly_2026_01/icon.png'),
-                    (21,'Full',7,'custom','monthly_2026_01/full.png','unused.png'),
-                    (22,'Link',7,'custom','https://example.invalid/avatar.png','unused.png'),
-                    (23,'External',7,'gravatar','unused.png',NULL);
+                INSERT INTO demo_core_members(member_id,name,member_group_id,pp_photo_type,pp_main_photo,pp_thumb_photo,pp_cover_photo,pp_cover_offset) VALUES
+                    (20,'Icon',7,'custom',NULL,'monthly_2026_01/icon.png','monthly_2026_01/landscape.png',47),
+                    (21,'Full',7,'custom','monthly_2026_01/full.png','unused.png','../secret.png',0),
+                    (22,'Link',7,'custom','https://example.invalid/avatar.png','unused.png','https://example.invalid/x.jpg',0),
+                    (23,'External',7,'gravatar','unused.png',NULL,NULL,NULL);
                 INSERT INTO demo_forums_archive_posts(archive_id,archive_original_pid,archive_topic_id,archive_author_id,archive_content_date,archive_content,archive_queued) VALUES
                     (9,191,9,12,1460000002,'Archived',0),(192,0,9,12,1460000003,'Hidden archive',1),
                     (10,193,9,12,1460000004,'Missing visibility',NULL),
@@ -200,11 +200,43 @@ function invisionMediaTests(string $dir):void {
             // A fresh import has no byte count for custom avatars. Bootstrap
             // only their lengths, without granting profile or file access.
             $icon=(int)value("SELECT id FROM users WHERE name='Icon'");
-            check(!profileAvatarFile($icon),'unscanned avatar starts as initials');
+            $pending=profileAvatarFile($icon);
+            check(value("SELECT count(*) FROM history WHERE dataset='core_member_covers'")===1,'only safe local covers are staged');
+            file_put_contents("$test/uploads/monthly_2026_01/landscape.png",$image);
+            check($pending>0,'unscanned avatar recognized in authorized uploads library');
             putenv('CX_UPLOADS');
-            check(checkMedia(false,true)===[] && !value("SELECT 1 FROM media WHERE state<>'pending'"),
+            check(!profileAvatarFile($icon) && checkMedia(false,true)===[] && !value("SELECT 1 FROM media WHERE state<>'pending'"),
                 'no automatic scan without approved uploads');
             putenv('CX_UPLOADS='.realpath("$test/uploads"));
+            withServer($test,static function(string $base) use($pending,$icon,$image) {
+                $guest=new TestClient($base);
+                $link='?p=preview&id='.$pending;
+                $banner='?p=profile-cover&id='.$icon;
+                $guest->request($link,null,404);
+                $guest->request($banner,null,404);
+                query('UPDATE users SET listed=1 WHERE id=?',[$icon]);
+                $profile=$guest->request('?p=member&id='.$icon);
+                check(str_contains($profile,'?p=profile-cover&amp;id='.$icon.'" data-cover-offset="47"')
+                    && !str_contains($profile,'landscape.png') && $guest->request($banner)===$image,'mapped cover served by member ID');
+                configure('profile_avatars','0');
+                $guest->request($banner,null,404);
+                configure('profile_avatars','1');
+                check(str_contains($guest->request('?p=member&id='.$icon),'?p=preview&amp;id='.$pending.'"')
+                    && $guest->request($link)===$image,'listed photo loads without a background scan');
+                $guest->request('?p=file&id='.$pending,null,404);
+                query('UPDATE files SET bytes=1 WHERE id=?',[$pending]);
+                check($guest->request($link)===$image,'avatar preview allows a stale imported length');
+                query("UPDATE media SET state='size mismatch',expected=1 WHERE file=?",[$pending]);
+                check(profileAvatarFile($icon)===$pending && $guest->request($link)===$image,'resized imported avatar');
+                $guest->request('?p=file&id='.$pending,null,404);
+                query('UPDATE media SET sha256=? WHERE file=?',[hash('sha256','different'),$pending]);
+                $guest->request($link,null,404);
+                query("UPDATE media SET state='pending',expected=0,sha256=NULL WHERE file=?",[$pending]);
+                query('UPDATE files SET bytes=0 WHERE id=?',[$pending]);
+                query('UPDATE users SET listed=0 WHERE id=?',[$icon]);
+                $guest->request($banner,null,404);
+                check(!value("SELECT 1 FROM media WHERE state<>'pending'"),'previews never write back to the library or cache');
+            });
             check(checkMedia(false,true)===['uploads'=>['present'=>2]] && checkMedia(false,true)===[],
                 'scan fresh avatars only once');
             $portrait=profileAvatarFile($icon);

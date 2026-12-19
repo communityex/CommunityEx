@@ -76,7 +76,7 @@ INSERT INTO demo_core_validating (member_id,new_reg) VALUES (22,1);
 INSERT INTO demo_core_members_logins(member_id,member_timestamp) VALUES (21,1641000000),(21,1650000000),(21,99999999999),(29,1640000000);
 INSERT INTO demo_core_themes(set_id,set_name,set_is_default,set_custom_css,set_custom_header,set_css_variables)
 VALUES (44,'',1,'body{--test-logo:url("data:image/svg+xml;base64,$logo");--test-banner:url("data:image/svg+xml;base64,$logo");--test-title:#eee;--test-ink:#081020;--test-surface:#101928;--test-copy:#ffffff;--test-blue:#aaccee;--test-orange:#ffcc55;}',
-'<a href="https://example.test/">Support us</a><a href="https://example.test/one">Donate once</a><a href="https://example.test/two">Donate yearly</a><a href="https://example.test/">Project</a><a href="javascript:alert(1)">Do not import</a>',
+'<a href="javascript:alert(1)">Help fund unsafe</a><a href="https://example.test/forums/store/category/4-projects/">♥ Help fund Tools &amp; Updates</a><a href="https://example.test/forums/store/product/18-gift/">Donate once</a><a href="https://example.test/forums/store/product/2-yearly/">Donate yearly</a><a href="https://example.test/">Project</a>',
 '{"set__i-default-scheme":"dark"}');
 INSERT INTO demo_core_sys_lang_words(lang_id,word_key,word_default) VALUES(1,'core_theme_set_title_44','Night Sky');
 INSERT INTO demo_downloads_downloads(dfid,dtime,dmid) VALUES(1,1641000000,21),(1,1641000010,0),(1,1641000020,987654);
@@ -86,6 +86,11 @@ INSERT INTO demo_downloads_categories(cid,cname,copen,cclub_id,cparent) VALUES(2
 INSERT INTO demo_core_permission_index(perm_type,app,perm_type_id,perm_view,perm_2,perm_3,perm_4,perm_5,perm_6,perm_7,owner_only,friend_only,authorized_users)
 VALUES('category','downloads',2,'*','*','*',',8,','*','*',NULL,0,0,NULL);
 INSERT INTO demo_downloads_files(file_id,file_cat,file_name,file_open,file_submitted) VALUES(3,2,'Package',1,1450000000);
+INSERT INTO demo_downloads_comments(comment_id,comment_fid,comment_mid,comment_date,comment_text,comment_open,comment_is_anon) VALUES
+(40,3,21,1641000000,'<p>Is this available?</p>',1,0),
+(41,3,29,1641000100,'<p>Still in development.</p>',1,0),
+(42,3,29,1641000200,'<p>Private byline</p>',1,1),
+(43,3,1,1641000300,'<p>No corresponding member</p>',1,0);
 INSERT INTO demo_downloads_reviews(review_id,review_fid,review_mid,review_author_name,review_date,review_rating,review_text,review_approved) VALUES
 (31,3,21,'Eligible',1641000010,5,'<p>Top</p><p>&nbsp;</p><p>Bottom<br>End</p>',1),
 (32,3,21,'Other name',1641000011,4,'Private',1);
@@ -125,8 +130,13 @@ SQL;
     rejects(fn()=>AdminImport::execute($tampered),'changed');
     check(AdminImport::ready(),'changed choices leave a blank installation');
     AdminImport::execute($q);
+    require_once __DIR__.'/LoginIdentity.php';
+    check(hasDirectImportedSignIns(),'Completed Invision import uses the regular sign-in form');
     check(setting('layout')==='midnight' && setting('art_banner') && setting('art_logo'),'default custom theme');
-    check(setting('support_url')==='https://example.test/one' && setting('annual_url')==='https://example.test/two','header links');
+    check(setting('support')==='Help fund Tools & Updates' &&
+        setting('support_page_url')==='https://example.test/forums/store/category/4-projects/','separate heading link');
+    check(setting('support_url')==='https://example.test/forums/store/product/18-gift/' &&
+        setting('annual_url')==='https://example.test/forums/store/product/2-yearly/','header links');
     check(value('SELECT name FROM themes WHERE enabled=1')==='Night Sky','localized theme');
     check(!value("SELECT 1 FROM theme_fields WHERE value LIKE '%javascript:%'"),'unsafe header omitted');
     check(value("SELECT COUNT(*) FROM downloads WHERE paid=0 AND hidden=0")===3,'free listings');
@@ -139,6 +149,15 @@ SQL;
     check((int)value("SELECT COUNT(*) FROM feedback WHERE kind='review' AND anonymous=0")===1 &&
         value("SELECT u.name FROM feedback f JOIN users u ON u.id=f.author WHERE f.source_id=31 AND f.anonymous=0")==='Eligible','review byline matches source name and ID');
     $reviewText=value("SELECT body FROM feedback WHERE source_id=31");
+    check(value("SELECT author FROM feedback WHERE source_id=41 AND anonymous=0")===1
+        && value("SELECT COUNT(*) FROM feedback WHERE source_id IN (42,43) AND author IS NULL")===2,
+        'linked owner comments use the verified mapping, never an anonymous or numerically matching member');
+    check(!value('SELECT COUNT(*) FROM feedback_replies'),'flat source comments stay unlinked');
+    atomic(static function() {
+        query("UPDATE feedback SET author=NULL WHERE source_id=41");
+        check(restoreLinkedCommentAuthors()===1 && value('SELECT author FROM feedback WHERE source_id=41')===1
+            && restoreLinkedCommentAuthors()===0,'repair an older import once, using the original installer mapping');
+    },true);
     check(bodyHtml($reviewText,paragraphs:true)==='<p>Top</p><p>Bottom<br>End</p>','paragraph rhythm and explicit line break');
     check(importedReviewByline(null,'Eligible',true) && !importedReviewByline(null,'Eligible') &&
         !importedReviewByline('Anonymous','Eligible',true),'empty byline only when the source uses member references');
@@ -149,6 +168,24 @@ SQL;
     check(setting('commerce_access')==='public' && setting('billing_enabled')==='1','public store and new enrollment restored');
     $info=importedDonationInfo();
     check(($info['category']??0)===4,'store category reference');
+    check(supportHeadingLink(setting('support_page_url'),null,false)==='' &&
+        supportHeadingLink(setting('support_page_url'),['category'=>40],true)==='','disabled and mismatched category links stay closed');
+    check(supportHeadingLink('',null,false)==='' && supportHeadingLink('javascript:alert(1)',$info,true)==='' &&
+        supportHeadingLink('https://example.test/help',$info,true)==='https://example.test/help','plain and external labels');
+    if (!is_file(__DIR__.'/public/index.php')) child(['build']);
+    withServer($base,static function(string $origin) {
+        $guest=new TestClient($origin);
+        $header=$guest->request();
+        $label='<a href="?p=donate"><span aria-hidden="true">♥</span> Help fund Tools &amp; Updates</a>';
+        check(str_contains($header,$label) && str_contains($header,'href="?p=donate&amp;id=18"') &&
+            str_contains($header,'href="?p=donate&amp;id=2"'),'category heading and independent offer links');
+        $landing=$guest->request('?p=donate');
+        check(str_contains($landing,'One-time contribution') && str_contains($landing,'Recurring support'),'both options on the landing page');
+        $theme=(int)setting('default_theme');
+        query("DELETE FROM theme_fields WHERE theme=? AND name='support_page_url'",[$theme]);
+        check(str_contains($guest->request(),$label),'prior import uses a verified mapped button to find the category');
+        add('theme_fields',['theme'=>$theme,'name'=>'support_page_url','value'=>setting('support_page_url')]);
+    });
     $items=importedStoreListings(4);
     check(count($items)===2 && isset($items[2]['plan'],$items[18]['product']),'only verified offers in category');
     check($items[2]['cadence']==='year' && $items[2]['price']===2000 && $items[18]['stock']===null,'rates and unlimited stock');

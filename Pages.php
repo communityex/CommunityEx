@@ -302,9 +302,11 @@ function authPage(string $route): void {
     $open=!Assurance::restricted() && !maintenanceActive() && setting('registration')==='open';
     ensure(!$new || $open,'Registration is closed.',403);
     echo '<div class="card pad auth"><h1>'.(cxHtml($new?'Join the community':'Sign in')).'</h1>';
-    if (!$new && !Assurance::restricted() && !maintenanceActive() && value('SELECT 1 FROM imports LIMIT 1')) {
-        $help=importedActivationEnabled()?'<a href="?p=activate">Activate your imported account</a>.':'Contact the site owner if you have not set one yet.';
-        $advice='Use your new CommunityEx password. Previous passwords did not transfer.';
+    $imported=!$new && !Assurance::restricted() && !maintenanceActive() && value('SELECT 1 FROM imports LIMIT 1');
+    $direct=$imported && hasDirectImportedSignIns();
+    if ($imported && !$direct) {
+        $help=importedActivationEnabled()?'<a href="?p=activate">Activate your imported account</a>.':'Contact the site owner if you need help signing in.';
+        $advice='Use your CommunityEx password.';
         if (getenv('CX_PASSWORD_IMPORT_KEY')) {
             require_once __DIR__.'/PasswordBridge.php';
             if (PasswordBridge::enabled() && value('SELECT 1 FROM import_credentials WHERE expires>? LIMIT 1',[time()]))
@@ -337,6 +339,7 @@ function authPage(string $route): void {
     ?><button class="primary"><?=cxHtml($new?'Create account':'Sign in')?></button><?php if (!$new) SocialLogin::choices(false);?></form>
     <?php if ($new) echo '<p>'.cxHtml('Already registered?').' <a href="?p=login">'.cxHtml('Sign in').'</a></p>';
     elseif ($open) echo '<p>'.cxHtml('New here?').' <a href="?p=register">'.cxHtml('Create an account').'</a></p>';
+    if ($direct && importedActivationEnabled()) echo '<p><a href="?p=activate">Activate your account</a></p>';
     echo '</div>';
 }
 function peoplePage(string $route,int $id): void {
@@ -373,7 +376,9 @@ function peoplePage(string $route,int $id): void {
         $stats=$own || $admin || ($listed && $u['public_stats']);
         $feed=$stats?memberTimeline($id):null;
         $role=cxLocale()==='en'?esc(ucfirst($u['role'])):cxHtml($u['role']);
-        echo '<div class="stack member-page"><header class="card member-hero"><div class="member-intro">'.
+        echo '<div class="stack member-page"><header class="card member-hero">';
+        if ($cover=profileCover($id)) echo '<img class="member-cover" src="?p=profile-cover&amp;id='.$id.'" data-cover-offset="'.$cover['offset'].'" alt="" decoding="async">';
+        echo '<div class="member-intro">'.
             avatar($u['name'],$id).'<div class="grow"><span class="badge">'.$role.'</span><h1 dir="auto">'.esc($u['name']).'</h1></div><div class="tools">';
         if ($own) echo '<a class="btn primary" href="?p=settings">'.cxHtml('Edit profile').'</a>';
         elseif ($me && $listed && $u['can_message']) echo '<a class="btn primary" href="?p=compose&amp;id='.$id.'">'.icon('mail',16).cxHtml('Send message').'</a>';

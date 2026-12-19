@@ -151,6 +151,63 @@ final class DatabaseConfig {
         }
     }
 
+    // Keep the text and moderation state on the original feedback row. A
+    // parent cannot be deleted underneath a reply and turn it into a new root.
+    public static function replySchema(bool $mysql): array {
+        $index=$mysql?', INDEX feedback_children (parent_id,reply_id)':'';
+        $engine=$mysql?' ENGINE=InnoDB':'';
+        $sql=["CREATE TABLE feedback_replies (
+            reply_id BIGINT NOT NULL PRIMARY KEY,
+            parent_id BIGINT NOT NULL,
+            quote_bytes INTEGER NOT NULL DEFAULT 0 CHECK (quote_bytes>=0),
+            FOREIGN KEY (reply_id) REFERENCES feedback(id) ON DELETE CASCADE,
+            FOREIGN KEY (parent_id) REFERENCES feedback(id) ON DELETE RESTRICT
+            $index
+        )$engine"];
+        if (!$mysql) $sql[]='CREATE INDEX feedback_children ON feedback_replies(parent_id,reply_id)';
+        return $sql;
+    }
+
+    public static function installReplyLinks(PDO $db,bool $restore): void {
+        foreach (self::replySchema(isMysql($db)) as $ddl) $db->exec($ddl);
+        if ($restore) {
+            require_once __DIR__.'/Feedback.php';
+            restoreFeedbackLinks($db);
+        }
+    }
+
+    private static function migrate21(PDO $db,string $site): void {
+        // MySQL commits CREATE TABLE implicitly. Keep the actual import and
+        // version update together so a failed conversion never appears ready.
+        $mysql=isMysql($db);
+        if (!$mysql) $db->beginTransaction();
+        try {
+            // A restricted forum account can use an empty table provisioned
+            // by its DBA. Also permits a retry after a MySQL DDL commit.
+            if ($mysql && $db->query("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE()
+                AND table_name='feedback_replies' AND table_type='BASE TABLE' AND engine='InnoDB'")->fetchColumn()) {
+                $cols=$db->query("SELECT column_name,data_type,is_nullable,column_key FROM information_schema.columns
+                    WHERE table_schema=DATABASE() AND table_name='feedback_replies' ORDER BY ordinal_position")->fetchAll(PDO::FETCH_NUM);
+                $keys=$db->query("SELECT column_name FROM information_schema.key_column_usage WHERE table_schema=DATABASE()
+                    AND table_name='feedback_replies' AND referenced_table_schema=DATABASE()
+                    AND referenced_table_name='feedback' AND referenced_column_name='id' ORDER BY column_name")->fetchAll(PDO::FETCH_COLUMN);
+                ensure($cols===[['reply_id','bigint','NO','PRI'],['parent_id','bigint','NO','MUL'],['quote_bytes','int','NO','']]
+                    && $keys===['parent_id','reply_id'] && !$db->query('SELECT 1 FROM feedback_replies LIMIT 1')->fetchColumn(),
+                    'Unexpected existing feedback reply table.',503);
+            } else self::installReplyLinks($db,false);
+            if ($mysql) $db->beginTransaction();
+            require_once __DIR__.'/Feedback.php';
+            restoreFeedbackLinks($db);
+            $change=$db->prepare('UPDATE cx_install SET schema_version=22 WHERE id=1 AND site=? AND schema_version=21');
+            $change->execute([$site]);
+            ensure($change->rowCount()===1,'Database upgrade conflict.',503);
+            $db->commit();
+        } catch (Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
+            throw $e;
+        }
+    }
+
     public static function open(string $root,bool $upgrade=false): PDO {
         $c=self::read($root);
         try {
@@ -159,6 +216,10 @@ final class DatabaseConfig {
             ensure($row && hash_equals($c['site'],$row['site']),'Check the selected database and application version.',503);
             if ($upgrade && PHP_SAPI==='cli' && (int)$row['schema_version']===20) {
                 self::migrate20($db,$c['site']);
+                $row=$db->query('SELECT site,schema_version FROM cx_install WHERE id=1')->fetch();
+            }
+            if ($upgrade && PHP_SAPI==='cli' && (int)$row['schema_version']===21) {
+                self::migrate21($db,$c['site']);
                 $row=$db->query('SELECT site,schema_version FROM cx_install WHERE id=1')->fetch();
             }
             ensure($row && hash_equals($c['site'],$row['site']) && (int)$row['schema_version']===DATABASE_SCHEMA_VERSION,
@@ -262,6 +323,7 @@ final class DatabaseConfig {
         if ($pg) $db->beginTransaction();
         try {
             foreach(preg_split('/^-- cx-statement\s*$/m',$schema) as $sql)if(trim($sql)!=='')$db->exec($sql);
+            self::installReplyLinks($db,false);
             $db->exec('CREATE TABLE cx_install (id INTEGER PRIMARY KEY, site VARCHAR(32) NOT NULL, schema_version INTEGER NOT NULL)'.($pg?'':' ENGINE=InnoDB'));
             $db->prepare('INSERT INTO cx_install(id,site,schema_version) VALUES(1,?,?)')->execute([$site,DATABASE_SCHEMA_VERSION]);
             if ($pg) $db->commit();

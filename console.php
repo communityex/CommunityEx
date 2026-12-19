@@ -150,6 +150,7 @@ CommunityEx • PHP forum software
   polls-import [--apply]                              Stage historical poll results
   feedback-import [--apply]                           Stage comments and ratings
   feedback-format [--apply]                           Reformat unchanged imported download feedback
+  feedback-authors [--apply]                          Restore verified linked owner comment bylines
   signature-preview MEMBER FILE                       Attach a reviewed image to a private signature preview
   notification-mail               Process opt-in email notifications
   rss-refresh                     Poll due RSS subscriptions and publish new topics
@@ -291,6 +292,12 @@ TXT;
             ensure(count($args)===4 && ctype_digit($args[2]),'Use signature-preview MEMBER FILE.');
             stageSignatureImage((int)$args[2],$args[3]);
             echo "Saved for private review by this member.\n";
+            break;
+        case 'feedback-authors':
+            require_once __DIR__.'/Feedback.php';
+            ensure(in_array(array_slice($args,2),[[],['--apply']],true),'Use feedback-authors [--apply].');
+            $apply=isset($args[2]);
+            echo json_encode(['status'=>$apply?'applied':'preview','changed'=>atomic('restoreLinkedCommentAuthors',!$apply)],JSON_THROW_ON_ERROR).PHP_EOL;
             break;
         case 'feedback-format':
             require_once __DIR__.'/Feedback.php';

@@ -1,6 +1,6 @@
 # Migrating a self-hosted forum to CommunityEx
 
-For the CommunityEx 0.3.26 release, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in your selected database. SQLite is the installer default. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
+For the CommunityEx 0.3.27 release, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in your selected database. SQLite is the installer default. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
 
 **Check quotas before opening the forum.** SQL import previews list recognized group limits and rules needing review. Compare units, time windows and memberships in [Group limits](GROUP-LIMITS.md#import-group-quotas). For a previous import, [regenerate the snapshot and preview only the quotas](GROUP-LIMITS.md#existing-imports).
 
@@ -22,7 +22,7 @@ Each import targets **one empty installation**. There is no incremental merge or
 
 ## 1. Prepare a private installation
 
-If you are already running CommunityEx, follow the [upgrade procedure](UPGRADE.md) instead. The first connection from 0.3.5 upgrades earlier supported databases to schema 20. Even a check opens this connection. Take a backup using the installed release first.
+For an existing CommunityEx site, follow the [upgrade procedure](UPGRADE.md). Back up with the installed release before opening the database with new code. Even a check can start an SQLite migration. CommunityEx 0.3.27 uses schema 22. A software upgrade keeps the existing forum and does not require a new import.
 
 Rehearse migrations in an isolated **standard** installation. Keep registration closed and outbound email disabled. The [restricted profile](SECURITY.md#standard-and-restricted-profiles) blocks browser setup and import routes and requires an enrolled second factor at sign-in. Prepare and verify the administrator’s access before selecting that profile.
 

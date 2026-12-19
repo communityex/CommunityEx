@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.26 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.27 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 When changing [interface translations](LANGUAGES.md), keep catalog columns aligned with `UiLanguage::NAMES` and preserve interpolation tokens. Run `php tests.php` to check each picker choice, regional matching, translated editor labels and the unchanged member content. The regional identifier `pt-BR` must survive both the cookie and the HTML language attribute.
 
@@ -42,6 +42,8 @@ The setup wizard creates the administrator. The optional demo command seeds a bl
 To trace **General settings**, follow `?p=general` from the title map and rendering switch to [GeneralSettings.php](GeneralSettings.php). The form posts the action `general-settings`. Find its dispatch in [Actions.php](Actions.php), follow the server-side checks, then read the save and redirect paths. A request can be made without first loading a page. Enforce authorization wherever data is read or changed.
 
 ## Trace an import
+
+The theme importer keeps the heading URL in `support_page_url`, separate from the two product URLs. `supportBar()` resolves the category through the visible imported donation menu. Older imports can recover the heading destination from a mapped offer. Run `php InvisionMigrationTests.php` to check both source versions and the older theme data.
 
 Follow the [operator setup](MIGRATION.md#2-import-from-administration) with an isolated empty site and synthetic SQL. Run `php import-worker.php --watch` in a separate process, or invoke `php import-worker.php --once` after submitting each stage for a deterministic test.
 
@@ -88,7 +90,7 @@ Read the [chat guide](CHAT.md), then follow [ChatViews.php](ChatViews.php) and [
 
 Run changes through the normal POST gate and `chatChange()` inside `atomic()`. The client acknowledges the last displayed message using a separate form. Keep the read cursor monotonic and verify the message belongs to that room. Background poll, read and typing traffic must not extend the authenticated session. A direct chat uses the inbox's conversation allowance when opened for the first time and its message allowance on each send.
 
-[ChatSchema.php](ChatSchema.php) provisions storage during a fresh installation or via `php console.php chat-setup` on an upgraded site. Run it outside a MySQL write transaction. Core schema 21 does not imply that chat storage exists. Check `chatInstalled()` before using optional tables. Apply retention on reads, exports and cleanup. Include changes in the [erasure review](PRIVACY-ERASURE.md) and test preservation holds.
+[ChatSchema.php](ChatSchema.php) provisions storage during a fresh installation or via `php console.php chat-setup` on an upgraded site. Run it outside a MySQL write transaction. Core schema 22 does not imply that chat storage exists. Check `chatInstalled()` before using optional tables. Apply retention on reads, exports and cleanup. Include changes in the [erasure review](PRIVACY-ERASURE.md) and test preservation holds.
 
 ## Add a small feature
 
@@ -244,6 +246,14 @@ Run `php ProviderClientTests.php` and `php SocialLoginTests.php` against the rel
 
 ## Profile and migration checks
 
+Schema 22 adds the parent links in `feedback_replies`. The installer and upgrade both use `DatabaseConfig::replySchema()`. The link table stores two IDs and a byte count for a collapsible quote. Load roots through the download audience check and traverse published descendants only. `restoreFeedbackLinks()` handles old and new imports. Exercise it with `php FeedbackTests.php`.
+
+`stageImportedFeedback()` resolves the author from the source member mapping, including a linked installer. `restoreLinkedCommentAuthors()` repairs missing bylines from retained history inside a transaction. Keep display order independent of the reply graph. Run `php InvisionMigrationTests.php` to verify both SQL import paths.
+
+`feedbackOldestFirst()` controls both the order of top-level entries and the page calculated after a reply. Apply the sort to creation time and then the local ID before pagination. Only the reply graph determines indentation.
+
+The `core_member_covers` history dataset uses the original member ID. Join through the member mapping and check full profile visibility before rendering or serving an image. Only the profile cover endpoint and the avatar preview may discover the image size while reading. Keep the upload mount read-only. Run `php InvisionMediaTests.php` and `php ProfileIdentityTests.php` after changing either route.
+
 Run `php MemberActivityTests.php` for isolated SQLite tests of profile visibility, administrator identity, filtered activity, pagination, login timestamps and file counters. Run `php tests.php` for the full suite including loopback HTTP sign-in. The password fixtures cover both Invision SQL versions and all four other adapters. Only the operator’s separate password pass reads eligible credentials. Keep new adapters out of that pass until their source identity and account restrictions are verified.
 
-Schema 21 adds two counters with zero defaults and the private download_receipts table. The receipt writer distinguishes a complete file response from an external redirect. The separate admin session gates the reader list. Schedule `php console.php download-prune` daily. Keep the SQLite transition in `Database.php`, both server DDL files and the operator-only server upgrade in `DatabaseConfig.php` aligned. Ordinary web requests must never run server DDL.
+Schema 21 adds two counters with zero defaults and the private download_receipts table. The receipt writer distinguishes a complete file response from an external redirect. The reader list checks the signed-in administrator role and file visibility. Reading it never unlocks administration. Schedule `php console.php download-prune` daily. Keep the SQLite transition in `Database.php`, both server DDL files and the operator-only server upgrade in `DatabaseConfig.php` aligned. Ordinary web requests must never run server DDL.

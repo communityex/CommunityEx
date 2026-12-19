@@ -9,7 +9,7 @@ For recorded messages, see [Voice notes](VOICE-NOTES.md). For live one-to-one au
 ## Set up chat
 
 1. Back up the database and private configuration before upgrading. Rehearse the upgrade on a private copy. Deploy the same version of the PHP files, generated assets and command-line tools on every worker.
-2. New installations include the chat tables. For an existing site, run the following commands in the application directory using the forum's private configuration and a database account allowed to create tables and indexes. Keep the normal runtime account's privileges limited.
+2. New installations and completed upgrades include chat storage. For a site on the current schema that still needs chat tables, run the following commands with the forum’s private configuration and permission to create tables and indexes. If your database is on an older schema, complete the [upgrade procedure](UPGRADE.md) first. Keep the normal runtime account’s privileges limited.
 
    ```sh
    php console.php chat-setup

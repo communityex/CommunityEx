@@ -12,6 +12,8 @@ Use the original default design in a [complete migration](MIGRATION.md#one-job-f
 
 ## Standalone import
 
+**Support heading link** in **Administration → Appearance** controls the clickable heart and caption. A matching imported store category opens the local Donate page with both available options. The one-time and yearly buttons open their respective products. Earlier imports with a missing heading URL use the category of a visible mapped donation button. Other valid HTTPS destinations open in a separate tab.
+
 The optional `theme-backup` command creates disabled designs in **Administration → Appearance**. Your default theme and existing member choices remain unchanged. Use a private rehearsal installation and back up its database first.
 
 ```sh

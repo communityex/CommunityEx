@@ -129,8 +129,28 @@ try {
     recordMemberTransfer(1,true);
     query('INSERT INTO download_receipts(listing,reader_id,recorded,handoff) VALUES(1,2,1,0)');
     rejects(fn()=>fileReaders(1),'Administrator access');
+    $ownerGroup=add('teams',['name'=>'Owner']);
+    foreach ([1,4] as $id) add('membership',['team'=>$ownerGroup,'user'=>$id,'main'=>1]);
+    foreach ([0,3,4] as $viewer) {
+        asVisitor($viewer);
+        rejects(fn()=>fileReaders(1),'Administrator access');
+        check(!str_contains(capturedPage(fn()=>fileSummary(one('SELECT * FROM downloads WHERE id=1'))),'file-readers'),
+            'Guests, moderators and members in the Owner group do not see downloader identities');
+    }
+    asVisitor(1);
+    $_GET['readers']='1';
+    $summary=capturedPage(fn()=>catalogPage(1));
+    check(str_contains($summary,'file-readers') && str_contains($summary,'Tester 4') && !str_contains($summary,'Unlock download history')
+        && !str_contains($summary,'member3@example.test'),'Owner with administrator role sees receipts with the forum sign-in alone');
+    check(!$admin && $me['role']==='member' && empty($_SESSION['admin_grant']),'Reading receipts leaves administration locked');
+    rejects(fn()=>fileReaders(2),'Download not found');
+    query("UPDATE collections SET access='admin' WHERE id=?",[$parent]);
+    rejects(fn()=>fileReaders(1),'Download not found');
+    query("UPDATE collections SET access='public' WHERE id=?",[$parent]);
+    query("UPDATE users SET role='member' WHERE id=1");
     asVisitor(1);
     rejects(fn()=>fileReaders(1),'Administrator access');
+    query("UPDATE users SET role='admin' WHERE id=1");
     asVisitor(1,true);
     $readers=capturedPage(fn()=>fileReaders(1));
     check(str_contains($readers,'Tester 4') && str_contains($readers,'1 download · 1 external')

@@ -11,6 +11,19 @@ function loginIdentityMode(): string {
     return isset(loginIdentityChoices()[$mode])?$mode:'email';
 }
 
+// A completed Invision import can create normal logins without the temporary
+// password bridge. Use its aggregate result, never a visitor's email address.
+function hasDirectImportedSignIns(): bool {
+    $report=json_decode(setting('invision_report'),true);
+    $signIns=$report['Sign-ins']??null;
+    if (($signIns['status']??null)!=='included') return false;
+    foreach (['members','moderators','administrators'] as $role) {
+        $count=$signIns['counts'][$role]??null;
+        if (is_int($count) && $count>0) return true;
+    }
+    return false;
+}
+
 // Match the unique NOCASE indexes. SQLite ignores ASCII case but distinguishes
 // non-ASCII spellings. Broader Unicode folding could merge two distinct names.
 function loginIdentityUser(string $input,string $mode): ?array {

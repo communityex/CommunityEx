@@ -45,7 +45,7 @@ function saveAppearance(int $id): void {
     ensure(in_array($layout,['classic','midnight'],true),'Unknown theme.');
     $set('layout',$layout);
     foreach (['strapline','eyebrow','support'] as $key) $set($key,field($key,90,false));
-    foreach (['support_url','annual_url','product_url','second_url'] as $key) {
+    foreach (['support_page_url','support_url','annual_url','product_url','second_url'] as $key) {
         $url=field($key,350,false);
         ensure($url==='' || validSiteLink($url),'Enter an HTTPS link.');
         $set($key,$url);
@@ -85,23 +85,47 @@ function appearancePage(int $id): void {
         ? '<p class="muted">Each image can be up to 2 MiB. Leave blank to keep the current artwork. Images are visible to visitors.</p></section>'
         : '<p class="muted">The restricted security profile disables new artwork and browser imports.</p></section>';
     echo '<section class="card pad stack"><h2>Optional header links</h2>';
-    foreach (['support'=>'Support text','support_url'=>'One-time donation link','annual_url'=>'Yearly donation link','product'=>'First website','product_url'=>'First website link','second'=>'Second website','second_url'=>'Second website link'] as $key=>$label) {
+    foreach (['support'=>'Support text','support_page_url'=>'Support heading link','support_url'=>'One-time donation link','annual_url'=>'Yearly donation link','product'=>'First website','product_url'=>'First website link','second'=>'Second website','second_url'=>'Second website link'] as $key=>$label) {
         $url=str_ends_with($key,'_url');
         echo input($key,$label,$val($key),$url?'url':'text',$url?350:($key==='support'?90:30),false);
     }
-    echo '<small>External links open the original websites. Omit any you don’t need.</small></section></div>';
+    echo '<small>A matching imported store category opens the local Donate page. Leave the heading link empty to use the page for a mapped donation button. Other HTTPS links open the original websites.</small></section></div>';
     paletteControls($style['palette']);
     echo '<div class="row"><button class="primary">Save theme</button><a class="btn soft" href="?p=home&amp;preview_theme='.$style['id'].'">Preview saved theme</a></div></form>';
 }
+function supportHeadingLink(string $url,?array $info,bool $localOffer): string {
+    // Older theme imports discarded the heading URL. A visible mapped offer
+    // identifies its parent page without guessing a URL from the caption.
+    if ($url==='') return $localOffer && $info?'?p=donate':'';
+    if (!validSiteLink($url)) return '';
+    $path=parse_url($url,PHP_URL_PATH)??'';
+    if (preg_match('~(?:^|/)store/category/([1-9][0-9]{0,17})(?:-[^/]*)?/?$~iD',$path,$match)) {
+        // Do not redirect a disabled or private campaign to a live store.
+        return ($info['category']??null)===(int)$match[1]?'?p=donate':'';
+    }
+    return $url;
+}
+
 function supportBar(): void {
     $label=themeValue('support');
     if (!$label && !themeValue('product')) return;
     echo '<div class="ribbon"><div class="wrap row">';
-    if ($label) echo '<strong><span>♥</span> '.esc($label).'</strong>';
     $info=$label && function_exists('importedDonationInfo')?importedDonationInfo():null;
+    $offers=[];
+    if ($info) foreach (['support_url','annual_url'] as $key)
+        $offers[$key]=importedSupportLink($key,themeValue($key),$info);
+    if ($label) {
+        $link=supportHeadingLink(themeValue('support_page_url'),$info,(bool)array_filter($offers));
+        $heading='<span aria-hidden="true">♥</span> '.esc($label);
+        if ($link!=='') {
+            $external=str_starts_with($link,'https://')?' target="_blank" rel="noopener noreferrer"':'';
+            $heading='<a href="'.esc($link).'"'.$external.'>'.$heading.'</a>';
+        }
+        echo '<strong>'.$heading.'</strong>';
+    }
     foreach (['support_url'=>'Donate once','annual_url'=>'Donate yearly','product_url'=>themeValue('product'),'second_url'=>themeValue('second')] as $key=>$name) {
         $href=themeValue($key);
-        if ($info && ($local=importedSupportLink($key,$href,$info))!==null) {
+        if (($local=$offers[$key]??null)!==null) {
             if ($local!=='') echo '<a class="btn '.($key==='support_url'?'primary':'soft').'" href="'.esc($local).'">'.esc($name).'</a>';
             continue;
         }

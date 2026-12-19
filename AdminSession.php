@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 // An account role makes a user eligible to sign in to administration. Until
 // reauthentication succeeds, privileged actions see a normal member.
-// The profile email field separately checks the current account role.
+// Profile email and file history use the account role for read-only access.
 final class AdminSession {
     public const LIFETIME=1200;
     private static bool $eligible=false;

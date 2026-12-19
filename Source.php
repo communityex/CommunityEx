@@ -16,7 +16,7 @@ final class Source {
         'cms_pages'=>'page_id page_name page_title page_seo_name page_full_path page_type page_content page_folder_id page_has_error',
         'cms_page_widget_areas'=>'area_page_id area_widgets',
         'core_groups'=>'g_id g_name g_title g_view_board g_use_search g_access_cp g_hide_from_list g_post_new_topics g_reply_own_topics g_reply_other_topics g_ppd_limit g_ppd_unit g_use_pm g_pm_perday g_pm_flood_mins g_attach_max g_attach_per_post idm_restrictions idm_wait_period idm_throttling',
-        'core_members'=>'member_id name email joined member_group_id mgroup_others last_activity last_visit last_login member_last_post temp_ban members_bitoptions members_bitoptions2 member_posts pp_reputation_points pp_main_photo pp_thumb_photo pp_photo_type signature member_title restrict_post achievements_points',
+        'core_members'=>'member_id name email joined member_group_id mgroup_others last_activity last_visit last_login member_last_post temp_ban members_bitoptions members_bitoptions2 member_posts pp_reputation_points pp_main_photo pp_thumb_photo pp_photo_type pp_cover_photo pp_cover_offset signature member_title restrict_post achievements_points',
         'core_validating'=>'member_id new_reg',
         'core_members_logins'=>'member_id member_timestamp',
         'core_pfields_content'=>'member_id',

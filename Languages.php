@@ -87,7 +87,7 @@ final class UiLanguage {
             $v=$source[$key]??null;
             if (!is_string($v) || strlen($v)>600 || !mb_check_encoding($v,'UTF-8') || preg_match('/[\x00-\x1f\x7f]/',$v)) continue;
             if ($key==='p' && (!preg_match('/^[a-z][a-z-]{0,42}$/D',$v)
-                || in_array($v,['file','package','preview','art','theme-css','gallery-file','activate-confirm','confirm','setup','stripe-webhook'],true))) continue;
+                || in_array($v,['file','package','preview','profile-cover','art','theme-css','gallery-file','activate-confirm','confirm','setup','stripe-webhook'],true))) continue;
             $dest[$key]=$v;
         }
         return isset($dest['p'])?$dest:[];

@@ -29,7 +29,10 @@ function themeTests(string $dir): void {
         $member->action('theme-copy',['id'=>1,'revision'=>1,'theme_name'=>'Private'],403);
         check(str_contains($owner->request('?p=appearance'),'Theme library'),'theme library');
         $art='data:image/svg+xml;base64,'.base64_encode('<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>');
-        $owner->action('appearance',['id'=>1,'revision'=>1,'theme_name'=>'Main','layout'=>'midnight','eyebrow'=>'Existing','logo'=>$art]);
+        $settings=['id'=>1,'revision'=>1,'theme_name'=>'Main','layout'=>'midnight','eyebrow'=>'Existing','logo'=>$art,'support'=>'Help & support'];
+        $owner->action('appearance',$settings+['support_page_url'=>'javascript:alert(1)'],422);
+        $owner->action('appearance',$settings+['support_page_url'=>'https://example.test/help']);
+        check(str_contains($guest->request(),'<a href="https://example.test/help" target="_blank" rel="noopener noreferrer"><span aria-hidden="true">♥</span> Help &amp; support</a>'),'theme support heading is a safe complete link');
         $owner->action('theme-copy',['id'=>1,'revision'=>2,'theme_name'=>'My Copy']);
         $id=value('SELECT max(id) FROM themes');
         check(!value('SELECT enabled FROM themes WHERE id=?',[$id]),'new copy starts private');

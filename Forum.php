@@ -391,7 +391,7 @@ try {
     if ($_SERVER['REQUEST_METHOD']==='GET' && $me && $me['seen']<time()-300) query('UPDATE users SET seen=? WHERE id=?',[time(),$me['id']]);
     if ($route==='sitemap') serveSeoSitemap();
     if ($route==='rss') serveSeoRss();
-    if (in_array($route,['art','gallery-file','file','preview','theme-css'],true)) header('X-Robots-Tag: noindex, nofollow');
+    if (in_array($route,['art','gallery-file','file','preview','theme-css','profile-cover'],true)) header('X-Robots-Tag: noindex, nofollow');
     if ($route==='block-html') serveRawBlock($id);
     if ($route==='art') serveArt(param('slot'));
     if ($route==='theme-css') themeStylesheet($id);
@@ -402,6 +402,7 @@ try {
         serveGalleryFile($id,param('size','photo'));
     }
     if ($route==='preview') postImageOrPreview($id);
+    if ($route==='profile-cover') serveProfileCover($id);
     if ($route==='signature-image') {
         privateSignatureImage($id,true);
         throw new Problem('File unavailable.',404);

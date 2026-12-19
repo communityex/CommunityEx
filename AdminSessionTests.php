@@ -41,6 +41,9 @@ function adminSessionTests(string $dir): void {
             add('users',['name'=>$name,'role'=>$role,'joined'=>1,'email'=>strtolower($name).'@example.test','password'=>$hash]);
         add('boards',['name'=>'Public forum','access'=>'public']);
         add('boards',['name'=>'Restricted fixture board','access'=>'admin']);
+        $collection=add('collections',['name'=>'Public files','access'=>'public']);
+        $listing=add('downloads',['collection'=>$collection,'title'=>'Example file','description'=>'Test','created'=>1,'updated'=>1]);
+        add('download_receipts',['listing'=>$listing,'reader_id'=>2,'recorded'=>time(),'handoff'=>0]);
         configure('title','Administration tests');
         withServer($site,static function(string $base) use($password) {
             $login=static function(string $name) use($base,$password): TestClient {
@@ -59,12 +62,17 @@ function adminSessionTests(string $dir): void {
             $guest=new TestClient($base,false);
             $guest->request('?p=login');
             foreach ([$guest,$login('reader'),$login('helper')] as $other) {
+                check(!str_contains($other->request('?p=downloads&id=1&readers=1'),'file-readers'),
+                    'Requesting history cannot reveal downloader names to non-administrators');
                 $other->request('?p=admin',null,403);
                 $other->action('admin-unlock',compact('password'),403);
                 $other->action('admin-lock',[],403);
             }
 
             $owner=$login('owner');
+            $file=$owner->request('?p=downloads&id=1');
+            check(str_contains($file,'file-readers') && str_contains($file,'Reader')
+                && !str_contains($file,'Unlock download history'),'Owner sees file history before opening administration');
             foreach (['admin','general','admin-members','blocks','commerce-admin','imports'] as $route) $locked($owner,$route);
             $home=$owner->request();
             check(str_contains($home,'?p=admin') && !str_contains($home,'Restricted fixture board'),

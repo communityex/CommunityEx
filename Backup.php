@@ -501,6 +501,12 @@ final class Backup {
             'calendar_calendars','calendar_events','calendar_event_comments'];
         $id=0;
         if ($this->policy!=='') yield ['id'=>++$id,'dataset'=>'community_privacy','item'=>1,'data'=>['text'=>$this->policy]];
+        foreach ($this->s->all("SELECT member_id,pp_cover_photo,pp_cover_offset FROM core_members
+            WHERE pp_cover_photo IS NOT NULL AND pp_cover_photo<>'' ORDER BY rowid") as $member) {
+            $cover=importedProfileCover($member['pp_cover_photo'],$member['pp_cover_offset']);
+            if (!$cover) {$this->review('profile covers requiring storage review');continue;}
+            yield ['id'=>++$id,'dataset'=>'core_member_covers','item'=>$member['member_id'],'data'=>$cover];
+        }
         foreach ($tables as $table) {
             $row=0;
             foreach ($this->s->all("SELECT * FROM $table") as $r) {

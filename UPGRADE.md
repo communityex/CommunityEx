@@ -1,4 +1,4 @@
-# Upgrading CommunityEx to 0.3.26
+# Upgrading CommunityEx to 0.3.27
 
 **Take the recovery snapshot with the currently installed release.** The first database connection from newer code can upgrade the database, even during `check`, `backup` or an import preview. Keep traffic and jobs stopped until a single operator has completed the upgrade.
 
@@ -7,7 +7,7 @@
 Releases through 0.3.18 predate the update screen. Use a verified release asset for the first upgrade. This procedure also works when PHP has read-only access to the installed source.
 
 1. Read the compatibility table below. Pause traffic and all jobs. Use the installed release to back up the database, private data, third-party packages, media, configuration and current source. Verify a restore before continuing.
-2. Obtain `CommunityEx-0.3.26.zip` and its checksum from the maintainer or, once published, [GitHub releases](https://github.com/communityex/CommunityEx/releases). Verify the digest against a trusted copy. Extract the package into a fresh directory outside the old tree. Keep the original tree intact.
+2. Obtain `CommunityEx-0.3.27.zip` and its checksum from [GitHub releases](https://github.com/communityex/CommunityEx/releases) or the maintainer. Verify the digest against a trusted copy. Extract the package into a fresh directory outside the old tree. Keep the original tree intact.
 3. Set `CX_DATA` to the existing private directory. Check the selected database, configuration and worker permissions. Run these commands from the new source directory.
 
 ```sh
@@ -38,8 +38,8 @@ php console.php upgrade X.Y.Z "/private/CommunityEx-X.Y.Z.zip" --backup-confirme
 **Windows CLI.** PHP for Windows can lock its main script while it runs. When updating from 0.3.19, load the console with `-r` so the updater can replace `console.php`. From the installed directory in PowerShell, after the same backup and verification steps, choose one command.
 
 ```powershell
-php -r "require 'console.php';" -- upgrade-github 0.3.26 --backup-confirmed
-php -r "require 'console.php';" -- upgrade 0.3.26 "C:\private\CommunityEx-0.3.26.zip" --backup-confirmed
+php -r "require 'console.php';" -- upgrade-github 0.3.27 --backup-confirmed
+php -r "require 'console.php';" -- upgrade 0.3.27 "C:\private\CommunityEx-0.3.27.zip" --backup-confirmed
 ```
 
 If an earlier attempt reported a file lock, check the recovery instructions below and confirm the original installation is intact before retrying.
@@ -50,20 +50,20 @@ If an earlier attempt reported a file lock, check the recovery instructions belo
 
 ## Compatibility
 
-**SQLite remains the default.** Version 0.3.26 uses schema 21. MySQL, MariaDB and PostgreSQL are available for [new installations](README.md#install-communityex). Changing `CX_DB_DRIVER` or pointing setup at another directory does not convert an installed database. Preserve the original `CX_DATA` path during an upgrade.
+**SQLite remains the default.** CommunityEx 0.3.27 uses schema 22 on SQLite, MySQL, MariaDB and PostgreSQL. Check SQLite’s `PRAGMA user_version` or the server database’s `cx_install.schema_version` on a backup before upgrading. Changing `CX_DB_DRIVER` or pointing setup at another directory does not convert an installed database. Preserve the original `CX_DATA` path during an upgrade.
 
-| Starting point | SQLite `user_version` | Upgrade path |
+| Starting point | Core schema | Upgrade path |
 | --- | --- | --- |
-| 0.1.0 or 0.2.0 | 8 | Upgrade directly to 0.3.26 using the existing database. |
+| 0.1.0 or 0.2.0 | 8 | Upgrade directly to 0.3.27 using the existing database. |
 | Earlier development database | 1–7 or 9–15 | The migrator recognizes these numbers. Rehearse against a copy and check for divergent development schemas. |
-| 0.3.0 | 16 | Upgrade directly to schema 21 with 0.3.26. Existing manual orders remain manual. |
-| 0.3.1 | 17 | Upgrade directly to schema 21 with 0.3.26. Existing follows stay in place. |
-| 0.3.2 or 0.3.3 | 18 | Upgrade directly to schema 21 with 0.3.26. |
-| 0.3.4 | 19 | Upgrade directly to schema 21 with 0.3.26. Preserve existing keys and sign-in settings. |
-| 0.3.25 | 21 | Keep the database and storage configuration. Update the application files, rebuild public assets and check the installation. |
-| 0.3.7 through 0.3.24 | 20 | Keep the existing database and private configuration on SQLite, MySQL, MariaDB or PostgreSQL. Run the confirmed upgrade from the new tree and rebuild assets. |
-| 0.3.5 or 0.3.6 | 20 | Keep the database. Deploy all application files and rebuild public assets. Confirm the administrator password again on entering Administration. |
-| Unknown, zero or newer than 21 | Outside this build's range | Stop. Identify the originating release and check the supported range in its `Database.php`. |
+| 0.3.0 | 16 | Upgrade directly to schema 22 with 0.3.27. Existing manual orders remain manual. |
+| 0.3.1 | 17 | Upgrade directly to schema 22 with 0.3.27. Existing follows stay in place. |
+| 0.3.2 or 0.3.3 | 18 | Upgrade directly to schema 22 with 0.3.27. |
+| 0.3.4 | 19 | Upgrade directly to schema 22 with 0.3.27. Preserve existing keys and sign-in settings. |
+| 0.3.5 or 0.3.6 | 20 | Upgrade the existing SQLite database to schema 22. Confirm the administrator password again on entering Administration. |
+| 0.3.7 through 0.3.24 | 20 | Keep your database and private configuration. The upgrade applies schemas 21 and 22 in sequence. |
+| Published 0.3.25 or 0.3.26 | 21 | Move directly to schema 22. For a manual upgrade, run `php console.php upgrade-existing --backup-confirmed` in the new tree after verifying the backup. |
+| Unknown, zero or newer than 22 | Outside this build's range | Stop. Identify the originating release and check the supported range in its `Database.php`. |
 
 The schema number is independent of the application version. Schemas 9–10 add the gallery and upload accounting. Schemas 11–12 add clubs, blogs, courses, feedback, commerce, achievements and participation. Schemas 13–16 add privacy cases, profile updates, assurance records and moderation cases respectively. An upgrade creates structures. Transferring optional legacy content is a separate decision.
 
@@ -75,9 +75,11 @@ The schema number is independent of the application version. Schemas 9–10 add 
 
 **Schema 20** adds member profile settings, Stripe subscription records, PayPal order processing, a private Commerce archive and donation campaigns. The migration keeps existing orders and sign-in credentials intact. It does not import purchases, enroll subscribers, initiate payments or publish signatures.
 
-**Schema 21** adds `users.last_login` and `downloads.views` with zero defaults. Existing password and download records are preserved. An unknown login appears as “Not recorded”. Server upgrades from schema 20 require permission to alter both tables. Use a maintenance window and the confirmed command above. MySQL and MariaDB may commit each change independently. Investigate a failed operation before retrying. Keep the site offline until verification succeeds. Restore the matching application and database together if rollback is necessary.
+**Schema 21** adds `users.last_login` and `downloads.views` with zero defaults, plus the private `download_receipts` table. Existing password and download records are preserved. An unknown login appears as “Not recorded”. Server upgrades from schema 20 require permission to alter both tables. Use a maintenance window and the confirmed command above. MySQL and MariaDB may commit each change independently. Investigate a failed operation before retrying. Keep the site offline until verification succeeds. Restore the matching application and database together if rollback is necessary.
 
-## Review 0.3.26 defaults
+**Schema 22** adds `feedback_replies` for download comments and reviews. It uses retained import history to link unambiguous quotes to earlier comments on the same download. Text, ratings and approval decisions stay intact. For a server database, arrange permission to create the table, indexes and foreign keys during the upgrade. Check access to the new table with the limited runtime account before reopening. The upgrade does not require a new forum import.
+
+## Review 0.3.27 defaults
 
 Existing post attachment settings remain unchanged. Preserve `CX_DATA/attachments` and every custom folder. If using protected web storage, copy `public/attachments` including guard files to the new release and verify direct requests remain denied before switching. A release ZIP contains no uploaded files. [Storage instructions](ADMINISTRATOR.md#choose-where-post-attachments-go).
 
@@ -91,13 +93,13 @@ Existing policies stay unchanged. For a previous SQL import, see [quota recovery
 
 ### Member chat and native packages
 
-[Chat](CHAT.md) and direct conversations start off. New installations include chat tables. For an existing site, follow the backup and rehearsal steps below. Run `php console.php chat-setup` from the new release with the intended `CX_DATA` and permission to create tables and indexes. This command prepares storage without enabling chat. It can be repeated after an interrupted installation. MySQL and MariaDB can commit schema changes before a later operation fails.
+[Chat](CHAT.md) and direct conversations start off on new installations. The upgrade prepares chat storage without enabling chat. Review existing room access before reopening. If chat tables still need preparation on a current database, use `php console.php chat-setup` with the intended `CX_DATA` and permission to create tables and indexes. MySQL and MariaDB can commit schema changes before a later operation fails.
 
 [Add-ons](ADDONS.md) use the existing settings table. Deploy the `addons/` tree outside the web root alongside the PHP files. Keep every package identical on each worker and preserve the original package files with the recovery set. The seven bundled packages start off. Review local PHP separately before re-enabling it after a restore. Set `CX_ADDONS_OFF=1` on the workers during recovery to prevent package execution.
 
 ### Other optional features
 
-The four core database paths use schema 21. Optional [provider sign-in](SOCIAL-LOGIN.md) adds a separate table only after an operator runs `php console.php social-setup`. Back up before that step. No provider is enabled automatically. Keep the optional table with your database backups.
+The forum needs its approved uploads folder for imported avatars and profile covers. Optional [provider sign-in](SOCIAL-LOGIN.md) adds a separate table only after an operator runs `php console.php social-setup`. Back up before that step. No provider is enabled automatically. Keep the optional table with your database backups.
 
 ### Attachments introduced in 0.3.12
 
@@ -184,15 +186,14 @@ Verify the exit status, restored objects and runtime permissions. In a separate 
 
 1. For SQLite, restore a **copy** of the verified snapshot as `community.sqlite` in a new private directory without old sidecars. For a server database, use the isolated restore and private directory prepared above. Restore matching keys and configuration, preserving the rehearsal connection details. Use a separate session store. Block outbound mail, external services and public access. Keep jobs stopped. Map every alias and environment path to isolated copies before any storage operation.
 2. Point `CX_DATA` at that directory and run `php console.php check` from the old release. Compare counts and test administrator recovery. Preserve the original snapshot unchanged.
-3. In the new release directory, verify `CX_DATA` again and run the commands below. On older SQLite installations, the first database connection from `chat-setup` applies missing core migrations inside one transaction before preparing chat storage. A failed check can occur **after** migration commits. Keep the site offline on error and investigate using a copy.
+3. In the new release directory, verify `CX_DATA` again and run the commands below. The confirmed upgrade handles the core database migration, prepares chat storage and builds web assets. A later check can fail **after** migration commits. Keep the site offline on error and investigate using a copy.
 
 ~~~sh
-php console.php chat-setup
-php console.php build
+php console.php upgrade-existing --backup-confirmed
 php console.php check
 ~~~
 
-4. Confirm schema 21 and compare users, boards, topics, posts, files, messages, reactions and existing orders with the baseline. Review storage selections. Run `php console.php media --hash` only after verifying the paths. This scan updates media status and can take considerable time. Resolve unexpected missing files, size differences or hash failures. The local size exception does not carry over to a hosted installation. Open **Administration → Community → Chat** and verify that the General room exists and the feature is still off. Check **Configuration → Add-ons** for package diagnostics and verify the new assets load.
+4. Confirm schema 22 and compare users, boards, topics, posts, files, messages, reactions and existing orders with the baseline. Review storage selections. Run `php console.php media --hash` only after verifying the paths. This scan updates media status and can take considerable time. Resolve unexpected missing files, size differences or hash failures. The local size exception does not carry over to a hosted installation. Open **Administration → Community → Chat** and verify the intended room access and chat settings. Check download comments and reply visibility with a guest and a member account. Check **Configuration → Add-ons** for package diagnostics and verify the new assets load.
 5. Time the rollback procedure below on a separate restored copy. Adjust the maintenance window to the measured times. For production, repeat the freeze, create a **new** recovery set and perform the rehearsed upgrade on the production database. Keep rehearsal changes out of production.
 
 Never run `setup`, `setup-web`, `install`, `demo` or a fresh core `import` as an upgrade. Never force `user_version`, apply individual SQL files or allow mixed releases to access one database.
@@ -204,6 +205,7 @@ Use these only on a community already populated from the corresponding source. S
 | Input | Preview commands or arguments after `php console.php` |
 | --- | --- |
 | Preserved local import history | `clubs-import`, `polls-import`, `feedback-import` or `moderation-import` |
+| Existing Invision download comments | Review [missing owner names](FEEDBACK.md#restore-missing-owner-names) with `feedback-authors`. Use `feedback-format` only for an older text conversion. |
 | Matching private SQL dump | Use `blog-import`, `cms-import`, `status-import`, `achievements-import` or `download-history` followed by `VERSION FILE [PREFIX]` |
 | Matching Invision Commerce dump | `commerce-import VERSION FILE [PREFIX] [--history]` for hidden one-time products and an optional [private financial archive](COMMERCE-IMPORT.md) |
 | Theme settings and optional local artwork | `theme-backup VERSION FILE [PREFIX] [--logos DIRECTORY]` |

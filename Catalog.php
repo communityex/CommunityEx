@@ -110,8 +110,14 @@ function downloadTrail(int $id): string {
     return $path;
 }
 
+// A forum administrator may read receipts on an accessible file. This
+// does not elevate the viewer's role for hidden files or management tools.
+function canReadDownloadHistory(): bool {
+    global $admin,$me;
+    return $admin || ($me && class_exists(AdminSession::class,false) && AdminSession::eligible());
+}
+
 function fileSummary(array $item): void {
-    global $admin;
     $views=(int)$item['views'];
     $hits=(int)$item['hits'];
     echo '<aside class="file-summary card pad"><h2>'.icon('file',20).cxHtml('File information').'</h2>'.
@@ -120,15 +126,17 @@ function fileSummary(array $item): void {
     echo '<dl class="file-details">';
     if ($item['version']) echo '<div><dt>'.cxHtml('Version').'</dt><dd>'.esc($item['version']).'</dd></div>';
     echo '<div><dt>'.cxHtml('Updated').'</dt><dd>'.ago((int)$item['updated']).'</dd></div></dl>';
-    if ($admin) fileReaders((int)$item['id']);
-    elseif (class_exists(AdminSession::class,false) && AdminSession::eligible())
-        echo '<a class="btn soft" href="?p=admin-login&amp;listing='.(int)$item['id'].'">'.icon('lock',15).'Unlock download history</a>';
+    if (canReadDownloadHistory()) fileReaders((int)$item['id']);
     echo '</aside>';
 }
 
 function fileReaders(int $id): void {
-    global $admin;
-    ensure($admin,'Administrator access required.',403);
+    global $admin,$me;
+    ensure(canReadDownloadHistory(),'Administrator access required.',403);
+    if (!$admin) {
+        $collection=value('SELECT collection FROM downloads WHERE id=? AND hidden=0 AND paid=0',[$id]);
+        ensure($collection && isset(collectionsFor($me)[$collection]),'Download not found.',404);
+    }
     $page=min(100000,max(1,(int)param('readers','1')));
     $start=($page-1)*10;
     $all=setting('download_reader_history')==='all';
@@ -195,7 +203,7 @@ function catalogPage(int $id): void {
         if ($d['hidden'] || $d['paid']) echo '<p class="notice">'.cxHtml('Restricted listing. Review access before publishing.').'</p>';
         if (!$d['hidden'] && !$d['paid']) {
             $stats=one("SELECT COUNT(*) total,COUNT(CASE WHEN kind='review' THEN 1 END) reviews,
-                AVG(rating) average FROM feedback WHERE download=? AND state='published'",[$id]);
+                AVG(rating) average FROM feedback f WHERE f.download=? AND f.state='published' AND ".FEEDBACK_ROOT,[$id]);
             if ($stats['total']) {
                 echo '<div class="row tools">';
                 if ($stats['average']!==null) echo '<a class="badge" href="?p=downloads&amp;id='.$id.'&amp;filter=review#feedback">★ '.number_format((float)$stats['average'],1).'/5</a>';

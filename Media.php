@@ -92,10 +92,10 @@ function checkMedia(bool $hash=false,bool $pendingAvatarsOnly=false): array {
     }
     return $stats;
 }
-function linkedPath(array $ref): ?string {
+function linkedPath(array $ref,bool $portrait=false): ?string {
     if (!in_array($ref['state'],['present','verified','pending','image variant','size mismatch'],true)) return null;
     if ($ref['state']==='verified' && !$ref['sha256']) return null;
-    if ($ref['state']==='size mismatch' && !allowDifferentSizes()) return null;
+    if ($ref['state']==='size mismatch' && !$portrait && !allowDifferentSizes()) return null;
     return mediaPath($ref['root'],$ref['relative_path']);
 }
 function usableLength(array $ref,int|false $size): bool {
@@ -115,13 +115,17 @@ function linkedSize(array $ref): ?int {
     $actual=$path?@filesize($path):false;
     return usableLength($ref,$actual)?$actual:null;
 }
-function openLinkedFile(array $f): ?array {
+function openLinkedFile(array $f,bool $avatarPreview=false): ?array {
     $ref=one('SELECT * FROM media WHERE file=?',[$f['id']]);
     if (!$ref) return openNativeFile($f);
-    if (!($path=linkedPath($ref)) || !($fp=@fopen($path,'rb'))) return null;
+    $portrait=$avatarPreview && !empty($f['avatar']) && $ref['root']==='uploads';
+    if (!($path=linkedPath($ref,$portrait)) || !($fp=@fopen($path,'rb'))) return null;
     // Verify and stream the very same handle. A path could change between opens.
     $size=fstat($fp)['size']??false;
     $ok=usableLength($ref+$f,$size);
+    // An imported portrait may be resized or have no source byte count.
+    // This exception is confined to raster previews and never skips a hash.
+    if ($portrait) $ok=$size>0 && $size<=12*1024*1024;
     if ($ok && $ref['sha256']!==null) {
         $hash=hash_init('sha256');
         $ok=hash_update_stream($hash,$fp)===$size && hash_equals($ref['sha256'],hash_final($hash));
@@ -181,7 +185,7 @@ function previewImage(int $id): never {
         $data='';
         foreach (query('SELECT content FROM chunks WHERE digest=? ORDER BY seq',[$f['digest']]) as $part) $data.=$part['content'];
     } else {
-        $opened=openLinkedFile($f);
+        $opened=openLinkedFile($f,avatarPreview:!empty($f['avatar']));
         ensure($opened,'Preview unavailable.',404);
         [$fp,$size]=$opened;
         try {
@@ -190,10 +194,16 @@ function previewImage(int $id): never {
         } finally {fclose($fp);}
     }
     ensure(is_string($data) && $size===strlen($data),'Preview unavailable.',404);
+    $limited=$f['avatar'] && !$f['digest'] && !visibleProfile((int)$f['avatar']);
+    serveRasterPreview($data,$limited);
+}
+
+function serveRasterPreview(string $data,bool $limited): never {
+    $size=strlen($data);
     $info=@getimagesizefromstring($data);
     $types=[IMAGETYPE_JPEG=>'image/jpeg',IMAGETYPE_PNG=>'image/png',IMAGETYPE_GIF=>'image/gif',IMAGETYPE_WEBP=>'image/webp'];
     ensure($info && isset($types[$info[2]]) && $info[0]*$info[1]<=40000000,'Preview unavailable.',404);
-    if ($f['avatar'] && !$f['digest'] && !visibleProfile((int)$f['avatar'])) {
+    if ($limited) {
         // Limited author cards show pixels only. Do not send original EXIF,
         // comments, trailing data or the full-resolution file to this audience.
         ensure(extension_loaded('gd') && $info[0]*$info[1]<=8000000,'Preview unavailable.',404);

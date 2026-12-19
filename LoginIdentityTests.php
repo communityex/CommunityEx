@@ -92,6 +92,19 @@ function loginIdentityTests(string $dir): void {
             };
             $form=new TestClient($base);
             check(str_contains($form->request('?p=login'),'type="email" name="email"'),'Original email input retained');
+            check(!str_contains($form->request('?p=login'),'Moved here from another forum?'),'No migration banner on a new site');
+            add('imports',['source'=>'mysql-backup','version'=>5,'digest'=>str_repeat('a',64),'completed'=>time()]);
+            $report=static fn(array $counts)=>json_encode(['Sign-ins'=>['status'=>'included','counts'=>$counts]],JSON_THROW_ON_ERROR);
+            configure('invision_report',$report(['held'=>7,'installer'=>1,'members'=>0]));
+            check(str_contains($form->request('?p=login'),'Moved here from another forum?'),'Held accounts alone do not imply a direct transfer');
+            foreach (['members','administrators','moderators'] as $role) {
+                configure('invision_report',$report([$role=>1,'held'=>7]));
+                $normal=$form->request('?p=login');
+                check(!str_contains($normal,'Moved here from another forum?') && !str_contains($normal,'did not transfer')
+                    && str_contains($normal,'type="password"') && str_contains($normal,'type="email" name="email"'),'Normal sign-in after direct transfer');
+            }
+            query("DELETE FROM imports WHERE source='mysql-backup'");
+            query("DELETE FROM settings WHERE name='invision_report'");
             $attempt('READER@example.test')->request('?p=settings');
             $attempt('Forum Reader',403);
             configure('login_identity','username');

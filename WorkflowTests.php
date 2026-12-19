@@ -233,6 +233,12 @@ function workflowLibrary(string $dir,TestClient $admin,TestClient $reader,TestCl
     $guest->request('?p=downloads&id='.$listing['Free'],null,404);
     $library=$reader->request('?p=downloads&category='.$category);
     check(str_contains($library,'Free package'),'member can see listing');
+    $filtered=$reader->request('?p=downloads&category='.$category.'&q=Free');
+    check(str_contains($filtered,'value="'.$category.'" selected>Release files') &&
+        str_contains($filtered,'name="q" value="Free"') && str_contains($filtered,'>Filter</button>') &&
+        str_contains($filtered,'Free package'),'download filters retain the chosen category and query');
+    check(!str_contains($reader->request('?p=downloads&category='.$category.'&q=unmatched'),'Free package'),
+        'the search term narrows the selected category');
     foreach (['Paid','Hidden'] as $type) {
         check(!str_contains($library,$type.' package'),'restricted listing absent');
         $reader->request('?p=downloads&id='.$listing[$type],null,404);

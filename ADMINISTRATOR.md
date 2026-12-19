@@ -1,11 +1,11 @@
-# CommunityEx 0.3.26 administrator guide
+# CommunityEx 0.3.27 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
 ## Open and lock Administration
 
 1. Sign in to the forum with an administrator account. Complete two-step sign-in if enrolled.
-2. Choose **Administration** and enter the **same forum password** again. Select **Open administration**. Until you confirm, the site treats you as an ordinary member.
+2. Choose **Administration** and enter the **same forum password** again. Select **Open administration**. While the panel is locked, your forum session still shows email addresses on accessible profiles and download history on accessible files.
 3. Administration opens for **20 minutes**. Save your work before that window ends. If a form expires, reopen Administration and reload the form before resubmitting.
 4. Choose **Lock administration** when finished. This keeps your forum session active. **Sign out** before leaving a shared device.
 
@@ -28,7 +28,9 @@ The administrator controls community settings in the browser. The server operato
 
 **Software updates.** Under **Configuration → Software updates**, review the current stable release or choose **Check GitHub now**. Clear the daily check option to pause automatic checks. **Hide this release** suppresses just that version for your account. Visit Software updates to bring it back. Before installing from GitHub or a named ZIP, stop other jobs, verify a full backup and confirm the administrator password. Read [setup, offline verification and recovery](UPGRADE.md#update-from-github-or-a-zip) first. Updates can migrate your database. The notice alone never starts installation.
 
-**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Schema 21 adds sign-in times, download view counts and private transfer records. Drain traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php chat-setup` to prepare chat storage, then `php console.php build` and `php console.php check`. Keep the existing installation and skip the fresh installer and core import.
+**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Pause traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy before upgrading the real site.
+
+For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.27 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command prepares schema 22, chat storage and web assets. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
 
 **Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only. Invision add-ons cannot run here. The importer does not convert plugin code. Identify which functions you still need, find or commission a [native package](ADDONS.md) and arrange separate data mapping where necessary.
 
@@ -242,6 +244,8 @@ Check the first navigation link if the original store had a Donate category. An 
 
 ## Set audiences and publish
 
+In **Administration → Appearance → Optional header links**, set **Support text** and **Support heading link** to make the heart and caption one link. A matching imported donation category leads to the local page with all available choices. The one-time and yearly buttons lead to individual offers. Check the links using a guest session after changing store visibility.
+
 | Task | Where to work | What to verify |
 | --- | --- | --- |
 | Create a category and discussion board | **Community → Forums** | Check parent and child audiences, read-only status and who can reply. |
@@ -294,12 +298,20 @@ Check request duration, server errors, database lock waits and available memory 
 
 ## Member profiles and download totals
 
+Imported avatars load on demand from the approved uploads folder. A changed photo size is allowed for an avatar preview. Stored checksums and image limits still apply. Supported monthly profile covers appear on full profiles and follow the avatar switch. No media scan is necessary. A missing cover leaves the normal header, and a missing avatar falls back to initials.
+
 Members can open **Account settings** from the forum menu. A signed-in administrator can see the address on an accessible profile without unlocking Administration. Account management still requires the separate administrator sign-in. Holders of moderator and ordinary member accounts cannot see another member’s address. [Profile visibility and activity](PROFILE.md) explains which items appear.
 
 **Views** counts visits to the first detail page of a visible listing. **Downloads** counts the transfers and external link handoffs recorded by the downloads module. A handoff cannot confirm that a third-party server delivered a complete file. Neither figure counts distinct visitors.
 
 ## File pages and download history
 
-Select **Downloads** to return to all files. Select a category in the trail to browse it. On a file page, the side panel shows views, downloads, version and last update. Use **Unlock download history** on a file page. After the administrator password check, the same file shows member counts, most recent activity, external redirects and the aggregate number of guest or unlinked transfers. A server response does not prove a file was saved. Guest downloads never identify a person.
+Use **Reply** below a review or comment to join that discussion. Replies wait in **Review feedback** with a link to the parent context. Approving a reply leaves the rating unchanged. Hiding a parent hides all replies below it. See [download feedback](FEEDBACK.md) for import rules.
+
+If older download comments by the linked installer show **Guest**, use the [owner name repair](FEEDBACK.md#restore-missing-owner-names) to preview verified matches. The **Download author** badge identifies a named contribution by the file owner. Only confirmed replies link to a parent.
+
+On download pages, **All** and **Comments** show the oldest entries first. **Reviews** puts recent ratings first. Independent comments use the same alignment for everyone, including the file owner.
+
+Select **Downloads** to return to all files. Select a category in the trail to browse it. On a file page, the side panel shows views, downloads, version and last update. Administrators signed in to the forum also see **Download history** on files they can view. It lists member counts, most recent activity, external redirects and the aggregate number of guest or unlinked transfers. A server response does not prove a file was saved. Guest downloads never identify a person. The separate sign-in still protects the administration panel.
 
 Tell members before enabling downloads. Schedule `php console.php download-prune` daily with the same private data directory as the forum. By default, names expire after 30 days and physical removal depends on this job. If you select **Import matched download history** in a full Invision migration, the system retains matched receipts and new activity beyond 30 days. The pruning job skips that installation. Review your retention policy before choosing this. Apply your own retention policy to backups too. The privacy export includes recent receipts, and account erasure removes them.
