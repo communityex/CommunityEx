@@ -8,7 +8,7 @@ CommunityEx brings discussions, private messages, events, downloads and publishi
 
 This is an early release of an independent project inspired by Invision Community. CommunityEx was built from scratch and never reverse engineered. It has no affiliation with Invision Community.
 
-**Vibe coded by Codex. Any developer can play.**
+**Vibe coded with Codex by an experienced developer. Any developer can play.**
 
 The public demo is a shared sandbox with sample content and limited features. Use a new nickname and a unique password. Keep personal information and real backups out of the demo. Visitor accounts, posts, replies and sessions reset every day at 00:00 UTC.
 
