@@ -110,11 +110,11 @@ function topicsPage(string $route,int $id,string $title): void {
         $cond.=" AND EXISTS(SELECT 1 FROM $table WHERE topic=t.id AND user=?)";
         $params[]=member();
     } elseif ($route==='search') {
-        $q=param('q');
-        ensure($q!=='' && mb_strlen($q)<=150,'Enter a search term.');
-        $title='Results for “'.$q.'”';
-        $cond.=" AND (instr(lower(t.title || ' ' || t.tags),lower(?)) OR EXISTS(SELECT 1 FROM posts p WHERE p.topic=t.id AND p.hidden=0 AND instr(lower(p.body),lower(?))))";
-        $params=[$q,$q];
+        $result=forumSearch($scope);
+        if (!$result) return;
+        [$matches,$ids,$sort]=$result;
+        $cond.=' AND t.id IN ('.(implode(',',array_map('intval',$ids))?:'0').')';
+        $order='t.'.str_replace(',',',t.',$sort);
     } else {
         $extra=newTopic();
         if (param('filter')==='mine') {$cond.=' AND t.author=?';$params[]=member();}
@@ -123,7 +123,7 @@ function topicsPage(string $route,int $id,string $title): void {
             $params[]=member();
         }
     }
-    titleBar($title,$extra);
+    if ($route!=='search') titleBar($title,$extra);
     if ($route==='following') {
         $watched=rows("SELECT b.id,b.name FROM board_follows f JOIN boards b ON b.id=f.board WHERE f.user=? AND b.id IN ($scope) ORDER BY b.name",[$me['id']]);
         if ($watched) {
@@ -143,10 +143,11 @@ function topicsPage(string $route,int $id,string $title): void {
             echo '<a href="?p=activity&amp;filter='.$key.'" class="btn '.(param('filter')===$key?'primary':'soft').'">'.$label.'</a>';
         echo '</div>';
     }
-    $pages=pageCount(value("SELECT COUNT(*) FROM topics t WHERE $cond",$params));
+    $pages=pageCount($matches??value("SELECT COUNT(*) FROM topics t WHERE $cond",$params));
+    $listOffset=isset($matches)?0:$offset;
     pagination($pages,'Top');
     $list=rows("SELECT t.*,u.name username,(SELECT COUNT(*) FROM posts p WHERE p.topic=t.id AND p.hidden=0) n
-        FROM topics t LEFT JOIN users u ON u.id=t.author WHERE $cond ORDER BY $order LIMIT ".(PAGE+1)." OFFSET $offset",$params);
+        FROM topics t LEFT JOIN users u ON u.id=t.author WHERE $cond ORDER BY $order LIMIT ".(PAGE+1)." OFFSET $listOffset",$params);
     echo '<section class="card list">';
     if (!$list) echo '<p class="empty">No topics found.</p>';
     foreach (array_slice($list,0,PAGE) as $t):
@@ -271,6 +272,7 @@ function peoplePage(string $route,int $id): void {
         echo '<section class="card pad"><h2>Change password</h2>'.form('password').input('current','Current password','','password',512).input('password','New password (15 or more characters)','','password',512).'<button class="primary">Change and sign out</button></form></section>';
         echo '<section class="card pad"><h2>Privacy</h2>'.privacyFooter().'</section>';
         twoStepSettings();
+        notificationMailControls();
         echo '</div>';
     } elseif ($route==='member') {
         $u=one('SELECT * FROM users WHERE id=?',[$id]);

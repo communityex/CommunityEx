@@ -110,7 +110,7 @@ function groupLimitsTests(string $dir): void {
                 check($other->request($path('second'))==='second','unrelated member inherits normal permissions');
                 $reader->action('create',['board'=>1,'title'=>'First post','body'=>'Discussion']);
                 $second->action('reply',['id'=>1,'body'=>'Another post'],429);
-                $reader->action('send',['id'=>0,'body'=>'Not sent'],403);
+                $reader->action('send',['id'=>0,'title'=>'Group limit','recipient'=>1,'body'=>'Not sent'],403);
                 $change=['id'=>2,'group_revision'=>2,'downloads'=>'0']+$blank;
                 $owner->action('group-limits-save',$change);
                 $owner->action('group-limits-save',$change,409);

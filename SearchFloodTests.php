@@ -1,0 +1,109 @@
+<?php
+declare(strict_types=1);
+if (PHP_SAPI!=='cli') exit;
+require_once __DIR__.'/Flood.php';
+
+function searchFloodTests(string $dir): void {
+    global $db;
+    $prior=$db??null;
+    $site=$dir.'/search-'.bin2hex(random_bytes(8));
+    ensure(mkdir($site,0700),'Test setup failed.');
+    $env=[];
+    foreach (['CX_DATA'=>$site,'CX_LOCAL_ONLY'=>'1','CX_HTTPS'=>null,'CX_SECURITY_PROFILE'=>'standard',
+        'CX_AUDIT_KEY'=>null,'CX_CAPTCHA_MODE'=>'off','CX_CHALLENGE_LOGIN'=>null] as $key=>$new) {
+        $env[$key]=getenv($key);
+        putenv($new===null?$key:$key.'='.$new);
+    }
+    try {
+        if (!is_file(__DIR__.'/public/index.php')) child(['build']);
+        $db=connect(true);
+        $secret=bin2hex(random_bytes(18));
+        $hash=passwordFor($secret);
+        foreach (['alex'=>'admin','reader'=>'member','helper'=>'moderator'] as $name=>$role)
+            add('users',['name'=>$name,'role'=>$role,'joined'=>1,'email'=>$name.'@example.test','password'=>$hash]);
+        add('boards',['name'=>'Forum one','access'=>'public']);
+        add('boards',['name'=>'Private planning','access'=>'admin']);
+        add('boards',['name'=>'Forum two','access'=>'public']);
+        $now=time()-100;
+        for ($i=1;$i<=26;$i++) {
+            $title=$i===25?'Hidden item':($i===26?'Private item':'Weekly news '.$i);
+            $topic=add('topics',['board'=>$i===26?2:($i===24?3:1),'title'=>$title,'author'=>2,'hidden'=>(int)($i===25),
+                'created'=>$now+$i,'updated'=>$i===1?$now-604800:$now+$i,'tags'=>'information']);
+            add('posts',['topic'=>$topic,'created'=>$now+$i,'author'=>2,'body'=>'Report on the local show']);
+        }
+        add('posts',['topic'=>1,'created'=>$now,'author'=>2,'body'=>'Unpublished response','hidden'=>1]);
+        withServer($site,static function($base)use($secret){
+            $guest=new TestClient($base);
+            $owner=new TestClient($base);
+            $user=new TestClient($base);
+            $helper=new TestClient($base);
+            foreach ([[$owner,'alex'],[$user,'reader'],[$helper,'helper']] as [$client,$login]) {
+                $client->request('?p=login');
+                $client->action('login',['email'=>$login.'@example.test','password'=>$secret]);
+                $client->request();
+            }
+            $guest->request('?p=posting-controls',null,403);
+            $helper->request('?p=posting-controls',null,403);
+            $user->action('posting-controls',[],403);
+            $settings=$owner->request('?p=posting-controls');
+            $form=['search_area'=>'all'];
+            foreach (postingSettings() as $key=>[$label,$default]) {
+                check(str_contains($settings,'name="'.$key.'"'),'control rendered '.$key);
+                $form[$key]=(string)$default;
+            }
+            $owner->action('posting-controls',['post_min_chars'=>'101','post_max_chars'=>'100']+$form,422);
+            $owner->action('posting-controls',['flood_login-ip_hits'=>'0']+$form,422);
+            check(setting('post_max_chars')==='','invalid settings do not partly commit');
+            $search='?p=search&q=Report';
+            $s=$guest->request($search.'&area=posts&sort=oldest&forum=1&started_by=reader');
+            check(str_contains($s,'23 topics') && str_contains($s,'Weekly news 1</a>') && !str_contains($s,'Weekly news 21</a>'),'search starts on the correct page');
+            check(str_contains($s,'area=posts&amp;forum=1') && str_contains($s,'sort=oldest&amp;started_by=reader'),'filters preserved in pagination');
+            check(!str_contains($s,'Private planning') && !str_contains($s,'Hidden item'),'only permitted forum choices');
+            $s=$guest->request($search.'&area=posts&sort=oldest&forum=1&started_by=reader&page=9999');
+            check(str_contains($s,'Weekly news 23</a>') && !str_contains($s,'Weekly news 1</a>'),'clamp to final page');
+            check(str_contains($guest->request($search.'&days=7'),'23 topics'),'recent activity filter');
+            check(str_contains($guest->request($search.'&area=titles'),'No topics found.'),'body excluded');
+            check(str_contains($guest->request('?p=search&q=Unpublished'),'No topics found.'),'hidden reply excluded');
+            $guest->request($search.'&forum=2',null,404);
+            $guest->request($search.'&sort=invalid',null,422);
+            $settings=['search_min_chars'=>'3','flood_search-guest_hits'=>'2','flood_search-guest_seconds'=>'150',
+                'flood_search-member_hits'=>'1','flood_publish_hits'=>'2','flood_publish_seconds'=>'180',
+                'flood_login-ip_hits'=>'2','flood_login-ip_seconds'=>'42','flood_login-email_hits'=>'1',
+                'flood_login-email_seconds'=>'155','post_min_chars'=>'2','title_min_chars'=>'4','search_area'=>'titles']+$form;
+            $owner->action('posting-controls',$settings);
+            $guest->request('?p=search&q=Hi');
+            check(str_contains($guest->request($search),'No topics found.'),'new default title scope');
+            $guest->request($search.'&area=posts');
+            $other=new TestClient($base);
+            $other->request($search,null,429);
+            check(preg_match('/^Retry-After: [1-9][0-9]*/mi',$other->headers)===1,'guest delay returned to browser');
+            $user->request($search);
+            $user->request($search,null,429);
+            $helper->request($search);
+            $user->action('create',['title'=>'Ok','body'=>'Details','board'=>1],422);
+            $user->action('reply',['body'=>'First','id'=>1]);
+            $user->action('reply',['body'=>'Second','id'=>1],429);
+            check(value('SELECT count(*) FROM posts WHERE topic=1')===3,'only one accepted reply');
+            $owner->action('posting-controls',['member_search'=>'1','post_delay'=>'29','flood_publish_hits'=>'10']+$settings);
+            $guest->request($search,null,403);
+            $user->action('reply',['id'=>1,'body'=>'Third']);
+            $user->action('reply',['id'=>1,'body'=>'Fourth'],429);
+            check(value('SELECT count(*) FROM posts WHERE topic=1')===4,'minimum spacing enforced');
+            $user->action('logout');
+            foreach (['reader'=>303,'READER'=>429,'helper'=>429] as $name=>$status) {
+                $visitor=new TestClient($base);
+                $visitor->request('?p=login');
+                $visitor->action('login',['email'=>$name.'@example.test','password'=>$secret],$status);
+            }
+            query('UPDATE limits SET expires=0');
+            $visitor->request('?p=login');
+            $visitor->action('login',['email'=>'helper@example.test','password'=>$secret]);
+            check(str_contains($visitor->request(),'Account menu'),'expired login quota resets');
+        });
+        verifyDatabase();
+        echo "Custom search, member settings, posting delay and login budgets passed.\n";
+    } finally {
+        $db=$prior;
+        foreach ($env as $key=>$val) putenv($val===false?$key:$key.'='.$val);
+    }
+}

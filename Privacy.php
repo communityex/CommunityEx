@@ -290,6 +290,8 @@ function privacyQueue(): void {
     $filter=param('filter','active');
     $where=match ($filter) {
         'active'=>"c.status IN ('open','review')",
+        'deletion'=>"c.status IN ('open','review') AND c.kind='deletion'",
+        'other'=>"c.status IN ('open','review') AND c.kind<>'deletion'",
         'open'=>"c.status='open'",
         'review'=>"c.status='review'",
         'overdue'=>"c.status IN ('open','review') AND c.due<>'' AND c.due<date('now')",
@@ -299,7 +301,8 @@ function privacyQueue(): void {
         default=>throw new Problem('Choose a valid queue filter.',400)
     };
     echo '<form class="tools filters" method="get" action="./"><input type="hidden" name="p" value="privacy-admin">'.
-        '<label>Show requests<select name="filter">'.options(['active'=>'Active','open'=>'Received','review'=>'In review',
+        '<label>Show requests<select name="filter">'.options(['active'=>'Active','deletion'=>'Active deletion requests',
+            'other'=>'Other active requests','open'=>'Received','review'=>'In review',
             'overdue'=>'Past target date','held'=>'Legal hold','closed'=>'Closed','all'=>'All requests'],$filter).
         '</select></label><button class="soft">Filter</button></form>';
     $total=(int)value("SELECT count(*) FROM privacy_cases c WHERE $where");

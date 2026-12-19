@@ -5,6 +5,10 @@ require __DIR__.'/Database.php';
 require_once __DIR__.'/Traffic.php';
 require_once __DIR__.'/FriendlyUrls.php';
 require __DIR__.'/Actions.php';
+require_once __DIR__.'/ForumSearch.php';
+require_once __DIR__.'/PostValidation.php';
+require_once __DIR__.'/SiteCache.php';
+require_once __DIR__.'/NotificationMail.php';
 require __DIR__.'/Media.php';
 require __DIR__.'/Views.php';
 require __DIR__.'/Appearance.php';
@@ -206,7 +210,8 @@ try {
             redirectTo(atomic(function(){refreshViewer();return pickTheme();}));
         }
         if (in_array($action,['login','register'],true)) {
-            throttle('account:'.$remote,20,600);
+            if ($action==='login') applyFloodRule('login-ip',$remote);
+            else throttle('registration-ip:'.$remote,20,600);
             if ($action==='register') throttle('signup:'.$remote,6,3600);
             if ($action==='register') ensure(setting('registration')==='open','Registration is closed.',403);
             requireChallenge($action);
@@ -226,11 +231,13 @@ try {
         if ($action==='editor-preview') editorPreview();
         if (str_starts_with($action,'two-step-') || in_array($action,['password','delete-reply','delete-topic'],true) ||
             ($action==='privacy-case' && ($_POST['decision']??'')==='release')) throttle('security:'.$me['id'],10,300);
+        if (in_array($action,['create','reply','send','edit','gallery-upload'],true)) applyFloodRule('publish',(string)$me['id']);
+        validatePostInput($action,$target);
         screenPost($action);
-        if (in_array($action,['create','reply','send','gallery-upload'],true)) throttle('publish:'.$me['id'],15,60);
         $dest=atomic(function() use ($action,$target){
             refreshViewer();
             member();
+            postInterval($action,member());
             Assurance::gate($action,true);
             maintenanceGate($action,true);
             enforcePublishingLimits($action,$target);

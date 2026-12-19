@@ -1,6 +1,6 @@
 # Migrating a self-hosted forum to CommunityEx
 
-For CommunityEx 0.3.1, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in SQLite. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
+For CommunityEx 0.3.2, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in SQLite. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
 
 Choose **one core import method**. Use the separate [module review and import steps](#optional-module-imports) afterward. Each source has different coverage. A successful conversion can still leave unsupported records in the source backup.
 
@@ -20,7 +20,7 @@ Each import targets **one empty installation**. There is no incremental merge or
 
 ## 1. Prepare a private installation
 
-If you are already running CommunityEx, follow the [upgrade procedure](UPGRADE.md) instead. The first connection from 0.3.1 upgrades earlier supported databases, including 0.3.0 at schema 16, to schema 17. Even a check opens this connection. Take a backup using the installed release first.
+If you are already running CommunityEx, follow the [upgrade procedure](UPGRADE.md) instead. The first connection from 0.3.2 upgrades earlier supported databases, including 0.3.1 at schema 17 and 0.3.0 at schema 16, to schema 18. Even a check opens this connection. Take a backup using the installed release first.
 
 Rehearse migrations in an isolated **standard** installation. Keep registration closed and outbound email disabled. The [restricted profile](SECURITY.md#standard-and-restricted-profiles) blocks browser setup and import routes and requires an enrolled second factor at sign-in. Prepare and verify the administrator’s access before selecting that profile.
 
@@ -339,6 +339,8 @@ The email route requires a unique matching imported address, an unblocked member
 
 ### Review privacy and deployment controls
 
+- Imported follows do not enroll anyone in [email updates](NOTIFICATIONS.md). Keep `CX_NOTIFICATION_MAIL` unset and the notification worker stopped during rehearsal. Review the public site address before enabling delivery.
+- [Search](SEARCH.md) for a known imported phrase across all accessible forums and then within one forum. Repeat with an account outside the intended audience. Verify that hidden topics and hidden post text stay out of results. Clear [cached guest totals](CACHING.md) after a restore.
 - Configure [privacy notices and operator requests](PRIVACY.md) for this installation. Recheck listed profiles, public statistics, imported status drafts, administrator-only records, message participants and membership visibility. Preserve historical data only where appropriate under the site’s retention process.
 - Use [verified private exports](PRIVACY-EXPORT.md) for reviewed access requests. Review the [account anonymization guide](PRIVACY-ERASURE.md) separately for deletion cases. Importing historical content does not resolve outstanding requests.
 - If TLS terminates at a proxy, pass a trusted client address as `REMOTE_ADDR` and block direct access to the origin. Review [traffic limits and proxy setup](SECURITY.md#tls-and-reverse-proxies) using both the browser and a realistic workload. Test uploads and downloads with the actual storage service identity.

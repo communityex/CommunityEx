@@ -114,9 +114,32 @@ function downloadCategoryRank(array $categories,int $parent,int $editing=0): int
     return $rank;
 }
 
-function downloadEditKey(array $row): string {
+// The base audience is only the first check. A category or any of its
+// ancestors may also require membership of a selected group.
+function downloadGroupRules(): array {
+    $rules=[];
+    foreach (rows('SELECT collection,team FROM collection_groups ORDER BY collection,team') as $row)
+        $rules[$row['collection']][]=$row['team'];
+    return $rules;
+}
+function downloadAudienceLabel(array $categories,array $rules,int $id): string {
+    $rank=downloadCategoryRank($categories,$id);
+    if ($rank===2) return 'Administrators';
+    // downloadCategoryRank already verified that the path is complete and acyclic.
+    for ($key=$id;$key;$key=(int)$categories[$key]['parent'])
+        if (isset($rules[$key])) return 'Selected groups';
+    return $rank===1?'Members':'Everyone';
+}
+function downloadEditKey(array $row,array $categories,array $rules): string {
     unset($row['hits']); // Normal downloads must not invalidate an open editor.
-    return hash_hmac('sha256',json_encode($row,JSON_THROW_ON_ERROR),$_SESSION['csrf']);
+    // Include every available destination, since the selected category may
+    // change in the editor. A parent move or changed group rule matters even
+    // when the listing itself has not been edited.
+    $choices=[];
+    foreach ($categories as $key=>$item)
+        $choices[$key]=[$item['name'],$item['parent'],$item['access'],$rules[$key]??[]];
+    ksort($choices,SORT_NUMERIC);
+    return hash_hmac('sha256',json_encode([$row,$choices],JSON_THROW_ON_ERROR),$_SESSION['csrf']);
 }
 function downloadCurrent(string $table,int $id): array {
     ensure(in_array($table,['collections','downloads'],true),'Unknown record.');
@@ -137,9 +160,12 @@ function manageDownload(string $action,int $id,int $uid): string {
     ensure(in_array($action,['manage-download-category','manage-download-listing'],true),'Unknown download operation.',400);
     $category=$action==='manage-download-category';
     $current=$id?downloadCurrent($category?'collections':'downloads',$id):null;
-    if ($current) ensure(hash_equals(downloadEditKey($current),field('revision',64,false)),
-        'This record changed. Reload before saving.',409);
     $categories=array_column(rows('SELECT * FROM collections'),null,'id');
+    if ($current || array_key_exists('revision',$_POST)) {
+        $revision=downloadEditKey($current??[],$categories,downloadGroupRules());
+        ensure(hash_equals($revision,field('revision',64,false)),
+            'This record or the category audience changed. Reload and review access before saving.',409);
+    }
     if ($category) {
         $name=field('name',120);
         $description=field('description',3000,false);
@@ -226,13 +252,16 @@ function downloadAdminEditor(int $id,bool $category,array $categories): void {
         return;
     }
     $choices=downloadCategoryLabels($categories,$category?$id:0);
+    $rules=downloadGroupRules();
+    foreach ($choices as $key=>$label)
+        $choices[$key]=$label.' · '.downloadAudienceLabel($categories,$rules,$key);
     echo '<div class="columns admin"><section class="card pad">';
     echo form($category?'manage-download-category':'manage-download-listing',$id);
-    if ($id) echo '<input type="hidden" name="revision" value="'.downloadEditKey($row).'">';
+    echo '<input type="hidden" name="revision" value="'.downloadEditKey($row,$categories,$rules).'">';
     if ($category) {
         echo input('name','Category name',$row['name']??'','text',120);
         echo '<label>Parent category<select name="parent">'.options([0=>'Top level']+$choices,$row['parent']??0).'</select></label>';
-        echo '<label>Audience<select name="access">'.options(DOWNLOAD_AUDIENCES,$row['access']??'admin').'</select></label>';
+        echo '<label>Base audience<select name="access">'.options(DOWNLOAD_AUDIENCES,$row['access']??'admin').'</select></label>';
     } else {
         echo input('title','Title',$row['title']??'','text',180);
         echo input('version','Version',$row['version']??'','text',100,false);
@@ -251,6 +280,11 @@ function downloadAdminEditor(int $id,bool $category,array $categories): void {
     if ($id) echo box('reviewed',$category?'I reviewed affected listings and subcategories before widening access.':'I reviewed the new audience before moving this listing to a broader category.',false);
     echo '<button class="primary">Save '.($category?'category':'download').'</button></form></section>';
     echo '<aside class="stack">';
+    if ($id) {
+        $key=$category?$id:$row['collection'];
+        echo '<section class="card pad"><h2>Current category audience</h2><p>'.esc(downloadAudienceLabel($categories,$rules,$key)).
+            '</p><a class="more" href="?p=group-access&amp;id='.$key.'">Review inherited group access</a></section>';
+    }
     if ($category) {
         echo '<section class="card pad"><h2>Inherited access</h2><p>Choose an audience at least as restrictive as the parent. Changing a parent can affect every category beneath it.</p><p>Hidden and paid items stay private.</p></section>';
     } else {
@@ -276,6 +310,7 @@ function downloadAdminPage(int $id): void {
     $filter=param('filter','all');
     $category=$filter==='categories';
     $labels=downloadCategoryLabels($categories);
+    $rules=downloadGroupRules();
     $q=trim(param('q'));
     $selected=(int)param('category','0');
     $actions=$category?'<a class="btn primary" href="?p=admin-downloads&amp;edit=category">Add category</a><a class="btn soft" href="?p=admin-downloads">Manage downloads</a>':
@@ -316,7 +351,7 @@ function downloadAdminPage(int $id): void {
     foreach (rows('SELECT '.$columns.$sql.' ORDER BY '.$order.' LIMIT '.PAGE.' OFFSET '.$offset,$args) as $row) {
         $url='?p=admin-downloads&amp;id='.$row['id'].($category?'&amp;edit=category':'');
         $cat=$category?$row['id']:$row['collection'];
-        $audience=['Everyone','Members','Administrators'][downloadCategoryRank($categories,$cat)];
+        $audience=downloadAudienceLabel($categories,$rules,$cat);
         $status=$category?$audience:($row['paid']?'Paid · restricted':($row['hidden']?'Hidden':$audience));
         $title=$category?$labels[$cat]:$row['title'];
         $meta=$category?number_format($row['total']).' listings':$labels[$cat].' · '.number_format($row['total']).' packages · '.number_format($row['hits']).' downloads';

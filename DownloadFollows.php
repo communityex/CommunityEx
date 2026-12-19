@@ -91,7 +91,7 @@ function downloadFollowsPage(): void {
         ' ORDER BY (COALESCE(c.revision,0)>f.seen) DESC,changed DESC,d.id DESC LIMIT '.PAGE.' OFFSET '.$offset,[$uid]);
     titleBar('Following downloads','<a class="btn soft" href="?p=following">Following topics</a>'.
         '<a class="btn primary" href="?p=downloads">Browse downloads</a>');
-    echo '<p class="muted">Only you can see this list. Open a listing to mark its changes seen. Updates appear here without sending email.</p>';
+    echo '<p class="muted">Only you can see this list. Open a listing to mark its changes seen. Optional email alerts are managed in Account settings.</p>';
     echo '<nav class="tools" aria-label="Filter followed downloads">';
     foreach (['all'=>'All ('.number_format($counts['total']).')','updated'=>'Updated ('.number_format($counts['updates']).')'] as $key=>$label) {
         echo '<a class="btn '.($filter===$key?'primary" aria-current="page':'soft').'" href="?p=following-downloads&amp;filter='.$key.'">'.$label.'</a>';

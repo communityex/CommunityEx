@@ -1,6 +1,6 @@
 # CommunityEx
 
-**Self-hosted PHP forum software · 0.3.1**
+**Self-hosted PHP forum software · 0.3.2**
 
 [Try the public demo](https://communityex.org/) · [Install](#install-communityex) · [Upgrade](UPGRADE.md) · [Import a forum](#import-a-forum) · [Security](SECURITY.md) · [Review and testing](#what-was-reviewed-and-what-worked)
 
@@ -16,13 +16,13 @@ The public demo is a shared sandbox with sample content and limited features. Us
 
 | Area | Capabilities |
 | --- | --- |
-| Forums | Discussion boards, visual post editor, polls, accepted answers, search and optional topic and YouTube cards |
-| Members | Private messaging, forum and topic alerts, download subscriptions, [profile updates](STATUSES.md), [ranks and badges](ACHIEVEMENTS.md) |
+| Forums | Discussion boards, visual post editor, polls, accepted answers, [filtered forum search](SEARCH.md) and optional topic and YouTube cards |
+| Members | Private messaging, forum and topic alerts, download subscriptions, [optional email digests](NOTIFICATIONS.md), [profile updates](STATUSES.md), [ranks and badges](ACHIEVEMENTS.md) |
 | Publishing | Pages, custom menus, [blogs](BLOGS.md), [clubs](CLUBS.md), events with venue links and [free courses](COURSES.md) |
 | Discovery | Public RSS feeds, XML sitemap, canonical links, [feed uploads](RssImport.md) and [scheduled feed refresh](RSS-SCHEDULES.md) |
 | Media | Galleries, moderated post images, versioned downloads, UTC download rankings, [reviews and comments](FEEDBACK.md) |
 | Store | [Manual orders and optional Stripe Checkout](COMMERCE.md), Stripe Tax and fixed-term memberships with staff fulfillment |
-| Administration | Themes, [sidebar blocks](BLOCKS.md), [site controls](SITE-CONTROLS.md), member permissions, [group limits](GROUP-LIMITS.md), [publishing limits](PUBLISHING.md) and [moderation](MODERATION.md) |
+| Administration | Review queues, themes, [sidebar blocks](BLOCKS.md), [site controls](SITE-CONTROLS.md), member permissions, [group limits](GROUP-LIMITS.md), [publishing limits](PUBLISHING.md) and [moderation](MODERATION.md) |
 
 ## Install CommunityEx
 
@@ -73,7 +73,7 @@ Keep `CX_DATA` and sessions on private, unsynchronized local storage outside the
 
 ## Upgrade an existing installation
 
-**Back up with the installed release before connecting newer code.** CommunityEx 0.3.1 uses schema 17. Version 0.3.0 uses schema 16 and versions 0.1.0 and 0.2.0 use schema 8. All three upgrade directly on the first connection from 0.3.1, including `php console.php check`.
+**Back up with the installed release before connecting newer code.** CommunityEx 0.3.2 uses schema 18. You can upgrade directly from 0.3.1 (schema 17), 0.3.0 (schema 16) or 0.1.0 and 0.2.0 (schema 8). The first connection from 0.3.2 runs the migration, even during `php console.php check`.
 
 Pause traffic and jobs. Run `php console.php backup /private/before.sqlite` with a new private filename. Save external media, configuration, keys and the matching code separately. Rehearse a restore, then run `php console.php build` and `php console.php check` from the new release with the intended `CX_DATA`. Skip setup and core import during upgrades. See [Upgrade and rollback](UPGRADE.md) for the full sequence and recovery checks.
 
@@ -153,6 +153,9 @@ Imported members need a verified recovery process and a new password. Choose man
 ## Operate your site
 
 - Set the time zone, topic page size, announcement and maintenance message under **General settings**. Test [friendly URLs](URLS.md) before enabling them.
+- Set search defaults, post lengths and limits on searches, publishing and sign-in attempts under [Search & flood control](SEARCH.md).
+- Check the administrator dashboard for registration applications, reports, privacy requests, orders and other pending reviews. Members can opt into [email updates](NOTIFICATIONS.md) after you configure the sender and schedule the worker.
+- Use [Caching](CACHING.md) to set how often guests see refreshed member totals. The default is off.
 - Configure [site controls](SITE-CONTROLS.md) and [sidebar blocks](BLOCKS.md). Set a public HTTPS address to publish a sitemap and RSS feeds. Use **Administration → Import RSS** for [feed uploads](RssImport.md). For trusted sources, configure [automatic refresh](RSS-SCHEDULES.md) and schedule `php console.php rss-refresh`.
 - The [store](COMMERCE.md) starts closed. Keep manual orders or configure Stripe Checkout and optional exclusive tax on the server. Test sandbox payments and signed webhook delivery before enabling live transactions.
 - Configure [email delivery](MAIL.md), registration approval, CAPTCHA, spam controls and two-step sign-in before admitting members.
@@ -164,7 +167,7 @@ Imported members need a verified recovery process and a new password. Choose man
 
 A private migration rehearsal used an Invision Community 5.1.1 backup. Other source adapters were exercised with synthetic fixtures. Windows testing with PHP 8.5 covered installation, imports, rollback, member and administrator workflows, private conversations, file permissions and moderation. Earlier layout checks used Chromium at widths from 320 to 1440 pixels and included editor testing in Brave. Browser coverage varies by feature.
 
-Version 0.3.1 testing included a synthetic schema 16 upgrade, UTC download history, reader-specific topic cards, site controls and local HTTP checks. Stripe Checkout and Stripe Tax tests used simulated provider responses and signed test events. No live charges were made. Provider configuration, real webhook delivery and tax treatment still require operator verification.
+The 0.3.2 suite includes synthetic checks for forum search permissions, post validation, sign-in and publishing limits, administrator review queues, guest statistics caching and opt-in email delivery. Notification tests capture messages in memory. Earlier tests covered a schema 16 upgrade, UTC download history, reader-specific topic cards, site controls and local HTTP requests. Stripe Checkout and Stripe Tax tests used simulated provider responses and signed test events. No live charges were made. Provider configuration, real webhook delivery and tax treatment still require operator verification.
 
 Limited hosted demos ran on PHP 8.3. Those demos exercised only part of the release. Verify your source tables, customizations and hosting environment independently.
 

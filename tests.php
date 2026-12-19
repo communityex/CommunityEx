@@ -581,6 +581,20 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         groupLimitsTests($dir);
         require_once __DIR__.'/GroupAccessTests.php';
         groupAccessTests($dir);
+        require_once __DIR__.'/AccountLifecycleTests.php';
+        accountLifecycleTests($dir);
+        require_once __DIR__.'/PostValidationTests.php';
+        postValidationTests($dir);
+        require_once __DIR__.'/GroupWorkflowTests.php';
+        groupWorkflowTests($dir);
+        require_once __DIR__.'/SiteCacheTests.php';
+        siteCacheTests($dir);
+        require_once __DIR__.'/AdminNoticesTests.php';
+        adminNoticesTests($dir);
+        require_once __DIR__.'/SearchFloodTests.php';
+        searchFloodTests($dir);
+        require_once __DIR__.'/NotificationMailTests.php';
+        notificationMailTests($dir);
         echo "PASS $checks assertions.\n";
     } finally {
         $db=null;

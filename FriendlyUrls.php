@@ -9,13 +9,13 @@ final class FriendlyUrls {
         'post'=>[null,'jump'], 'members'=>['members','member'], 'pages'=>['pages','page'],
         'downloads'=>['downloads','downloads'], 'events'=>['events','events'],
         'activity'=>['activity',null], 'search'=>['search',null],
-        'saved'=>['saved',null], 'following'=>['following',null],
+        'saved'=>['saved',null], 'following'=>['following',null],'following-downloads'=>['following-downloads',null],
         'inbox'=>['inbox','inbox'], 'alerts'=>['alerts',null],
         'clubs'=>['clubs','club'],'club-topics'=>[null,'club-topic'],'blogs'=>['blogs','blog'],
         'courses'=>['courses','course'],'lessons'=>[null,'lesson'],
         'gallery'=>['gallery',null], 'album'=>[null,'album'], 'photo'=>[null,'photo']
     ];
-    private const PAGED=['board','topic','members','downloads','events','activity','search','saved','following','inbox','alerts','gallery','album','clubs','club','club-topic','blogs','blog','courses'];
+    private const PAGED=['board','topic','members','downloads','events','activity','search','saved','following','following-downloads','inbox','alerts','gallery','album','clubs','club','club-topic','blogs','blog','courses'];
     private static string $base='/';
     private static bool $enabled=false;
     private static bool $nested=false;
@@ -43,8 +43,8 @@ final class FriendlyUrls {
         self::$enabled=$enabled;
         if ($path==='') return;
         $probe=$path==='forums/';
-        ensure(($enabled || $probe) && $_SERVER['REQUEST_METHOD']==='GET','Page not found.',404);
-        ensure(preg_match('~\A([a-z]+)(?:/([a-z0-9-]+))?(?:/page/([1-9][0-9]{0,6}))?/?\z~',$path,$m),'Page not found.',404);
+        ensure(($enabled || $probe) && in_array($_SERVER['REQUEST_METHOD'],['GET','HEAD'],true),'Page not found.',404);
+        ensure(preg_match('~\A([a-z]+(?:-[a-z]+)*)(?:/([a-z0-9-]+))?(?:/page/([1-9][0-9]{0,6}))?/?\z~',$path,$m),'Page not found.',404);
         $key=$m[2]??'';
         $route=self::ROUTES[$m[1]][(int)($key!=='')]??null;
         ensure($route!==null && ($key==='' || self::key($route,$key)),'Page not found.',404);
@@ -117,7 +117,7 @@ final class FriendlyUrls {
             $url=html_entity_decode($raw,ENT_QUOTES|ENT_HTML5,'UTF-8');
             if ($url==='./') $out=self::$base;
             elseif (str_starts_with($url,'?')) $out=self::location($url);
-            elseif (preg_match('~\A[a-z-]+\.(?:css|js|svg)(?:\?v=[0-9]+)?\z~',$url)) $out=self::$base.$url;
+            elseif (preg_match('~\A[a-z-]+\.(?:css|js|svg)(?:\?v=[a-zA-Z0-9_-]+)?\z~',$url)) $out=self::$base.$url;
             else return $tag;
             return substr_replace($tag,esc($out),$offset,strlen($raw));
         },$html)??$html;

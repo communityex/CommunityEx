@@ -8,15 +8,7 @@ function field(string $k,int $max=100,bool $required=true): string {
     ensure(!$required || trim($v)!=='','Complete the '.$k.' field.');
     return trim($v);
 }
-function throttle(string $key,int $max,int $period): void {
-    $now=time();
-    $result=query('INSERT INTO limits(bucket,hits,expires) VALUES(?,1,?)
-        ON CONFLICT(bucket) DO UPDATE SET hits=CASE WHEN expires<=? THEN 1 ELSE hits+1 END,
-        expires=CASE WHEN expires<=? THEN excluded.expires ELSE expires END RETURNING hits',
-        [hash('sha256',$key),$now+$period,$now,$now])->fetchColumn();
-    if (random_int(1,100)===1) query('DELETE FROM limits WHERE expires<?',[$now]);
-    ensure($result<=$max,'Too many attempts. Please try later.',429);
-}
+require_once __DIR__.'/Flood.php';
 function sessionFor(?array $u): void {
     session_regenerate_id(true);
     $_SESSION=['csrf'=>bin2hex(random_bytes(32)),'touched'=>time(),'started'=>time()];
@@ -109,6 +101,7 @@ function change(string $action,int $id): string {
     global $me,$staff,$admin;
     $uid=member();
     $now=time();
+    if (in_array($action,['notification-save','notification-confirm','notification-stop'],true)) return notificationMailAction($action,$uid);
     if (in_array($action,['download-follow','download-unfollow'],true)) return downloadFollowAction($action,$id);
     if (str_starts_with($action,'block-')) return blockAction($action,$id);
     if (in_array($action,['post-image-hide','post-image-restore'],true)) return postImageAction($action,$id);
@@ -225,6 +218,8 @@ function change(string $action,int $id): string {
     switch ($action) {
         case 'delete-reply': case 'delete-topic': return deleteForumRecord($action==='delete-topic',$id);
         case 'rss-import-preview': case 'rss-import-apply': case 'rss-import-cancel': return rssImportAction($action,$uid);
+        case 'posting-controls': return savePostingControls($uid);
+        case 'site-cache-save': case 'site-cache-purge': return siteCacheAction($action,$uid);
         case 'group-limits-save': return saveGroupLimits($id,$uid);
         case 'group-add': case 'group-access-save': return groupAccessAction($action,$id,$uid);
         case 'rss-subscribe': case 'rss-unsubscribe': return rssScheduleAction($action,$id,$uid);

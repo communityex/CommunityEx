@@ -1,11 +1,11 @@
 # Security and deployment
 
-CommunityEx 0.3.1 is an early self-hosted release using schema 17. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
+CommunityEx 0.3.2 is an early self-hosted release using schema 18. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
 
 ## Deployment boundaries
 
 - Use a patched 64-bit PHP 8.5 or later runtime with Argon2id, PDO SQLite with JSON functions and `RETURNING` support, mbstring, DOM, fileinfo, filter, sessions and zlib. Check the [installation requirements](README.md) for optional modules. Keep PHP, its extensions, SQLite and the web server updated.
-- Serve only the generated **public** directory. Disable directory listings and restrict PHP execution to the application entry point. Keep source files, tests, logs, snapshots, SQL dumps, media libraries and application secrets outside the web root. Never cache authenticated HTML, private files or error responses in a shared cache.
+- Serve only the generated **public** directory. Disable directory listings and restrict PHP execution to the application entry point. Keep source files, tests, logs, snapshots, SQL dumps, media libraries and application secrets outside the web root. Keep dynamic pages, file downloads and error responses out of shared caches. The optional [guest statistics cache](CACHING.md) stores only aggregate counts and refresh metadata in the private data directory.
 - Set `CX_DATA` to an absolute private directory on a local filesystem. The default is the data folder beside the source. Restrict permissions to the service identity and authorized operators. SQLite uses WAL. Keep the active database, session files, locking and traffic counters off network shares and synchronized drives.
 - For a local rehearsal, use the PHP development server bound to loopback and set `CX_LOCAL_ONLY=1`. This setting requires the CLI server, a loopback client and a loopback host. Use a production server with TLS for deployment. Keep PHP errors out of browser responses and protect server logs.
 - Use dedicated read-only roots for linked media. Approve writable storage for new attachments separately. Check web server and PHP body-size limits, disk capacity and [storage budgets](STORAGE-BUDGETS.md). The application checks uploaded formats and permits up to 5 MiB per new post attachment or gallery upload. Imported media needs separate review. Apply your own scanning policy to untrusted files.
@@ -33,7 +33,9 @@ Set the variables in the PHP server environment. Each accepts `0` or a positive 
 
 - IPv4 addresses use their full address. IPv4-mapped IPv6 addresses use the IPv4 form. Other IPv6 addresses use their first 64 bits. Unknown addresses share a bucket. The limiter hashes these values into 8,192 slots, so unrelated clients can occasionally share a budget. Shared networks and browsers without cookies can reach the limits sooner.
 - The private `CX_DATA/request-window.bin` contains a random salt and fixed-size counters. Keep it writable and support file locking. A depleted budget returns HTTP 429. Counter storage or locking failures can return HTTP 503. These responses include `Retry-After` for the next minute boundary.
-- The application also applies separate account and action throttles and [daily publishing limits](PUBLISHING.md). Enforce connection, request body, timeout and traffic controls upstream. PHP may receive or parse request bodies before the application runs. Static files served directly by the server bypass the PHP counters. Test peak browsing, galleries, shared connections and sign-in on your intended server.
+- The application also applies [search, publishing and sign-in throttles](SEARCH.md) and [daily publishing limits](PUBLISHING.md). Enforce connection, request body, timeout and traffic controls upstream. PHP may receive or parse request bodies before the application runs. Static files served directly by the server bypass the PHP counters. Test peak browsing, galleries, shared connections and sign-in on your intended server.
+
+Search URLs can contain phrases and display names. Review the retention of browser history, access logs, proxy logs and analytics. Limit access to logs and omit query strings where practical.
 
 ## Installation and administration
 
@@ -92,11 +94,13 @@ Registration starts closed. Review the registration and spam controls before ope
 
 In production, sign-up challenges fail closed unless a provider is ready or an operator explicitly selects `CX_CAPTCHA_MODE=off`. Loopback preview skips the default challenge. Use `turnstile` or `hcaptcha` with `CX_CHALLENGE_SITE_KEY` and `CX_CHALLENGE_SECRET`. Set `CX_CHALLENGE_HOSTNAME` for Turnstile to the expected hostname without a scheme or port. Restrict the key to your host. `CX_CHALLENGE_LOGIN=1` also covers sign-in. `CX_CHALLENGE_SEND_IP=1` opts into sending the client address to the provider. Account for third-party scripts and transfers in your privacy notice.
 
-Passwords use Argon2id. New passwords require at least 15 characters and pass basic repetition and common-password checks. Use unique passphrases or a password manager. Members can enroll an authenticator under account settings. Keep the ten recovery codes private. Back up `CX_DATA/two-step.key` separately from the database and retain support for the same encryption provider after a server move.
+Passwords use Argon2id. New passwords require at least 15 characters excluding leading and trailing whitespace and must fit within 512 UTF-8 bytes. They must pass basic repetition and common-password checks. Use the exact passphrase at sign-in, including any spaces. Use unique passphrases or a password manager. Members can enroll an authenticator under account settings. Keep the ten recovery codes private. Back up `CX_DATA/two-step.key` separately from the database and retain support for the same encryption provider after a server move.
 
 Imported password hashes, sessions and staff roles do not transfer. Review identity, mailbox ownership, bans, validation flags and privileged groups individually. Imported email activation is off by default. Keep it off during a rehearsal with real addresses and in restricted deployments. See [account activation and recovery](MIGRATION.md#activate-imported-accounts) for manual recovery and optional mail worker instructions.
 
 Run `php console.php groups` to find local group IDs. Use `php console.php new-group NAME`, `php console.php group USER_ID GROUP_ID` and `php console.php revoke USER_ID GROUP_ID` to manage membership. A group does not confer a staff role. Review every ancestor before changing a forum audience. Private conversations require participant access. Historical moderation cases remain [administrator-only](MODERATION.md).
+
+The administrator dashboard shows pending work, including deletion requests, reports and registration applications. Review these queues directly even if email is enabled. [Optional email updates](NOTIFICATIONS.md) require separate opt-in and mailbox verification. Messages contain generic prompts and site links. The mail transport receives recipient addresses. Review log access, retention and queued preferences after a restore. Restricted and maintenance modes pause notification delivery.
 
 ## Privacy and operator requests
 
@@ -108,7 +112,7 @@ Customize the [privacy notice and request workflow](PRIVACY.md) for the actual i
 
 ## Operational checks
 
-1. Before upgrading, take a recovery copy with the installed version. The first connection from 0.3.1 can migrate 0.3.0 from schema 16 to 17. Follow the [upgrade guide](UPGRADE.md).
+1. Before upgrading, take a recovery copy with the installed version. The first connection from 0.3.2 can migrate 0.3.1 from schema 17 to 18. Follow the [upgrade guide](UPGRADE.md).
 2. Back up to a new protected file with `php console.php backup PATH`. Preserve linked libraries, native upload folders, path configuration, authenticator and audit keys, and applicable private operational keys separately. Test an isolated restore.
 3. Run `php console.php check` and compare source totals. Run `php tests.php` in an isolated checkout. Check denied access through search, direct links, private messages, profiles, files and notifications using separate roles.
 4. Measure a representative workload on the intended host. SQLite serializes writers. Keep the original system available for rollback until cutover is accepted.

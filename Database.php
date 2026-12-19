@@ -4,10 +4,10 @@ declare(strict_types=1);
 require_once __DIR__.'/NativeStorage.php';
 require_once __DIR__.'/Assurance.php';
 
-const VERSION = '0.3.1';
+const VERSION = '0.3.2';
 const ICONS = ['chat','announce','help','code','rocket','layers','coffee','globe','heart','tool','book'];
 const PAGE = 20;
-const DATABASE_SCHEMA_VERSION = 17;
+const DATABASE_SCHEMA_VERSION = 18;
 
 class Problem extends RuntimeException {}
 
@@ -63,6 +63,11 @@ function connect(bool $new = false, ?string $path = null): PDO {
                 ensure(is_string($sql) && trim($sql)!=='','Missing schema file.',503);
                 $db->exec($sql);
             }
+            if ($version<18) {
+                $sql=file_get_contents(__DIR__.'/NotificationMail.sql');
+                ensure(is_string($sql) && trim($sql)!=='','Missing notification schema.',503);
+                $db->exec($sql);
+            }
             if ($version<DATABASE_SCHEMA_VERSION) $db->exec('PRAGMA user_version='.DATABASE_SCHEMA_VERSION);
             $db->exec('COMMIT');
         } catch (Throwable $error) {
@@ -116,8 +121,12 @@ function configure(string $key,string $val): void {
     query('INSERT OR REPLACE INTO settings(name,value) VALUES(?,?)',[$key,$val]);
 }
 function passwordFor(#[SensitiveParameter] string $password): string {
-    ensure(mb_check_encoding($password,'UTF-8') && mb_strlen($password)>=15 && strlen($password)<=512,'Use at least 15 characters, up to 512 bytes.');
-    $flat=mb_strtolower(trim($password));
+    // Ignore invisible edge padding when checking strength. Hash the original
+    // value so that spaces in a valid passphrase remain significant at login.
+    ensure(strlen($password)<=512 && mb_check_encoding($password,'UTF-8'),'Use a UTF-8 passphrase up to 512 bytes.');
+    $core=preg_replace('/^[\p{Z}\p{Cc}\p{Cf}]+|[\p{Z}\p{Cc}\p{Cf}]+$/uD','',$password);
+    ensure(is_string($core) && mb_strlen($core)>=15,'Use at least 15 characters, excluding leading and trailing whitespace.');
+    $flat=mb_strtolower($core);
     ensure(!preg_match('/^(.{1,6})\\1+$/uD',$flat) && !in_array($flat,['123456789012345','1234567890123456','password123456789','qwertyuiopasdfghjkl','letmein123456789','communityex12345','correct horse battery staple'],true),
         'Choose a less predictable password or a unique passphrase.');
     return password_hash($password, PASSWORD_ARGON2ID);

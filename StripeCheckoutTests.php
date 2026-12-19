@@ -187,6 +187,76 @@ function stripeCheckoutTests(string $dir): void {
         $finish($id,'cancelled');
         check(!value('SELECT count(*) FROM shop_memberships'),'test payment cannot create membership terms');
 
+        // Use the same cart reservation path as a buyer. Exercise staff
+        // cancellation on each releasable state without double-restocking.
+        query('DELETE FROM limits');
+        $stock=static fn()=>value('SELECT stock FROM shop_products WHERE id=1');
+        $initial=$stock();
+        $cartOrder=static function() use($stock,$initial,$confirm): int {
+            $_POST=['revision'=>'1','quantity'=>'1'];
+            atomic(fn()=>shopCartChange('commerce-add',1,2));
+            $_POST=['manual'=>'1','revision'=>shopToken(shopCartRows(2))];
+            atomic(fn()=>shopCheckout(2));
+            $id=value('SELECT max(id) FROM shop_orders');
+            $confirm($id,'test');
+            check($stock()===$initial-1 && !shopCartRows(2),'confirmed order holds exactly one unit');
+            return $id;
+        };
+        $cancelOnce=static function(int $id) use($finish,$stock,$initial,$reserve): void {
+            $finish($id,'cancelled');
+            rejects(fn()=>$finish($id,'cancelled'),'already changed');
+            rejects(fn()=>$reserve($id),'unavailable');
+            check($stock()===$initial && value('SELECT state FROM shop_orders WHERE id=?',[$id])==='cancelled',
+                'cancellation restores inventory only once');
+        };
+        $id=$cartOrder();
+        $cancelOnce($id);
+        $id=$cartOrder();
+        $reserve($id);
+        $first=StripeCheckout::payment($id);
+        query('UPDATE shop_payments SET expires=? WHERE id=?',[time()-10,$first['id']]);
+        rejects(fn()=>$finish($id,'cancelled'),'payment status');
+        rejects(fn()=>$reserve($id),'Waiting for');
+        check(value('SELECT count(*) FROM shop_payments WHERE order_id=?',[$id])===1,'unissued attempts retain the grace window');
+        query('UPDATE shop_payments SET expires=? WHERE id=?',[time()-310,$first['id']]);
+        $reserve($id);
+        check(StripeCheckout::payment($id)['reference']!==$first['reference'] &&
+            value("SELECT count(*) FROM shop_payments WHERE order_id=? AND state='expired'",[$id])===1,
+            'unissued attempt gets one new reference only after grace');
+        query('UPDATE shop_payments SET expires=? WHERE id=?',[time()-310,StripeCheckout::payment($id)['id']]);
+        $cancelOnce($id);
+
+        // The buyer can lose access while the provider is preparing a link.
+        // The previous reservation stays retryable but the URL stays private.
+        $id=$cartOrder();
+        $reserve($id);
+        $session=$start($id);
+        unset($_SESSION['stripe_link']);
+        rejects(fn()=>StripeCheckout::launch($id,2,static function() use($session) {
+            query('UPDATE users SET version=version+1 WHERE id=2');
+            return $session;
+        }),'account changed');
+        check(!isset($_SESSION['stripe_link']) && StripeCheckout::payment($id)['state']==='starting',
+            'revoked session receives no checkout URL');
+        $user(2);
+        $reserve($id);
+        // Two overlapping preparations can share only one durable session.
+        rejects(fn()=>StripeCheckout::launch($id,2,static function() use($id,$session) {
+            StripeCheckout::launch($id,2,fn()=>$session);
+            return $session;
+        }),'Order or account changed');
+        check(StripeCheckout::payment($id)['state']==='open' && value('SELECT count(*) FROM shop_payments WHERE order_id=?',[$id])===1,
+            'competing retry opens just one checkout');
+        configure('commerce_access','hidden');
+        check(!str_contains($render($id,false),$session['url']),'closed store hides existing checkout URL');
+        $late=$event($session,false);
+        $send($late);
+        $cancelOnce($id);
+        $send($late);
+        check($stock()===$initial,'late duplicate expiry after checkout closure does not release stock twice');
+        configure('commerce_access','members');
+        query('DELETE FROM limits');
+
         // Exercise the live-only logic entirely through the mock transport.
         putenv('CX_STRIPE_MODE=live');putenv('CX_STRIPE_SECRET=rk_live_'.bin2hex(random_bytes(24)));
         putenv('CX_STRIPE_TAX=exclusive');

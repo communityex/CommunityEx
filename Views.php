@@ -97,7 +97,7 @@ function pagination(int $pages,string $where='Bottom'): void {
     global $page;
     if ($pages<=1) return;
     $params=[];
-    foreach (['p','id','category','q','filter','from'] as $key) {
+    foreach (['p','id','category','q','filter','from','area','forum','days','sort','started_by'] as $key) {
         if (isset($_GET[$key]) && is_string($_GET[$key])) $params[$key]=$_GET[$key];
     }
     $link=static function(int $number,string $label,string $rel='') use($params) {
@@ -157,6 +157,7 @@ $unread=value("SELECT count(*) FROM alerts a JOIN posts p ON p.id=a.post JOIN to
 $dm=value('SELECT COUNT(*) FROM participants WHERE user=? AND seen=0',[$me['id']]);?>
 <a aria-label="Inbox (<?=$dm?> unread)" class="glyph <?=$dm?'dot':''?>" href="?p=inbox"><?=icon('mail')?></a>
 <a aria-label="Notifications (<?=$unread?> unread)" class="glyph <?=$unread?'dot':''?>" href="?p=alerts"><?=icon('bell')?></a>
+<?php if ($admin) echo adminNoticeBadge();?>
 <details class="menu"><summary aria-label="Account menu"><?=avatar($me['name'],$me['id'])?><?php if ($midnight) echo '<span class="viewer-name">'.esc($me['name']).'</span>';?><?=icon('down',14)?></summary>
 <div class="panel card"><strong><?=esc($me['name'])?></strong><a href="?p=member&amp;id=<?=$me['id']?>">Profile</a>
 <a href="?p=warnings">My notices<?php if ($n=moderationNoticeCount()) echo ' ('.$n.')';?></a>
@@ -176,7 +177,7 @@ function render(string $route,int $id): void {
     global $boards,$me,$staff,$admin,$scope;
     $title=match($route) {
         'blocks'=>'Sidebar blocks',
-        'site-controls'=>'IP blocks & embeds',
+        'site-controls'=>'IP blocks & embeds','site-cache'=>'Caching','posting-controls'=>'Posting controls',
         'rss-import'=>'Import RSS','following-downloads'=>'Following downloads',
         'group-limits'=>'Group limits','group-access'=>'Group access',
         'post-images'=>'Post images',
@@ -214,6 +215,8 @@ function render(string $route,int $id): void {
     switch ($route) {
         case 'blocks': blockAdminPage($id);break;
         case 'site-controls': siteControlsPage();break;
+        case 'site-cache': siteCachePage();break;
+        case 'posting-controls': postingControlsPage();break;
         case 'post-images': postImagesPage();break;
         case 'warnings': case 'moderation': moderationPage($route,$id);break;
         case 'status': case 'statuses': case 'status-review': statusPage($route,$id);break;

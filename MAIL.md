@@ -1,6 +1,6 @@
 # Outgoing email
 
-CommunityEx uses one sender for registration confirmation, imported account activation and administrator test messages. Sender settings live in the private database. Recipients see the sender address and display name in their email.
+CommunityEx uses one sender for registration confirmation, imported account activation, optional email updates and administrator test messages. Sender settings live in the private database. Recipients see the sender address and display name in their email.
 
 ## Choose a sender
 
@@ -14,7 +14,7 @@ If registration already requires email confirmation, switch to administrator app
 
 ## Choose a transport
 
-Keep server settings in the hosting control panel or service manager. Apply the same settings to web workers and the scheduled activation worker. Restart those processes after environment changes. Keep credentials out of source control, the public directory, command history and diagnostic output.
+Keep server settings in the hosting control panel or service manager. Apply the same settings to web workers and any scheduled activation and notification workers. Restart those processes after environment changes. Keep credentials out of source control, the public directory, command history and diagnostic output.
 
 | Environment variable | Purpose |
 | --- | --- |
@@ -39,6 +39,14 @@ CommunityEx requires encryption and verifies the relay certificate and hostname.
 
 **Send test to my administrator email** sends one real message to the signed-in administrator's saved address. No other recipient can be selected. You can request three tests per account per hour. Check your own inbox and spam folder. An acceptance message means that the transport accepted the submission.
 
-After verifying delivery, open **Administration → Registration, spam filters & account approvals** to select email confirmation. Imported account activation is separately controlled by `CX_IMPORT_ACTIVATION=1` and the scheduled command `php console.php activation-mail`. Review account eligibility and privileged groups in [MIGRATION.md](MIGRATION.md) before enabling that workflow.
+After verifying delivery, open **Administration → Registration & spam** to select email confirmation. Imported account activation is separately controlled by `CX_IMPORT_ACTIVATION=1` and the scheduled command `php console.php activation-mail`. Review account eligibility and privileged groups in [MIGRATION.md](MIGRATION.md) before enabling that workflow.
 
-For **offline testing**, run `php console.php build` and `php EmailSettingsTests.php` in a development checkout. The tests use a disposable database and loopback site. Their mail worker substitutes in-memory transports for PHP mail and cURL execution. They do not contact a mail provider.
+## Optional email updates
+
+Configure the public HTTPS address in **General settings** and follow the [notification setup guide](NOTIFICATIONS.md). Put `CX_NOTIFICATION_MAIL=1` in both web and CLI environments only when ready. Members choose their own subscriptions under **Account settings → Email updates** and verify their mailbox. Administrators can also choose alerts for their review queues.
+
+Schedule `php console.php notification-mail` separately from imported account activation. One worker every five minutes is a starting point. Each run processes up to 100 eligible accounts and can send real verification codes and digests. Removing the switch pauses these jobs. It leaves registration confirmation and imported account activation under their own controls.
+
+## Offline tests
+
+Run `php console.php build`, `php EmailSettingsTests.php` and `php NotificationMailTests.php` in a development checkout. The settings tests use a disposable database, a loopback site and simulated mail transports. The notification tests capture messages in memory. Both run without contacting a mail provider.

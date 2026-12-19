@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/AdminMembers.php';
+require_once __DIR__.'/AdminNotices.php';
 require_once __DIR__.'/AdminDownloads.php';
 
 const ADMIN_NAV=[
@@ -12,6 +13,7 @@ const ADMIN_NAV=[
     'Moderation'=>['moderation'=>'Case history','polls'=>'Polls','status-review'=>'Member updates','feedback-review'=>'Comments & ratings','achievement-admin'=>'Achievements'],
     'Commerce'=>['commerce-admin'=>'Store settings','commerce-products'=>'Products','commerce-orders'=>'Orders'],
     'Configuration'=>['general'=>'General settings','security-review'=>'Security review','privacy-admin'=>'Privacy & requests','guard'=>'Registration & spam','email'=>'Email settings',
+        'posting-controls'=>'Search & flood control','site-cache'=>'Caching',
         'site-controls'=>'IP blocks & embeds','storage'=>'File storage','imports'=>'Import forums','rss-import'=>'Import RSS','migration'=>'Migration review','admin-audit'=>'Activity log']
 ];
 
@@ -54,15 +56,9 @@ function adminPage(int $id): void {
         $extra=$route==='gallery'?'&amp;filter=albums':'';
         echo '<a class="card" href="?p='.$route.$extra.'"><strong>'.number_format($count).'</strong><span>'.$label.' <span aria-hidden="true">↗</span></span></a>';
     }
-    echo '</div><div class="admin-dash"><div class="stack"><section class="card pad"><h2>Review queue</h2>';
-    foreach ([
-        'reports'=>['Open reports',value('SELECT count(*) FROM flags WHERE closed=0')],
-        'guard'=>['Membership applications',value("SELECT count(*) FROM registration_requests WHERE method='review' AND expires>?",[time()])],
-        'gallery-review'=>['Photos awaiting review',value("SELECT count(*) FROM gallery_images WHERE state='pending'")]
-    ] as $route=>[$label,$count]) {
-        echo '<a class="row stat" href="?p='.$route.'"><span class="grow">'.$label.'</span><span class="badge">'.number_format($count).'</span></a>';
-    }
-    echo '</section><section class="card pad"><h2>Community settings</h2>'.form('settings').
+    echo '</div><div class="admin-dash"><div class="stack">';
+    adminNoticePanel();
+    echo '<section class="card pad"><h2>Community settings</h2>'.form('settings').
         input('title','Site name',setting('title'),'text',60).input('intro','Welcome text',setting('intro'),'text',200,false).
         box('open','Allow new accounts',setting('registration')==='open').
         '<a href="?p=guard">Registration, spam filters &amp; account approvals</a><button class="primary">Save settings</button></form></section></div>';

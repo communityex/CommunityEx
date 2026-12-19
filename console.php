@@ -96,6 +96,7 @@ CommunityEx • PHP forum software
   moderation-import [--apply]                         Stage private warning and report history
   polls-import [--apply]                              Stage historical poll results
   feedback-import [--apply]                           Stage comments and ratings
+  notification-mail               Process opt-in email notifications
   rss-refresh                     Poll due RSS subscriptions and publish new topics
   download-history 4|5 FILE [PREFIX] [--apply]         Import UTC daily download totals
   achievements-import 4|5 FILE [PREFIX] [--apply]      Stage ranks and badges
@@ -163,6 +164,12 @@ TXT;
             ensure(in_array(array_slice($args,2),[[],['--apply']],true),'Use feedback-import [--apply].');
             echo json_encode(importFeedback(isset($args[2])),JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
             break;
+        case 'notification-mail':
+            require_once __DIR__.'/NotificationMail.php';
+            $result=processNotificationMail();
+            echo json_encode($result,JSON_THROW_ON_ERROR).PHP_EOL;
+            ensure(!$result['failed'],'Some notification messages could not be delivered.');
+            return;
         case 'rss-refresh':
             require_once __DIR__.'/RssSchedules.php';
             $summary=rssRefresh();

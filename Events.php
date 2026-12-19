@@ -319,7 +319,8 @@ function topDownloadsPanel(?string $title=null): void {
     echo '<a class="more" href="?p=downloads">All downloads '.icon('next',14).'</a></section>';
 }
 function memberStatsPanel(?string $title=null): void {
-    $stats=one('SELECT COUNT(*) total,COUNT(CASE WHEN seen>=? THEN 1 END) active FROM users WHERE listed=1 AND blocked=0 AND public_stats=1',[time()-86400]);
+    require_once __DIR__.'/SiteCache.php';
+    $stats=GuestMemberStats::counts();
     $latest=one('SELECT id,name,joined FROM users WHERE listed=1 AND blocked=0 AND public_stats=1 ORDER BY joined DESC,id DESC LIMIT 1');
     echo '<section class="card pad highlights community-panel"><h2>'.icon('members').esc($title?:'Member Statistics').'</h2>';
     echo '<div class="member-totals"><div><b>'.number_format($stats['total']).'</b><span class="muted">Total members</span></div>';

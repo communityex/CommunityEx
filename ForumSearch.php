@@ -1,0 +1,71 @@
+<?php
+declare(strict_types=1);
+
+// The initial scope comes from accessible() on every request. A forum filter
+// can only narrow it. Do not use staff-only or hidden content in public search.
+function forumSearch(string $scope): array {
+    global $me,$boards,$offset;
+    ensure($me || setting('member_search')!=='1','Sign in to search this community.',403);
+    $q=param('q');
+    $min=postingOption('search_min_chars');
+    ensure(mb_strlen($q)<=150 && !preg_match('/[\p{Cc}]/u',$q),'Use a single search phrase of up to 150 characters.');
+    $default=setting('search_area','all');
+    $area=param('area',in_array($default,['all','titles','posts'],true)?$default:'all');
+    $order=param('sort','latest');
+    $when=param('days','0');
+    $forum=param('forum','0');
+    $author=param('started_by');
+    $areas=['all'=>'Titles, tags and posts','titles'=>'Titles and tags','posts'=>'Post text'];
+    $orders=['latest'=>'Latest activity','newest'=>'Newest topics','oldest'=>'Oldest topics'];
+    $ranges=[0=>'Any time',1=>'Last 24 hours',7=>'Last 7 days',30=>'Last 30 days',365=>'Last year'];
+    $choices=[0=>'All accessible forums'];
+    foreach ($boards as $key=>$b)
+        if (!in_array($b['kind'],['category','redirect'],true)) $choices[$key]=$b['name'].' (#'.$key.')';
+    ensure(isset($areas[$area],$orders[$order],$ranges[$when]),'Choose an available search filter.');
+    ensure(isset($choices[$forum]),'Forum unavailable.',404);
+    ensure(mb_strlen($author)<=40 && !preg_match('/[\p{Cc}]/u',$author),'Use a valid topic starter name.');
+    $filtered=$area!==$default || $order!=='latest' || $when!=='0' || $forum!=='0' || $author!=='';
+    titleBar($q===''?'Search forums':'Results for “'.$q.'”');
+    echo '<details class="card pad filters"'.($q==='' || $filtered || mb_strlen($q)<$min?' open':'').'><summary>Search options</summary>'.
+        '<form action="./" method="get" class="stack"><input type="hidden" name="p" value="search">'.
+        input('q','Search phrase',$q,'search',150).'<div class="tools"><label class="grow">Search in<select name="area">'.
+        options($areas,$area).'</select></label><label class="grow">Forum<select name="forum">'.options($choices,$forum).'</select></label></div>'.
+        '<div class="tools"><label class="grow">Activity<select name="days">'.options($ranges,$when).
+        '</select></label><label class="grow">Order<select name="sort">'.options($orders,$order).'</select></label></div>'.
+        input('started_by','Topic starter (optional)',$author,'text',40,false).
+        '<small>Search for a literal phrase of '.$min.' to 150 characters. Use a full display name for the topic starter.</small>'.
+        '<div class="tools"><button class="primary">Search forums</button><a class="btn soft" href="?p=search">Clear filters</a></div></form></details>';
+    if ($q==='' || mb_strlen($q)<$min) {
+        if ($q!=='') echo '<p class="muted">Use at least '.$min.' characters to search.</p>';
+        return [];
+    }
+    searchFloodCheck();
+    $where="t.hidden=0 AND t.board IN ($scope)";
+    $params=[];
+    if ($forum!=='0') {$where.=' AND t.board=?';$params[]=(int)$forum;}
+    if ($when!=='0') {$where.=' AND t.updated>=?';$params[]=time()-86400*(int)$when;}
+    if ($author!=='') {
+        $where.=' AND t.author IN (SELECT id FROM users WHERE name=? COLLATE NOCASE)';
+        $params[]=$author;
+    }
+    $matches=[];
+    if ($area!=='posts') {
+        $matches[]="instr(lower(t.title || ' ' || t.tags),lower(?))";
+        $params[]=$q;
+    }
+    if ($area!=='titles') {
+        $matches[]='EXISTS(SELECT 1 FROM posts p WHERE p.topic=t.id AND p.hidden=0 AND instr(lower(p.body),lower(?)))';
+        $params[]=$q;
+    }
+    $where.=' AND ('.implode(' OR ',$matches).')';
+    $sort=match($order) {'newest'=>'created DESC,id DESC','oldest'=>'created,id',default=>'updated DESC,id DESC'};
+    // Evaluate the potentially expensive post text match once. Retain only
+    // the identifiers and sort keys in SQLite while computing the last page.
+    $hits=rows('WITH matching AS MATERIALIZED (SELECT t.id,t.created,t.updated FROM topics t WHERE '.$where.'),
+        totals AS (SELECT count(*) AS found FROM matching)
+        SELECT id,found FROM matching CROSS JOIN totals ORDER BY '.$sort.' LIMIT '.PAGE.'
+        OFFSET (SELECT min('.(int)$offset.',max(0,(found-1)/'.PAGE.')*'.PAGE.') FROM totals)',$params);
+    $count=(int)($hits[0]['found']??0);
+    echo '<p class="muted">'.number_format($count).($count===1?' topic':' topics').'</p>';
+    return [$count,array_column($hits,'id'),$sort];
+}

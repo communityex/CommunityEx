@@ -45,6 +45,11 @@ function rssFetch(string $url): string {
     ensure(curl_exec($client)===true && curl_getinfo($client,CURLINFO_RESPONSE_CODE)===200,'Feed download failed.');
     return $xml;
 }
+// Tie each option to the source or audience actually shown to the operator.
+// A new address under the same label or a changed ancestor requires review.
+function rssOption(string $key,string $snapshot): string {
+    return $key.':'.hash_hmac('sha256',$key."\0".$snapshot,$_SESSION['csrf']);
+}
 function rssScheduleAction(string $action,int $id,int $uid): string {
     if ($action==='rss-unsubscribe') {
         ensure(query('DELETE FROM rss_schedules WHERE id=?',[$id])->rowCount()===1,'Unknown subscription.');
@@ -52,11 +57,16 @@ function rssScheduleAction(string $action,int $id,int $uid): string {
     } else {
         ensure(!Assurance::restricted() && isset($_POST['consent']),'Confirm automatic publication first.');
         $sources=rssSources();
-        $name=field('source',60);
-        $board=(int)field('destination',15);
+        $source=field('source',125);
+        $destination=field('destination',84);
+        $name=explode(':',$source,2)[0];
+        $board=(int)explode(':',$destination,2)[0];
         $hours=field('hours',2);
         ensure(isset($sources[$name]) && in_array($hours,['1','6','24'],true),'Review source and interval.');
         $dest=rssDestination($board);
+        ensure(hash_equals(rssOption($name,$sources[$name]),$source)
+            && hash_equals(rssOption((string)$board,$dest['hash']),$destination),
+            'The feed or destination changed. Reload and review the subscription.',409);
         $actor=one("SELECT version FROM users WHERE id=? AND blocked=0 AND role='admin'",[$uid]);
         ensure($actor && (int)value('SELECT count(*) FROM rss_schedules')<32,'Review accounts and active subscriptions.');
         ensure(!value('SELECT 1 FROM rss_schedules WHERE source=? AND board=?',[$name,$board]),'This feed is already subscribed.');
@@ -83,10 +93,10 @@ function rssSchedulesPage(): void {
     foreach (boardTree() as $id=>$b) {
         if (in_array($b['kind'],['category','redirect'],true)) continue;
         try {$dest=rssDestination($id);} catch(Problem) {continue;}
-        $choices[$id]=$dest['label'].' #'.$id.($dest['public']?' · Public':' · Limited audience');
+        $choices[rssOption((string)$id,$dest['hash'])]=$dest['label'].' #'.$id.($dest['public']?' · Public':' · Limited audience');
     }
     $names=[];
-    foreach ($sources as $key=>$url) $names[$key]=$key.' · '.rssHost($url);
+    foreach ($sources as $key=>$url) $names[rssOption($key,$url)]=$key.' · '.rssHost($url);
     echo form('rss-subscribe').'<label>Approved feed<select required name="source"><option value="">Choose a feed</option>'.options($names,'').'</select></label>'.
         '<label>Destination<select required name="destination"><option value="">Choose a forum</option>'.options($choices,'').'</select></label>'.
         '<label>Refresh<select name="hours">'.options([1=>'Hourly',6=>'Every six hours',24=>'Daily'],24).'</select></label>'.
@@ -118,13 +128,23 @@ function rssRefresh(?callable $reader=null): array {
             $result['published']+=atomic(static function() use ($id,$items,$r) {
                 ensure(value('SELECT 1 FROM rss_schedules WHERE id=?',[$id]),'Subscription removed.');
                 rssSubscriptionUrl($r);
-                $pending=array_slice(rssPending($r['board'],$items),0,15);
+                [$limit]=function_exists('floodRule')?floodRule('publish'):[RSS_BATCH_SIZE];
+                $pending=array_slice(rssPending($r['board'],$items),0,min(RSS_BATCH_SIZE,$limit?:RSS_BATCH_SIZE));
                 $count=$pending?rssPublish($r['board'],$r['actor'],$pending):0;
                 query('UPDATE rss_schedules SET result=? WHERE id=?',["Published $count",$id]);
                 if ($count) audit($r['actor'],"RSS subscription #$id created $count topics");
                 return $count;
             });
-        } catch (Throwable) {
+        } catch (Throwable $error) {
+            // Several subscriptions may share an administrator's publishing
+            // allowance. Retry the rolled-back batch after the rate window
+            // instead of starving a later feed for an entire day.
+            if ($error instanceof Problem && $error->getCode()===429) {
+                $window=function_exists('floodRule')?floodRule('publish')[1]:60;
+                query('UPDATE rss_schedules SET due=?,result=? WHERE id=?',
+                    [time()+max(1,$window),'Waiting for publishing allowance',$id]);
+                continue;
+            }
             // Raw feed content and provider errors never enter staff logs.
             query('UPDATE rss_schedules SET result=? WHERE id=?',['Review feed, account and forum permissions',$id]);
             $result['failed']++;
