@@ -28,13 +28,13 @@ function buildWeb(): void {
     chmod($web.'/index.php',0644);
     chmod($web,0755);
 }
-function install(string $email,string $name,string $title,#[SensitiveParameter] ?array $config=null): void {
+function install(string $email,string $name,string $title,#[SensitiveParameter] ?array $config=null,string $store='database'): void {
     ensure(validName($name) && mb_strlen($title)>0 && mb_strlen($title)<=60,'Invalid administrator or site name.');
     $email=emailFor($email);
     $password = getenv('CX_PASSWORD') ?: bin2hex(random_bytes(16));
     ensure(!DatabaseConfig::installed(dataDir()),'Database already exists. Use a new data directory.');
     buildWeb();
-    createDatabaseForSetup($email,$name,$title,$password,$config);
+    createDatabaseForSetup($email,$name,$title,$password,$config,$store);
     echo "Installed. Document root: ".__DIR__."/public\nRegistration starts closed.\n";
     if (!getenv('CX_PASSWORD')) echo "Store your generated administrator password now: $password\n";
 }
@@ -54,6 +54,11 @@ function command(array $args): void {
         buildWeb();
         $key=issueSetupKey();
         echo "Open ?p=setup and enter this single-use setup key within 30 minutes.\n$key\n";
+        return;
+    }
+    if ($cmd==='native-storage' && !DatabaseConfig::installed(dataDir())) {
+        CommunitySetup::approveFolder($args[2]??'',$args[3]??'');
+        echo "Attachment folder approved. Select its alias during setup.\n";
         return;
     }
     if ($cmd==='install') {
@@ -100,7 +105,7 @@ CommunityEx • PHP forum software
   mysql 4|5 FILE DIR [PREFIX]     Convert MySQL dump or @mysql to a snapshot
   other FAMILY FILE DIR [PREFIX]  Core imports for phpbb, xenforo, smf or mybb
   storage KIND PATH               Approve and select a private media folder
-  native-storage ALIAS PATH       Approve a separate folder for new post attachments
+  native-storage ALIAS PATH       Approve a private folder before setup or for File storage
   security-check                                      Review restricted deployment settings
   audit-verify [SEQUENCE:SEAL]                         Verify history and optional prior checkpoint
   privacy-export CASE_ID                              Prepare a verified request privately

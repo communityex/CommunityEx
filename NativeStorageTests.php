@@ -16,7 +16,7 @@ function nativeRoundTrip(int $id): ?string {
 function nativeStorageFixture(string $site,int $pid): void {
     $directory=$site.'/new';
     $original=$site.'/imported';
-    $count=static fn()=>count(glob($directory.'/cx-*.blob'));
+    $count=static fn()=>count(glob($directory.'/monthly_*_*/cx-*.blob'));
     file_put_contents($original.'/original.txt','do not modify');
     foreach (['uploads','downloads','screenshots'] as $kind) putenv('CX_'.strtoupper($kind).'='.$original);
     foreach (['database','local','a b','../../bad','123',str_repeat('a',33)] as $bad)
@@ -64,9 +64,14 @@ function nativeStorageFixture(string $site,int $pid): void {
     check($one['store']==='vault' && $one['sha256']===hash('sha256',$sample),'recorded original alias and digest');
     check(!value('SELECT COUNT(*) FROM media') && value('SELECT count(*) FROM objects')===1,'no imported-media or chunk aliases');
     check(nativeRoundTrip($first)===$sample && nativeFileSize(['id'=>$first])===strlen($sample),'large exact round trip');
-    $path=$directory.'/cx-'.$one['token'].'.blob';
-    $secondPath=$directory.'/cx-'.$two['token'].'.blob';
+    $path=nativeMonth(realpath($directory),$one['token']).'/cx-'.$one['token'].'.blob';
+    $secondPath=nativeMonth(realpath($directory),$two['token']).'/cx-'.$two['token'].'.blob';
     check(is_file($path) && file_get_contents($path)===$sample,'opaque storage filename');
+    check(basename(dirname($path))==='monthly_'.substr($one['token'],0,4).'_'.substr($one['token'],4,2),
+        'folder matches the upload month');
+    $flat=$directory.'/cx-'.$one['token'].'.blob';
+    check(rename($path,$flat) && nativeRoundTrip($first)===$sample && rename($flat,$path),
+        'older flat-folder files stay readable even when a monthly folder exists');
     check(checkNativeFiles()===['attachments'=>['verified'=>2]],'independent scan verifies stored files');
     child(['media','--hash']);
     saveSizePolicy(true);
@@ -102,7 +107,30 @@ function nativeStorageFixture(string $site,int $pid): void {
     putenv('CX_ATTACHMENT_DIR='.$site.'/env');
     selectNativeStorage('archive');
     check(nativeRoundTrip($first)===$sample && nativeRoundTrip($local)==='from env','prior aliases still work after switching');
+    rejects(fn()=>approveNativeStorage(NATIVE_PRIVATE,$directory),'alias');
+    $builtIn=dataDir().'/attachments';
+    putenv('CX_UPLOADS='.$builtIn);
+    rejects(fn()=>selectNativeStorage(NATIVE_PRIVATE),'separate private folder');
+    putenv('CX_UPLOADS='.$original);
+    check(!file_exists($builtIn),'private root creation cannot overlap an imported media location');
+    if (function_exists('symlink') && @symlink($directory,$builtIn)) {
+        try {rejects(fn()=>selectNativeStorage(NATIVE_PRIVATE),'attachments folder');}
+        finally {
+            if (PHP_OS_FAMILY==='Windows') rmdir($builtIn);
+            else unlink($builtIn);
+        }
+    }
+    selectNativeStorage(NATIVE_PRIVATE);
+    $private=atomic(fn()=>saveAttachment($pid,'private.txt','private content'));
+    $record=nativeFileRecord($private);
+    $diskPath=nativeMonth(realpath($builtIn),$record['token']).'/cx-'.$record['token'].'.blob';
+    check($record['store']===NATIVE_PRIVATE && file_get_contents($diskPath)==='private content'
+        && nativeRoundTrip($private)==='private content','built-in private folder stores original bytes with an opaque name');
+    check(rename($builtIn,$builtIn.'-unavailable') && nativeRoundTrip($private)===null,'missing private folder fails closed');
+    rejects(fn()=>atomic(fn()=>saveAttachment($pid,'missing.txt','no fallback')),'attachments folder');
+    check(!file_exists($builtIn) && rename($builtIn.'-unavailable',$builtIn),'no replacement created during an outage');
     selectNativeStorage('database');
+    check(nativeRoundTrip($private)==='private content','private files survive a switch to the database');
     check(file_get_contents($original.'/original.txt')==='do not modify' && count(glob($original.'/*'))===2,'original media directory untouched');
 }
 
@@ -154,12 +182,25 @@ function nativeStorageHttpTests(string $origin,string $password,string $site): v
     $member->action('reply',['id'=>$topic,'body'=>'Back to SQLite','attachment'=>new CURLFile($site.'/test.txt','text/plain','inside.txt')]);
     $dbFile=one("SELECT * FROM files WHERE name='inside.txt'");
     check($dbFile['digest']===hash('sha256',$data) && $member->request($url)===$data,'changing storage preserves old files');
-    $path=$site.'/other/cx-'.$record['token'].'.blob';
+    $admin->action('storage',['attachment_store'=>NATIVE_PRIVATE]);
+    $member->action('reply',['id'=>$topic,'body'=>'Private storage','attachment'=>new CURLFile($site.'/test.txt','text/plain','default.txt')]);
+    $privateId=(int)value("SELECT id FROM files WHERE name='default.txt'");
+    $page=$member->request('?p=topic&id='.$topic);
+    check($privateId && preg_match('~href="(\?p=file&amp;id='.$privateId.'&amp;key=[0-9]+\.[0-9a-f]{64})"~',$page,$match),
+        'private files get a session-specific link');
+    $keyed=html_entity_decode($match[1]);
+    $admin->request($keyed,null,404);
+    $member->request('?p=file&id='.$privateId,null,404);
+    check($member->request($keyed)===$data && str_contains($member->headers,'default.txt'),'authorized download restores the display name');
+    $admin->action('storage',['attachment_store'=>'database']);
+    check($member->request($keyed)===$data,'session key remains required and usable after changing the default');
+    $path=nativeMonth(realpath($site.'/other'),$record['token']).'/cx-'.$record['token'].'.blob';
     file_put_contents($path,str_repeat('t',strlen($data)));
     $member->request($url,null,404);
     $member->request($url,null,404,'1-2');
     file_put_contents($path,$data);
     query('UPDATE topics SET hidden=1 WHERE id=?',[$topic]);
+    $member->request($keyed,null,404);
     $member->request($url,null,404);
     $member->request($preview,null,404);
 }

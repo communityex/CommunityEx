@@ -99,7 +99,7 @@ function pagination(int $pages,string $where='Bottom'): void {
     global $page;
     if ($pages<=1) return;
     $params=[];
-    foreach (['p','id','category','q','filter','from','area','forum','days','sort','started_by'] as $key) {
+    foreach (['p','id','category','q','filter','from','area','forum','days','sort','started_by','topic_field','field_value'] as $key) {
         if (isset($_GET[$key]) && is_string($_GET[$key])) $params[$key]=$_GET[$key];
     }
     $link=static function(int $number,string $label,string $rel='') use($params) {

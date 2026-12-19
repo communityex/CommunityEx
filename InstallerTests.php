@@ -8,7 +8,7 @@ function installerTests(string $dir): void {
     ensure(mkdir($root,0700),'Cannot create disposable installer fixture.');
     $root=realpath($root);
     $files=['console.php','router.php','ChatSchema.php','Installer.php','SetupWeb.php','Database.php','Languages.php','Online.php','Import.php','Capture.php','Backup.php',
-        'Media.php','OtherForums.php','AccountActivation.php','EmailSettings.php','NativeStorage.php','StorageBudgets.php','Storage.php','UploadTypes.php','Content.php',
+        'Media.php','OtherForums.php','AccountActivation.php','EmailSettings.php','NativeStorage.php','ProtectedStorage.php','StorageBudgets.php','Storage.php','UploadTypes.php','Content.php',
         'Events.php','Source.php','ContentImport.php','DumpReader.php','schema.sql','Accounts.sql','Activation.sql',
         'Content.sql','Events.sql','Themes.sql','NativeStorage.sql','MediaSizes.sql','Gallery.sql','Clubs.sql','Blogs.sql','Courses.sql','ClubImport.php','Feedback.sql','Commerce.sql','Achievements.sql','Participation.sql','Participation.php','Privacy.sql','Statuses.sql','Assurance.sql','Moderation.sql','DownloadTrends.php','DownloadsDaily.sql','Payments.sql','TimedBans.sql','SiteControls.sql','PostImages.sql','RssImport.sql','RssSchedules.sql','DownloadFollows.sql','GroupAccess.sql','GroupLimits.sql','NotificationMail.sql','PasswordImport.sql','Billing.sql','ProfileIdentity.sql','PayPal.sql','CommerceImport.sql','Donations.sql','Gallery.php','ProfileIdentity.php','GroupLimits.php','Assurance.php','Feedback.php','PublishingLimits.php','theme.css','app.js','editor.js',
         'editor.css','panels.css','theme-studio.css','theme-studio.js','admin.css','gallery.css','gallery.js','chat.css','chat.js',
@@ -51,7 +51,12 @@ function installerTests(string $dir): void {
     $dbSecret=bin2hex(random_bytes(20));
     foreach (['mysql'=>'MySQL','mariadb'=>'MariaDB','pgsql'=>'PostgreSQL'] as $engine=>$label) {
         if (!extension_loaded($engine==='pgsql'?'pdo_pgsql':'pdo_mysql')) continue;
-        $review=$ownerFields."other\n$engine\n127.0.0.1\n65536\n\nbad/name\ncx_setup_wizard\nforum_user\nno\n";
+        $cancel=$ownerFields."$engine\n127.0.0.1\n\ncx_create_test\nforum_user\nyes\n\nno\n";
+        [$exit,$out]=$run('setup',$cancel,$password,['CX_DB_PASSWORD'=>$dbSecret,'CX_DB_CREATOR_PASSWORD'=>$password]);
+        check($exit===0 && str_contains($out,'create new database') && str_contains($out,'Setup cancelled')
+            && !str_contains($out,$dbSecret) && !str_contains($out,$password) && !is_dir($root.'/private'),
+            'one-time server credentials and confirmation before database creation');
+        $review=$ownerFields."other\n$engine\n127.0.0.1\n65536\n\nbad/name\ncx_setup_wizard\nforum_user\nno\nno\n";
         [$exit,$out]=$run('setup',$review,$password,['CX_DB_PASSWORD'=>$dbSecret]);
         check($exit===0 && str_contains($out,'Choose sqlite, mysql, mariadb or pgsql') && str_contains($out,'65535')
             && str_contains($out,'letters, numbers or underscores') && str_contains($out,"$label · cx_setup_wizard")
@@ -86,7 +91,9 @@ function installerTests(string $dir): void {
     $settings=$pdo->query('SELECT name,value FROM settings')->fetchAll(PDO::FETCH_KEY_PAIR);
     check(count($owner)===1 && $owner[0]['role']==='admin' && $owner[0]['email']==='owner@example.test' &&
         $owner[0]['name']==='Test Owner' && password_verify($password,$owner[0]['password']),'setup creates one administrator');
-    check($settings['title']==='Test site' && $settings['registration']==='closed','initial registration closed');
+    check($settings['title']==='Test site' && $settings['registration']==='closed' && $settings['attachment_store']===NATIVE_PRIVATE
+        && count(scandir($selected.'/attachments'))===2 && str_contains($out,'Private files'),
+        'initial registration closed and default attachment folder created and tested');
     $pdo=null;
     $before=hash_file('sha256',$selected.'/community.sqlite');
     [$exit,$out]=$run('setup',"\n\nanother@example.test\n$selected\n");
@@ -106,6 +113,61 @@ function installerTests(string $dir): void {
         else unlink($root.'/alias');
     }
 
+    $media=realpath($dir).'/imported-media';
+    $sqlOnly=$root.'/sql-only';
+    [$exit,$out]=$run('setup',$defaults."database\nno\n",$password,['CX_DATA'=>$sqlOnly]);
+    check($exit===0 && !is_dir($sqlOnly),'database storage requires confirmation');
+    [$exit,$out]=$run('setup',$defaults."database\nyes\n",$password,['CX_DATA'=>$sqlOnly]);
+    check($exit===0 && !file_exists($sqlOnly.'/attachments'),'explicit database storage creates no attachment folder');
+    $pdo=new PDO('sqlite:'.$sqlOnly.'/community.sqlite');
+    check($pdo->query("SELECT value FROM settings WHERE name='attachment_store'")->fetchColumn()==='database','SQL store selected');
+    $pdo=null;
+    $occupied=$root.'/occupied';
+    mkdir($occupied,0700);
+    file_put_contents($occupied.'/attachments','existing file');
+    [$exit,$out]=$run('setup',$defaults."yes\n",$password,['CX_DATA'=>$occupied]);
+    check($exit!==0 && !file_exists($occupied.'/community.sqlite') && file_get_contents($occupied.'/attachments')==='existing file',
+        'unavailable private files stop setup without fallback to database storage');
+    $files=realpath($dir).'/new attachments';
+    $data=$root.'/attachments-test';
+    mkdir($media,0700);
+    mkdir($files,0700);
+    $env=['CX_DATA'=>$data,'CX_UPLOADS'=>$media];
+    $choose=$defaults."folder\n";
+    [$exit,$out]=$run('setup',$choose."$files\nno\n",$password,$env);
+    check($exit===0 && str_contains($out,'Setup cancelled') && !is_dir($data) && count(scandir($files))===2,
+        'cancel a private path without storing the alias or writing a probe');
+    $private=realpath($dir).'/private-data';
+    mkdir($private,0700);
+    [$exit,$out]=$run('setup',$choose."$private\ndatabase\nno\n",$password,['CX_DATA'=>$private]);
+    check($exit===0 && str_contains($out,'separate private folder') && count(scandir($private))===2,
+        'attachment directory cannot overlap private site data outside the application');
+    [$exit,$out]=$run('setup',$choose."relative\n$root/public\n$root\n$media\n$files\nyes\n",$password,$env);
+    check($exit===0 && str_contains($out,'existing absolute') && substr_count($out,'separate private folder')>=3
+        && !str_contains($out,$password),'reject missing, app, public and imported media paths before selecting a private folder');
+    $pdo=new PDO('sqlite:'.$data.'/community.sqlite');
+    $map=json_decode(file_get_contents($data.'/native-storage.json'),true,flags:JSON_THROW_ON_ERROR);
+    check($pdo->query("SELECT value FROM settings WHERE name='attachment_store'")->fetchColumn()==='posts' &&
+        realpath($map['posts'])===realpath($files) && count(scandir($files))===2,'CLI saves alias only and removes the write probe');
+    $pdo=null;
+    $env['CX_DATA']=$root.'/preapproved';
+    [$exit,$out]=$run(['native-storage','resources',$files],'',$password,$env);
+    check($exit===0 && !is_file($env['CX_DATA'].'/community.sqlite'),'server operator may approve an alias before setup');
+    [$exit,$out]=$run('setup',$choose."resources\nyes\n",$password,$env);
+    check($exit===0 && str_contains($out,'Approved folder  resources'),'CLI accepts prior approval');
+    $pdo=new PDO('sqlite:'.$env['CX_DATA'].'/community.sqlite');
+    check($pdo->query("SELECT value FROM settings WHERE name='attachment_store'")->fetchColumn()==='resources','prior alias selected');
+    $pdo=null;
+    $env=['CX_DATA'=>$root.'/protected-data'];
+    [$exit,$out]=$run('setup',$defaults."protected-web\nyes\n",$password,$env);
+    check($exit===0 && str_contains($out,'CX_PROTECTED_WEB=1') && !is_dir($env['CX_DATA']) && !is_dir($root.'/public/attachments'),
+        'protected web storage requires operator enablement');
+    [$exit,$out]=$run('setup',$defaults."protected-web\nyes\n",$password,$env+['CX_PROTECTED_WEB'=>'1']);
+    check($exit===0 && is_dir($root.'/public/attachments'),'explicit public storage creates the protected folder only in the disposable installation');
+    $pdo=new PDO('sqlite:'.$env['CX_DATA'].'/community.sqlite');
+    check($pdo->query("SELECT value FROM settings WHERE name='attachment_store'")->fetchColumn()==='protected-web',
+        'protected storage uses a dedicated alias');
+    $pdo=null;
     [$exit,$out]=$run('install',$defaults."yes\n");
     check($exit===0 && preg_match_all('/generated administrator password now: ([a-f0-9]{32})\b/i',$out,$generated)===1,
         'bare install opens the wizard and prints the generated password once');

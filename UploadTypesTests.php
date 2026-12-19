@@ -113,7 +113,7 @@ function uploadTypesTests(string $dir): void {
             $member->action('reply',$reply+['attachment'=>$txt],422);
             $member->action('reply',$reply+['attachment'=>new CURLFile($site.'/notes.txt','image/gif','pixel.gif')],422);
             $member->action('reply',$reply+['attachment'=>new CURLFile($site.'/test.gif','image/gif','pixel.php.gif')],422);
-            check(!glob($site.'/files/*.blob') && value('SELECT count(*) FROM posts')===1,'disabled or mislabeled files roll back before writing any bytes');
+            check(!glob($site.'/files/monthly_????_??/*.blob') && value('SELECT count(*) FROM posts')===1,'disabled or mislabeled files roll back before writing any bytes');
             $member->action('reply',$reply+['attachment'=>$picture]);
             $pictureId=value("SELECT id FROM files WHERE name='pixel.gif'");
             check(value('SELECT count(*) FROM native_files')===1 && $member->request('?p=file&id='.$pictureId)===$gif,'allowed image and private store');
@@ -131,7 +131,7 @@ function uploadTypesTests(string $dir): void {
             $admin->action('reply',$reply+['attachment'=>$picture],422);
             $member->action('create',$topic+['attachment'=>$txt],422);
             $member->action('reply',['id'=>$topicId,'body'=>'Text only']);
-            check(value('SELECT count(*) FROM posts')===3 && count(glob($site.'/files/*.blob'))===1,'staff also subject to policy and ordinary text still works');
+            check(value('SELECT count(*) FROM posts')===3 && count(glob($site.'/files/monthly_????_??/*.blob'))===1,'staff also subject to policy and ordinary text still works');
             check($member->request($original)===$text && $member->request('?p=file&id='.$pictureId)===$gif,'historical files unaffected by disabled uploads');
             rejects(fn()=>atomic(fn()=>saveAttachment(1,'extra.txt',$text)),'disabled');
             $admin->action('storage',['attachment_store'=>'database']);

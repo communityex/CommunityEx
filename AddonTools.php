@@ -111,7 +111,7 @@ PHP];
         }
         ensure($returns,'The entry file must return its callback map.');
         $report=array_intersect_key($m,array_flip(['id','api','version','minimum','maximum','compatible',
-            'php','extensions','requires','hooks','actions','events','lifecycle','schema','tasks']));
+            'php','extensions','requires','hooks','actions','events','lifecycle','schema','tasks','topicFields']));
         $report['options']=array_keys($m['settings']);
         $report['languages']=array_keys($m['phrases']);
         $report['page']=isset($m['page']);

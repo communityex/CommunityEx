@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/ProtectedStorage.php';
 
 /**
  * CLI and browser installations share the same exclusive lock and publisher.
@@ -103,6 +104,50 @@ final class CommunitySetup {
         });
     }
 
+    // A server operator may register a private folder even before the first
+    // database exists. This does not issue a setup key or authorize a browser.
+    public static function approveFolder(string $alias,string $path): void {
+        ensure(PHP_SAPI==='cli',self::OFF,404);
+        self::locked(true,static function() use($alias,$path): void {
+            approveNativeStorage($alias,$path);
+        });
+    }
+
+    private static function checkStore(string $alias): void {
+        if ($alias==='database') return;
+        if ($alias==='protected-web') {
+            ensure(ProtectedStorage::available(),'Protected web storage is unavailable on this server.');
+            ProtectedStorage::provision();
+            return;
+        }
+        if ($alias===NATIVE_PRIVATE) $root=nativePrivateRoot(true);
+        else {
+            $stores=nativeStores();
+            ensure(nativeAlias($alias) && isset($stores[$alias]),'Choose an attachment folder approved on this server.');
+            $root=nativeRoot($stores[$alias],true);
+        }
+        if ($web=realpath(__DIR__.'/public')) nativeDisjoint($root,$web);
+        // A directory permission flag can differ from effective access. Try a
+        // complete round trip using a new, exclusive file in the chosen store.
+        $error='Check read, write and delete permissions on the selected attachment folder.';
+        $path=$root.'/.cx-check-'.bin2hex(random_bytes(16));
+        $file=@fopen($path,'x+b');
+        ensure($file,$error);
+        try {
+            $probe=random_bytes(32);
+            $ok=@fwrite($file,$probe)===strlen($probe) && @fflush($file) && @rewind($file)
+                && @fread($file,strlen($probe))===$probe;
+        } finally {
+            $opened=fstat($file);
+            fclose($file);
+            clearstatcache(true,$path);
+            $entry=@lstat($path);
+            ensure($opened && $entry && $entry['nlink']===1 && $opened['ino']===$entry['ino']
+                && $opened['dev']===$entry['dev'] && !is_link($path) && @unlink($path),$error);
+        }
+        ensure($ok,$error);
+    }
+
     // A browser-supplied server must never receive the operator's environment
     // password. The operator alone selects the CA file on the host.
     private static function browserDatabase(): array {
@@ -113,7 +158,23 @@ final class CommunitySetup {
         $password=$_POST['db_password']??null;
         ensure(is_string($password) && $password!=='' && strlen($password)<=1024 && !str_contains($password,"\0"),
             'Enter the database password for the selected server.');
+        $mode=field('db_mode',8,false);
+        ensure(in_array($mode,['','existing','create'],true),'Choose how to prepare the database.');
+        $creator=[];
+        if ($mode==='create') {
+            $who=field('db_creator',32,false);
+            $secret=$_POST['db_creator_password']??'';
+            ensure(is_string($secret) && strlen($secret)<=1024 && ($who==='')===($secret===''),
+                'Supply both creator fields or leave both blank.');
+            if ($who!=='') {
+                ensure(($_SERVER['HTTPS']??'')==='on' || ($_SERVER['HTTPS']??'')==='1'
+                    || in_array($_SERVER['REMOTE_ADDR']??'',['127.0.0.1','::1'],true),
+                    'Use HTTPS or a local connection for server credentials.');
+            }
+            if ($who!=='') $creator=['user'=>$who,'password'=>$secret];
+        }
         return [
+            'create'=>$mode==='create','creator'=>$creator,
             'driver'=>$driver,'host'=>field('db_host',253),'port'=>$port===''?($driver==='pgsql'?'5432':'3306'):$port,
             'name'=>field('db_name',64),'user'=>field('db_user',32),'password'=>$password,
             'ca'=>(string)getenv('CX_DB_CA')
@@ -121,7 +182,7 @@ final class CommunitySetup {
     }
 
     private static function publish(string $email,string $name,string $title,#[SensitiveParameter] string $password,
-        #[SensitiveParameter] array $config): array {
+        #[SensitiveParameter] array $config,string $store): array {
         global $db;
         ensure(!isset($db),'Setup requires a new database connection.',409);
         $title=trim($title);
@@ -131,8 +192,9 @@ final class CommunitySetup {
         ensure($title!=='' && mb_check_encoding($title,'UTF-8') && mb_strlen($title)<=60 && !preg_match('/[\x00-\x1f\x7f]/',$title),
             'Use 1 to 60 characters for the site name.');
         $hash=passwordFor($password);
+        self::checkStore($store);
         $owner=null;
-        DatabaseConfig::install($config,static function(PDO $connection) use($title,$name,$email,$hash,&$owner): void {
+        DatabaseConfig::install($config,static function(PDO $connection) use($title,$name,$email,$hash,$store,&$owner): void {
             global $db;
             // The database publisher controls the transaction. Release our
             // reference before the publisher closes and moves a SQLite file.
@@ -141,6 +203,7 @@ final class CommunitySetup {
                 configure('title',$title);
                 configure('intro','Ask questions, share ideas and meet other members.');
                 configure('registration','closed');
+                selectNativeStorage($store);
                 $id=add('users',['name'=>$name,'email'=>$email,'password'=>$hash,'role'=>'admin','joined'=>time()]);
                 verifyDatabase();
                 $owner=one('SELECT id,version FROM users WHERE id=?',[$id]);
@@ -153,9 +216,19 @@ final class CommunitySetup {
     }
 
     public static function cli(string $email,string $name,string $title,#[SensitiveParameter] string $password,
-        #[SensitiveParameter] ?array $config=null): void {
+        #[SensitiveParameter] ?array $config=null,string $store='database'): void {
         ensure(PHP_SAPI==='cli',self::OFF,404);
-        self::locked(true,static fn($root,$file)=>self::publish($email,$name,$title,$password,$config??DatabaseConfig::defaults()));
+        self::locked(true,static function() use($email,$name,$title,$password,$config,$store): void {
+            // Only a trusted CLI caller may supply a filesystem path. Persist
+            // the server mapping separately and keep just its alias in SQL.
+            if ($store!==NATIVE_PRIVATE && $store!=='database' && $store!=='protected-web' && !nativeAlias($store)) {
+                $stores=nativeStores();
+                $alias=isset($stores['posts'])?'posts-'.bin2hex(random_bytes(6)):'posts';
+                approveNativeStorage($alias,$store);
+                $store=$alias;
+            }
+            self::publish($email,$name,$title,$password,$config??DatabaseConfig::defaults(),$store);
+        });
     }
 
     // An accepted key is consumed immediately. The owner form belongs only to
@@ -189,7 +262,8 @@ final class CommunitySetup {
         try {
             $password=secretField('password');
             ensure(hash_equals($password,secretField('confirm')),'The passwords do not match.');
-            $owner=self::publish(field('email',254),field('name',40),field('title',60),$password,self::browserDatabase());
+            $store=array_key_exists('attachment_store',$_POST)?field('attachment_store',32):NATIVE_PRIVATE;
+            $owner=self::publish(field('email',254),field('name',40),field('title',60),$password,self::browserDatabase(),$store);
         } catch (Problem $e) {
             if ($e->getCode()!==422) throw $e;
             http_response_code(422);
@@ -229,8 +303,8 @@ final class CommunitySetup {
         ?><!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?=esc($heading)?> · CommunityEx</title>
-<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=6">
-<?php if ($step===2): ?><script src="app.js?v=7" defer></script><?php endif;?></head>
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=10">
+<?php if ($step===2): ?><script src="app.js?v=9" defer></script><?php endif;?></head>
 <body><header><div class="wrap narrow row mast"><div class="brand"><img src="mark.svg" width="35" height="35" alt="">Community<span>Ex</span></div></div></header>
 <main class="wrap narrow stack">
 <section class="hero"><div><h1><?=esc($heading)?></h1><p>Installation · Step <?=$step?> of 3</p></div></section>
@@ -260,17 +334,49 @@ final class CommunitySetup {
 <?php endforeach;?></select></label>
 <small data-for="sqlite">SQLite stores this forum in a private file on your server. No database server or credentials are needed.</small>
 <div class="stack" data-for="mysql mariadb pgsql">
-<small>Prepare a dedicated empty database and a user with access to it. For remote servers, configure the trusted CA file in <code>CX_DB_CA</code> on the web host.</small>
+<small>Use a dedicated forum login with access to the chosen database. For remote servers, configure the trusted CA file in <code>CX_DB_CA</code> on the web host.</small>
 <div class="tools">
 <label class="grow">Host<input name="db_host" value="127.0.0.1" maxlength="253" autocomplete="off" spellcheck="false"></label>
 <label>Port (optional)<input name="db_port" placeholder="Default" maxlength="5" inputmode="numeric" autocomplete="off"></label>
 </div>
 <small>The default port is 3306 for MySQL and MariaDB or 5432 for PostgreSQL.</small>
 <label>Database name<input name="db_name" maxlength="64" autocomplete="off" spellcheck="false"></label>
-<label>Database user<input name="db_user" maxlength="32" autocomplete="off" spellcheck="false"></label>
-<label>Database password<input type="password" name="db_password" maxlength="1024" autocomplete="off"></label>
+<label>Forum database user<input name="db_user" maxlength="32" autocomplete="off" spellcheck="false"></label>
+<label>Forum database password<input type="password" name="db_password" maxlength="1024" autocomplete="off"></label>
+<label>Database setup<select name="db_mode" data-db-mode>
+<option value="existing">Use an existing empty database</option>
+<option value="create"<?=($_POST['db_mode']??'')==='create'?' selected':''?>>Create a new database</option>
+</select></label>
+<div class="stack" data-db-creator>
+<small>Creation stops if this name is in use. Set up the forum login first. On MySQL or MariaDB grant it access to this database name. PostgreSQL assigns ownership to the forum login.</small>
+<h3>One-time database server login</h3>
+<p>Leave these blank if the forum login can create this database. Setup uses these credentials once on the server above. Only the forum login is saved.</p>
+<label>Server administrator (root, postgres or delegated user)<input name="db_creator" placeholder="root or postgres" maxlength="32" autocomplete="off" spellcheck="false"></label>
+<label>Server administrator password<input type="password" name="db_creator_password" maxlength="1024" autocomplete="off"></label>
+</div>
 <small>Keep the database connection settings in the private data directory outside the web root.</small>
 </div>
+<h2>Post attachments</h2>
+<?php
+$choices=[NATIVE_PRIVATE=>'Private files · CX_DATA/attachments (default)','database'=>'Database'];
+foreach (nativeStores() as $alias=>$path) {
+    if ($alias!=='protected-web') $choices[$alias]='Private folder · '.$alias;
+}
+$protected=ProtectedStorage::available();
+if ($protected) $choices['protected-web']='Protected web folder · protected-web';
+$chosen=$_POST['attachment_store']??NATIVE_PRIVATE;
+if (!is_string($chosen) || !isset($choices[$chosen])) $chosen=NATIVE_PRIVATE;
+?>
+<label>New post attachments<select name="attachment_store" required><?=options($choices,$chosen)?></select></label>
+<small>By default, new attachments go into monthly folders under <code>CX_DATA/attachments</code>.
+Keep this directory outside the web root and include it in your backups. Files are stored unencrypted.</small>
+<small>To use a custom folder, run <code>php console.php native-storage ALIAS "PATH"</code> on the server with the same <code>CX_DATA</code>,
+or set <code>CX_ATTACHMENT_DIR</code> for the web server to enable the <code>local</code> alias. Reload this step to see new choices.
+Keep custom folders outside the application, web root, data and imported media folders. Back up files separately.</small>
+<?php if ($protected):?><small>Protected-web stores files unencrypted. Back up <code>public/attachments</code> and private data together.
+Verify that the web server denies direct access to attachments.</small>
+<?php else:?><small>To enable protected-web, first verify that your server or local router denies direct access to
+<code>/attachments</code>, then set <code>CX_PROTECTED_WEB=1</code> for PHP.</small><?php endif;?>
 <h2>Community owner</h2>
 <?=input('title','Site name','','text',60)?>
 <?=input('name','Owner display name','','text',40)?>
@@ -289,8 +395,8 @@ function issueSetupKey(): string {
     return CommunitySetup::issue();
 }
 function createDatabaseForSetup(string $email,string $name,string $title,#[SensitiveParameter] string $password,
-    #[SensitiveParameter] ?array $config=null): void {
-    CommunitySetup::cli($email,$name,$title,$password,$config);
+    #[SensitiveParameter] ?array $config=null,string $store='database'): void {
+    CommunitySetup::cli($email,$name,$title,$password,$config,$store);
 }
 function setupWeb(): never {
     CommunitySetup::web();

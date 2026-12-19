@@ -1,10 +1,14 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/ProtectedStorage.php';
 require_once __DIR__.'/StorageBudgets.php';
 require_once __DIR__.'/Storage.php';
 require_once __DIR__.'/UploadTypes.php';
 
 const NATIVE_LIMIT=5*1024*1024;
+// The prefix is outside the operator alias alphabet. Existing alias mappings
+// (including one named "private") therefore keep their original meaning.
+const NATIVE_PRIVATE='@private';
 
 function nativeAlias(string $alias): bool {
     return (bool)preg_match('/^[a-z][a-z0-9_-]{0,31}$/D',$alias) && $alias!=='database';
@@ -17,7 +21,7 @@ function nativeStores(): array {
         $stores=is_string($raw)?json_decode($raw,true,8):null;
         ensure(is_array($stores),'Cannot read the approved attachment folders.',503);
         foreach ($stores as $key=>$path) {
-            ensure(is_string($key) && nativeAlias($key) && $key!=='local' && is_string($path) && $path!=='',
+            ensure(is_string($key) && nativeAlias($key) && !in_array($key,['local','protected-web'],true) && is_string($path) && $path!=='',
                 'Invalid attachment folder configuration.',503);
         }
     }
@@ -38,6 +42,31 @@ function nativeDisjoint(string $a,string $b): void {
 function ensureNativeSeparation(string $path): void {
     foreach (nativeStores() as $dir) nativeDisjoint($path,@realpath($dir)?:$dir);
 }
+function nativeMediaSeparation(string $path): void {
+    foreach (array_keys(STORAGE) as $kind) {
+        foreach (storageChoices($kind) as $folder) {
+            nativeDisjoint($path,$folder);
+            if ($resolved=@realpath($folder)) nativeDisjoint($path,$resolved);
+        }
+    }
+}
+function nativePrivateRoot(bool $provision=false): string {
+    // Re-resolve the fixed directory on every operation. Never recreate a
+    // missing volume on upload or accept a path from a settings row.
+    $error='Check the attachments folder in the private data directory.';
+    clearstatcache(true);
+    $data=realpath(dataDir());
+    ensure($data && is_dir($data) && $data!==dirname($data) && !is_link(rtrim(dataDir(),'/\\')),$error,503);
+    nativeDisjoint($data,realpath(__DIR__.'/public')?:__DIR__.'/public');
+    $root=$data.DIRECTORY_SEPARATOR.'attachments';
+    nativeMediaSeparation($root);
+    ensureNativeSeparation($root);
+    ensure(!is_link($root),$error,503);
+    if ($provision && !is_dir($root)) ensure(@mkdir($root,0700) || is_dir($root),$error,503);
+    clearstatcache(true);
+    ensure(is_dir($root) && !is_link($root) && realpath($root)===$root,$error,503);
+    return $root;
+}
 function nativeRoot(string $path,bool $writing=false): string {
     // A root is selected by the operator. No HTTP value or backup row can provide a path.
     ensure($path!=='' && !str_contains($path,"\0") && !str_contains($path,'://'),'Invalid attachment folder.');
@@ -46,12 +75,7 @@ function nativeRoot(string $path,bool $writing=false): string {
     ensure($real && is_dir($real) && $real!==dirname($real) && !is_link($path) && nativePathKey($path)===nativePathKey($real),
         'Use an existing absolute private folder without links or traversal.');
     foreach ([__DIR__,dataDir()] as $folder) nativeDisjoint($real,realpath($folder)?:$folder);
-    foreach (array_keys(STORAGE) as $kind) {
-        foreach (storageChoices($kind) as $folder) {
-            nativeDisjoint($real,$folder);
-            if ($resolved=@realpath($folder)) nativeDisjoint($real,$resolved);
-        }
-    }
+    nativeMediaSeparation($real);
     // Windows can permit creating a file even when its directory fails is_writable().
     // Exclusive creation at upload time is the final access check on all platforms.
     if ($writing && PHP_OS_FAMILY!=='Windows') ensure(is_writable($real),'The approved attachment folder is unavailable for writes.',503);
@@ -59,7 +83,7 @@ function nativeRoot(string $path,bool $writing=false): string {
 }
 function approveNativeStorage(string $alias,string $path): void {
     ensure(PHP_SAPI==='cli','Only the server operator can approve attachment folders.',403);
-    ensure(nativeAlias($alias) && $alias!=='local','Use a new short lowercase alias other than database or local.');
+    ensure(nativeAlias($alias) && !in_array($alias,['local','protected-web'],true),'Use a new short lowercase alias other than database or local.');
     $root=nativeRoot($path,true);
     $file=dataDir().'/native-storage.json';
     $lock=@fopen($file.'.lock','cb');
@@ -92,15 +116,18 @@ function nativeStorageControls(): string {
     global $admin;
     ensure($admin,'Administrator access required.',403);
     $current=setting('attachment_store','database');
-    $choices=['database'=>'Database (default)'];
+    $choices=[NATIVE_PRIVATE=>'Private files · CX_DATA/attachments (default for new sites)','database'=>'Database'];
     foreach (nativeStores() as $alias=>$path) $choices[$alias]=$alias.' · '.$path;
+    if (ProtectedStorage::ready()) $choices['protected-web']='Protected web folder · public/attachments';
     if (!isset($choices[$current])) $choices[$current]=$current.' · unavailable';
     return '<label>New post attachments<select name="attachment_store">'.options($choices,$current).'</select></label>'
         .'<small>Only new uploads use this location. Keep previous folders available and back them up separately. '
         .'Approve a private folder on the server with <code>php console.php native-storage ALIAS "PATH"</code>.</small>';
 }
 function selectNativeStorage(string $alias): void {
-    if ($alias!=='database') {
+    if ($alias===NATIVE_PRIVATE) nativePrivateRoot(true);
+    elseif ($alias===ProtectedStorage::ALIAS) ProtectedStorage::root(true);
+    elseif ($alias!=='database') {
         $stores=nativeStores();
         ensure(nativeAlias($alias) && isset($stores[$alias]),'Choose a folder approved on this server.');
         nativeRoot($stores[$alias],true);
@@ -160,6 +187,21 @@ function nativeDisplayName(string $name): string {
     if ($stem==='' || preg_match('/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iD',$stem)) $stem='attachment';
     return $stem.'.'.$ext;
 }
+// Dates come from the upload token, never from a URL or the post's edit date.
+// Old flat stores stay readable and never need to be moved during an upgrade.
+function nativeMonth(string $root,string $token,bool $write=false): string {
+    $stamp=substr($token,0,6);
+    if (!preg_match('/^[0-9]{4}(?:0[1-9]|1[0-2])$/D',$stamp)) {
+        ensure(!$write,'Invalid attachment date.',503);
+        return $root;
+    }
+    $dir=$root.DIRECTORY_SEPARATOR.'monthly_'.substr($stamp,0,4).'_'.substr($stamp,4,2);
+    clearstatcache(true,$dir);
+    if (!$write && !file_exists($dir) && !is_link($dir)) return $root;
+    if ($write && !is_dir($dir)) ensure(@mkdir($dir,0700) || is_dir($dir),'Cannot create the attachment month.',503);
+    ensure(!is_link($dir) && is_dir($dir) && realpath($dir)===$dir,'Invalid attachment month.',503);
+    return $dir;
+}
 function saveAttachment(int $post,string $name,string $bytes,?string $uploadPath=null): int {
     global $db;
     ensure($db->inTransaction(),'Save attachments within the post transaction.',500);
@@ -172,10 +214,15 @@ function saveAttachment(int $post,string $name,string $bytes,?string $uploadPath
     chargePostUpload($post,$length,$bytes);
     $alias=setting('attachment_store','database');
     if ($alias==='database') return putFile($post,$name,$bytes);
-    $stores=nativeStores();
-    ensure(isset($stores[$alias]),'The selected attachment folder is unavailable.',503);
-    $root=nativeRoot($stores[$alias],true);
-    $token=bin2hex(random_bytes(32));
+    if ($alias===NATIVE_PRIVATE) $root=nativePrivateRoot();
+    elseif ($alias===ProtectedStorage::ALIAS) $root=ProtectedStorage::root(true);
+    else {
+        $stores=nativeStores();
+        ensure(isset($stores[$alias]),'The selected attachment folder is unavailable.',503);
+        $root=nativeRoot($stores[$alias],true);
+    }
+    $token=gmdate('Ym').bin2hex(random_bytes(29));
+    $root=nativeMonth($root,$token,true);
     $path=$root.DIRECTORY_SEPARATOR.'cx-'.$token.'.blob';
     $hash=hash('sha256',$bytes);
     // The browser filename is display metadata only. Exclusive creation protects existing files.
@@ -204,12 +251,22 @@ function nativeFileRecord(int $file): ?array {
         WHERE n.file=? AND f.post IS NOT NULL AND f.digest IS NULL',[$file]);
 }
 function nativeInspect(array $record,bool $verify=true): array {
-    if (!preg_match('/^[0-9a-f]{64}$/D',$record['token']) || !nativeAlias($record['store'])
+    $private=$record['store']===NATIVE_PRIVATE;
+    if (!preg_match('/^[0-9a-f]{64}$/D',$record['token']) || (!$private && !nativeAlias($record['store']))
         || $record['bytes']<=0 || $record['bytes']>NATIVE_LIMIT) return ['invalid metadata',null];
     try {
-        $paths=nativeStores();
-        if (!isset($paths[$record['store']])) return ['unapproved',null];
-        $root=nativeRoot($paths[$record['store']]);
+        $web=$record['store']===ProtectedStorage::ALIAS;
+        if ($private) $base=nativePrivateRoot();
+        elseif ($web) $base=ProtectedStorage::root();
+        else {
+            $paths=nativeStores();
+            if (!isset($paths[$record['store']])) return ['unapproved',null];
+            $base=nativeRoot($paths[$record['store']]);
+        }
+        $root=nativeMonth($base,$record['token']);
+        if ($web || $private) {
+            if ($root===$base) return ['missing',null];
+        } elseif ($root!==$base && !file_exists($root.DIRECTORY_SEPARATOR.'cx-'.$record['token'].'.blob')) $root=$base;
     } catch (Problem|JsonException) {return ['unavailable',null];}
     $path=$root.DIRECTORY_SEPARATOR.'cx-'.$record['token'].'.blob';
     $st=@lstat($path);

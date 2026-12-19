@@ -76,6 +76,38 @@ final class DatabaseConfig {
         return new MysqlConnection($c);
     }
 
+    // A separate creator login lives only during setup. Tables and later
+    // requests use the dedicated site login, including on the first install.
+    private static function createDestination(#[SensitiveParameter] array $site,
+        #[SensitiveParameter] array $creator): void {
+        $pg=$site['driver']==='pgsql';
+        $name=$site['name'];
+        ensure(!in_array(strtolower($name),['template0','template1','postgres','mysql','information_schema','performance_schema','sys'],true),
+            'Choose a new forum database name.');
+        ensure(!in_array(strtolower($site['user']),['root','postgres'],true),'Use a dedicated application login for the forum.');
+        $connection=$site;
+        $connection['name']=$pg?'postgres':'information_schema';
+        if ($creator) {
+            $connection['user']=$creator['user']??null;
+            $connection['password']=$creator['password']??null;
+            ensure(is_string($connection['user']) && strcasecmp($site['user'],$connection['user'])!==0,
+                'Enter a separate creator login or leave both creator fields blank.');
+        }
+        $server=self::server(self::validate($connection));
+        // Only validated identifiers enter DDL. CREATE without IF NOT EXISTS
+        // makes a name collision a hard stop, even for an empty database.
+        $sql=$pg?'CREATE DATABASE "'.$name.'" OWNER "'.$site['user'].'" TEMPLATE template0 ENCODING \'UTF8\''
+            :'CREATE DATABASE "'.$name.'" CHARACTER SET utf8mb4 COLLATE utf8mb4_bin';
+        try {
+            $server->exec($sql);
+        } catch (PDOException $e) {
+            if ($e->getCode()==='42P04' || (int)($e->errorInfo[1]??0)===1007) {
+                throw new Problem('That database already exists. Select a different name or choose an existing empty database.');
+            }
+            throw new Problem('Cannot create the database. Verify creation privileges and the forum account on this server.');
+        }
+    }
+
     public static function matches(string $root): bool {
         $private=self::read($root);
         return hash_equals($private['site'],(string)value('SELECT site FROM cx_install WHERE id=1'));
@@ -117,7 +149,12 @@ final class DatabaseConfig {
                 chatInstall($db);
                 $db->exec('BEGIN IMMEDIATE');
             } else {
+                $create=$config['create']??false;
+                $creator=$config['creator']??[];
+                // validate() returns only whitelisted runtime settings.
                 $config=self::validate($config);
+                if ($create===true) self::createDestination($config,$creator);
+                unset($creator);
                 $db=self::server($config);
                 $config['site']=bin2hex(random_bytes(16));
                 self::initialize($db,$config['site']);

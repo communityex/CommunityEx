@@ -128,7 +128,7 @@ function storageBudgetTests(string $dir): void {
             check(storageBudget()['used']===STORAGE_MIB && $memberUsed(3)===STORAGE_MIB,'reused object counts once in total and once for each uploader');
             $owner->action('storage',['attachment_store'=>'local']);
             $owner->action('reply',$reply,422);
-            check(!glob($site.'/vault/cx-*.blob') && !$memberUsed(1),'folder copy is refused before writing and staff have no bypass');
+            check(!glob($site.'/vault/monthly_????_??/cx-*.blob') && !$memberUsed(1),'folder copy is refused before writing and staff have no bypass');
             if ($gd) $member->action('gallery-upload',$photo,422);
             $owner->action($action,['daily_mib'=>'1','total_mib'=>'0']);
             if ($gd) $member->action('gallery-upload',$photo,429);

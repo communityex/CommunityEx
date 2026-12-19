@@ -63,6 +63,30 @@ final class PostApprovals {
         }
     }
 
+    // A reviewer must see everything that approval would publish, including
+    // fields reserved for another group. Never run package PHP for review.
+    private static function topicDetails(int $topic): ?array {
+        $stored=rows('SELECT name,value FROM settings WHERE name LIKE ? ORDER BY name',["at:%:%:$topic"]);
+        if (!$stored) return [];
+        if (!class_exists(AddonCatalog::class,false)) return null;
+        try {$packages=AddonCatalog::active(true,true);}
+        catch (Problem) {return null;}
+        $details=[];
+        foreach ($stored as $row) {
+            [, $id,$field]=explode(':',$row['name']);
+            $spec=$packages[$id]['topicFields'][$field]??null;
+            // A paused or changed package must not publish an unseen value
+            // when it is enabled again after the topic has been approved.
+            if (!$spec) return null;
+            $raw=$row['value'];
+            $text=$spec['type']==='choice'?($spec['items'][$raw]??null):$raw;
+            if ($text===null) return null;
+            $details[]=['label'=>$packages[$id]['name'].' · '.$spec['label'],'text'=>$text,
+                'key'=>$row['name'],'value'=>$raw,'revision'=>$packages[$id]['state']['revision']];
+        }
+        return $details;
+    }
+
     // Include every submitted field and the visibility of attachments. Changes
     // to view counts or other readers' activity do not invalidate a review.
     private static function item(int $id): ?array {
@@ -75,9 +99,10 @@ final class PostApprovals {
         $poll=$opening?one('SELECT questions,state,revision FROM topic_polls WHERE topic=?',[$topic['id']]):null;
         $files=rows('SELECT f.id,f.name,f.digest,f.bytes,m.hidden,m.revision FROM files f
             LEFT JOIN post_image_moderation m ON m.file=f.id WHERE f.post=? ORDER BY f.id',[$id]);
-        $revision=hash_hmac('sha256',json_encode([$post,$topic,$board['access'],$poll,$files],JSON_THROW_ON_ERROR),
+        $details=$opening?self::topicDetails($topic['id']):[];
+        $revision=hash_hmac('sha256',json_encode([$post,$topic,$board['access'],$poll,$files,$details],JSON_THROW_ON_ERROR),
             $_SESSION['post_review_key']);
-        return compact('post','topic','board','opening','poll','files','revision');
+        return compact('post','topic','board','opening','poll','files','details','revision');
     }
 
     public static function decide(int $id,bool $approve): string {
@@ -90,6 +115,7 @@ final class PostApprovals {
         $t=$review['topic'];
         $topic=$t['id'];
         $opening=$review['opening'];
+        ensure(!$approve || $review['details']!==null,'Restore the topic field definitions before approval.',409);
         $edit=$p['edited']!==null;
         if ($opening) {
             ensure(!$edit && !value('SELECT 1 FROM posts WHERE topic=? AND id<>? LIMIT 1',[$topic,$id]),
@@ -139,6 +165,9 @@ final class PostApprovals {
                 '<a href="?p=jump&amp;id='.$id.'"><b>'.esc($t['title']).'</b> · #'.$id.'</a></div>'.
                 '<small>'.esc($item['board']['name']).' · Original author '.esc($author?:($p['guest']?:'Guest')).' · '.ago($p['edited']??$p['created']).'</small>';
             if ($item['opening'] && $t['tags']!=='') echo '<p>Tags · '.esc($t['tags']).'</p>';
+            if ($item['details']===null) echo '<p class="notice">Some topic fields cannot be reviewed. Restore the add-on and its field definitions before approval, or decline this submission.</p>';
+            else foreach ($item['details'] as $detail)
+                echo '<p><strong>'.esc($detail['label']).'</strong> · '.esc($detail['text']).'</p>';
             // Escape the source so pending links and embeds stay inactive here.
             echo '<div class="body">'.nl2br(esc($p['body'])).'</div>';
             if ($item['poll']) {
@@ -150,7 +179,9 @@ final class PostApprovals {
             }
             if ($item['files']) attachments('post',$id);
             echo '<div class="tools">';
-            foreach (['approve-post'=>'Approve','decline-post'=>'Decline'] as $action=>$text)
+            $actions=['approve-post'=>'Approve','decline-post'=>'Decline'];
+            if ($item['details']===null) unset($actions['approve-post']);
+            foreach ($actions as $action=>$text)
                 echo form($action,$id,'inline').'<input type="hidden" name="revision" value="'.$item['revision'].'">'.
                     '<button class="'.($action==='approve-post'?'primary':'soft').'">'.$text.'</button></form>';
             echo '</div></article>';

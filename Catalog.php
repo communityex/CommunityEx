@@ -11,10 +11,10 @@ function attachmentGroups(string $kind,array $ids): array {
     $hidden=$kind==='post' && !$staff?' AND COALESCE(pm.hidden,0)=0':'';
     $slots=implode(',',array_fill(0,count($ids),'?'));
     $groups=[];
-    foreach (rows("SELECT f.$kind AS owner_id,f.id,f.name,f.post,f.bytes,f.digest,m.state,m.root,m.relative_path,m.expected,m.sha256,s.actual,
+    foreach (rows("SELECT f.$kind AS owner_id,f.id,f.name,f.post,f.bytes,f.digest,m.state,m.root,m.relative_path,m.expected,m.sha256,s.actual,nf.store AS native_store,
         COALESCE(pm.hidden,0) AS image_hidden,COALESCE(pm.revision,0) AS image_revision
         FROM files f LEFT JOIN media m ON m.file=f.id LEFT JOIN media_sizes s ON s.file=f.id
-        LEFT JOIN post_image_moderation pm ON pm.file=f.id WHERE f.$kind IN ($slots) $hidden ORDER BY f.id",$ids) as $file) {
+        LEFT JOIN native_files nf ON nf.file=f.id LEFT JOIN post_image_moderation pm ON pm.file=f.id WHERE f.$kind IN ($slots) $hidden ORDER BY f.id",$ids) as $file) {
         $groups[$file['owner_id']][]=$file;
     }
     return $groups;
@@ -28,6 +28,7 @@ function renderAttachmentList(string $kind,array $files): void {
     echo '<div class="filelist">';
     foreach ($files as $f) {
         $image=$kind==='post' && postImageType($f['name']);
+        $protected=ProtectedStorage::keyed($f['native_store']??null);
         if ($f['image_hidden']) {
             if ($staff) echo '<a class="btn soft" href="?p=post-images&amp;id='.$f['id'].'">'.cxHtml('Review hidden image').'</a>';
             continue;
@@ -38,12 +39,12 @@ function renderAttachmentList(string $kind,array $files): void {
         $unit=match(true){$size>=1073741824=>3,$size>=1048576=>2,$size>=1024=>1,default=>0};
         $label=number_format($size/(1024**$unit),$unit?1:0).' '.['B','KiB','MiB','GiB'][$unit];
         if ($ok && $size<=GALLERY_IMPORT_LIMIT && $f['root']!=='downloads' && postImageType($f['name']) && (!$image || galleryGdReady())) {
-            $url='?p=preview&amp;id='.$f['id'];
+            $url='?p=preview&amp;id='.$f['id'].($protected?ProtectedStorage::link($f['id'],'preview'):'');
             echo '<a class="thumbnail" href="'.$url.'" target="_blank" rel="noopener"><img loading="lazy" decoding="async" alt="'.esc($f['name']).'" src="'.$url.($image?'&amp;size=thumb':'').'"></a>';
         }
         $body=icon('file',16).'<span>'.esc($f['name']).'</span><small>'.($ok?$label:cxHtml('Unavailable')).'</small>';
         if ($ok && $f['root']==='downloads') echo '<a class="btn primary" href="?p=file&amp;id='.$f['id'].'">'.cxHtml('Download').' '.$body.'</a>';
-        elseif ($ok) echo '<a class="btn soft" href="?p=file&amp;id='.$f['id'].'">'.$body.'</a>';
+        elseif ($ok) echo '<a class="btn soft" href="?p=file&amp;id='.$f['id'].($protected?ProtectedStorage::link($f['id'],'file'):'').'">'.$body.'</a>';
         else echo '<span class="btn unavailable">'.$body.'</span>';
         if ($image && $staff) echo postImageControl($f,'post');
     }
@@ -70,6 +71,8 @@ function catalogPage(int $id): void {
             if (($_SERVER['REQUEST_METHOD']??'')==='GET') markDownloadSeen($d);
         }
         titleBar($d['title'],$tools.downloadFollowingLink($collections));
+        if (!$d['hidden'] && !$d['paid']) echo addonRender('download.top',['download'=>
+            array_intersect_key($d,array_flip(['id','title','collection','author','updated','hits']))]);
         echo '<article class="card pad"><div class="muted">'.personLink($d).' · '.cxHtml('Updated').' '.ago($d['updated']).' · '.number_format($d['hits']).' '.cxHtml('downloads').'</div>';
         if ($d['hidden'] || $d['paid']) echo '<p class="notice">'.cxHtml('Restricted listing. Review access before publishing.').'</p>';
         if ($d['version']) echo '<p class="badge">'.cxHtml('Version').' '.esc($d['version']).'</p>';

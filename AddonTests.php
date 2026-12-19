@@ -2,7 +2,7 @@
 declare(strict_types=1);
 if (PHP_SAPI!=='cli') {http_response_code(404);exit;}
 
-// Standalone developer test. Execute only copies of the six distributed
+// Standalone developer test. Execute only copies of the seven distributed
 // packages and synthetic fixtures in a fresh private directory.
 require_once __DIR__.'/Database.php';
 require_once __DIR__.'/Actions.php';
@@ -79,9 +79,10 @@ try {
     putenv('CX_ADDONS_OFF');
     putenv('CX_AUDIT_KEY');
     ini_set('error_log',$dir.'/test.log');
+    copy(__DIR__.'/AddonFields.php',$dir.'/AddonFields.php');
     copy(__DIR__.'/Addons.php',$dir.'/Addons.php');
     require $dir.'/Addons.php';
-    $names=['notice-board','open-questions','reading-time','event-clock','community-goal','community-pulse'];
+    $names=['notice-board','open-questions','reading-time','event-clock','community-goal','community-pulse','support-details'];
     foreach ($names as $id) {
         mkdir($dir.'/addons/'.$id,0700);
         foreach (['addon.json','addon.php'] as $name) {
@@ -95,11 +96,11 @@ try {
     add('teams',['name'=>'Early readers']);
     add('membership',['user'=>2,'team'=>1]);
     loginAs(1);
-    check(count(AddonCatalog::discover())===6,'six bundled add-ons');
+    check(count(AddonCatalog::discover())===7,'seven bundled add-ons');
     check(!AddonCatalog::registry() && addonRender('home.top')==='','opt-in packages');
     $initial=panel();
-    check(str_contains($initial,'0 installed') && substr_count($initial,'value="addon-install"')===6,'installer list');
-    check(substr_count($initial,'value="test-csrf"')===7,'administration forms use session token');
+    check(str_contains($initial,'0 installed') && substr_count($initial,'value="addon-install"')===7,'installer list');
+    check(substr_count($initial,'value="test-csrf"')===8,'administration forms use session token');
     foreach ([0,2,3,4] as $actor) {
         loginAs($actor);
         denied(fn()=>panel(),403);
@@ -119,7 +120,7 @@ try {
         check(isset(AddonCatalog::active()[$id]),'activation '.$id);
         denied(fn()=>manage($id,'uninstall',['confirm'=>$id]),409);
     }
-    check(str_contains(panel(),'6 installed · 6 enabled'),'status counts');
+    check(str_contains(panel(),'7 installed · 7 enabled'),'status counts');
     check(str_contains(panel(),'name="opt-speed"') && str_contains(panel(),'name="opt-when"'),'typed settings form');
     check(str_contains(addonRender('home.top'),'Welcome to our community'),'notice');
     check(addonRender('topic.top',['topic'=>[]])==='','notice placement');

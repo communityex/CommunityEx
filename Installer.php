@@ -89,6 +89,26 @@ function installerDatabase(): array {
         ensure(preg_match('/^[A-Za-z0-9_.-]{1,32}$/D',$v),'Use 1 to 32 letters, numbers, dots, underscores or hyphens.');
         return $v;
     });
+    $config['create']=installerPrompt('Create a new database? Existing databases will never be replaced (yes/no)','no',
+        static function(string $answer): string {
+            ensure(in_array(strtolower($answer),['yes','no'],true),'Enter yes or no.');
+            return strtolower($answer);
+        })==='yes';
+    if ($config['create']) {
+        echo "The forum login must already exist. Grant it access to this database name.\n",
+             "For a one-time creator login, set CX_DB_CREATOR and CX_DB_CREATOR_PASSWORD in this process environment.\n";
+        $creator=installerPrompt('Database server login (root, postgres or delegated user, or type same for the forum login)',
+            (string)(getenv('CX_DB_CREATOR')?:($pg?'postgres':'root')),static function(string $v):string {
+                ensure(preg_match('/^[A-Za-z0-9_.-]{1,32}$/D',$v),'Enter a database server login.');
+                return $v;
+            });
+        if ($creator==='same') $creator='';
+        // No echoed password prompt. A private process variable works on both
+        // Windows and Unix, and never becomes part of the command arguments.
+        $secret=$creator===''?'':(string)getenv('CX_DB_CREATOR_PASSWORD');
+        ensure(($creator==='')===($secret===''),'Set CX_DB_CREATOR_PASSWORD privately before setup, or use the browser installer.');
+        if ($creator!=='') $config['creator']=['user'=>$creator,'password'=>$secret];
+    }
     // Never echo the database password or accept it on a command line.
     ensure($config['password']!=='','Set CX_DB_PASSWORD in your terminal environment and restart setup.');
     return $config;
@@ -124,13 +144,52 @@ function installerWizard(): void {
     $config=installerDatabase();
     $engine=['mysql'=>'MySQL','mariadb'=>'MariaDB','pgsql'=>'PostgreSQL','sqlite'=>'SQLite'][$config['driver']];
     $summary=$config['driver']==='sqlite'?'Private local file':$config['name'].' on '.$config['host'].' port '.$config['port'].' as '.$config['user'];
+    if ($config['create']??false) $summary.=' (create new database)';
     $password=getenv('CX_PASSWORD')?'Use CX_PASSWORD from the environment':'Generate a password and display it once';
     echo "\nReview your installation\n",
         "  Site           $title\n  Administrator  $owner <$email>\n  Password       $password\n",
         "  Registration   Closed\n  Private data   $dir\n  Web root       ".__DIR__."/public\n",
-        "  Database       $engine · $summary\n",
+        "  Database       $engine · $summary\n  Attachments    Private files · $dir/attachments (default)\n",
+        "Attachments use monthly folders and are stored unencrypted. Back up the private data directory.\n",
         "Setup will create the forum tables and refresh the public web files.\n";
-    $answer=installerPrompt('Install now? Enter yes to continue','no',static fn(string $v): string=>strtolower($v));
+    $store=NATIVE_PRIVATE;
+    $webOption=ProtectedStorage::available();
+    if ($webOption) echo "The protected-web option stores files unencrypted in public/attachments. The web server must deny direct access.\n";
+    else echo "To enable protected-web, first verify the web server or local router denies /attachments, then set CX_PROTECTED_WEB=1.\n";
+    $answer=installerPrompt('Install now? Enter yes for private files, database to store files in SQL, folder for a custom path'.($webOption?' or protected-web':''),'no',
+        static fn(string $v): string=>strtolower($v));
+    if ($answer==='database') {
+        $store='database';
+        $answer=installerPrompt('Store new attachments in the database? Enter yes to install','no',static fn(string $v): string=>strtolower($v));
+    } elseif ($answer==='protected-web' && $webOption) {
+        $store='protected-web';
+        echo "Back up public/attachments and the private data directory together. Verify that direct web access is denied.\n";
+        $answer=installerPrompt('Install with protected-web? Enter yes to continue','no',static fn(string $v): string=>strtolower($v));
+    } elseif ($answer==='folder') {
+        echo "Use an existing writable directory outside the application, web root, data and imported media folders.\n",
+            "The web server needs write access. Back this folder up separately.\n";
+        foreach (nativeStores() as $alias=>$path) if ($alias!=='protected-web') echo "Approved folder  $alias\n";
+        $store=installerPrompt('New post attachments (absolute folder path, approved alias or database)',NATIVE_PRIVATE,
+            static function(string $value): string {
+                if ($value===NATIVE_PRIVATE || $value==='database') return $value;
+                ensure($value!=='protected-web','Choose protected-web at the installation prompt instead.');
+                $stores=nativeStores();
+                if (isset($stores[$value])) {
+                    nativeRoot($stores[$value],true);
+                    return $value;
+                }
+                $path=nativeRoot($value,true);
+                foreach ($stores as $alias=>$existing) {
+                    if ($alias!=='protected-web' && nativePathKey($path)===nativePathKey($existing)) return $alias;
+                }
+                ensureNativeSeparation($path);
+                return $path;
+            });
+        echo "New post attachments will use ".match ($store) {
+            'database'=>'the database',NATIVE_PRIVATE=>$dir.'/attachments',default=>$store
+        }.".\n";
+        $answer=installerPrompt('Install now? Enter yes to continue','no',static fn(string $v): string=>strtolower($v));
+    }
     if ($answer!=='yes') {
         echo "Setup cancelled. No files changed.\n";
         return;
@@ -138,7 +197,7 @@ function installerWizard(): void {
 
     // Recheck after the pause and use the same installer as scripted installs.
     ensure(installerDirectory($dir)===$dir,'The selected directory changed. Run setup again.');
-    install($email,$owner,$title,$config);
+    install($email,$owner,$title,$config,$store);
 
     echo "\nKeep CX_DATA set for the web server and future console commands. Serve only the public folder.\n",
         "For local testing, run these commands from the CommunityEx source directory.\n";

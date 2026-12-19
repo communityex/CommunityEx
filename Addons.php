@@ -1,11 +1,13 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/AddonFields.php';
 
 // Only the server operator can place executable packages here. Parsing a
 // manifest and inspecting changes never executes add-on PHP.
 final class AddonCatalog {
     public const KEY='addons_registry';
-    public const HOOKS=['home.top','home.aside','topic.top','post.footer','member.top','site.footer'];
+    public const HOOKS=['home.top','home.aside','topic.top','post.footer','member.top','site.footer',
+        'board.top','topic.actions','post.actions','profile.actions','download.top','admin.dashboard'];
     private static ?array $active=null;
     private static array $callbacks=[];
     private static array $failed=[];
@@ -81,9 +83,9 @@ final class AddonCatalog {
             self::label($m['name']??null,60) && self::label($m['summary']??null,240) &&
             self::version($m['version']??null) && self::version($m['minimum']??null),'Invalid manifest or API version.');
         ensure(!array_diff(array_keys($m),['id','api','name','summary','version','minimum','maximum','requires','settings','hooks','actions',
-            'php','extensions','schema','lifecycle','events','page','phrases','tasks']),
+            'php','extensions','schema','lifecycle','events','page','phrases','tasks','topicFields']),
             'Unknown manifest field.');
-        $m+=['requires'=>[],'actions'=>[],'settings'=>[],'hooks'=>[],'extensions'=>[],'schema'=>1,'lifecycle'=>[],'events'=>[],'phrases'=>[],'tasks'=>[]];
+        $m+=['requires'=>[],'actions'=>[],'settings'=>[],'hooks'=>[],'extensions'=>[],'schema'=>1,'lifecycle'=>[],'events'=>[],'phrases'=>[],'tasks'=>[],'topicFields'=>[]];
         ensure(!array_key_exists('maximum',$m) || (self::version($m['maximum']) &&
             version_compare($m['maximum'],$m['minimum'],'>=')),'Invalid application versions.');
         ensure(is_array($m['requires']) && count($m['requires'])<=16 && is_array($m['settings']),'Invalid dependencies or settings.');
@@ -106,7 +108,8 @@ final class AddonCatalog {
         ensure(is_array($m['tasks']) && count($m['tasks'])<=8,'Invalid task schedule.');
         foreach ($m['tasks'] as $task=>$interval)
             ensure(self::slug($task) && is_int($interval) && $interval>=60 && $interval<=31536000,'Invalid task interval.');
-        ensure($m['hooks'] || $m['events'] || $m['tasks'] || isset($m['page']),'No active entry points.');
+        AddonFields::validate($m['topicFields']);
+        ensure($m['topicFields'] || $m['hooks'] || $m['events'] || $m['tasks'] || isset($m['page']),'No active entry points.');
         ensure(is_array($m['phrases']) && (!$m['phrases'] || !empty($m['phrases']['en'])),'Include English phrases.');
         foreach ($m['phrases'] as $lang=>$strings) {
             ensure(isset(UiLanguage::NAMES[$lang]) && is_array($strings),'Unknown language.');
@@ -183,7 +186,9 @@ final class AddonCatalog {
         self::$hold=null;
         self::$callbacks=self::$failed=[];
     }
-    public static function active(bool $system=false): array {
+    public static function active(bool $system=false,bool $fresh=false): array {
+        // A write may follow a viewer refresh or a group/registry change.
+        if ($fresh) {self::$active=null;self::$hold=null;}
         global $me,$admin,$staff;
         if (self::paused()) return [];
         if (!$system && self::$active!==null) return self::$active;
@@ -397,6 +402,7 @@ function addonChange(string $action,int $target): string {
                         'from'=>$r['schema']??1,'to'=>0,'previousVersion'=>$version,'version'=>null
                     ],true);
                 }
+                AddonFields::removePackage($id);
                 unset($saved[$id]);
                 query('DELETE FROM settings WHERE name=?',['addon_data_'.$id]);
                 query('DELETE FROM settings WHERE name=?',['addon_tasks_'.$id]);
@@ -449,6 +455,7 @@ function addonSettings(array $m,array $r,string $revision,array $audiences): voi
     echo '<details class="ax-config"><summary>Settings</summary>'.addonForm('save',$id,$revision,'stack').
         '<div class="ax-fields"><label>Audience<select name="audience">'.options($audiences,$r['audience']).'</select></label>'.
         '<label>Display order · lowest first<input type="number" name="priority" min="0" max="999" value="'.$r['priority'].'" required></label></div>';
+    if ($m['topicFields']) echo '<small>Changing the audience also changes who can see and search existing topic details.</small>';
     foreach ($m['settings'] as $key=>$spec) {
         $v=$values[$key];
         $attrs=' name="opt-'.esc($key).'"'.(empty($spec['optional'])?' required':'');
@@ -509,6 +516,7 @@ function addonAdminPage(): void {
                 '<p>Storage version '.$m['schema'].'</p>';
             if (isset($m['php'])) echo '<p>Minimum PHP '.$m['php'].'</p>';
             if ($m['extensions']) echo '<p>PHP extensions · '.esc(implode(', ',$m['extensions'])).'</p>';
+            if ($m['topicFields']) echo '<p>Optional topic fields · '.esc(implode(', ',array_column($m['topicFields'],'label'))).'</p>';
             if ($m['hooks']) echo '<p>Hooks · '.esc(implode(', ',$m['hooks'])).'</p>';
             if ($m['lifecycle']) echo '<p>Runs code during '.esc(implode(', ',$m['lifecycle'])).'.</p>';
             if ($m['events']) echo '<p>Publication events · '.esc(implode(', ',$m['events'])).'</p>';

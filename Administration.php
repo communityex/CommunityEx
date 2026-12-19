@@ -48,6 +48,7 @@ function adminPage(int $id): void {
     ensure($admin,'Administrator access required.',403);
     if ($id) {adminForums($id);return;}
     titleBar(cxText('Administration'),'<a class="btn soft" href="?p=appearance">'.cxHtml('Customize theme').'</a><a class="btn primary" href="?p=admin-forums&amp;edit=add">'.cxHtml('Add forum').'</a>');
+    echo addonRender('admin.dashboard');
     echo '<div class="admin-counts">';
     foreach ([
         'admin-members'=>['Members',value('SELECT count(*) FROM users')],

@@ -126,6 +126,7 @@ function topicsPage(string $route,int $id,string $title): void {
         }
     }
     if ($route!=='search') titleBar($title,$extra);
+    if ($route==='board') echo addonRender('board.top',['board'=>array_intersect_key($b,array_flip(['id','name','kind']))]);
     if ($route==='following') {
         $watched=rows("SELECT b.id,b.name FROM board_follows f JOIN boards b ON b.id=f.board WHERE f.user=? AND b.id IN ($scope) ORDER BY b.name",[$me['id']]);
         if ($watched) {
@@ -175,6 +176,7 @@ function editorPage(string $route,int $id): void {
         if ($review) echo '<p class="notice">Submitting an edit hides this post until an administrator approves it. A declined edit stays hidden.</p>';
         if (Assurance::restricted() || getenv('CX_POST_HISTORY')==='1')
             echo input('edit_reason','Reason for edit','','text',240,Assurance::restricted());
+        if (topicFieldsEditable($p,$review)) AddonFields::form((int)$p['topic']);
         editor($review?'Submit edit for approval':'Save changes',$p['body'],false);
     } else {
         $choices=boardChoices();
@@ -184,6 +186,7 @@ function editorPage(string $route,int $id): void {
         if ($review) echo '<p class="notice">An administrator must approve your topic before other members can see it.</p>';
         echo input('title','Topic title').input('tags','Tags, separated by commas','','text',150,false);
         similarTopicsComposer();
+        AddonFields::form();
         pollEditor();
         editor($review?'Submit topic for approval':'Publish topic');
     }
@@ -202,7 +205,9 @@ function discussion(int $id): void {
             $tools.=actionBtn($action,$id,$active?$on:$off,$glyph);
         }
     }
+    if (!$managed && !$t['hidden']) $tools.=addonRender('topic.actions',['topic'=>$t]);
     titleBar($t['title'],$tools);
+    if (!$t['hidden']) AddonFields::display($id);
     echo addonRender('topic.top',['topic'=>$t]);
     ?><p class="muted"><a href="?p=board&amp;id=<?=$b['id']?>"><?=esc($b['name'])?></a> · <?=ago($t['created'])?> · <?=number_format($t['views'])?> views <?=esc($t['tags'])?></p>
     <?php if ($staff && !$managed):?><details class="mod"><summary><?=cxHtml('Moderator tools')?></summary><div class="tools">
@@ -252,6 +257,7 @@ function discussion(int $id): void {
         if ($signatures && !$p['hidden'] && $p['signature']!==null) echo profileSignatureHtml($p['signature']);?>
         <div class="tools postbar">
         <?php foreach ($likes as $like) echo '<span class="badge">'.esc($like['label']).' '.$like['n'].'</span>';
+        if (!$p['hidden'] && !$t['hidden'] && !$managed) echo addonRender('post.actions',['post'=>$p,'topic'=>$t]);
         if ($admin && (int)$p['hidden']===PostApprovals::PENDING)
             echo '<a href="?p=approvals#pending-posts">Review pending posts</a>';
         if ($me && !$managed && !PostApprovals::managed($p)):
@@ -335,6 +341,8 @@ function peoplePage(string $route,int $id): void {
         echo '<p class="muted">'.(cxLocale()==='en'?esc(ucfirst($u['role'])):cxHtml($u['role'])).(privacyShowStats($id)?' · '.cxHtml('Joined').' '.siteDate(cxLocale()==='en'?'F Y':'m/Y',$u['joined']).' · '.number_format($count).' '.cxHtml('posts'):'').'</p><p class="body">'.esc($u['bio']).'</p>';
         if ($u['listed'] && !$u['blocked'])
             echo addonRender('member.top',['profile'=>array_intersect_key($u,array_flip(['id','name','role','bio']))]);
+        if ($u['listed'] && !$u['blocked'])
+            echo addonRender('profile.actions',['profile'=>array_intersect_key($u,array_flip(['id','name','role']))]);
         if ($u['listed'] && !$u['blocked'] && profileSignatureEnabled()) {
             $identity=profileIdentity($id);
             if ($identity['signature_visible']) echo profileSignatureHtml($identity['signature']);

@@ -45,6 +45,7 @@ function postImageOrPreview(int $id): never {
     // permission checks and separate preview behaviour.
     if (!value('SELECT post FROM files WHERE id=?',[$id])) previewImage($id);
     $file=fileFor($id);
+    ProtectedStorage::check($id,'preview');
     $review=$staff && param('review')==='1';
     if (!$review) requirePostImageVisible($id);
     $size=param('size','photo');
@@ -150,6 +151,8 @@ function postImagesPage(): void {
             $id=$file['id'];
             $hidden=(bool)$file['image_hidden'];
             $url='?p=preview&amp;id='.$id.($hidden?'&amp;review=1':'');
+            if (ProtectedStorage::keyed(value('SELECT store FROM native_files WHERE file=?',[$id])))
+                $url.=ProtectedStorage::link($id,'preview');
             $jump='?p=jump&amp;id='.$file['post'];
             $flag=$hidden?'Image hidden':($file['topic_hidden']?'Topic hidden':($file['post_hidden']?'Post hidden':''));
             echo '<figure class="card ga-tile" id="image-'.$id.'">';

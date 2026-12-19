@@ -152,6 +152,7 @@ function deleteForumRecord(bool $whole,int $target): string {
     if ($whole) {
         configure('retired_topics',(string)max($topic,(int)setting('retired_topics')));
         ensure(query('DELETE FROM topics WHERE id=? AND hidden IN (1,3)',[$topic])->rowCount()===1,'The topic changed.',409);
+        if (class_exists(AddonFields::class,false)) AddonFields::removeTopic($topic);
     } else updateTopic($topic);
     audit($me['id'],"Permanently deleted $kind #$target (topic #$topic, post #$id) · ".DELETION_REASONS[$code]);
     $_SESSION['notice']=ucfirst($kind).' permanently deleted.';

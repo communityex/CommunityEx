@@ -167,7 +167,10 @@ function redirectTo(string $target): never {
 }
 function download(int $id): never {
     $f=fileFor($id);
-    if ($f['post']) requirePostImageVisible($id);
+    if ($f['post']) {
+        ProtectedStorage::check($id,'file');
+        requirePostImageVisible($id);
+    }
     session_write_close();
     $stream=null;
     $size=$f['bytes'];

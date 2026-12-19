@@ -9,7 +9,8 @@ function setupWebTests(string $dir): void {
     global $db;
     $environment=[];
     foreach (['CX_DATA','CX_HTTPS','CX_LOCAL_ONLY','CX_CAPTCHA_MODE','CX_CHALLENGE_LOGIN',
-        'CX_DB_DRIVER','CX_DB_HOST','CX_DB_PORT','CX_DB_NAME','CX_DB_USER','CX_DB_PASSWORD','CX_DB_CA'] as $name) {
+        'CX_DB_DRIVER','CX_DB_HOST','CX_DB_PORT','CX_DB_NAME','CX_DB_USER','CX_DB_PASSWORD','CX_DB_CA',
+        'CX_ATTACHMENT_DIR','CX_PROTECTED_WEB','CX_DOWNLOADS','CX_SCREENSHOTS','CX_UPLOADS'] as $name) {
         $environment[$name]=getenv($name);
         putenv($name);
     }
@@ -112,17 +113,31 @@ function setupWebTests(string $dir): void {
             $claim();
             $fields=['email'=>'Owner@Example.test','name'=>'Workshop Owner','title'=>'Workshop & notes','password'=>$password,
                 'confirm'=>$password,'db_driver'=>'sqlite'];
+            $form=$user->request('?p=setup');
+            check(str_contains($form,'name="attachment_store"') && str_contains($form,'value="@private" selected')
+                && str_contains($form,'value="database"') && str_contains($form,'CX_DATA/attachments')
+                && str_contains($form,'CX_ATTACHMENT_DIR') && str_contains($form,'CX_PROTECTED_WEB=1')
+                && !str_contains($form,'value="protected-web"'),'browser defaults to private files with operator instructions');
             $post($user,'setup-owner',['csrf'=>$other->csrf]+$fields,403);
             $post($user,'setup-owner',['db_driver[0]'=>'sqlite']+array_diff_key($fields,['db_driver'=>null]),422);
             $missing=$post($user,'setup-owner',['db_driver'=>'mysql','db_password'=>'']+$fields,422);
             check(str_contains($missing,'Enter the database password') && !str_contains($missing,$dbSecret),
                 'browser wizard never supplies the environment password for a submitted server');
+            $dbPlan=['db_driver'=>'mysql','db_mode'=>'create','db_host'=>'127.0.0.1','db_port'=>'3306',
+                'db_name'=>'cx_demo','db_user'=>'cx_forum','db_password'=>$dbSecret,'db_creator'=>'root','db_creator_password'=>$password];
+            foreach ([['db_creator_password'=>''],['db_creator'=>''],['db_mode'=>'replace'],['db_name'=>'invalid-name'],
+                ['db_user'=>'root'],['db_name'=>'mysql'],['db_creator'=>'cx_forum'],['db_creator'=>'bad;name']] as $invalidPlan) {
+                $result=$post($user,'setup-owner',$invalidPlan+$dbPlan+$fields,422);
+                check(!str_contains($result,$password) && !str_contains($result,$dbSecret)
+                    && !is_file($root.'/database.json') && !is_file($root.'/.database-install'),
+                    'invalid creation credentials are neither retained nor echoed');
+            }
             $remote=$post($user,'setup-owner',['db_driver'=>'pgsql','db_host'=>'database.example.test','db_name'=>'cx_setup',
                 'db_user'=>'tester','db_password'=>$dbSecret,'db_ca'=>'unused']+$fields,422);
             check(str_contains($remote,'CX_DB_CA') && !str_contains($remote,$dbSecret),
                 'remote databases require a server-configured trusted CA before connecting');
             foreach ([['title'=>' '],['name'=>'-'],['email'=>'invalid'],['confirm'=>'mismatch'],['password'=>'short','confirm'=>'short'],
-                ['db_driver'=>'other'],
+                ['db_driver'=>'other'],['attachment_store'=>'local'],['attachment_store'=>'unapproved'],['attachment_store'=>'protected-web'],
                 ['db_driver'=>'mariadb','db_password'=>$dbSecret,'db_host'=>'']] as $invalid) {
                 $result=$post($user,'setup-owner',$invalid+$fields,422);
                 check(str_contains($result,'role="alert"') && !str_contains($result,$password)
@@ -153,7 +168,9 @@ function setupWebTests(string $dir): void {
             $owner=one('SELECT * FROM users');
             check(value('SELECT count(*) FROM users')===1 && $owner['email']==='owner@example.test' && $owner['role']==='admin','one normalized administrator');
             check(password_get_info($owner['password'])['algoName']==='argon2id' && password_verify($password,$owner['password']),'Argon2id password');
-            check(setting('title')==='Workshop & notes' && setting('registration')==='closed' && !value('SELECT count(*) FROM boards'),'closed import-ready site');
+            check(setting('title')==='Workshop & notes' && setting('registration')==='closed' && setting('attachment_store')===NATIVE_PRIVATE
+                && count(scandir($root.'/attachments'))===2 && !value('SELECT count(*) FROM boards'),
+                'closed import-ready site defaults to a private folder with no leftover probe');
             $db=null;
             $user->action('logout');
             $user->request('?p=login');
@@ -162,6 +179,56 @@ function setupWebTests(string $dir): void {
         });
         $log=file_get_contents($root.'/server.log');
         check(!str_contains($log,$password) && !str_contains($log,$dbSecret) && !preg_match('/\b[a-f0-9]{64}\b/',$log),'no passwords or setup keys logged');
+
+        $store=realpath($dir).'/approved-private-folder';
+        $local=realpath($dir).'/second-private-folder';
+        ensure(mkdir($store,0700) && mkdir($local,0700),'Cannot prepare approved folders.');
+        $root=$dir.'/setup-private-storage';
+        putenv('CX_DATA='.$root);
+        putenv('CX_ATTACHMENT_DIR='.$local);
+        $key=issueSetupKey();
+        CommunitySetup::approveFolder('resources',$store);
+        withServer($root,static function(string $base) use($key,$post,$password,$root,$store,$local) {
+            global $db;
+            $user=new TestClient($base);
+            $first=$user->request('?p=setup');
+            check(!str_contains($first,'resources') && !str_contains($first,'attachment_store'),'aliases withheld until setup key accepted');
+            $post($user,'setup-key',['key'=>$key]);
+            $form=$user->request('?p=setup');
+            check(str_contains($form,'value="local"') && str_contains($form,'value="resources"')
+                && !str_contains($form,basename($store)) && !str_contains($form,basename($local)),'approved aliases without raw paths');
+            $fields=['email'=>'owner@example.test','name'=>'Site Owner','title'=>'Folder test','password'=>$password,'confirm'=>$password,
+                'db_driver'=>'sqlite'];
+            $bad=$post($user,'setup-owner',$fields+['attachment_store'=>$store],422);
+            check(!str_contains($bad,basename($store)) && !DatabaseConfig::installed($root),'browser cannot name a path even when approved');
+            rmdir($local);
+            $post($user,'setup-owner',$fields+['attachment_store'=>'local'],422);
+            check(!DatabaseConfig::installed($root) && !is_dir($local),'missing storage stops publication without creating a folder');
+            $post($user,'setup-owner',$fields+['attachment_store'=>'resources']);
+            $db=connect();
+            check(setting('attachment_store')==='resources' && count(scandir($store))===2,'browser selects a verified alias without a leftover probe');
+            $db=null;
+        });
+        putenv('CX_ATTACHMENT_DIR');
+        $root=$dir.'/setup-attachment-database';
+        putenv('CX_DATA='.$root);
+        $key=issueSetupKey();
+        withServer($root,static function(string $base) use($key,$post,$password,$root) {
+            global $db;
+            $user=new TestClient($base);
+            $user->request('?p=setup');
+            $post($user,'setup-key',['key'=>$key]);
+            $user->request('?p=setup');
+            $fields=['email'=>'owner@example.test','name'=>'Site Owner','title'=>'SQL files','password'=>$password,
+                'confirm'=>$password,'db_driver'=>'sqlite','attachment_store'=>'database'];
+            $retry=$post($user,'setup-owner',['confirm'=>'wrong']+$fields,422);
+            check(str_contains($retry,'value="database" selected'),'retain explicit attachment choice on retry');
+            $post($user,'setup-owner',$fields);
+            $db=connect();
+            check(setting('attachment_store')==='database' && !file_exists($root.'/attachments'),
+                'explicit database choice during browser setup leaves no private attachment directory');
+            $db=null;
+        });
 
         // Check shared CLI publication against an expired browser setup, a
         // leftover SQLite journal and a pre-existing empty database file.
@@ -201,7 +268,7 @@ function setupWebTests(string $dir): void {
 
 if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
     require_once __DIR__.'/tests.php';
-    $folder=__DIR__.'/.setup-check-'.bin2hex(random_bytes(12));
+    $folder=sys_get_temp_dir().'/cx-setup-check-'.bin2hex(random_bytes(12));
     ensure(mkdir($folder,0700),'Cannot create test directory.');
     try {
         setupWebTests($folder);

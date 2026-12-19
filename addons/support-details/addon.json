@@ -1,0 +1,25 @@
+{
+  "id": "support-details",
+  "api": 1,
+  "name": "Support details",
+  "summary": "Add an optional platform and software version to new topics. Readers can search by these details in forums they can access.",
+  "version": "1.0.0",
+  "minimum": "0.3.18",
+  "topicFields": {
+    "platform": {
+      "type": "choice",
+      "label": "Platform",
+      "items": {
+        "windows": "Windows",
+        "mac": "macOS",
+        "linux": "Linux",
+        "other": "Other"
+      }
+    },
+    "version": {
+      "type": "text",
+      "label": "Version",
+      "max": 80
+    }
+  }
+}

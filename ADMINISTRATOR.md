@@ -1,4 +1,4 @@
-# CommunityEx 0.3.17 administrator guide
+# CommunityEx 0.3.18 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
@@ -26,7 +26,7 @@ The administrator controls community settings in the browser. The server operato
 - For browser setup, run `php console.php setup-web` instead. Open `?p=setup`, enter the single-use key within 30 minutes and finish the database and owner form within 15 minutes. Supply the database password in that form. Keep the key and passwords out of URLs and logs.
 - For a migration, use an owner email distinct from imported addresses and leave the installation empty.
 
-**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Version 0.3.17 keeps schema 20 for all four database engines in 0.3.7 through 0.3.16. SQLite sites on 0.3.5 and 0.3.6 also use schema 20. The first connection to an older database can migrate it, including a connection made by `check`. Drain traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php chat-setup` to prepare chat storage, then `php console.php build` and `php console.php check`. Keep the existing installation and skip the fresh installer and core import.
+**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Version 0.3.18 keeps schema 20 for all four database engines in 0.3.7 through 0.3.17. SQLite sites on 0.3.5 and 0.3.6 also use schema 20. The first connection to an older database can migrate it, including a connection made by `check`. Drain traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php chat-setup` to prepare chat storage, then `php console.php build` and `php console.php check`. Keep the existing installation and skip the fresh installer and core import.
 
 **Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only. Invision add-ons cannot run here. The importer does not convert plugin code. Identify which functions you still need, find or commission a [native package](ADDONS.md) and arrange separate data mapping where necessary.
 
@@ -41,7 +41,13 @@ SQLite is the default for new sites. Choose MySQL, MariaDB or PostgreSQL explici
 
 **SQLite.** Enable `pdo_sqlite` with JSON functions and `RETURNING`. Accept the default engine at setup. PHP needs write access in `CX_DATA` for `community.sqlite` and its journal files. Existing installations continue to use that file when upgraded.
 
-**Server databases.** Have the database administrator create a dedicated empty database and an account scoped to this installation. Use ASCII letters, digits and underscores in the database name, up to 64 characters or 63 for PostgreSQL. Use a database username of 1–32 ASCII letters, digits, underscores, periods or hyphens. Give it a unique password. Never supply a global administrator account to setup.
+**Server databases.** Prepare a dedicated forum login. Both interactive installers let you choose an empty existing database or create a new one. SQLite creates its own file. Use ASCII letters, digits and underscores in the database name, up to 64 characters or 63 for PostgreSQL. Use a database username of 1–32 ASCII letters, digits, underscores, periods or hyphens. Give it a unique password. Use this login for tables and the running forum. Keep server administrator credentials separate.
+
+**Automatic creation.** Choose **Create a new database** in the browser. If required, enter the one-time server login (`root`, `postgres` or a delegated account) and its password over HTTPS or on loopback. Check the host and port carefully. Leave both fields blank if the forum login can create this database. In the terminal wizard, set `CX_DB_CREATOR_PASSWORD` privately before setup and confirm the server login when prompted. Enter `same` to use the forum login instead. Clear temporary environment variables when finished. Setup saves only the forum login in the private configuration.
+
+- **MySQL and MariaDB** require creation privileges for the requested name. Arrange the forum login’s schema privileges in advance. Setup issues no user creation or grant commands.
+- **PostgreSQL** creates a UTF8 database from `template0`. The creator connects to `postgres` and needs `CREATEDB` and the ability to assign ownership to the existing forum role. See [PostgreSQL database creation](https://www.postgresql.org/docs/current/sql-createdatabase.html).
+- An existing name stops creation. Setup never drops an existing database. If creation succeeds and table setup fails, inspect the new database before retrying.
 
 | Engine | Before setup | After setup |
 | --- | --- | --- |
@@ -98,6 +104,31 @@ CommunityEx checks required responses when the form is submitted. Applicants who
 In **Import forums**, review the preview counts for explicit limits and groups requiring review. After applying, check each flagged group in **Group limits**. Compare an ordinary member’s primary and secondary groups. Confirm per-file and combined attachment sizes, daily posts and new topics, and download slots and transfer allowances. Older imports need a separate [quota review](GROUP-LIMITS.md#existing-imports).
 
 Weekly limits start on Monday and monthly limits start on the first, at 00:00 UTC. Download retries share a listing slot, but every authorized byte counts toward transfer volume. Enter zero to block an activity or leave the allowance empty to inherit. A minimum post requirement works in the other direction. The highest applicable threshold wins.
+
+### Choose where post attachments go
+
+In either interactive installer, **Private files** creates `CX_DATA/attachments` outside the public directory. Accept the default to use this path. Under **Administration → File storage → New post attachments**, change the destination for future files. Keep old folders available. Database files and earlier flat folders remain readable. The scripted `install EMAIL` command retains its historical SQL default.
+
+| Choice | Setup |
+| --- | --- |
+| Private files | Back up `CX_DATA/attachments` with the database. The web worker must be able to create subdirectories. |
+| Custom private folder | In the terminal wizard choose `folder` and enter an existing absolute directory. Before browser setup, run `php console.php native-storage posts "/mnt/community/posts"` with the same `CX_DATA` and select `posts`. Keep it separate from the source, web, data and imported media directories. |
+| Database | Choose `database` in the terminal or **Database** in the browser. Include file bytes in the database backup. |
+| Protected web folder | Use only after completing the web server checks below. |
+
+New filesystem uploads go into UTC month folders such as `monthly_2026_12` under generated filenames. Bytes are unencrypted. CommunityEx checks permissions and the file digest and supplies the safe display name for downloads. The default private and protected web folders also require a 30-minute key bound to the viewer’s session, file and action. Reload the topic to renew a link. Share a link to the topic. Imported media and existing external folder aliases retain their usual permission checks.
+
+**Protected web folder.** Block all HTTP requests to `public/attachments` on every host, proxy and alias before enabling the option. For Apache 2.4, adapt this directory to the actual installation.
+
+```apache
+<Directory "/srv/community/public/attachments">
+    Require all denied
+</Directory>
+```
+
+For nginx at the domain root, use `location ^~ /attachments/ { return 404; }` and adapt the prefix for a subdirectory. On IIS deny the segment in server request filtering. Test a harmless file inside a nested month directory. Confirm direct requests return 403 or 404, remove the test file and empty subdirectories, then set `CX_PROTECTED_WEB=1` for the installer and web workers. Choose `protected-web` during setup. Retest after every server change. Preserve the folder and its guard files separately when replacing the public tree. If you cannot guarantee denial, use the private default.
+
+Run `php console.php media --hash` after a restore. The post attachment choice leaves gallery, avatar, voice, package and imported media storage unchanged.
 
 ### Configure post attachments
 
@@ -183,7 +214,7 @@ Open **Administration → Community → Chat**. Enable [voice notes](VOICE-NOTES
 
 ## Manage add-ons
 
-**Only install reviewed PHP.** Each package runs with the forum's access to the database and files. Ask the server operator to approve and stage new packages outside the web root. All six [bundled add-ons](ADDONS.md) start off.
+**Only install reviewed PHP.** Each package runs with the forum's access to the database and files. Ask the server operator to approve and stage new packages outside the web root. All seven [bundled add-ons](ADDONS.md) start off.
 
 1. Open **Administration → Configuration → Add-ons**. Check **Package details** before choosing **Install**. A package can run PHP during installation, updates and removal. A newly installed package remains disabled.
 2. Under **Settings**, choose the audience, order and options before enabling it. Start with administrators or a test group. Lower order numbers appear first. Check the intended pages with a member and a guest.

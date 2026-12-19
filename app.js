@@ -53,6 +53,19 @@ document.querySelectorAll('.avatar img,.thumbnail img').forEach(image => {
     if (image.complete && !image.naturalWidth) image.hidden = true;
 });
 
+const databaseMode = document.querySelector('[data-db-mode]');
+if (databaseMode) {
+    const creator = document.querySelector('[data-db-creator]');
+    const toggleCreator = () => {
+        creator.hidden = databaseMode.value !== 'create';
+        creator.querySelectorAll('input').forEach(input => {
+            input.disabled = creator.hidden;
+            if (creator.hidden) input.value = '';
+        });
+    };
+    databaseMode.addEventListener('change', toggleCreator);
+    toggleCreator();
+}
 const destination = document.querySelector('[data-destination]');
 if (destination) {
     const refresh = () => document.querySelectorAll('[data-for]').forEach(row => {

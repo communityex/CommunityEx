@@ -494,10 +494,61 @@ function sqlTestForum(string $base,#[SensitiveParameter] string $password): void
     require_once __DIR__.'/ChatHttpTests.php';
     chatHttpTests($owner,$guest);
     sqlTestPromotion($owner,$guest,$board);
+    // Give this independent workflow its own write window in the disposable site.
+    query('DELETE FROM limits WHERE bucket=?',[hash('sha256','write:1')]);
+    sqlTestTopicFields($owner,$guest,$board);
     $owner->action('admin-lock');
     $owner->request('?p=settings');
     check(str_contains($owner->request('?p=admin'),'admin-unlock'),'admin area locked independently');
 }
+
+// Keep the application opt-in. Install, try, disable and uninstall a real
+// package through the administrator UI on each supported database.
+function sqlTestTopicFields(TestClient $owner,TestClient $guest,int $board): void {
+    $change=static function(string $op) use($owner) {
+        $html=$owner->request('?p=addons');
+        preg_match_all('~<form\b[^>]*>.*?</form>~s',$html,$forms);
+        foreach($forms[0] as $form) {
+            if (!str_contains($form,'name="action" value="addon-'.$op.'"') ||
+                !str_contains($form,'name="addon" value="support-details"')) continue;
+            check((bool)preg_match('/name="revision" value="([a-f0-9]+)"/',$form,$m),'current package revision');
+            $owner->action('addon-'.$op,['revision'=>$m[1],'addon'=>'support-details','confirm'=>'support-details']);
+            return;
+        }
+        throw new RuntimeException('Missing package action '.$op);
+    };
+    $change('install');
+    $change('enable');
+    $payload=static function(string $html,string $value) {
+        check((bool)preg_match('/name="addon_fields_revision" value="([a-f0-9]+)"/',$html,$m),'topic field revision');
+        return ['addon_fields_revision'=>$m[1],'addon_fields[support-details][platform]'=>'windows',
+            'addon_fields[support-details][version]'=>$value];
+    };
+    $title='Testing portable custom details';
+    $base=['board'=>$board,'title'=>$title,'body'=>'This text has no platform or version.'];
+    $owner->action('create',$base+$payload($owner->request('?p=new&id='.$board),'Build 8773'));
+    $topic=(int)value('SELECT id FROM topics WHERE title=?',[$title]);
+    $post=(int)value('SELECT id FROM posts WHERE topic=?',[$topic]);
+    $url='?p=topic&id='.$topic;
+    $filter='?p=search&topic_field=support-details%3A';
+    check($post && str_contains($guest->request($url),'Build 8773'),'custom text on public topic');
+    check(str_contains($guest->request($filter.'platform&field_value=Windows'),$title),'choice field matches');
+    check(str_contains($guest->request($filter.'version&field_value=8773&q=portable'),$title),'combined text filter');
+    $edit=['id'=>$post,'body'=>'Edited text.']+$payload($owner->request('?p=edit&id='.$post),'Build 8834');
+    $owner->action('edit',$edit);
+    $owner->action('edit',$edit,409);
+    check(!str_contains($guest->request($filter.'version&field_value=8773'),$title),'old value gone');
+    check(str_contains($guest->request($filter.'version&field_value=8834'),$title),'new value indexed');
+    $owner->action('hidden',['id'=>$topic]);
+    check(!str_contains($guest->request($filter.'version&field_value=8834'),$title),'hidden topic unavailable');
+    $owner->action('hidden',['id'=>$topic]);
+    $change('disable');
+    $guest->request($filter.'version&field_value=8834',null,422);
+    check(!str_contains($guest->request($url),'Build 8834'),'disabled package hidden');
+    $change('uninstall');
+    check(!value("SELECT 1 FROM settings WHERE name LIKE 'at:support-details:%'"),'removal clears fields');
+}
+
 
 function sqlTestPromotion(TestClient $owner,TestClient $guest,int $board): void {
     $uid=add('users',['name'=>'Promotion reader','joined'=>time()-864000,'reputation'=>7000,

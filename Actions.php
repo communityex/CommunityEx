@@ -5,6 +5,12 @@ require_once __DIR__.'/PostApprovals.php';
 require_once __DIR__.'/LoginIdentity.php';
 require_once __DIR__.'/ProfileIdentity.php';
 
+// An edit under review hides only the post. Do not let an unreviewed edit
+// publish new field values on the still-visible topic.
+function topicFieldsEditable(array $p,bool $review): bool {
+    return !$review && !$p['hidden'] && AddonFields::definitions()
+        && (int)value('SELECT id FROM posts WHERE topic=? ORDER BY created,id LIMIT 1',[$p['topic']])===(int)$p['id'];
+}
 function field(string $k,int $max=100,bool $required=true): string {
     $v=$_POST[$k]??'';
     ensure(is_string($v) && mb_check_encoding($v,'UTF-8') && !str_contains($v,"\0") && mb_strlen($v)<=$max,'Invalid or oversized field: '.$k);
@@ -228,6 +234,7 @@ function change(string $action,int $id): string {
                 $id=addForumRecord('topics',['board'=>$board,'title'=>field('title',180),'tags'=>field('tags',150,false),
                     'created'=>$now,'updated'=>$now,'author'=>$uid,'hidden'=>$hidden]);
                 createPoll($id);
+                AddonFields::save($id);
                 add('follows',['topic'=>$id,'user'=>$uid]);
             } else {
                 $parent=topic($id,true);
@@ -245,6 +252,8 @@ function change(string $action,int $id): string {
             PostApprovals::requireOpen($p);
             $review=PostApprovals::required('edits');
             ensure(!$review || (!$p['hidden'] && !topic($p['topic'])['hidden']),'Restore hidden content before submitting an edit for review.',409);
+            if (topicFieldsEditable($p,$review)) AddonFields::save((int)$p['topic']);
+            else ensure(!isset($_POST['addon_fields']) && !isset($_POST['addon_fields_revision']),'Reload the edit form.',409);
             Assurance::captureEdit($p,$uid);
             // A second edit in the same second must invalidate any earlier review.
             $edited=max($now,(int)$p['edited']+1);

@@ -1,6 +1,6 @@
 # CommunityEx add-ons
 
-CommunityEx 0.3.17 includes six optional packages. New installations start with all six off. They use the existing settings table and require no database schema change. See the [administrator manual](ADMINISTRATOR.md) and [developer manual](DEVELOPER.md) for installation and recovery.
+CommunityEx 0.3.18 includes seven optional packages. New installations start with all seven off. They use the existing settings table and require no database schema change. See the [administrator manual](ADMINISTRATOR.md) and [developer manual](DEVELOPER.md) for installation and recovery.
 
 ## Turn on a bundled package
 
@@ -16,11 +16,14 @@ CommunityEx 0.3.17 includes six optional packages. New installations start with 
 | [Event clock](addons/event-clock/addon.json) | Directory sidebar | Set the horizon and time details. The countdown updates on page load. It uses calendar visibility and the event’s own time zone, including recurring events. |
 | [Reading time](addons/reading-time/addon.json) | Beneath post content | Set a minimum word count, estimated reading speed and optional word count display. Estimates approximate unspaced East Asian text and omit web addresses. |
 | [Community goal](addons/community-goal/addon.json) | Forum directory | Choose a challenge, target and button label. Each eligible signed-in member can log one contribution every 24 hours. Use a new campaign number for a new challenge. Its first contribution replaces the old total. |
+| [Support details](ADDON-FIELDS.md) | New topic, first post and search | Add searchable platform and version fields. Choose the audience before collecting values. |
 | [Community pulse](addons/community-pulse/addon.json) | More → Community pulse | Show seven UTC dates of public activity, including today. Optionally link the latest public contribution made since activation for up to 24 hours. The page checks visibility again after a post is hidden or a forum becomes private. |
 
 The directory is the forum list, including when a custom page is the homepage. The event and question cards hide when there are no matching results. Community goal records one total and a campaign number. Expiring forum rate-limit records prevent repeat submissions. It is intended for informal participation and does not verify completion.
 
 An audience can be everyone, guests, members, staff, unlocked administrators or one member group. Choosing **Guests** hides all signed-in views, including the administrator’s. Only a signed-in member can submit a package action, so choose another audience for interactive packages. Audience settings cover presentation, page access and member actions. Publication observers and scheduled tasks run for the installation.
+
+The [topic field and hook reference](ADDON-FIELDS.md) includes the manifest format and placements on boards, topics, posts, profiles, downloads and the administration dashboard.
 
 ## Install third-party code and apply updates
 

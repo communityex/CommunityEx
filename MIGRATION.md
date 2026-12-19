@@ -1,6 +1,6 @@
 # Migrating a self-hosted forum to CommunityEx
 
-For CommunityEx 0.3.17, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in your selected database. SQLite is the installer default. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
+For CommunityEx 0.3.18, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in your selected database. SQLite is the installer default. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
 
 **Check quotas before opening the forum.** SQL import previews list recognized group limits and rules needing review. Compare units, time windows and memberships in [Group limits](GROUP-LIMITS.md#import-group-quotas). For a previous import, [regenerate the snapshot and preview only the quotas](GROUP-LIMITS.md#existing-imports).
 
@@ -203,13 +203,13 @@ File listings use the last scan when a saved size is available. A file can still
 
 ### Choose storage for new post attachments
 
-Review [storage budgets](STORAGE-BUDGETS.md) and leave sufficient headroom for gallery renditions, thumbnails and future attachments. New attachments default to SQLite. To write future post attachments to a separate folder, create a dedicated writable directory outside the application, `CX_DATA` and every imported media folder. Keep the original libraries read-only. Approve the new folder from the server command line.
+Review [storage budgets](STORAGE-BUDGETS.md) and leave sufficient headroom for gallery renditions, thumbnails and future attachments. New interactive installations use [private monthly folders](ADMINISTRATOR.md#choose-where-post-attachments-go). Upgrades keep their current destination. To write future post attachments to a separate folder, create a dedicated writable directory outside the application, `CX_DATA` and every imported media folder. Keep the original libraries read-only. Approve the new folder from the server command line.
 
 ```sh
 php console.php native-storage posts "/mnt/community/new-posts"
 ```
 
-Use an alias of up to 32 characters, starting with a lowercase letter and continuing with lowercase letters, digits, hyphens or underscores. The names `database` and `local` are reserved. You can also set `CX_ATTACHMENT_DIR` in both environments to approve a directory under the alias `local`.
+Use an alias of up to 32 characters, starting with a lowercase letter and continuing with lowercase letters, digits, hyphens or underscores. The names `database`, `protected-web` and `local` are reserved. You can also set `CX_ATTACHMENT_DIR` in both environments to approve a directory under the alias `local`.
 
 In **Administration → File storage → New post attachments**, choose the approved alias and save. Approval alone leaves the default unchanged. Switching storage only affects future uploads. Keep previous aliases and folders available. An unavailable selected folder prevents new uploads until access is restored or a different destination is selected. Explicitly embedded snapshot attachments always use SQLite.
 
