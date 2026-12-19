@@ -2,9 +2,11 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/NativeStorage.php';
+require_once __DIR__.'/Languages.php';
+require_once __DIR__.'/Online.php';
 require_once __DIR__.'/Assurance.php';
 
-const VERSION = '0.3.2';
+const VERSION = '0.3.3';
 const ICONS = ['chat','announce','help','code','rocket','layers','coffee','globe','heart','tool','book'];
 const PAGE = 20;
 const DATABASE_SCHEMA_VERSION = 18;

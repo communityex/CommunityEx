@@ -45,7 +45,7 @@ function privacyNoSaleOrSharing(): bool {
 }
 
 function privacyFooter(): string {
-    return '<a href="?p=privacy">Privacy &amp; choices'.(privacyGpc()?' · GPC honored':'').'</a>';
+    return '<a href="?p=privacy">'.cxHtml('Privacy & choices').(privacyGpc()?' · GPC honored':'').'</a>';
 }
 
 function privacyContactValid(string $contact): bool {
@@ -84,9 +84,9 @@ function privacyNoticeBody(): string {
 // Also works on a guest sign-in screen that restricts navigation. The full
 // notice is readable in place, without credentials or client-side scripts.
 function privacyCollectionNotice(): string {
-    return '<details><summary>Privacy notice at collection</summary>'.privacyNoticeBody().
+    return '<details><summary>'.cxHtml('Privacy notice at collection').'</summary>'.privacyNoticeBody().
         '<p>These forums use a session cookie for sign-in and form security. Optional sign-in checks may contact a verification provider.</p>'.
-        '<p>Sale and advertising sharing are off. <a href="?p=privacy">Privacy choices and requests</a></p></details>';
+        '<p>Sale and advertising sharing are off. <a href="?p=privacy">'.cxHtml('Privacy choices and requests').'</a></p></details>';
 }
 
 function privacySaveNotice(int $uid): string {

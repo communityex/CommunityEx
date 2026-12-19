@@ -195,16 +195,16 @@ function feedbackAction(string $action,int $id,int $uid): string {
 }
 
 function feedbackEntry(array $item): void {
-    $author=$item['anonymous']?'Anonymous':personLink($item);
+    $author=$item['anonymous']?cxHtml('Anonymous'):personLink($item);
     echo '<div class="row"><strong>'.$author.'</strong>';
     if ($item['created']) echo '<small>'.ago($item['created']).'</small>';
     if ($item['kind']==='review') {
-        echo '<span class="badge">'.($item['rating']?$item['rating'].' out of 5 stars':'Unrated review').'</span>';
-        if ($item['version']!=='') echo '<small>Version '.esc($item['version']).'</small>';
+        echo '<span class="badge">'.($item['rating']?cxHtml('{n} out of 5 stars',['n'=>$item['rating']]):cxHtml('Unrated review')).'</span>';
+        if ($item['version']!=='') echo '<small>'.cxHtml('Version').' '.esc($item['version']).'</small>';
     }
     echo '</div>';
     if ($item['body']!=='') echo '<div class="body">'.($item['source_id']?nl2br(esc($item['body'])):bodyHtml($item['body'])).'</div>';
-    if ($item['response']!=='') echo '<blockquote class="body"><strong>Response from the download author</strong><p>'.
+    if ($item['response']!=='') echo '<blockquote class="body"><strong>'.cxHtml('Response from the download author').'</strong><p>'.
         nl2br(esc($item['response'])).'</p></blockquote>';
 }
 
@@ -212,20 +212,20 @@ function feedbackPanel(string $type,int $id): void {
     global $admin,$me,$offset;
     $target=feedbackTarget($type,$id);
     $download=$type==='download';
-    echo '<section id="feedback" class="card pad stack"><h2>'.($download?'Reviews and comments':'Event comments').'</h2>';
+    echo '<section id="feedback" class="card pad stack"><h2>'.($download?cxHtml('Reviews and comments'):cxHtml('Event comments')).'</h2>';
     if ($admin) echo '<div><a class="btn soft" href="?p=feedback-review&amp;category='.$type.'&amp;id='.$id.'">Review feedback</a></div>';
     if ($target['closed']) {
-        echo '<p class="muted">Feedback is closed for this item.</p></section>';
+        echo '<p class="muted">'.cxHtml('Feedback is closed for this item.').'</p></section>';
         return;
     }
-    if (!$download && $target['record']['recurrence']!=='none') echo '<small>Comments apply to all occurrences of this event.</small>';
+    if (!$download && $target['record']['recurrence']!=='none') echo '<small>'.cxHtml('Comments apply to all occurrences of this event.').'</small>';
     $where="$type=? AND state='published'";
     $stats=one("SELECT count(*) total,count(rating) ratings,avg(rating) average FROM feedback WHERE $where",[$id]);
     if ($stats['ratings']) echo '<strong>'.number_format($stats['average'],1).' out of 5 based on '.number_format($stats['ratings']).
         ($stats['ratings']===1?' rating':' ratings').'</strong>';
     $pages=pageCount($stats['total']);
     pagination($pages,'Top');
-    if (!$stats['total']) echo '<p class="muted">No feedback has been published yet.</p>';
+    if (!$stats['total']) echo '<p class="muted">'.cxHtml('No feedback has been published yet.').'</p>';
     foreach (query("SELECT f.*,u.name username FROM feedback f LEFT JOIN users u ON u.id=f.author
         WHERE $where ORDER BY f.created DESC,f.id DESC LIMIT ".PAGE." OFFSET $offset",[$id]) as $item) {
         echo '<article class="stack" id="feedback-'.$item['id'].'">';
@@ -233,15 +233,19 @@ function feedbackPanel(string $type,int $id): void {
         echo '</article>';
     }
     pagination($pages);
-    if (!$target['can_write']) echo '<small>Comments are closed for this event.</small>';
-    elseif (!$me) echo '<p><a href="?p=login">Sign in to leave feedback</a></p>';
+    if (!$target['can_write']) echo '<small>'.cxHtml('Comments are closed for this event.').'</small>';
+    elseif (!$me) echo '<p><a href="?p=login">'.cxHtml('Sign in to leave feedback').'</a></p>';
     else {
         echo form('feedback-'.$type,$id);
         $canRate=$download && $me['id']!==$target['record']['author'] && !feedbackReviewExists($id,$me['id']);
-        if ($canRate) echo '<label>Feedback type<select name="rating">'.options([''=>'Comment without rating',
-            5=>'Review · 5 stars',4=>'Review · 4 stars',3=>'Review · 3 stars',2=>'Review · 2 stars',1=>'Review · 1 star'],'').'</select></label>';
-        echo '<label>Your feedback<textarea name="body" rows="5" maxlength="20000" required></textarea></label>'.
-            '<small>Feedback appears after administrator approval.</small><div><button class="primary">Submit feedback</button></div></form>';
+        if ($canRate) {
+            $choices=[''=>cxText('Comment without rating')];
+            for ($n=5;$n>=2;$n--) $choices[$n]=cxText('Review · {n} stars',['n'=>$n]);
+            $choices[1]=cxText('Review · 1 star');
+            echo '<label>'.cxHtml('Feedback type').'<select name="rating">'.options($choices,'').'</select></label>';
+        }
+        echo '<label>'.cxHtml('Your feedback').'<textarea name="body" rows="5" maxlength="20000" required></textarea></label>'.
+            '<small>'.cxHtml('Feedback appears after administrator approval.').'</small><div><button class="primary">'.cxHtml('Submit feedback').'</button></div></form>';
     }
     echo '</section>';
 }

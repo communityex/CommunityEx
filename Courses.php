@@ -222,11 +222,11 @@ function courseDirectory(): void {
         (SELECT count(*) FROM course_modules m JOIN course_lessons l ON l.module=m.id
             WHERE m.course=c.id AND m.enabled=1 AND l.enabled=1) lessons'.$source.
         ' ORDER BY c.updated DESC,c.id DESC LIMIT 12 OFFSET ?',[$offset]);
-    $actions=$me?'<a class="btn soft" href="?p=courses'.($mine?'':'&amp;filter=mine').'">'.($mine?'All courses':'My courses').'</a>':'';
+    $actions=$me?'<a class="btn soft" href="?p=courses'.($mine?'':'&amp;filter=mine').'">'.($mine?cxHtml('All courses'):cxHtml('My courses')).'</a>':'';
     if ($admin) $actions.='<a class="btn primary" href="?p=course-admin">'.icon('plus').'New course</a>';
-    titleBar($mine?'My courses':'Courses',$actions);
+    titleBar($mine?cxText('My courses'):cxText('Courses'),$actions);
     if (!$items) {
-        echo '<p class="card pad">'.($mine?'You haven’t enrolled in any available courses yet.':'No courses are available yet.').'</p>';
+        echo '<p class="card pad">'.($mine?cxHtml('You haven’t enrolled in any available courses yet.'):cxHtml('No courses are available yet.')).'</p>';
         return;
     }
     echo '<div class="stack">';
@@ -237,12 +237,12 @@ function courseDirectory(): void {
             <div class="row"><?=icon('book',23)?><h2 class="grow"><a href="?p=course&amp;id=<?=$id?>"><?=esc($item['title'])?></a></h2></div>
             <?php if ($item['summary']!==''):?><p><?=nl2br(esc($item['summary']))?></p><?php endif;?>
             <div class="tools postbar">
-                <div class="grow"><?=$item['lessons']?> <?=$item['lessons']===1?'lesson':'lessons'?>
+                <div class="grow"><?=$item['lessons']?> <?=cxHtml($item['lessons']===1?'lesson':'lessons')?>
                     <?php if ($admin):?><span class="badge"><?=ucfirst($item['status'])?></span><?php endif;?>
-                    <?php if ($item['joined']):?><span class="badge">Enrolled</span><?php endif;?>
+                    <?php if ($item['joined']):?><span class="badge"><?=cxHtml('Enrolled')?></span><?php endif;?>
                 </div>
-                <?php if ($admin):?><a class="btn soft" href="?p=course-admin&amp;id=<?=$id?>">Manage</a><?php endif;?>
-                <a class="btn primary" href="?p=course&amp;id=<?=$id?>">View course <?=icon('next',16)?></a>
+                <?php if ($admin):?><a class="btn soft" href="?p=course-admin&amp;id=<?=$id?>"><?=cxHtml('Manage')?></a><?php endif;?>
+                <a class="btn primary" href="?p=course&amp;id=<?=$id?>"><?=cxHtml('View course')?> <?=icon('next',16)?></a>
             </div>
         </article>
         <?php
@@ -258,26 +258,26 @@ function courseOverview(array $course): void {
     $lessons=courseOutline($id);
     $done=count(array_filter(array_column($lessons,'completed')));
     $total=count($lessons);
-    $actions='<a class="btn soft" href="?p=courses">All courses</a>';
+    $actions='<a class="btn soft" href="?p=courses">'.cxHtml('All courses').'</a>';
     if ($admin) $actions.='<a class="btn primary" href="?p=course-admin&amp;id='.$id.'">Manage course</a>';
     titleBar($course['title'],$actions);
     echo '<div class="stack"><section class="card pad">';
-    echo '<h2>Course overview</h2>';
+    echo '<h2>'.cxHtml('Course overview').'</h2>';
     if ($course['summary']!=='') echo '<p>'.nl2br(esc($course['summary'])).'</p>';
     if ($course['status']!=='published') {
         echo '<p class="notice">'.ucfirst($course['status']).' · Administrator preview. Enrollment and grading are paused.</p>';
     } elseif (!$me) {
-        echo '<a class="btn primary" href="?p=login">Sign in to enroll</a>';
+        echo '<a class="btn primary" href="?p=login">'.cxHtml('Sign in to enroll').'</a>';
     } elseif (!$enrolled) {
-        echo courseForm('course-enroll',$course,'inline').'<button class="primary">Enroll in course</button></form>';
+        echo courseForm('course-enroll',$course,'inline').'<button class="primary">'.cxHtml('Enroll in course').'</button></form>';
     } elseif ($total) {
-        echo '<div class="tools"><progress value="'.$done.'" max="'.$total.'" aria-label="Lesson progress"></progress>';
-        echo '<span class="grow">'.$done.' of '.$total.' lessons complete</span>';
+        echo '<div class="tools"><progress value="'.$done.'" max="'.$total.'" aria-label="'.cxHtml('Lesson progress').'"></progress>';
+        echo '<span class="grow">'.cxHtml('{done} of {total} lessons complete',['done'=>$done,'total'=>$total]).'</span>';
         if ($done===$total) {
-            echo '<a class="btn primary" href="?p=course-certificate&amp;id='.$id.'">View certificate</a>';
+            echo '<a class="btn primary" href="?p=course-certificate&amp;id='.$id.'">'.cxHtml('View certificate').'</a>';
         } else {
             foreach ($lessons as $lesson) if (!$lesson['completed']) {
-                echo '<a class="btn primary" href="?p=lesson&amp;id='.$lesson['id'].'">'.($done?'Continue learning':'Start learning').'</a>';
+                echo '<a class="btn primary" href="?p=lesson&amp;id='.$lesson['id'].'">'.($done?cxHtml('Continue learning'):cxHtml('Start learning')).'</a>';
                 break;
             }
         }
@@ -295,8 +295,8 @@ function courseOverview(array $course): void {
         if ($enrolled || $admin) $title='<a class="more" href="?p=lesson&amp;id='.$lesson['id'].'">'.$title.'</a>';
         echo '<div class="line tools"><span class="grow subject">'.$title.'</span>';
         if ($lesson['quiz']) echo '<span class="muted">Quiz · '.$lesson['pass_mark'].'% to pass</span>';
-        if ($lesson['completed']) echo '<span class="badge">Complete</span>';
-        elseif ($lesson['attempts']) echo '<span class="badge">In progress</span>';
+        if ($lesson['completed']) echo '<span class="badge">'.cxHtml('Complete').'</span>';
+        elseif ($lesson['attempts']) echo '<span class="badge">'.cxHtml('In progress').'</span>';
         echo '</div>';
     }
     if ($section!==null) echo '</section>';
@@ -322,14 +322,14 @@ function courseLessonPage(int $id): void {
     echo '<div class="stack"><article class="card pad"><div class="body">'.bodyHtml($lesson['body']).'</div></article>';
     echo '<section class="card pad">';
     if ($progress['completed']) {
-        echo '<h2>Lesson complete</h2>';
+        echo '<h2>'.cxHtml('Lesson complete').'</h2>';
         if ($questions) echo '<p>Quiz score '.$progress['score'].'% · '.$progress['attempts'].' attempts</p>';
     } elseif (!$enrolled || $course['status']!=='published') {
         echo '<p class="muted">Preview only. Grading is available to enrolled learners on published courses.</p>';
     } else {
         echo courseForm('course-complete',$course).'<input type="hidden" name="lesson" value="'.$id.'">';
         if ($questions) {
-            echo '<h2>Lesson quiz</h2><p>Answer every question. You need '.$lesson['pass_mark'].'% to pass. You can retry the quiz.</p>';
+            echo '<h2>'.cxHtml('Lesson quiz').'</h2><p>Answer every question. You need '.$lesson['pass_mark'].'% to pass. You can retry the quiz.</p>';
             if ($progress['attempts']) echo '<p class="muted">Last score '.$progress['score'].'% · Attempts '.$progress['attempts'].'</p>';
             foreach ($questions as $i=>$q) {
                 $choices=json_decode($q['choices'],true,8,JSON_THROW_ON_ERROR);
@@ -342,12 +342,12 @@ function courseLessonPage(int $id): void {
                 echo '</ol><select aria-labelledby="question-'.$q['id'].'" name="q_'.$q['id'].'" required>'.options($numbers,'').'</select></section>';
             }
         }
-        echo '<button class="primary">'.($questions?'Submit quiz':'Mark lesson complete').'</button></form>';
+        echo '<button class="primary">'.($questions?cxHtml('Submit quiz'):cxHtml('Mark lesson complete')).'</button></form>';
     }
     echo '</section><nav class="tools" aria-label="Course lessons">';
-    if ($index>0) echo '<a class="btn soft" href="?p=lesson&amp;id='.$outline[$index-1]['id'].'">Previous lesson</a>';
-    echo '<a class="btn soft" href="?p=course&amp;id='.$course['id'].'">Course overview</a>';
-    if (isset($outline[$index+1])) echo '<a class="btn soft" href="?p=lesson&amp;id='.$outline[$index+1]['id'].'">Next lesson</a>';
+    if ($index>0) echo '<a class="btn soft" href="?p=lesson&amp;id='.$outline[$index-1]['id'].'">'.cxHtml('Previous lesson').'</a>';
+    echo '<a class="btn soft" href="?p=course&amp;id='.$course['id'].'">'.cxHtml('Course overview').'</a>';
+    if (isset($outline[$index+1])) echo '<a class="btn soft" href="?p=lesson&amp;id='.$outline[$index+1]['id'].'">'.cxHtml('Next lesson').'</a>';
     echo '</nav></div>';
 }
 
@@ -361,14 +361,14 @@ function courseCertificate(int $id): void {
     ?>
     <article class="card pad stack course-certificate">
         <div class="row"><?=icon('book',28)?><strong><?=esc($site)?></strong></div>
-        <h1>Certificate of completion</h1>
+        <h1><?=cxHtml('Certificate of completion')?></h1>
         <p>This certifies that</p>
         <h2><?=esc($me['name'])?></h2>
         <p>completed all <?=count($dates)?> required <?=count($dates)===1?'lesson':'lessons'?> in</p>
         <h2><?=esc($course['title'])?></h2>
         <p>Completed on <?=esc(siteDate('F j, Y',max($dates)))?></p>
     </article>
-    <p class="course-print-hint">Use your browser’s Print command to print or save a PDF. <a class="more" href="?p=course&amp;id=<?=$id?>">Back to course</a></p>
+    <p class="course-print-hint">Use your browser’s Print command to print or save a PDF. <a class="more" href="?p=course&amp;id=<?=$id?>"><?=cxHtml('Back to course')?></a></p>
     <?php
 }
 

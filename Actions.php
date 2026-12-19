@@ -10,6 +10,7 @@ function field(string $k,int $max=100,bool $required=true): string {
 }
 require_once __DIR__.'/Flood.php';
 function sessionFor(?array $u): void {
+    if ($u) forgetOnlineGuest();
     session_regenerate_id(true);
     $_SESSION=['csrf'=>bin2hex(random_bytes(32)),'touched'=>time(),'started'=>time()];
     if ($u) $_SESSION+=['uid'=>$u['id'],'version'=>$u['version']];
@@ -213,6 +214,7 @@ function change(string $action,int $id): string {
             return $action==='resolve'?'?p=reports':postUrl($id);
     }
     ensure($admin,'Administrator access required.',403);
+    if ($action==='languages') return UiLanguage::save();
     if (str_starts_with($action,'manage-member-')) return manageMember($action,$id,$uid);
     if (in_array($action,['manage-download-category','manage-download-listing'],true)) return manageDownload($action,$id,$uid);
     switch ($action) {

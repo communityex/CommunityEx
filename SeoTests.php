@@ -143,11 +143,11 @@ function seoTests(string $dir): void {
             $guest->request('?p=sitemap&part=2',null,404);
             $guest->request('?p=sitemap&part=-1',null,404);
             configure('friendly_urls','1');
-            check(str_contains($head($guest->request('topic/1/page/2/')),$base.'topic/1/page/2/'),'friendly page canonical');
-            check($xml($owner->request('?p=sitemap'))===[$base,$base.'forum/1/',$base.'pages/guide/',$base.'topic/1/'],
+            check(str_contains($head($guest->request('topic/1/page/2/')),$base.'topic/1-fold-share-ideas/page/2/'),'friendly page canonical');
+            check($xml($owner->request('?p=sitemap'))===[$base,$base.'forum/1-public-board/',$base.'pages/guide/',$base.'topic/1-fold-share-ideas/'],
                 'friendly paths retain the public installation directory');
             $friendly=$feed($owner);
-            check($friendly[0]['link']===$base.'topic/1/' && $friendly[0]['guid']===$items[0]['guid'],'RSS identity survives routing changes');
+            check($friendly[0]['link']===$base.'topic/1-fold-share-ideas/' && $friendly[0]['guid']===$items[0]['guid'],'RSS identity survives routing changes');
             query("UPDATE boards SET access='admin' WHERE id=?",[$open]);
             check($xml($owner->request('?p=sitemap'))===[$base,$base.'pages/guide/'] &&
                 $noindex($owner->request('topic/1/')),'withdrawn access affects the next request');
@@ -180,10 +180,10 @@ function seoTests(string $dir): void {
             }
             $latest=$feed($guest,0,'Updates & events');
             check(count($latest)===3 && $latest[0]['title']==='News '.$child,'custom title and item count');
-            $forumItems=$feed($owner,$child,'Updates & events · Skills','forum/'.$child.'/');
-            $categoryItems=$feed($owner,$category,'Updates & events · Learning & sharing','forum/'.$category.'/');
+            $forumItems=$feed($owner,$child,'Updates & events · Skills','forum/'.$child.'-skills/');
+            $categoryItems=$feed($owner,$category,'Updates & events · Learning & sharing','forum/'.$category.'-learning-sharing/');
             check($forumItems===$categoryItems && $forumItems===[$latest[0]],'only public child topics included in category feed');
-            check($feed($guest,$open,'Updates & events · Public board','forum/1/')===array_slice($recent,0,3),
+            check($feed($guest,$open,'Updates & events · Public board','forum/1-public-board/')===array_slice($recent,0,3),
                 'a forum omits other public forums and respects the feed length');
             $owner->request('?p=rss&board='.$staff,null,404);
             configure('maintenance','1');

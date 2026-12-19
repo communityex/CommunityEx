@@ -122,7 +122,7 @@ function memberAdminPage(int $id): void {
     if ($filter!=='' && (!$state || $state['expires']<=time())) {
         unset($_SESSION['member_searches'][$filter]);
         $state=null;$filter='';
-        echo '<p class="notice">This search expired. Start a new search to filter the directory.</p>';
+        echo '<p class="notice">'.cxHtml('This search expired. Start a new search to filter the directory.').'</p>';
     }
     $suffix=$filter!==''?'&amp;filter='.esc($filter):'';
     if ($id) {
@@ -149,25 +149,25 @@ function memberAdminPage(int $id): void {
     $items=rows('SELECT u.id,u.name,u.email,u.role,u.blocked,u.listed,u.password IS NOT NULL AS has_password,
         (SELECT expires FROM timed_bans WHERE user=u.id) AS ban_until'.
         $sql.' ORDER BY u.name COLLATE NOCASE,u.id LIMIT '.PAGE.' OFFSET '.$offset,$args);
-    titleBar('Manage members','<a class="btn soft" href="?p=guard">Registration requests</a>');
-    echo '<section class="card pad"><h2>Find accounts</h2>'.form('manage-member-search').
-        '<label>Display name, email or account ID<input name="q" type="search" value="'.esc($q).'" autocomplete="off" maxlength="254"></label>'.
-        '<div class="tools"><label>Role<select name="role">'.options([''=>'All roles']+ADMIN_MEMBER_ROLES,$role).'</select></label>'.
-        '<label>Status<select name="status">'.options([''=>'All statuses']+ADMIN_MEMBER_STATES,$status).'</select></label>'.
-        '<button class="primary">Search</button><a class="btn soft" href="?p=admin-members">Clear</a></div></form></section>';
-    echo '<p class="muted">'.number_format($total).($total===1?' account':' accounts');
-    if ($total) echo ' · Showing '.number_format($offset+1).'–'.number_format($offset+count($items));
+    titleBar(cxText('Manage members'),'<a class="btn soft" href="?p=guard">'.cxHtml('Registration requests').'</a>');
+    echo '<section class="card pad"><h2>'.cxHtml('Find accounts').'</h2>'.form('manage-member-search').
+        '<label>'.cxHtml('Display name, email or account ID').'<input name="q" type="search" value="'.esc($q).'" autocomplete="off" maxlength="254"></label>'.
+        '<div class="tools"><label>'.cxHtml('Role').'<select name="role">'.options(array_map('cxText',[''=>'All roles']+ADMIN_MEMBER_ROLES),$role).'</select></label>'.
+        '<label>'.cxHtml('Status').'<select name="status">'.options(array_map('cxText',[''=>'All statuses']+ADMIN_MEMBER_STATES),$status).'</select></label>'.
+        '<button class="primary">'.cxHtml('Search').'</button><a class="btn soft" href="?p=admin-members">'.cxHtml('Clear').'</a></div></form></section>';
+    echo '<p class="muted">'.cxHtml($total===1?'{count} account':'{count} accounts',['count'=>number_format($total)]);
+    if ($total) echo ' · '.cxHtml('Showing {range}',['range'=>number_format($offset+1).'–'.number_format($offset+count($items))]);
     echo '</p>';
     pagination($pages,'Top');
-    echo '<section class="card list" aria-label="Accounts">';
-    if (!$items) echo '<p class="empty">No accounts match this search. Try a different name, role or status.</p>';
+    echo '<section class="card list" aria-label="'.cxHtml('Accounts').'">';
+    if (!$items) echo '<p class="empty">'.cxHtml('No accounts match this search. Try a different name, role or status.').'</p>';
     foreach ($items as $u) {
         $href='?p=admin-members&amp;id='.$u['id'].$suffix.($page>1?'&amp;page='.$page:'');
         echo '<a class="line row" href="'.$href.'">'.avatar($u['name'],$u['id']).
             '<div class="grow"><b>'.esc($u['name']).'</b> <span class="muted">#'.$u['id'].'</span>'.
-            '<div class="muted">'.esc($u['email']?:'No email address').'</div>'.
-            '<small>'.ADMIN_MEMBER_ROLES[$u['role']].(!$u['listed']?' · Unlisted':'').'</small></div>'.
-            '<span class="badge">'.memberAdminStatus($u).'</span>'.icon('next',16).'</a>';
+            '<div class="muted">'.esc($u['email']?:cxText('No email address')).'</div>'.
+            '<small>'.cxHtml(ADMIN_MEMBER_ROLES[$u['role']]).(!$u['listed']?' · '.cxHtml('Unlisted'):'').'</small></div>'.
+            '<span class="badge">'.cxHtml(memberAdminStatus($u)).'</span>'.icon('next',16).'</a>';
     }
     echo '</section>';
     pagination($pages);
@@ -186,60 +186,60 @@ function memberAdminDetail(int $id,int $actor,string $filter,string $suffix): vo
     $form=static fn(string $action,string $style='stack')=>form('manage-member-'.$action,$id,$style).
         '<input type="hidden" name="member_version" value="'.$u['version'].'">'.
         '<input type="hidden" name="filter" value="'.esc($filter).'"><input type="hidden" name="page" value="'.$page.'">';
-    titleBar($u['name'],'<a class="btn soft" href="?p=admin-members'.$suffix.'">Back to members</a>'.
-        '<a class="btn soft" href="?p=member&amp;id='.$id.'">View profile</a>');
-    echo '<div class="columns admin"><div class="stack"><section class="card pad"><h2>Account #'.$id.'</h2>'.
-        '<p>'.avatar($u['name'],$id).' <b>'.esc($u['name']).'</b> <span class="badge">'.memberAdminStatus($u).'</span></p>'.
-        '<p>'.esc($u['email']?:'No email address').'</p>';
-    foreach (['Role'=>ADMIN_MEMBER_ROLES[$u['role']],'Source'=>$u['imported']?'Imported':'Local',
-        'Directory'=>$u['listed']?'Listed':'Unlisted','Two-step sign-in'=>$u['enrolled']?'Enabled':'Off',
-        'Joined'=>$u['joined']?siteDate('j M Y',$u['joined']):'Unknown',
-        'Last seen'=>$u['seen']?siteDate('j M Y H:i',$u['seen']):'No activity recorded'] as $label=>$value) {
-        echo '<div class="row stat"><span>'.esc($label).'</span><b>'.esc($value).'</b></div>';
+    titleBar($u['name'],'<a class="btn soft" href="?p=admin-members'.$suffix.'">'.cxHtml('Back to members').'</a>'.
+        '<a class="btn soft" href="?p=member&amp;id='.$id.'">'.cxHtml('View profile').'</a>');
+    echo '<div class="columns admin"><div class="stack"><section class="card pad"><h2>'.cxHtml('Account #{id}',['id'=>$id]).'</h2>'.
+        '<p>'.avatar($u['name'],$id).' <b>'.esc($u['name']).'</b> <span class="badge">'.cxHtml(memberAdminStatus($u)).'</span></p>'.
+        '<p>'.esc($u['email']?:cxText('No email address')).'</p>';
+    foreach (['Role'=>cxText(ADMIN_MEMBER_ROLES[$u['role']]),'Source'=>cxText($u['imported']?'Imported':'Local'),
+        'Directory'=>cxText($u['listed']?'Listed':'Unlisted'),'Two-step sign-in'=>cxText($u['enrolled']?'Enabled':'Off'),
+        'Joined'=>$u['joined']?siteDate('j M Y',$u['joined']):cxText('Unknown'),
+        'Last seen'=>$u['seen']?siteDate('j M Y H:i',$u['seen']):cxText('No activity recorded')] as $label=>$value) {
+        echo '<div class="row stat"><span>'.cxHtml($label).'</span><b>'.esc($value).'</b></div>';
     }
-    if ($u['ban_until']) echo '<p class="notice">Timed ban ends <time datetime="'.gmdate('c',$u['ban_until']).'">'.
-        esc(siteDate('j M Y, H:i:s T',$u['ban_until'])).'</time>. A new sign-in will be required.</p>';
-    if (!usableLoginAddress($u['email'])) echo '<p class="notice">A server operator must verify the missing login email before this account can sign in.</p>';
-    elseif (!$u['has_password']) echo '<p class="notice">This account still needs a password before it can sign in.</p>';
-    echo '</section><section class="card pad"><h2>Group memberships</h2>'.
-        '<p class="muted">Groups can grant access to private forums and pages. Check the audience before changing a membership.</p>';
-    if (!$groups) echo '<p>No groups assigned.</p>';
+    if ($u['ban_until']) echo '<p class="notice">'.cxHtml('Timed ban ends').' <time datetime="'.gmdate('c',$u['ban_until']).'">'.
+        esc(siteDate('j M Y, H:i:s T',$u['ban_until'])).'</time>. '.cxHtml('A new sign-in will be required.').'</p>';
+    if (!usableLoginAddress($u['email'])) echo '<p class="notice">'.cxHtml('A server operator must verify the missing login email before this account can sign in.').'</p>';
+    elseif (!$u['has_password']) echo '<p class="notice">'.cxHtml('This account still needs a password before it can sign in.').'</p>';
+    echo '</section><section class="card pad"><h2>'.cxHtml('Group memberships').'</h2>'.
+        '<p class="muted">'.cxHtml('Groups can grant access to private forums and pages. Check the audience before changing a membership.').'</p>';
+    if (!$groups) echo '<p>'.cxHtml('No groups assigned.').'</p>';
     foreach ($groups as $team) {
-        echo '<div class="row stat"><span class="grow">'.esc($team['name']).' #'.$team['id'].($team['main']?' · Primary':'').'</span>';
+        echo '<div class="row stat"><span class="grow">'.esc($team['name']).' #'.$team['id'].($team['main']?' · '.cxHtml('Primary'):'').'</span>';
         if (!$protected) echo $form('revoke','inline').'<input type="hidden" name="team" value="'.$team['id'].'">'.
-            '<button class="soft" aria-label="Remove from '.esc($team['name']).'">Remove</button></form>';
+            '<button class="soft" aria-label="'.cxHtml('Remove from {name}',['name'=>$team['name']]).'">'.cxHtml('Remove').'</button></form>';
         echo '</div>';
     }
     if (!$protected) {
         $choices=[];
         foreach (query('SELECT id,name FROM teams WHERE NOT EXISTS(SELECT 1 FROM membership WHERE user=? AND team=teams.id) ORDER BY name COLLATE NOCASE,id',[$id]) as $team)
             $choices[$team['id']]=$team['name'].' #'.$team['id'];
-        if ($choices) echo '<hr>'.$form('grant').'<label>Add to group<select name="team" required>'.options([''=>'Select a group']+$choices,'').'</select></label>'.
-            '<button class="soft">Add membership</button></form>';
+        if ($choices) echo '<hr>'.$form('grant').'<label>'.cxHtml('Add to group').'<select name="team" required>'.options([''=>cxText('Select a group')]+$choices,'').'</select></label>'.
+            '<button class="soft">'.cxHtml('Add membership').'</button></form>';
     }
     echo '</section></div><aside class="stack">';
     if ($protected) {
-        echo '<section class="card pad"><h2>Protected account</h2><p>You can review this account here. The owner, administrators and your own account cannot be changed on this screen.</p></section>';
+        echo '<section class="card pad"><h2>'.cxHtml('Protected account').'</h2><p>'.cxHtml('You can review this account here. The owner, administrators and your own account cannot be changed on this screen.').'</p></section>';
     } else {
-        echo '<section class="card pad stack"><h2>Account access</h2>'.
-            '<p class="muted">Every role, block or group change signs this member out on all devices and cancels pending activation codes.</p>'.
-            $form('role').'<label>Role<select name="role">'.options(['member'=>'Member','moderator'=>'Moderator'],$u['role']).'</select></label>'.
-            '<small>Moderators can review reports and manage discussions.</small><button class="soft">Save role</button></form>'.
+        echo '<section class="card pad stack"><h2>'.cxHtml('Account access').'</h2>'.
+            '<p class="muted">'.cxHtml('Every role, block or group change signs this member out on all devices and cancels pending activation codes.').'</p>'.
+            $form('role').'<label>'.cxHtml('Role').'<select name="role">'.options(array_map('cxText',['member'=>'Member','moderator'=>'Moderator']),$u['role']).'</select></label>'.
+            '<small>'.cxHtml('Moderators can review reports and manage discussions.').'</small><button class="soft">'.cxHtml('Save role').'</button></form>'.
             '<hr>'.$form('block').'<input type="hidden" name="blocked" value="'.($u['blocked']?'0':'1').'">'.
-            '<small>'.($u['blocked']?'Allow sign-in again if credentials are active.':'Block sign-in indefinitely while keeping existing posts.').'</small>'.
-            '<button class="soft">'.($u['blocked']?'Unblock account':'Block account').'</button></form></section>';
+            '<small>'.cxHtml($u['blocked']?'Allow sign-in again if credentials are active.':'Block sign-in indefinitely while keeping existing posts.').'</small>'.
+            '<button class="soft">'.cxHtml($u['blocked']?'Unblock account':'Block account').'</button></form></section>';
         if (!$u['blocked'] || $u['ban_until']) {
-            echo '<section class="card pad stack"><h2>Timed ban</h2>'.
-                '<p class="muted">Prevent sign-in for up to 365 days. The duration starts when you save. Existing posts stay visible.</p>'.
-                $form('ban').'<label>Duration<input type="number" name="duration" min="1" max="525600" step="1" value="1" required></label>'.
-                '<label>Unit<select name="unit">'.options(array_map('ucfirst',array_combine(array_keys(BAN_UNITS),array_keys(BAN_UNITS))),'days').'</select></label>'.
-                '<button class="soft">'.($u['ban_until']?'Replace ban duration':'Apply timed ban').'</button></form>';
+            echo '<section class="card pad stack"><h2>'.cxHtml('Timed ban').'</h2>'.
+                '<p class="muted">'.cxHtml('Prevent sign-in for up to 365 days. The duration starts when you save. Existing posts stay visible.').'</p>'.
+                $form('ban').'<label>'.cxHtml('Duration').'<input type="number" name="duration" min="1" max="525600" step="1" value="1" required></label>'.
+                '<label>'.cxHtml('Unit').'<select name="unit">'.options(array_map(static fn($unit)=>cxText(ucfirst($unit)),array_combine(array_keys(BAN_UNITS),array_keys(BAN_UNITS))),'days').'</select></label>'.
+                '<button class="soft">'.cxHtml($u['ban_until']?'Replace ban duration':'Apply timed ban').'</button></form>';
             if ($u['ban_until']) echo '<hr>'.$form('block').'<input type="hidden" name="blocked" value="1">'.
-                '<small>Cancel the timer and keep this account blocked until manually unblocked.</small><button class="soft">Make block permanent</button></form>';
+                '<small>'.cxHtml('Cancel the timer and keep this account blocked until manually unblocked.').'</small><button class="soft">'.cxHtml('Make block permanent').'</button></form>';
             echo '</section>';
         }
-        echo '<section class="card pad stack"><h2>Sessions</h2><p>Require a fresh sign-in on every device. The password and two-step settings stay unchanged.</p>'.
-            $form('sessions').'<button class="soft">Revoke all sessions</button></form></section>';
+        echo '<section class="card pad stack"><h2>'.cxHtml('Sessions').'</h2><p>'.cxHtml('Require a fresh sign-in on every device. The password and two-step settings stay unchanged.').'</p>'.
+            $form('sessions').'<button class="soft">'.cxHtml('Revoke all sessions').'</button></form></section>';
     }
     echo '</aside></div>';
 }

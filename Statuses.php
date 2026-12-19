@@ -133,10 +133,10 @@ function statusComposer(?array $parent=null): void {
     $reply=$parent!==null;
     echo form($reply?'status-reply':'status-post',(int)($parent['id']??0));
     if ($parent) echo '<input type="hidden" name="revision" value="'.(int)$parent['revision'].'">';
-    echo '<label>'.($reply?'Your reply':'Share a profile update').'<textarea name="body" maxlength="3000" rows="3" required></textarea></label>';
-    echo '<div class="tools"><span class="grow muted">Members only · Plain text</span>';
+    echo '<label>'.($reply?cxHtml('Your reply'):cxHtml('Share a profile update')).'<textarea name="body" maxlength="3000" rows="3" required></textarea></label>';
+    echo '<div class="tools"><span class="grow muted">'.cxHtml('Members only · Plain text').'</span>';
     $label=!$admin && setting('status_moderate','1')==='1'?'Submit for review':($reply?'Post reply':'Post update');
-    echo '<button class="primary">'.$label.'</button></div></form>';
+    echo '<button class="primary">'.cxHtml($label).'</button></div></form>';
 }
 
 function statusProfile(int $id): void {
@@ -144,8 +144,8 @@ function statusProfile(int $id): void {
     if (!statusDirectoryVisible() || !privacyShowStats($id)) return;
     $items=rows(statusSelect().statusFrom()." AND s.profile=? AND s.state='published' ORDER BY s.created DESC,s.id DESC LIMIT 3",[$id]);
     if (!$items && $id!==$me['id']) return;
-    echo '<section class="card pad narrow post"><div class="tools"><h2 class="grow">Member updates</h2>';
-    echo '<a class="more" href="?p=statuses&amp;id='.$id.'">View updates</a></div>';
+    echo '<section class="card pad narrow post"><div class="tools"><h2 class="grow">'.cxHtml('Member updates').'</h2>';
+    echo '<a class="more" href="?p=statuses&amp;id='.$id.'">'.cxHtml('View updates').'</a></div>';
     if ($id===$me['id']) statusComposer();
     foreach ($items as $row) {
         echo '<p class="postbar"><a class="more" href="?p=status&amp;id='.$row['id'].'">'.esc(mb_strimwidth($row['body'],0,160,'…')).
@@ -167,7 +167,7 @@ function statusCard(array $row,string $kind='update',bool $review=false,bool $de
     echo '</strong><span class="muted">'.ago((int)$row['created']).'</span>';
     if (!$published) echo '<span class="badge">'.ucfirst($row['state']).'</span>';
     if (!empty($row['source_id']) && $review) echo '<span class="badge">Imported</span>';
-    if (!$reply && $row['locked']) echo '<span class="badge">Replies closed</span>';
+    if (!$reply && $row['locked']) echo '<span class="badge">'.cxHtml('Replies closed').'</span>';
     echo '</div>';
     if ($review && $reply) echo '<p class="notice">Parent update ('.esc($row['parent_state']).') · '.esc(mb_strimwidth($row['parent_body'],0,180,'…')).'</p>';
     echo '<p class="body">'.nl2br(esc($row['body'])).'</p>';
@@ -179,7 +179,7 @@ function statusCard(array $row,string $kind='update',bool $review=false,bool $de
         echo '</div>';
     } elseif ($manage || (!$reply && $published && !$detail)) {
         echo '<div class="tools postbar">';
-        if (!$reply && $published && !$detail) echo '<a class="btn soft" href="?p=status&amp;id='.$id.'">View conversation</a>';
+        if (!$reply && $published && !$detail) echo '<a class="btn soft" href="?p=status&amp;id='.$id.'">'.cxHtml('View conversation').'</a>';
         if (!$reply && $published && $detail && $manage) echo statusButton($row,'update','status-lock',$row['locked']?'Open replies':'Close replies');
         if ($manage && in_array($row['state'],['published','pending'],true)) echo statusButton($row,$kind,'status-hide','Hide '.$kind);
         echo '</div>';
@@ -195,17 +195,17 @@ function statusPage(string $route,int $id=0): void {
         return;
     }
     $uid=statusRequireMember();
-    $actions='<a class="btn soft" href="?p=statuses">All updates</a><a class="btn soft" href="?p=statuses&amp;filter=mine">My updates</a>';
-    if ($admin) $actions.='<a class="btn soft" href="?p=status-review">Review</a>';
+    $actions='<a class="btn soft" href="?p=statuses">'.cxHtml('All updates').'</a><a class="btn soft" href="?p=statuses&amp;filter=mine">'.cxHtml('My updates').'</a>';
+    if ($admin) $actions.='<a class="btn soft" href="?p=status-review">'.cxHtml('Review').'</a>';
     if ($route==='status') {
         $row=statusPublished($id);
-        titleBar('Member update',$actions);
+        titleBar(cxText('Member update'),$actions);
         echo '<div class="stack">';
         statusCard($row,'update',false,true);
         $from=statusFrom(true)." AND s.id=? AND s.state='published' AND ".statusReplyScope($uid);
         $total=(int)value('SELECT count(*)'.$from,[$id]);
         $pages=pageCount($total,20);
-        echo '<h2>Replies <span class="badge">'.number_format($total).'</span></h2>';
+        echo '<h2>'.cxHtml('Replies').' <span class="badge">'.number_format($total).'</span></h2>';
         foreach (rows(statusSelect(true).$from.' ORDER BY r.created,r.id LIMIT 20 OFFSET ?',[$id,$offset]) as $reply) statusCard($reply,'reply');
         pagination($pages);
         if (!$row['locked'] && setting('status_replies','1')==='1' && statusCanPost()) {
@@ -217,12 +217,12 @@ function statusPage(string $route,int $id=0): void {
         return;
     }
     $mine=param('filter')==='mine';
-    $title=$mine?'My updates':'Member updates';
+    $title=$mine?cxText('My updates'):cxText('Member updates');
     $from=statusFrom().($mine?" AND s.author=$uid AND (s.state='published' OR s.source_id IS NULL)":" AND s.state='published'");
     if ($id) {
         $profile=one('SELECT name FROM users WHERE id=? AND '.privacyStatsSql(),[$id]);
         ensure($profile,'Profile unavailable.',404);
-        $title=$profile['name'].' · Member updates';
+        $title=$profile['name'].' · '.cxText('Member updates');
         $from.=' AND s.profile='.$id;
     }
     $pages=pageCount((int)value('SELECT count(*)'.$from),15);
@@ -234,7 +234,7 @@ function statusPage(string $route,int $id=0): void {
         statusComposer();
         echo '</section>';
     }
-    if (!$items) echo '<p class="card pad">No updates to display.</p>';
+    if (!$items) echo '<p class="card pad">'.cxHtml('No updates to display.').'</p>';
     foreach ($items as $row) statusCard($row);
     pagination($pages);
     echo '</div>';

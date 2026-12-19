@@ -43,7 +43,7 @@ function themePicker(): void {
     if (count($choices)<2) return;
     $list=array_column($choices,'name','id');
     $default=(int)setting('default_theme');
-    echo form('theme-pick',0,'row theme-picker').'<label>Theme<select name="choice">'.options([0=>'Site default · '.($list[$default]??'')]+$list,themeChoice()).'</select></label><button class="soft">Apply</button></form>';
+    echo form('theme-pick',0,'row theme-picker').'<label>'.cxHtml('Theme').'<select name="choice">'.options([0=>cxText('Site default').' · '.($list[$default]??'')]+$list,themeChoice()).'</select></label><button class="soft">'.cxHtml('Apply').'</button></form>';
 }
 function themeHead(string $route): void {
     $theme=currentTheme();
@@ -208,7 +208,7 @@ function themeLibraryCard(array $record,int $default,int $editing): void {
         </a>
         <div class="theme-controls">
             <a class="btn soft" href="?p=home&amp;preview_theme=<?=$id?>" aria-label="Preview <?=$name?>">Preview</a>
-            <a class="btn <?=$id===$editing?'primary':'soft'?>" href="?p=appearance&amp;id=<?=$id?>#customize" aria-label="Edit <?=$name?>"<?=$id===$editing?' aria-current="true"':''?>><?=icon('tool',16)?>Edit</a>
+            <a class="btn <?=$id===$editing?'primary':'soft'?>" href="?p=appearance&amp;id=<?=$id?>#customize" aria-label="Edit <?=$name?>"<?=$id===$editing?' aria-current="true"':''?>><?=icon('tool',16)?><?=cxHtml('Edit')?></a>
         </div>
         <details class="theme-manage">
             <summary aria-label="Manage <?=$name?>">Manage theme</summary>
@@ -237,7 +237,7 @@ function themeLibrary(int $id): array {
         FROM themes t LEFT JOIN theme_fields f ON t.id=f.theme AND f.name='layout'
         ORDER BY t.id=? DESC,t.name",[$default]);
     $import=Assurance::restricted()?'':'<a class="btn primary" href="#theme-import">'.icon('plus',17).'Import theme</a>';
-    titleBar('Themes','<a class="btn soft" href="?p=admin">Administration</a>'.$import);
+    titleBar('Themes','<a class="btn soft" href="?p=admin">'.cxHtml('Administration').'</a>'.$import);
     ?>
     <section class="card pad library theme-library" aria-labelledby="library-title">
         <div class="theme-library-heading">

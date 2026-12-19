@@ -1,4 +1,4 @@
-# Upgrading CommunityEx to 0.3.2
+# Upgrading CommunityEx to 0.3.3
 
 **Take the recovery snapshot with the currently installed release.** The first database connection from newer code can upgrade the database, even during `check`, `backup` or an import preview. Keep traffic and jobs stopped until a single operator has completed the upgrade.
 
@@ -6,11 +6,11 @@
 
 | Starting point | SQLite `user_version` | Upgrade path |
 | --- | --- | --- |
-| 0.1.0 or 0.2.0 | 8 | Upgrade directly to 0.3.2 using the existing database. |
+| 0.1.0 or 0.2.0 | 8 | Upgrade directly to 0.3.3 using the existing database. |
 | Earlier development database | 1–7 or 9–15 | The migrator recognizes these numbers. Rehearse against a copy and check for divergent development schemas. |
-| 0.3.0 | 16 | Upgrade directly to schema 18 with 0.3.2. Existing manual orders remain manual. |
-| 0.3.1 | 17 | Upgrade directly to schema 18 with 0.3.2. Existing follows stay in place. |
-| 0.3.2 | 18 | Refresh the matching code and public assets. No database migration is needed. |
+| 0.3.0 | 16 | Upgrade directly to schema 18 with 0.3.3. Existing manual orders remain manual. |
+| 0.3.1 | 17 | Upgrade directly to schema 18 with 0.3.3. Existing follows stay in place. |
+| 0.3.2 or 0.3.3 | 18 | Refresh the matching code and public assets. No database migration is needed. |
 | Unknown, zero or newer than 18 | Outside this build's range | Stop. Identify the originating release and check the supported range in its `Database.php`. |
 
 The schema number is independent of the application version. Schemas 9–10 add the gallery and upload accounting. Schemas 11–12 add clubs, blogs, courses, feedback, commerce, achievements and participation. Schemas 13–16 add privacy cases, profile updates, assurance records and moderation cases respectively. An upgrade creates structures. Transferring optional legacy content is a separate decision.
@@ -18,6 +18,14 @@ The schema number is independent of the application version. Schemas 9–10 add 
 **Schema 17** adds daily download counts, hosted payment attempts, timed account bans, network blocks, event venues, post image moderation, RSS duplicate tracking, feed schedules, download subscriptions, download group permissions and [group usage limits](GROUP-LIMITS.md). It preserves existing lifetime download counts and permanent account blocks. Historical daily counts require the [optional log import](MIGRATION.md#daily-download-totals). No Stripe charges or external feed polling start during migration.
 
 **Schema 18** adds `notification_mail` for email preferences and verification, and `notification_edits` to track the latest change to each download. Database triggers clear a member's email preferences and verification when their email address, role, blocked state or sign-in version changes. [Email updates](NOTIFICATIONS.md) are off by default. An upgrade does not enroll existing subscribers or schedule a worker.
+
+## Review 0.3.3 defaults
+
+The upgrade from 0.3.2 keeps schema 18. Replace all application files and rebuild the public assets together. Include the four language catalogs. Existing forum and topic IDs stay the same.
+
+- English is the default [interface language](LANGUAGES.md), with all seven choices available and browser matching off. Enable just one language to hide the picker.
+- [Who’s online](SECURITY.md#online-visibility) initially shows eligible members and an aggregate guest session count. Review the visibility mode, activity window and your privacy notice before reopening.
+- Sites using [friendly URLs](URLS.md) gain readable title segments on eligible public forum and topic links. Check an existing numeric bookmark, a renamed topic, a private topic and the canonical address. Verify the sitemap and feeds if the public address is set.
 
 ## Schedule the maintenance window
 

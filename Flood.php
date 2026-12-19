@@ -54,7 +54,7 @@ function throttle(string $key,int $max,int $period): void {
     if ($hit['hits']>$max) {
         $wait=max(1,(int)$hit['expires']-$now);
         if (PHP_SAPI!=='cli' && !headers_sent()) header('Retry-After: '.$wait);
-        throw new Problem('Too many attempts. Try again in '.$wait.($wait===1?' second.':' seconds.'),429);
+        throw new Problem(cxText($wait===1?'Too many attempts. Try again in {count} second.':'Too many attempts. Try again in {count} seconds.',['count'=>$wait]),429);
     }
 }
 
@@ -80,25 +80,25 @@ function postingSettings(): array {
 function postingInput(string $key,array $spec): string {
     [$label,$default,$min,$max]=$spec[$key];
     $value=postingNumber($key,$default,$min,$max);
-    return '<label class="grow">'.esc($label).'<input type="number" name="'.$key.'" min="'.$min.'" max="'.$max.
+    return '<label class="grow">'.cxHtml($label).'<input type="number" name="'.$key.'" min="'.$min.'" max="'.$max.
         '" step="1" value="'.$value.'" inputmode="numeric" required></label>';
 }
 function postingControlsPage(): void {
     global $admin;
     ensure($admin,'Administrator access required.',403);
-    titleBar('Search, posting & flood control');
+    titleBar(cxText('Search, posting & flood control'));
     $spec=postingSettings();
-    echo '<section class="card pad">'.form('posting-controls').'<h2>Search and posts</h2>';
-    echo '<label>Default search area<select name="search_area">'.options(['all'=>'Titles, tags and posts','titles'=>'Titles and tags','posts'=>'Post text'],setting('search_area','all')).'</select></label>';
+    echo '<section class="card pad">'.form('posting-controls').'<h2>'.cxHtml('Search and posts').'</h2>';
+    echo '<label>'.cxHtml('Default search area').'<select name="search_area">'.options(array_map('cxText',['all'=>'Titles, tags and posts','titles'=>'Titles and tags','posts'=>'Post text']),setting('search_area','all')).'</select></label>';
     echo box('member_search','Require sign-in to search',setting('member_search')==='1');
     foreach (POSTING_OPTIONS as $key=>$_) echo postingInput($key,$spec);
-    echo '<small>Post lengths apply to new topics, replies and edits. Zero disables the optional delay. Private messages keep their separate length limit.</small>';
-    echo '<h2>Flood control</h2><p>Set the number of attempts and the window for each activity. A new window starts with the first attempt. Network limits can affect several people sharing an address.</p>';
+    echo '<small>'.cxHtml('Post lengths apply to new topics, replies and edits. Zero disables the optional delay. Private messages keep their separate length limit.').'</small>';
+    echo '<h2>'.cxHtml('Flood control').'</h2><p>'.cxHtml('Set the number of attempts and the window for each activity. A new window starts with the first attempt. Network limits can affect several people sharing an address.').'</p>';
     foreach (FLOOD_RULES as $name=>$_) {
         echo '<div class="tools">'.postingInput('flood_'.$name.'_hits',$spec).postingInput('flood_'.$name.'_seconds',$spec).'</div>';
     }
-    echo '<small>Daily allowances and overall traffic limits also apply. Publishing includes messages, edits and scheduled imports. Login limits count successful and failed attempts.</small>';
-    echo '<button class="primary">Save controls</button></form></section>';
+    echo '<small>'.cxHtml('Daily allowances and overall traffic limits also apply. Publishing includes messages, edits and scheduled imports. Login limits count successful and failed attempts.').'</small>';
+    echo '<button class="primary">'.cxHtml('Save controls').'</button></form></section>';
 }
 function savePostingControls(int $uid): string {
     global $admin;

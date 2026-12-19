@@ -23,7 +23,7 @@ function spamRefusal(string $area,string $why): never {
     // Store the rule and time, not rejected text, email addresses or message contents.
     add('guard_events',['created'=>time(),'area'=>$area,'reason'=>$why]);
     query('DELETE FROM guard_events WHERE created<? OR id<=(SELECT MAX(id)-2000 FROM guard_events)',[time()-2592000]);
-    throw new Problem($area==='Registration'?'Registration declined by the site’s sign-up rules.':'This submission was declined. Check for repeated text or too many links.',422);
+    throw new Problem($area==='Registration'?cxText('Registration declined by the site’s sign-up rules.'):cxText('This submission was declined. Check for repeated text or too many links.'),422);
 }
 function screenSignup(string $email,string $name): void {
     if (setting('spam','on')!=='on') return;
@@ -60,30 +60,30 @@ function sendSignupCode(string $email,#[SensitiveParameter] string $code): bool 
     return deliverCommunityEmail($email,'Confirm your community registration',"Your registration code is $code. It expires in 15 minutes.\r\nIf you did not request this, ignore this email.");
 }
 function makeMember(array $row): int {
-    ensure(activationMailbox($row['email']),'Enter one valid email address.');
-    ensure(!value('SELECT 1 FROM users WHERE name=? OR email=?',[$row['name'],$row['email']]),'Name or email unavailable.');
+    ensure(activationMailbox($row['email']),cxText('Enter one valid email address.'));
+    ensure(!value('SELECT 1 FROM users WHERE name=? OR email=?',[$row['name'],$row['email']]),cxText('Name or email unavailable.'));
     return add('users',['name'=>$row['name'],'email'=>$row['email'],'password'=>$row['password'],'joined'=>time()]);
 }
 function registerMember(string $email,#[SensitiveParameter] string $password,?callable $deliver=null): string {
-    ensure(setting('registration')==='open','Registration is closed.',403);
-    ensure(activationMailbox($email),'Enter one valid email address.');
+    ensure(setting('registration')==='open',cxText('Registration is closed.'),403);
+    ensure(activationMailbox($email),cxText('Enter one valid email address.'));
     $email=strtolower($email);
     $name=field('name',40);
-    ensure(validName($name),'Use 2–40 letters, numbers, spaces, periods, underscores or hyphens.');
+    ensure(validName($name),cxText('Use 2–40 letters, numbers, spaces, periods, underscores or hyphens.'));
     screenSignup($email,$name);
     throttle('register-email:'.$email,3,3600);
     $method=activationMode();
-    ensure(isset(ACTIVATION[$method]),'Registration is unavailable.',503);
+    ensure(isset(ACTIVATION[$method]),cxText('Registration is unavailable.'),503);
     $details=['email'=>$email,'name'=>$name,'password'=>passwordFor($password)];
     $code=$method==='email'?(string)random_int(10000000,99999999):null;
     // SQLite may reuse a deleted integer ID. Bind each manual decision to this application.
     $digest=$code?password_hash($code,PASSWORD_ARGON2ID):($method==='review'?bin2hex(random_bytes(32)):null);
     $id=atomic(function() use($method,$details,$digest) {
-        ensure(setting('registration')==='open' && activationMode()===$method,'Registration settings changed. Try again.',403);
+        ensure(setting('registration')==='open' && activationMode()===$method,cxText('Registration settings changed. Try again.'),403);
         query('DELETE FROM registration_requests WHERE expires<=?',[time()]);
         if ($method==='direct') return makeMember($details);
-        ensure(!value('SELECT 1 FROM users WHERE name=? OR email=?',[$details['name'],$details['email']]),'Name or email unavailable.');
-        if ($method==='review') ensure(!value("SELECT 1 FROM registration_requests WHERE method='review' AND (name=? COLLATE NOCASE OR email=? COLLATE NOCASE)",[$details['name'],$details['email']]),'An application is already pending.');
+        ensure(!value('SELECT 1 FROM users WHERE name=? OR email=?',[$details['name'],$details['email']]),cxText('Name or email unavailable.'));
+        if ($method==='review') ensure(!value("SELECT 1 FROM registration_requests WHERE method='review' AND (name=? COLLATE NOCASE OR email=? COLLATE NOCASE)",[$details['name'],$details['email']]),cxText('An application is already pending.'));
         return add('registration_requests',$details+['method'=>$method,'digest'=>$digest,'created'=>time(),'expires'=>time()+($method==='email'?900:604800)]);
     });
     if ($method==='direct') {
@@ -92,7 +92,7 @@ function registerMember(string $email,#[SensitiveParameter] string $password,?ca
     }
     if ($code) {
         try {
-            ensure(($deliver??sendSignupCode(...))($email,$code),'Could not send confirmation. Try later.',503);
+            ensure(($deliver??sendSignupCode(...))($email,$code),cxText('Could not send confirmation. Try later.'),503);
         } catch (Throwable $e) {
             query('DELETE FROM registration_requests WHERE id=? AND digest=?',[$id,$digest]);
             throw $e;
@@ -100,7 +100,7 @@ function registerMember(string $email,#[SensitiveParameter] string $password,?ca
         $_SESSION['activation']=['id'=>$id,'binding'=>hash('sha256',$digest)];
         return '?p=confirm';
     }
-    $_SESSION['notice']='Your application is pending administrator approval. You can sign in after approval.';
+    $_SESSION['notice']=cxText('Your application is pending administrator approval. You can sign in after approval.');
     return '?p=login';
 }
 function confirmSignup(): string {
@@ -108,7 +108,7 @@ function confirmSignup(): string {
     $code=field('code',12);
     $id=atomic(function() use($pending,$code){
         $row=one("SELECT * FROM registration_requests WHERE id=? AND method='email' AND expires>? AND attempts<5",[$pending['id']??0,time()]);
-        ensure($row && setting('registration')==='open' && activationMode()==='email' && hash_equals(hash('sha256',$row['digest']),$pending['binding']??''),'Confirmation expired. Register again.',403);
+        ensure($row && setting('registration')==='open' && activationMode()==='email' && hash_equals(hash('sha256',$row['digest']),$pending['binding']??''),cxText('Confirmation expired. Register again.'),403);
         if (!password_verify($code,$row['digest'])) {
             query('UPDATE registration_requests SET attempts=attempts+1 WHERE id=?',[$row['id']]);
             return 0;
@@ -117,18 +117,18 @@ function confirmSignup(): string {
         query('DELETE FROM registration_requests WHERE email=?',[$row['email']]);
         return $id;
     });
-    ensure($id,'Code not accepted. Go back to try again.',403);
+    ensure($id,cxText('Code not accepted. Go back to try again.'),403);
     sessionFor(one('SELECT * FROM users WHERE id=?',[$id]));
     return '';
 }
 function secondLogin(): string {
     $task=$_SESSION['second']??[];
-    ensure(!empty($task['uid']) && $task['expires']>time(),'Sign in again.',403);
+    ensure(!empty($task['uid']) && $task['expires']>time(),cxText('Sign in again.'),403);
     throttle('second:'.$task['uid'],6,300);
     $code=field('code',80);
     $user=atomic(function()use($task,$code){
         $row=one('SELECT * FROM users WHERE id=? AND version=? AND blocked=0',[$task['uid'],$task['version']]);
-        ensure($row && verifySecondFactor((int)$row['id'],$code),'Code not accepted. Go back to try again.',403);
+        ensure($row && verifySecondFactor((int)$row['id'],$code),cxText('Code not accepted. Go back to try again.'),403);
         return $row;
     });
     sessionFor($user);
@@ -137,10 +137,10 @@ function secondLogin(): string {
 }
 function verificationPage(string $route): void {
     $email=$route==='confirm';
-    ensure(isset($_SESSION[$email?'activation':'second']),'Start again from sign-in or registration.',403);
-    echo '<section class="card pad auth"><h1>'.($email?'Confirm your email':'Two-step sign-in').'</h1>';
-    echo '<p>'.($email?'Enter the code from your email in this browser within 15 minutes.':'Enter the code from your authenticator app or use one recovery code.').'</p>';
-    echo form($route).'<label>Verification code<input name="code" maxlength="80" autocomplete="one-time-code" required></label><button class="primary">Continue</button></form></section>';
+    ensure(isset($_SESSION[$email?'activation':'second']),cxText('Start again from sign-in or registration.'),403);
+    echo '<section class="card pad auth"><h1>'.($email?cxHtml('Confirm your email'):cxHtml('Two-step sign-in')).'</h1>';
+    echo '<p>'.($email?cxHtml('Enter the code from your email in this browser within 15 minutes.'):cxHtml('Enter the code from your authenticator app or use one recovery code.')).'</p>';
+    echo form($route).'<label>'.cxHtml('Verification code').'<input name="code" maxlength="80" autocomplete="one-time-code" required></label><button class="primary">'.cxHtml('Continue').'</button></form></section>';
 }
 function signupDecisionKey(array $row): string {
     // Older pending requests have a NULL digest. They remain reviewable in this session.

@@ -341,16 +341,16 @@ function blogReadPage(int $id): void {
     $count=value("SELECT count(*) FROM blog_comments b WHERE b.entry=? AND $scope",[$id]);
     $pages=pageCount($count);
     $commenting=blogCanComment($entry);
-    $actions='<a class="btn soft" href="?p=blogs">All blogs</a>';
-    if ($commenting) $actions.='<a class="btn primary" href="#respond">Add comment</a>';
-    if ($staff) $actions.='<a class="btn soft" href="?p=blog-review">Review</a>';
+    $actions='<a class="btn soft" href="?p=blogs">'.cxHtml('All blogs').'</a>';
+    if ($commenting) $actions.='<a class="btn primary" href="#respond">'.cxHtml('Add comment').'</a>';
+    if ($staff) $actions.='<a class="btn soft" href="?p=blog-review">'.cxHtml('Review').'</a>';
     titleBar($entry['title'],$actions);
     echo '<div class="stack"><article class="card pad stack">';
     echo '<a class="more" href="?p=blogs&amp;category='.$entry['category'].'">'.esc($entry['category_name']).'</a>';
     echo blogByline($entry).'<div class="body">'.bodyHtml($entry['body']).'</div>';
     if ($entry['state']==='staged') echo '<p class="notice">Imported privately. Verify the original audience, attribution and contents before approving this entry. Comments need separate review.</p>';
     echo blogTools($entry,false,blogCanWrite() && (!$entry['locked'] || $staff)).'</article>';
-    echo '<h2>'.number_format($count).' '.($count===1?'comment':'comments').'</h2>';
+    echo '<h2>'.number_format($count).' '.($count===1?cxHtml('comment'):cxHtml('comments')).'</h2>';
     pagination($pages,'Top');
     foreach (rows("SELECT b.*,u.name username FROM blog_comments b LEFT JOIN users u ON b.author=u.id
         WHERE b.entry=? AND $scope ORDER BY b.created,b.id LIMIT ".PAGE.' OFFSET '.$offset,[$id]) as $row) {
@@ -360,13 +360,13 @@ function blogReadPage(int $id): void {
     }
     pagination($pages);
     if ($commenting) {
-        echo '<section class="card pad" id="respond"><h2>Join the conversation</h2>'.form('blog-comment',$id);
+        echo '<section class="card pad" id="respond"><h2>'.cxHtml('Join the conversation').'</h2>'.form('blog-comment',$id);
         if (!$staff && setting('blogs_comments','review')==='review') echo '<small>A moderator will review your comment before publication.</small>';
         editor('Post comment','',false);
         echo '</section>';
     } elseif ($entry['state']==='published') {
         echo !$me && !$entry['locked'] && $entry['comments_open'] && setting('blogs_comments','review')!=='off'
-            ?'<p><a class="more" href="?p=login">Sign in to join the conversation</a></p>':'<p class="muted">Comments are closed.</p>';
+            ?'<p><a class="more" href="?p=login">'.cxHtml('Sign in to join the conversation').'</a></p>':'<p class="muted">'.cxHtml('Comments are closed.').'</p>';
     }
     echo '</div>';
 }
@@ -380,11 +380,11 @@ function blogDirectory(int $author): void {
     $q=param('q');
     $actions='';
     if (blogCanWrite() && ($staff || array_filter($categories,static fn($c)=>!$c['locked'])))
-        $actions.='<a class="btn primary" href="?p=blog-editor'.($selected?'&amp;category='.$selected:'').'">'.icon('plus').'Write an entry</a>';
-    if ($me) $actions.=$mine?'<a class="btn soft" href="?p=blogs">All blogs</a>':'<a class="btn soft" href="?p=blogs&amp;filter=mine">My entries</a>';
-    if ($staff) $actions.='<a class="btn soft" href="?p=blog-review">Review</a>';
+        $actions.='<a class="btn primary" href="?p=blog-editor'.($selected?'&amp;category='.$selected:'').'">'.icon('plus').cxHtml('Write an entry').'</a>';
+    if ($me) $actions.=$mine?'<a class="btn soft" href="?p=blogs">'.cxHtml('All blogs').'</a>':'<a class="btn soft" href="?p=blogs&amp;filter=mine">'.cxHtml('My entries').'</a>';
+    if ($staff) $actions.='<a class="btn soft" href="?p=blog-review">'.cxHtml('Review').'</a>';
     if ($admin) $actions.='<a class="btn soft" href="?p=blog-settings">Blog settings</a>';
-    titleBar($mine?'My entries':'Blogs',$actions);
+    titleBar($mine?cxText('My entries'):cxText('Blogs'),$actions);
     if ($admin && setting('blogs_access','off')==='off') echo '<p class="notice">Blogs are disabled. Only administrators can preview this directory.</p>';
     $where=' FROM blog_entries e JOIN blog_categories c ON c.id=e.category LEFT JOIN users u ON u.id=e.author WHERE '.blogScope();
     $args=[];
@@ -403,15 +403,15 @@ function blogDirectory(int $author): void {
     echo '<form class="tools filters" method="get"><input type="hidden" name="p" value="blogs">';
     if ($mine) echo '<input type="hidden" name="filter" value="mine">';
     elseif ($author) echo '<input type="hidden" name="id" value="'.$author.'">';
-    echo '<label class="grow">Search entries<input type="search" name="q" maxlength="250" value="'.esc($q).'"></label>';
-    echo '<label>Category<select name="category">'.options([0=>'All categories']+array_column($categories,'name','id'),$selected).'</select></label>';
-    echo '<button class="primary">Search</button><a class="btn soft" href="?p=blogs'.($mine?'&amp;filter=mine':'').'">Clear</a></form>';
+    echo '<label class="grow">'.cxHtml('Search entries').'<input type="search" name="q" maxlength="250" value="'.esc($q).'"></label>';
+    echo '<label>'.cxHtml('Category').'<select name="category">'.options([0=>cxText('All categories')]+array_column($categories,'name','id'),$selected).'</select></label>';
+    echo '<button class="primary">'.cxHtml('Search').'</button><a class="btn soft" href="?p=blogs'.($mine?'&amp;filter=mine':'').'">'.cxHtml('Clear').'</a></form>';
     if ($selected && $categories[$selected]['description']!=='') echo '<p>'.esc($categories[$selected]['description']).'</p>';
     $count=value('SELECT count(*)'.$where,$args);
     $pages=pageCount($count);
     if (!$count) {
-        echo '<section class="card pad"><h2>'.($q!==''?'No matching entries':'No entries yet').'</h2><p>'
-            .($mine?'Your drafts and submissions appear here.':'Published entries appear here for everyone in their audience.').'</p></section>';
+        echo '<section class="card pad"><h2>'.($q!==''?cxHtml('No matching entries'):cxHtml('No entries yet')).'</h2><p>'
+            .($mine?cxHtml('Your drafts and submissions appear here.'):cxHtml('Published entries appear here for everyone in their audience.')).'</p></section>';
         return;
     }
     $columns='SELECT e.id,e.author,e.category,e.title,e.created,e.published,e.state,e.source_id,u.name username,c.name category_name,
@@ -424,9 +424,9 @@ function blogDirectory(int $author): void {
         if (mb_strlen($excerpt)>260) $excerpt=rtrim(mb_substr($excerpt,0,260)).'…';
         $url='?p=blog&amp;id='.$row['id'];
         echo '<article class="card pad"><div class="row"><a class="more" href="?p=blogs&amp;category='.$row['category'].'">'.esc($row['category_name']).'</a>';
-        echo '<span class="muted">'.number_format($row['comments']).' '.($row['comments']===1?'comment':'comments').'</span></div>';
+        echo '<span class="muted">'.number_format($row['comments']).' '.($row['comments']===1?cxHtml('comment'):cxHtml('comments')).'</span></div>';
         echo '<h2><a href="'.$url.'">'.esc($row['title']).'</a></h2>'.blogByline($row);
-        echo '<p>'.esc($excerpt).'</p><div class="tools"><a class="more" href="'.$url.'">Read entry '.icon('next',15).'</a>';
+        echo '<p>'.esc($excerpt).'</p><div class="tools"><a class="more" href="'.$url.'">'.cxHtml('Read entry').' '.icon('next',15).'</a>';
         if ($row['author'] && visibleProfile($row['author'])) echo '<a class="more" href="?p=blogs&amp;id='.$row['author'].'">More by '.esc($row['username']).'</a>';
         echo '</div></article>';
     }

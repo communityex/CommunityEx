@@ -6,12 +6,12 @@ declare(strict_types=1);
 function postInputText(string $key,string $label,int $limit,bool $multiline=false): string {
     $text=$_POST[$key]??'';
     ensure(is_string($text) && strlen($text)<=4*$limit && mb_check_encoding($text,'UTF-8')
-        && mb_strlen($text,'UTF-8')<=$limit,"Use valid text up to $limit characters for $label.");
+        && mb_strlen($text,'UTF-8')<=$limit,cxText('Use valid text up to {limit} characters for {label}.',['limit'=>$limit,'label'=>cxText($label)]));
     // Permit ordinary tabs, editor line breaks and multilingual joiners.
     // Explicit direction overrides can visually reverse a file name or link.
     ensure(preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\x{202D}\x{202E}]/u',$text)===0,
-        "Remove unsupported control characters from $label.");
-    if (!$multiline) ensure(preg_match('/[\r\n\t\p{Zl}\p{Zp}]/u',$text)===0,"Keep $label on one line.");
+        cxText('Remove unsupported control characters from {label}.',['label'=>cxText($label)]));
+    if (!$multiline) ensure(preg_match('/[\r\n\t\p{Zl}\p{Zp}]/u',$text)===0,cxText('Keep {label} on one line.',['label'=>cxText($label)]));
     return trim($text);
 }
 
@@ -20,7 +20,7 @@ function postVisibleText(string $text,string $label,int $minimum=1): void {
     // accompany words or emoji but cannot satisfy a minimum on their own.
     $visible=preg_replace('/[\p{Z}\p{C}\p{M}\x{115F}\x{1160}\x{2800}\x{3164}\x{FFA0}]+/u','',$text);
     ensure(is_string($visible) && mb_strlen($visible,'UTF-8')>=$minimum,$minimum===1?
-        "Enter visible text for $label.":"Use at least $minimum visible characters for $label.");
+        cxText('Enter visible text for {label}.',['label'=>cxText($label)]):cxText('Use at least {minimum} visible characters for {label}.',['minimum'=>$minimum,'label'=>cxText($label)]));
 }
 
 function validatePostInput(string $action,int $id): void {
@@ -51,7 +51,7 @@ function validatePostInput(string $action,int $id): void {
             postVisibleText($tag,'each tag');
             $found=true;
         }
-        ensure($found,'Enter tags separated by commas or leave the field empty.');
+        ensure($found,cxText('Enter tags separated by commas or leave the field empty.'));
     }
     $question=postInputText('poll_question','the poll question',180);
     $choices=postInputText('poll_choices','the poll choices',2500,true);

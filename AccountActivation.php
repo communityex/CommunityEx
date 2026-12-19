@@ -180,7 +180,7 @@ function processActivationMail(?callable $deliver=null,int $limit=50): int {
 }
 
 function confirmImportedActivation(#[SensitiveParameter] string $code,#[SensitiveParameter] string $password): string {
-    $error='Invalid or expired code. Check the code or request a new one.';
+    $error=cxText('Invalid or expired code. Check the code or request a new one.');
     $key=hash('sha256',$_SESSION['import_activation']??'');
     // Count failed guesses even though the final password change uses a transaction.
     $job=one('UPDATE activation_requests SET attempts=attempts+1 WHERE ticket=? AND expires>?
@@ -201,20 +201,20 @@ function confirmImportedActivation(#[SensitiveParameter] string $code,#[Sensitiv
         audit($id,'Activated imported account by email');
     });
     sessionFor(null);
-    $_SESSION['notice']='Your account is ready. Sign in with your new password.';
+    $_SESSION['notice']=cxText('Your account is ready. Sign in with your new password.');
     return '?p=login';
 }
 
 function activationAction(string $action): string {
     global $me;
-    ensure(!$me && importedActivationEnabled(),'Account activation unavailable.',404);
+    ensure(!$me && importedActivationEnabled(),cxText('Account activation unavailable.'),404);
     $ip=$_SERVER['REMOTE_ADDR']??'';
     if ($action==='activate') {
         throttle('activation-ip:'.$ip,8,900);
         $email=$_POST['email']??'';
         return queueActivation(is_string($email) && strlen($email)<=254?$email:'');
     }
-    ensure($action==='activate-confirm','Account activation unavailable.',404);
+    ensure($action==='activate-confirm',cxText('Account activation unavailable.'),404);
     throttle('activation-confirm:'.$ip,15,300);
     $code=$_POST['code']??'';
     return confirmImportedActivation(is_string($code) && preg_match('/^[0-9]{10}$/D',$code)?$code:'',secretField('password'));
@@ -222,20 +222,20 @@ function activationAction(string $action): string {
 
 function activationPage(string $route): void {
     global $me;
-    ensure(!$me && importedActivationEnabled(),'Account activation unavailable.',404);
+    ensure(!$me && importedActivationEnabled(),cxText('Account activation unavailable.'),404);
     $confirm=$route==='activate-confirm';
-    ensure(!$confirm || isset($_SESSION['import_activation']),'Request an activation code first.',403);
-    echo '<section class="card pad auth"><h1>'.($confirm?'Set your password':'Activate your account').'</h1>';
+    ensure(!$confirm || isset($_SESSION['import_activation']),cxText('Request an activation code first.'),403);
+    echo '<section class="card pad auth"><h1>'.($confirm?cxHtml('Set your password'):cxHtml('Activate your account')).'</h1>';
     if ($confirm) {
-        echo '<p>If your account is eligible, you’ll receive a code by email. Enter it in this browser within 15 minutes of your request.</p>';
-        echo form('activate-confirm').'<label>10-digit code<input name="code" inputmode="numeric" pattern="[0-9]{10}" maxlength="10" autocomplete="one-time-code" required></label>';
-        echo '<label>New password<input name="password" type="password" minlength="15" maxlength="512" autocomplete="new-password" required></label>';
-        echo '<small>Use a unique passphrase of at least 15 characters.</small><button class="primary">Set password</button></form>';
-        echo '<p><a href="?p=activate">Request another code</a></p>';
+        echo '<p>'.cxHtml('If your account is eligible, you’ll receive a code by email. Enter it in this browser within 15 minutes of your request.').'</p>';
+        echo form('activate-confirm').'<label>'.cxHtml('10-digit code').'<input name="code" inputmode="numeric" pattern="[0-9]{10}" maxlength="10" autocomplete="one-time-code" required></label>';
+        echo '<label>'.cxHtml('New password').'<input name="password" type="password" minlength="15" maxlength="512" autocomplete="new-password" required></label>';
+        echo '<small>'.cxHtml('Use a unique passphrase of at least 15 characters.').'</small><button class="primary">'.cxHtml('Set password').'</button></form>';
+        echo '<p><a href="?p=activate">'.cxHtml('Request another code').'</a></p>';
     } else {
-        echo '<p>Already a member before the move? Use the email address on your previous account to request a code.</p>';
-        echo form('activate').'<label>Email address<input name="email" type="email" maxlength="254" autocomplete="email" required></label>';
-        echo '<button class="primary">Request activation code</button></form>';
+        echo '<p>'.cxHtml('Already a member before the move? Use the email address on your previous account to request a code.').'</p>';
+        echo form('activate').'<label>'.cxHtml('Email address').'<input name="email" type="email" maxlength="254" autocomplete="email" required></label>';
+        echo '<button class="primary">'.cxHtml('Request activation code').'</button></form>';
     }
-    echo '<p><a href="?p=login">Back to sign in</a></p></section>';
+    echo '<p><a href="?p=login">'.cxHtml('Back to sign in').'</a></p></section>';
 }

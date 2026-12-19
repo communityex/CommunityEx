@@ -244,55 +244,55 @@ function downloadCategoryLabels(array $categories,int $exclude=0): array {
 function downloadAdminEditor(int $id,bool $category,array $categories): void {
     $row=$id?downloadCurrent($category?'collections':'downloads',$id):[];
     $back='?p=admin-downloads'.($category?'&amp;filter=categories':'');
-    $actions='<a class="btn soft" href="'.$back.'">Back to '.($category?'categories':'downloads').'</a>';
-    if (!$category && $id) $actions.='<a class="btn soft" href="?p=downloads&amp;id='.$id.'">View listing</a>';
-    titleBar(($id?'Edit ':'Add ').($category?'download category':'download'),$actions);
+    $actions='<a class="btn soft" href="'.$back.'">'.cxHtml($category?'Back to categories':'Back to downloads').'</a>';
+    if (!$category && $id) $actions.='<a class="btn soft" href="?p=downloads&amp;id='.$id.'">'.cxHtml('View listing').'</a>';
+    titleBar(cxText($category?($id?'Edit download category':'Add download category'):($id?'Edit download':'Add download')),$actions);
     if (!$category && !$categories) {
-        echo '<section class="card pad"><h2>Create a category first</h2><p>Each listing inherits its category’s audience.</p><a class="btn primary" href="?p=admin-downloads&amp;edit=category">Add category</a></section>';
+        echo '<section class="card pad"><h2>'.cxHtml('Create a category first').'</h2><p>'.cxHtml('Each listing inherits its category’s audience.').'</p><a class="btn primary" href="?p=admin-downloads&amp;edit=category">'.cxHtml('Add category').'</a></section>';
         return;
     }
     $choices=downloadCategoryLabels($categories,$category?$id:0);
     $rules=downloadGroupRules();
     foreach ($choices as $key=>$label)
-        $choices[$key]=$label.' · '.downloadAudienceLabel($categories,$rules,$key);
+        $choices[$key]=$label.' · '.cxText(downloadAudienceLabel($categories,$rules,$key));
     echo '<div class="columns admin"><section class="card pad">';
     echo form($category?'manage-download-category':'manage-download-listing',$id);
     echo '<input type="hidden" name="revision" value="'.downloadEditKey($row,$categories,$rules).'">';
     if ($category) {
         echo input('name','Category name',$row['name']??'','text',120);
-        echo '<label>Parent category<select name="parent">'.options([0=>'Top level']+$choices,$row['parent']??0).'</select></label>';
-        echo '<label>Base audience<select name="access">'.options(DOWNLOAD_AUDIENCES,$row['access']??'admin').'</select></label>';
+        echo '<label>'.cxHtml('Parent category').'<select name="parent">'.options([0=>cxText('Top level')]+$choices,$row['parent']??0).'</select></label>';
+        echo '<label>'.cxHtml('Base audience').'<select name="access">'.options(array_map('cxText',DOWNLOAD_AUDIENCES),$row['access']??'admin').'</select></label>';
     } else {
         echo input('title','Title',$row['title']??'','text',180);
         echo input('version','Version',$row['version']??'','text',100,false);
-        echo '<label>Category<select name="collection" required>'.options([''=>'Choose a category']+$choices,$row['collection']??'').'</select></label>';
-        if (!empty($row['paid'])) echo '<input type="hidden" name="visibility" value="hidden"><p class="notice">This paid listing remains restricted to administrators.</p>';
-        else echo '<label>Visibility<select name="visibility">'.options(['hidden'=>'Hidden from members and guests','listed'=>'Listed for the category audience'],
+        echo '<label>'.cxHtml('Category').'<select name="collection" required>'.options([''=>cxText('Choose a category')]+$choices,$row['collection']??'').'</select></label>';
+        if (!empty($row['paid'])) echo '<input type="hidden" name="visibility" value="hidden"><p class="notice">'.cxHtml('This paid listing remains restricted to administrators.').'</p>';
+        else echo '<label>'.cxHtml('Visibility').'<select name="visibility">'.options(array_map('cxText',['hidden'=>'Hidden from members and guests','listed'=>'Listed for the category audience']),
             ($row['hidden']??1)?'hidden':'listed').'</select></label>';
     }
-    echo '<label>Description<textarea name="description" maxlength="'.($category?3000:50000).'" rows="7">'.esc($row['description']??'').'</textarea></label>';
+    echo '<label>'.cxHtml('Description').'<textarea name="description" maxlength="'.($category?3000:50000).'" rows="7">'.esc($row['description']??'').'</textarea></label>';
     if (!$category) {
         if (chosenRoot('downloads')) {
             echo input('relative_path',$id?'Link another package':'Link a package','','text',1024,false);
-            echo '<small>Enter a relative path such as <code>releases/notes.zip</code>. Leave blank to keep all linked files unchanged.</small>';
-        } else echo '<p class="notice">To link a package, choose an approved downloads folder in <a class="more" href="?p=storage">File storage</a>.</p>';
+            echo '<small>'.cxHtml('Enter a relative path such as').' <code>releases/notes.zip</code>. '.cxHtml('Leave blank to keep all linked files unchanged.').'</small>';
+        } else echo '<p class="notice">'.cxHtml('To link a package, choose an approved downloads folder in').' <a class="more" href="?p=storage">'.cxHtml('File storage').'</a>.</p>';
     }
     if ($id) echo box('reviewed',$category?'I reviewed affected listings and subcategories before widening access.':'I reviewed the new audience before moving this listing to a broader category.',false);
-    echo '<button class="primary">Save '.($category?'category':'download').'</button></form></section>';
+    echo '<button class="primary">'.cxHtml($category?'Save category':'Save download').'</button></form></section>';
     echo '<aside class="stack">';
     if ($id) {
         $key=$category?$id:$row['collection'];
-        echo '<section class="card pad"><h2>Current category audience</h2><p>'.esc(downloadAudienceLabel($categories,$rules,$key)).
-            '</p><a class="more" href="?p=group-access&amp;id='.$key.'">Review inherited group access</a></section>';
+        echo '<section class="card pad"><h2>'.cxHtml('Current category audience').'</h2><p>'.cxHtml(downloadAudienceLabel($categories,$rules,$key)).
+            '</p><a class="more" href="?p=group-access&amp;id='.$key.'">'.cxHtml('Review inherited group access').'</a></section>';
     }
     if ($category) {
-        echo '<section class="card pad"><h2>Inherited access</h2><p>Choose an audience at least as restrictive as the parent. Changing a parent can affect every category beneath it.</p><p>Hidden and paid items stay private.</p></section>';
+        echo '<section class="card pad"><h2>'.cxHtml('Inherited access').'</h2><p>'.cxHtml('Choose an audience at least as restrictive as the parent. Changing a parent can affect every category beneath it.').'</p><p>'.cxHtml('Hidden and paid items stay private.').'</p></section>';
     } else {
-        echo '<section class="card pad"><h2>Linked files</h2>';
+        echo '<section class="card pad"><h2>'.cxHtml('Linked files').'</h2>';
         $files=$id?rows('SELECT f.name,f.bytes,m.state FROM files f LEFT JOIN media m ON m.file=f.id WHERE f.download=? ORDER BY f.id',[$id]):[];
-        if (!$files) echo '<p class="muted">No files linked. Save a hidden draft or link a package.</p>';
-        foreach ($files as $file) echo '<p>'.esc($file['name']).'<br><small>'.number_format($file['bytes']).' bytes · '.esc($file['state']??'Database').'</small></p>';
-        echo '</section><section class="card pad"><h2>Package checks</h2><p>Use ZIP, 7Z, PDF, TXT, PNG, JPEG, GIF, WebP or PSD files in the approved downloads folder.</p><p>Verify the contents before linking. CommunityEx reads each package to record its size and SHA-256 checksum. Files stay in place.</p></section>';
+        if (!$files) echo '<p class="muted">'.cxHtml('No files linked. Save a hidden draft or link a package.').'</p>';
+        foreach ($files as $file) echo '<p>'.esc($file['name']).'<br><small>'.cxHtml('{count} bytes',['count'=>number_format($file['bytes'])]).' · '.esc($file['state']??cxText('Database')).'</small></p>';
+        echo '</section><section class="card pad"><h2>'.cxHtml('Package checks').'</h2><p>'.cxHtml('Use ZIP, 7Z, PDF, TXT, PNG, JPEG, GIF, WebP or PSD files in the approved downloads folder.').'</p><p>'.cxHtml('Verify the contents before linking. CommunityEx reads each package to record its size and SHA-256 checksum. Files stay in place.').'</p></section>';
     }
     echo '</aside></div>';
 }
@@ -313,11 +313,11 @@ function downloadAdminPage(int $id): void {
     $rules=downloadGroupRules();
     $q=trim(param('q'));
     $selected=(int)param('category','0');
-    $actions=$category?'<a class="btn primary" href="?p=admin-downloads&amp;edit=category">Add category</a><a class="btn soft" href="?p=admin-downloads">Manage downloads</a>':
-        '<a class="btn primary" href="?p=admin-downloads&amp;edit=listing">Add download</a><a class="btn soft" href="?p=admin-downloads&amp;filter=categories">Categories</a><a class="btn soft" href="?p=downloads">View downloads</a>';
-    titleBar($category?'Download categories':'Manage downloads',$actions.'<a class="btn soft" href="?p=admin">Administration</a>');
+    $actions=$category?'<a class="btn primary" href="?p=admin-downloads&amp;edit=category">'.cxHtml('Add category').'</a><a class="btn soft" href="?p=admin-downloads">'.cxHtml('Manage downloads').'</a>':
+        '<a class="btn primary" href="?p=admin-downloads&amp;edit=listing">'.cxHtml('Add download').'</a><a class="btn soft" href="?p=admin-downloads&amp;filter=categories">'.cxHtml('Categories').'</a><a class="btn soft" href="?p=downloads">'.cxHtml('View downloads').'</a>';
+    titleBar(cxText($category?'Download categories':'Manage downloads'),$actions.'<a class="btn soft" href="?p=admin">'.cxHtml('Administration').'</a>');
     echo '<form class="tools filters" method="get"><input type="hidden" name="p" value="admin-downloads">';
-    echo '<label class="grow">Search<input name="q" type="search" maxlength="250" value="'.esc($q).'"></label>';
+    echo '<label class="grow">'.cxHtml('Search').'<input name="q" type="search" maxlength="250" value="'.esc($q).'"></label>';
     if ($category) {
         echo '<input type="hidden" name="filter" value="categories">';
         $sql=' FROM collections c WHERE instr(lower(c.name),lower(?))>0';
@@ -328,8 +328,8 @@ function downloadAdminPage(int $id): void {
         ensure(!$selected || isset($categories[$selected]),'Unknown category.',404);
         $filters=['all'=>'All listings','listed'=>'Listed','hidden'=>'Hidden','paid'=>'Paid','unlinked'=>'No package'];
         ensure(isset($filters[$filter]),'Unknown download filter.',400);
-        echo '<label>Category<select name="category">'.options([0=>'All categories']+$labels,$selected).'</select></label>';
-        echo '<label>Visibility<select name="filter">'.options($filters,$filter).'</select></label>';
+        echo '<label>'.cxHtml('Category').'<select name="category">'.options([0=>cxText('All categories')]+$labels,$selected).'</select></label>';
+        echo '<label>'.cxHtml('Visibility').'<select name="filter">'.options(array_map('cxText',$filters),$filter).'</select></label>';
         $sql=" FROM downloads d WHERE instr(lower(d.title || ' ' || coalesce(d.version,'')),lower(?))>0";
         $args=[$q];
         if ($selected) {$sql.=' AND d.collection=?';$args[]=$selected;}
@@ -341,21 +341,21 @@ function downloadAdminPage(int $id): void {
         $columns='d.id,d.collection,d.title,d.hidden,d.paid,d.hits,d.version,d.updated,'.$packages.' total';
         $order='d.updated DESC,d.id DESC';
     }
-    echo '<button class="primary">Filter</button><a class="btn soft" href="?p=admin-downloads'.($category?'&amp;filter=categories':'').'">Clear</a></form>';
+    echo '<button class="primary">'.cxHtml('Filter').'</button><a class="btn soft" href="?p=admin-downloads'.($category?'&amp;filter=categories':'').'">'.cxHtml('Clear').'</a></form>';
     $count=(int)value('SELECT count(*)'.$sql,$args);
     $pages=pageCount($count);
-    echo '<p class="muted">'.number_format($count).' '.($category?'categories':'listings').'</p>';
+    echo '<p class="muted">'.cxHtml($category?'{count} categories':'{count} listings',['count'=>number_format($count)]).'</p>';
     pagination($pages,'Top');
     echo '<div class="card list">';
-    if (!$count) echo '<p class="empty">No matching '.($category?'categories':'downloads').'.</p>';
+    if (!$count) echo '<p class="empty">'.cxHtml($category?'No matching categories.':'No matching downloads.').'</p>';
     foreach (rows('SELECT '.$columns.$sql.' ORDER BY '.$order.' LIMIT '.PAGE.' OFFSET '.$offset,$args) as $row) {
         $url='?p=admin-downloads&amp;id='.$row['id'].($category?'&amp;edit=category':'');
         $cat=$category?$row['id']:$row['collection'];
         $audience=downloadAudienceLabel($categories,$rules,$cat);
         $status=$category?$audience:($row['paid']?'Paid · restricted':($row['hidden']?'Hidden':$audience));
         $title=$category?$labels[$cat]:$row['title'];
-        $meta=$category?number_format($row['total']).' listings':$labels[$cat].' · '.number_format($row['total']).' packages · '.number_format($row['hits']).' downloads';
-        echo '<a class="line row" href="'.$url.'"><div class="grow"><b>'.esc($title).'</b> '.esc($row['version']??'').' <span class="badge">'.esc($status).'</span><div class="muted">'.esc($meta).'</div></div><span class="more">Edit</span></a>';
+        $meta=$category?cxText('{count} listings',['count'=>number_format($row['total'])]):$labels[$cat].' · '.cxText('{count} packages',['count'=>number_format($row['total'])]).' · '.cxText('{count} downloads',['count'=>number_format($row['hits'])]);
+        echo '<a class="line row" href="'.$url.'"><div class="grow"><b>'.esc($title).'</b> '.esc($row['version']??'').' <span class="badge">'.cxHtml($status).'</span><div class="muted">'.esc($meta).'</div></div><span class="more">'.cxHtml('Edit').'</span></a>';
     }
     echo '</div>';
     pagination($pages);

@@ -56,7 +56,7 @@ function adminNoticeBadge(): string {
     if (!$admin) return '';
     $count=array_sum(array_column(adminNoticeQueues(),'count'));
     if (!$count) return '';
-    $text='Administrator review queue ('.number_format($count).' open)';
+    $text=cxHtml('Administrator review queue ({count} open)',['count'=>number_format($count)]);
     return '<a class="badge" href="?p=admin#admin-notices" aria-label="'.$text.'" title="'.$text.'">'.
         ($count>99?'99+':$count).'</a>';
 }
@@ -66,14 +66,14 @@ function adminNoticePanel(): void {
     ensure($admin,'Administrator access required.',403);
     $rows=adminNoticeQueues();
     $total=array_sum(array_column($rows,'count'));
-    echo '<section class="card pad" id="admin-notices" tabindex="-1"><h2>Review queue <span class="badge">'.
+    echo '<section class="card pad" id="admin-notices" tabindex="-1"><h2>'.cxHtml('Review queue').' <span class="badge">'.
         number_format($total).'</span></h2>';
-    if (!$total) echo '<p class="muted">No outstanding items.</p>';
+    if (!$total) echo '<p class="muted">'.cxHtml('No outstanding items.').'</p>';
     else {
-        echo '<p class="muted">Open a queue to review the items. Counts update as staff resolve them.</p>';
+        echo '<p class="muted">'.cxHtml('Open a queue to review the items. Counts update as staff resolve them.').'</p>';
         foreach ($rows as $row) {
             if (!$row['count']) continue;
-            echo '<a class="row stat" href="'.esc($row['url']).'"><span class="grow">'.esc($row['label']).
+            echo '<a class="row stat" href="'.esc($row['url']).'"><span class="grow">'.cxHtml($row['label']).
                 '</span><span class="badge">'.number_format($row['count']).'</span></a>';
         }
     }

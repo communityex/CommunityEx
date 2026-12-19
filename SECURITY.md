@@ -1,6 +1,6 @@
 # Security and deployment
 
-CommunityEx 0.3.2 is an early self-hosted release using schema 18. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
+CommunityEx 0.3.3 is an early self-hosted release using schema 18. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
 
 ## Deployment boundaries
 
@@ -102,6 +102,22 @@ Run `php console.php groups` to find local group IDs. Use `php console.php new-g
 
 The administrator dashboard shows pending work, including deletion requests, reports and registration applications. Review these queues directly even if email is enabled. [Optional email updates](NOTIFICATIONS.md) require separate opt-in and mailbox verification. Messages contain generic prompts and site links. The mail transport receives recipient addresses. Review log access, retention and queued preferences after a restore. Restricted and maintenance modes pause notification delivery.
 
+## Online visibility
+
+Open **Administration → General settings**. Choose **Count a member as online for** to set a 5, 15, 30 or 60 minute activity window. The default is 15 minutes. Under **Who’s online**, choose one mode.
+
+| Mode | What visitors see |
+| --- | --- |
+| Members and guest count | Eligible online members and one aggregate count of recent guest sessions. This is the default. |
+| Members only | Eligible online members, with guest counting disabled. Guests can still see the public member list. |
+| Off | The online panel and online directory filter are unavailable. Guest counting stops. |
+
+The panel follows the **Member Statistics** sidebar block and links to the online member directory. It lists up to eight recent names. Only listed, unblocked accounts with public statistics enabled contribute to online names and member counts. Members can clear **Include my account in public statistics and online lists** under **Privacy and your choices**. This choice leaves existing posts and their bylines intact.
+
+Guest totals estimate sessions. One person using two browsers may count twice. A random session marker is refreshed at most once a minute on eligible guest page requests. The count excludes markers outside the selected activity window. The marker record contains no IP address, session ID or visited URL. It expires after one hour and cleanup can occur later. Signing in removes that session’s marker. Saving either mode without guest counts clears stored guest markers. Other session, traffic-limit and server logs have their own retention policies.
+
+Check the panel signed out and with a member who has opted out. Review [browser language preferences](LANGUAGES.md) and online activity in your [privacy notice](PRIVACY.md). Avoid shared caching of personalized HTML. [Guest statistics caching](CACHING.md) controls member totals separately.
+
 ## Privacy and operator requests
 
 Customize the [privacy notice and request workflow](PRIVACY.md) for the actual installation, including the responsible organization, contact method, services, retention and backups. Review listing and public-statistics preferences separately. A profile preference does not remove existing contributions or historical records.
@@ -112,7 +128,7 @@ Customize the [privacy notice and request workflow](PRIVACY.md) for the actual i
 
 ## Operational checks
 
-1. Before upgrading, take a recovery copy with the installed version. The first connection from 0.3.2 can migrate 0.3.1 from schema 17 to 18. Follow the [upgrade guide](UPGRADE.md).
+1. Before upgrading, take a recovery copy with the installed version. The first connection from 0.3.3 can migrate 0.3.1 from schema 17 to 18. The 0.3.2 release already uses schema 18. Follow the [upgrade guide](UPGRADE.md).
 2. Back up to a new protected file with `php console.php backup PATH`. Preserve linked libraries, native upload folders, path configuration, authenticator and audit keys, and applicable private operational keys separately. Test an isolated restore.
 3. Run `php console.php check` and compare source totals. Run `php tests.php` in an isolated checkout. Check denied access through search, direct links, private messages, profiles, files and notifications using separate roles.
 4. Measure a representative workload on the intended host. SQLite serializes writers. Keep the original system available for rollback until cutover is accepted.

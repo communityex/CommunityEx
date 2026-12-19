@@ -39,7 +39,7 @@ final class PostEmbeds {
         }
         if (str_starts_with($url,'./')) $url=substr($url,2);
         if (!preg_match('~^(?:index\.php)?\?p=topic&id=([1-9][0-9]{0,18})(?:&page=([1-9][0-9]{0,6}))?$~D',$url,$m) &&
-            !preg_match('~^topic/([1-9][0-9]{0,18})(?:/page/([1-9][0-9]{0,6}))?/?$~D',$url,$m)) return null;
+            !preg_match('~^topic/([1-9][0-9]{0,18})(?:-[a-z0-9-]{1,76})?(?:/page/([1-9][0-9]{0,6}))?/?$~D',$url,$m)) return null;
         $id=(int)$m[1];
         $page=(int)($m[2]??1);
         if ((string)$id!==$m[1] || $page>1000000) return null;

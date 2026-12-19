@@ -2,7 +2,9 @@
 declare(strict_types=1);
 
 function downloadPeriodLabels(): array {
-    return ['all'=>'All time','today'=>'Today',7=>'Last 7 days',30=>'Last 30 days',365=>'Last 365 days'];
+    $choices=['all'=>cxText('All time'),'today'=>cxText('Today')];
+    foreach ([7,30,365] as $days) $choices[$days]=cxText('Last {days} days',['days'=>$days]);
+    return $choices;
 }
 
 function downloadPeriod(mixed $requested): string {
@@ -65,13 +67,13 @@ function downloadPeriodLinks(string $period,string $title): void {
         $target='?p=board&id='.(int)$id;
         if (($page??1)>1) $target.='&page='.(int)$page;
     }
-    echo '<nav class="download-periods" aria-label="'.esc($title.' period').'">';
+    echo '<nav class="download-periods" aria-label="'.cxHtml('{title} period',['title'=>$title]).'">';
     foreach (downloadPeriodLabels() as $key=>$label) {
         $href=$target.'&period='.$key.'#top-downloads';
         $active=(string)$key===$period?' aria-current="true"':'';
-        $text=is_int($key)?$key.'d':$label;
-        echo '<a href="'.esc($href).'" aria-label="'.$label.'" title="'.$label.'"'.$active.'>'.$text.'</a>';
+        $text=is_int($key)?cxHtml('{days}d',['days'=>$key]):esc($label);
+        echo '<a href="'.esc($href).'" aria-label="'.esc($label).'" title="'.esc($label).'"'.$active.'>'.$text.'</a>';
     }
     echo '</nav>';
-    if ($period!=='all') echo '<small class="download-window">'.downloadPeriodLabels()[$period].' · UTC</small>';
+    if ($period!=='all') echo '<small class="download-window">'.esc(downloadPeriodLabels()[$period]).' · UTC</small>';
 }

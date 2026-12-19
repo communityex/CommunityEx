@@ -114,13 +114,13 @@ function blockVisible(array $item,string $placement,array $groups): bool {
 }
 
 function blockSponsor(array $item): void {
-    echo '<section class="card pad"><span class="badge">Sponsored</span><h2>'.esc($item['title']).'</h2>';
+    echo '<section class="card pad"><span class="badge">'.cxHtml('Sponsored').'</span><h2>'.esc($item['title']).'</h2>';
     if ($item['photo'] && blockPublicPhoto($item['photo'])) {
         echo '<span class="thumbnail"><img src="?p=gallery-file&amp;id='.$item['photo'].'&amp;size=thumb" loading="lazy" decoding="async" alt=""></span>';
     }
     echo '<div class="body">'.esc($item['body']).'</div>';
     if ($item['destination']!=='') {
-        echo '<a class="more" rel="sponsored nofollow noopener noreferrer" href="'.esc($item['destination']).'">Visit '.
+        echo '<a class="more" rel="sponsored nofollow noopener noreferrer" href="'.esc($item['destination']).'">'.cxHtml('Visit').' '.
             esc(parse_url($item['destination'],PHP_URL_HOST)).' '.icon('next',15).'</a>';
     }
     echo '</section>';
@@ -128,6 +128,8 @@ function blockSponsor(array $item): void {
 
 function renderSidebarBlock(array $item): void {
     $title=$item['title'];
+    // Only localize built-in defaults. Preserve administrator-defined block titles.
+    if ($title===(BLOCK_PRESETS[$item['kind']][0]??null)) $title=cxText($title);
     switch ($item['kind']) {
         case 'activity': latestActivityPanel($title);break;
         case 'events': eventPanel($title);break;
@@ -138,7 +140,7 @@ function renderSidebarBlock(array $item): void {
             // Consent, publisher configuration and restricted mode are all
             // checked by the ad provider. No slot means no reserved space.
             $html=function_exists('adSenseSlot')?adSenseSlot($item['slot']):'';
-            if ($html!=='') echo '<section class="card pad"><h2>Advertisements</h2>'.$html.'</section>';
+            if ($html!=='') echo '<section class="card pad"><h2>'.cxHtml('Advertisements').'</h2>'.$html.'</section>';
             break;
         case 'text':
             echo '<section class="card pad"><h2>'.esc($title).'</h2><div class="body">'.bodyHtml($item['body']).'</div></section>';
@@ -161,7 +163,7 @@ function sideBar(string $placement='home'): string {
         foreach ($items as $item) if (blockVisible($item,$placement,$groups)) renderSidebarBlock($item);
         $html=trim(ob_get_contents());
     } finally {ob_end_clean();}
-    return $html===''?'':'<aside class="stack" aria-label="Community sidebar">'.$html.'</aside>';
+    return $html===''?'':'<aside class="stack" aria-label="'.cxHtml('Community sidebar').'">'.$html.'</aside>';
 }
 
 function blockAction(string $action,int $id): string {

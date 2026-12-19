@@ -157,6 +157,38 @@ function editorDraftKey(): string {
     return isset($public[$board])?' data-save-key="'.$key.'-'.(int)$id.'"':'';
 }
 
+// Only expose the strings this page needs. JavaScript reads the escaped JSON
+// as text and uses the English literals if the language pack is unavailable.
+function cxScriptLabels(bool $composer=false): string {
+    if (cxLocale()==='en') return '';
+    $keys=$composer?[
+        'Message','This would exceed the character limit. Select a shorter passage.',
+        'The inserted text exceeds the character limit.',
+        'Use a valid HTTP or HTTPS address and a short label without square brackets.','word','words',
+        'Please shorten your message.','Enter some text.',
+        'Enter a full HTTP or HTTPS web address without sign-in details.',
+        'Remove square brackets from the link text.','bold text','italic text','underlined text',
+        'struck text','code','Collapse editor','Enter a message.','Preparing preview…',
+        'Preview unavailable. Your text is still here. Try again in a moment.','Guest','{author} wrote:',
+        'Choose a permitted file.','Use “Attach a file” to choose this file.',
+        'Tab storage is unavailable. Your message is still in the editor.',
+        'Clear the current text before restoring a draft.','Draft restored. Attach files again if needed.',
+        'This draft could not be restored.','Saved draft removed.',
+        'Text will stay in this tab until you submit or discard.',
+        'Visual editing unavailable. You can still use the text tools.','Expand editor','Grin','Happy',
+        'Tears of joy','Smile','Wink','Cool','Thinking','Surprised','Relieved','Sad','Grimace','Star eyes',
+        'Thumbs up','Thumbs down','Applause','Celebration','Wave','Thanks','Heart','Idea','Party','Star',
+        'Rocket','Fire','Done','Warning','Pin','Gamepad','Joystick','Trophy',
+    ]:[
+        'Use an image up to 2 MiB.','Reading artwork…','Cannot read this image.','Load YouTube video',
+        'YouTube video','Close YouTube player',
+    ];
+    $labels=[];
+    // This label describes the emoji. The forum command “Pin” is a verb.
+    foreach ($keys as $key) $labels[$key]=cxText($key==='Pin'?'Pushpin':$key);
+    return ' data-cx-labels="'.esc(json_encode($labels,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)).'"';
+}
+
 function editor(string $label,string $text='',bool $file=true): void {
     global $route;
     $private=in_array($route,['inbox','compose'],true) || in_array($label,['Send reply','Send message'],true);
@@ -174,51 +206,51 @@ function editor(string $label,string $text='',bool $file=true): void {
     $shortcuts=['bold'=>'B','italic'=>'I','underline'=>'U','strike'=>'Shift+S','link'=>'K','inline'=>'E','undo'=>'Z','redo'=>'Shift+Z'];
     $hint=$private?'Write a private message…':($label==='Publish topic'?'Start the discussion…':'Write your reply…');
     $context=$private?'message':(in_array($route,['new','topic','edit'],true)?'post':'content');
-    ?><div class="composer" data-composer data-context="<?=$context?>"<?=$draft?>>
+    ?><div class="composer" data-composer data-context="<?=$context?>"<?=$draft?><?=cxScriptLabels(true)?>>
     <div class="compose-box">
         <div class="compose-tools" hidden>
-            <div class="compose-modes" role="group" aria-label="Editor mode">
-                <button type="button" data-mode="write" aria-pressed="true"><?=editorIcon('write')?>Write</button>
-                <button type="button" data-mode="source" aria-pressed="false" hidden><?=editorIcon('source')?>Source</button>
-                <button type="button" data-mode="preview" aria-pressed="false"><?=editorIcon('preview')?>Preview</button>
+            <div class="compose-modes" role="group" aria-label="<?=cxHtml('Editor mode')?>">
+                <button type="button" data-mode="write" aria-pressed="true"><?=editorIcon('write')?><?=cxHtml('Write')?></button>
+                <button type="button" data-mode="source" aria-pressed="false" hidden><?=editorIcon('source')?><?=cxHtml(cxLocale()==='en'?'Source':'Source code')?></button>
+                <button type="button" data-mode="preview" aria-pressed="false"><?=editorIcon('preview')?><?=cxHtml('Preview')?></button>
             </div>
-            <button type="button" class="compose-expand" title="Expand editor" aria-label="Expand editor" aria-pressed="false"><?=editorIcon('expand')?></button>
-            <div class="compose-bar" role="toolbar" aria-label="Text formatting">
+            <button type="button" class="compose-expand" title="<?=cxHtml('Expand editor')?>" aria-label="<?=cxHtml('Expand editor')?>" aria-pressed="false"><?=editorIcon('expand')?></button>
+            <div class="compose-bar" role="toolbar" aria-label="<?=cxHtml('Text formatting')?>">
             <?php foreach ($tools as $group):?><div class="compose-group">
             <?php foreach ($group as $key=>$title):
                 $keybind=$shortcuts[$key]??'';
                 $hintKey=$keybind?' (Ctrl+'.$keybind.')':'';
                 $panel=in_array($key,['link','emoji'],true);
-                ?><button type="button" data-tool="<?=$key?>" title="<?=$title.$hintKey?>" aria-label="<?=$title?>"<?=$keybind?' aria-keyshortcuts="Control+'.$keybind.' Meta+'.$keybind.'"':''?><?=$panel?' aria-expanded="false" aria-controls="compose-'.$key.'"':''?>><?=editorIcon($key)?></button>
+                ?><button type="button" data-tool="<?=$key?>" title="<?=cxHtml($title).esc($hintKey)?>" aria-label="<?=cxHtml($title)?>"<?=$keybind?' aria-keyshortcuts="Control+'.$keybind.' Meta+'.$keybind.'"':''?><?=$panel?' aria-expanded="false" aria-controls="compose-'.$key.'"':''?>><?=editorIcon($key)?></button>
             <?php endforeach;?></div><?php endforeach;?>
             </div>
         </div>
         <div class="compose-panel" id="compose-link" hidden>
-            <label>Link text<input data-link-label type="text" maxlength="300" autocomplete="off"></label>
-            <label>Web address<input data-link-url type="text" inputmode="url" placeholder="https://" autocomplete="off" maxlength="2048"></label>
-            <button type="button" class="soft" data-close>Cancel</button>
-            <button type="button" class="primary" data-insert>Add link</button>
+            <label><?=cxHtml('Link text')?><input data-link-label type="text" maxlength="300" autocomplete="off"></label>
+            <label><?=cxHtml('Web address')?><input data-link-url type="text" inputmode="url" placeholder="https://" autocomplete="off" maxlength="2048"></label>
+            <button type="button" class="soft" data-close><?=cxHtml('Cancel')?></button>
+            <button type="button" class="primary" data-insert><?=cxHtml('Add link')?></button>
         </div>
-        <div class="compose-panel" id="compose-emoji" role="group" aria-label="Choose an emoji" hidden></div>
-        <textarea name="body" rows="7" aria-label="<?=esc($label)?>" maxlength="<?=$limit?>" placeholder="<?=$hint?>"<?=$private?' autocomplete="off"':''?> required><?=esc($text)?></textarea>
-        <div class="body compose-preview" role="region" aria-label="Message preview" tabindex="0" hidden></div>
+        <div class="compose-panel" id="compose-emoji" role="group" aria-label="<?=cxHtml('Choose an emoji')?>" hidden></div>
+        <textarea name="body" rows="7" aria-label="<?=cxHtml($label)?>" maxlength="<?=$limit?>" placeholder="<?=cxHtml($hint)?>"<?=$private?' autocomplete="off"':''?> required><?=esc($text)?></textarea>
+        <div class="body compose-preview" role="region" aria-label="<?=cxHtml('Message preview')?>" tabindex="0" hidden></div>
         <div class="compose-meta">
         <?php if ($formats):?>
-            <label class="compose-file"><?=icon('file',16)?>Attach a file<input name="attachment" type="file" accept=".<?=implode(',.',array_keys(postFileTypes($formats)))?>" aria-describedby="attachment-hint"></label>
-            <span id="attachment-hint" class="compose-hint"><?=implode(', ',array_column($formats,0))?> · 5 MiB<?=isset($formats['zip'])?' · ZIP contents must use these file types':''?></span>
-            <button type="button" class="plain" data-remove title="Remove file" aria-label="Remove file" hidden><?=editorIcon('close')?></button>
-        <?php elseif ($private):?><span class="compose-hint"><?=icon('lock',14)?> Private conversation</span><?php endif;?>
+            <label class="compose-file"><?=icon('file',16)?><?=cxHtml('Attach a file')?><input name="attachment" type="file" accept=".<?=implode(',.',array_keys(postFileTypes($formats)))?>" aria-describedby="attachment-hint"></label>
+            <span id="attachment-hint" class="compose-hint"><?=implode(', ',array_column($formats,0))?> · 5 MiB<?=isset($formats['zip'])?' · '.cxHtml('ZIP contents must use these file types'):''?></span>
+            <button type="button" class="plain" data-remove title="<?=cxHtml('Remove file')?>" aria-label="<?=cxHtml('Remove file')?>" hidden><?=editorIcon('close')?></button>
+        <?php elseif ($private):?><span class="compose-hint"><?=icon('lock',14)?> <?=cxHtml('Private conversation')?></span><?php endif;?>
             <span class="compose-count" hidden></span>
         </div>
     </div>
     <div class="compose-actions">
         <?php if ($draft):?><div class="compose-drafts" hidden>
-            <label><input type="checkbox" data-keep> Keep draft in this tab</label>
-            <button type="button" class="plain" data-restore hidden>Restore draft</button>
-            <button type="button" class="plain" data-discard hidden>Discard draft</button>
+            <label><input type="checkbox" data-keep> <?=cxHtml('Keep draft in this tab')?></label>
+            <button type="button" class="plain" data-restore hidden><?=cxHtml('Restore draft')?></button>
+            <button type="button" class="plain" data-discard hidden><?=cxHtml('Discard draft')?></button>
         </div><?php endif;?>
         <span class="compose-note" role="status" aria-live="polite"></span>
-        <button type="submit" class="primary"><?=editorIcon('send')?><?=esc($label)?></button>
+        <button type="submit" class="primary"><?=editorIcon('send')?><?=cxHtml($label)?></button>
     </div>
     </div></form><?php
 }

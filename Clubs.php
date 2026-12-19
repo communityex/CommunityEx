@@ -202,20 +202,20 @@ function clubButton(string $page,int $id,string $label,string $style='soft'): st
 
 function clubDirectory(): void {
     global $admin,$me,$offset;
-    titleBar('Clubs',$admin?clubButton('club-edit',0,'Create club','primary'):'');
+    titleBar(cxText('Clubs'),$admin?clubButton('club-edit',0,cxText('Create club'),'primary'):'');
     $where=clubDirectoryScope();
     $pages=pageCount((int)value("SELECT COUNT(*) FROM clubs c WHERE $where"));
     pagination($pages,'Top');
     $clubs=rows("SELECT c.*,m.state FROM clubs c LEFT JOIN club_members m ON m.club=c.id AND m.user=?
         WHERE $where ORDER BY c.archived,c.name COLLATE NOCASE,c.id LIMIT ".PAGE." OFFSET $offset",[$me['id']??0]);
     echo '<section class="card list">';
-    if (!$clubs) echo '<p class="empty">No clubs are available yet.</p>';
+    if (!$clubs) echo '<p class="empty">'.cxHtml('No clubs are available yet.').'</p>';
     foreach ($clubs as $club) {
         $id=$club['id'];
         echo '<article class="row line"><div class="grow"><a class="subject" href="?p=club&amp;id='.$id.'">'.esc($club['name']).'</a> ';
-        if ($club['archived']) echo '<span class="badge">Archived</span> ';
-        if ($club['state']==='active' || $club['state']==='pending') echo '<span class="badge">'.CLUB_STATES[$club['state']].'</span>';
-        echo '<p>'.esc(mb_strimwidth($club['description'],0,240,'…')).'</p><small>'.CLUB_MODES[$club['mode']].'</small></div>';
+        if ($club['archived']) echo '<span class="badge">'.cxHtml('Archived').'</span> ';
+        if ($club['state']==='active' || $club['state']==='pending') echo '<span class="badge">'.cxHtml(CLUB_STATES[$club['state']]).'</span>';
+        echo '<p>'.esc(mb_strimwidth($club['description'],0,240,'…')).'</p><small>'.cxHtml(CLUB_MODES[$club['mode']]).'</small></div>';
         if ($admin) {
             $pending=(int)value("SELECT count(*) FROM club_members WHERE club=? AND state IN ('pending','review')",[$id]);
             echo '<div class="tools">'.clubButton('club-members',$id,$pending?$pending.' to review':'Memberships').
@@ -231,7 +231,7 @@ function clubEditor(int $id): void {
     global $admin;
     ensure($admin,'Administrator access required.',403);
     $club=$id?clubRecord($id):['name'=>'','description'=>'','mode'=>'private','archived'=>1,'revision'=>0];
-    titleBar($id?'Edit club':'Create club',clubButton('clubs',0,'All clubs'));
+    titleBar($id?'Edit club':cxText('Create club'),clubButton('clubs',0,cxText('All clubs')));
     echo '<section class="card pad">'.form('club-save',$id).clubRevisionField($club['revision']).
         input('name','Club name',$club['name'],'text',120).
         '<label>Description<textarea name="description" maxlength="3000" rows="5">'.esc($club['description']).'</textarea></label>'.
@@ -302,15 +302,15 @@ function clubOverview(int $id): void {
     global $admin,$staff,$me,$offset,$boards;
     $club=clubRecord($id);
     $access=$admin || $club['state']==='active';
-    $tools=clubButton('clubs',0,'All clubs');
+    $tools=clubButton('clubs',0,cxText('All clubs'));
     if ($admin) $tools.=clubButton('club-members',$id,'Memberships').clubButton('club-edit',$id,'Edit club');
     titleBar($club['name'],$tools);
-    echo '<section class="card pad stack"><strong>'.CLUB_MODES[$club['mode']].'</strong>';
+    echo '<section class="card pad stack"><strong>'.cxHtml(CLUB_MODES[$club['mode']]).'</strong>';
     if ($club['description']!=='') echo '<p>'.nl2br(esc($club['description'])).'</p>';
     if ($club['archived']) echo '<p class="notice">Archived · only administrators can see this club.</p>';
     if (!$admin) {
         if (!$access) echo '<small>Only members of this club can read or start discussions.</small>';
-        if (!$me) echo '<div>'.clubButton('login',0,'Sign in to join','primary').'</div>';
+        if (!$me) echo '<div>'.clubButton('login',0,cxText('Sign in to join'),'primary').'</div>';
         elseif ($club['state']==='review') echo '<p>Your membership is awaiting review.</p>';
         elseif ($club['state']==='blocked') echo '<p>Membership is unavailable.</p>';
         else {
@@ -319,7 +319,7 @@ function clubOverview(int $id): void {
             if ($club['state']==='pending') echo '<p>Application awaiting approval.</p>';
             echo form($leaving?'club-leave':'club-join',$id,'tools').clubRevisionField($club['revision']).
                 clubRevisionField($club['member_revision']??0,'member_revision').
-                '<button class="'.($leaving?'soft':'primary').'">'.$label.'</button></form>';
+                '<button class="'.($leaving?'soft':'primary').'">'.cxHtml($label).'</button></form>';
         }
     }
     echo '</section>';
@@ -329,9 +329,9 @@ function clubOverview(int $id): void {
         $board=$boards[$row['board']]??null;
         if ($board) $links.=clubButton('board',$board['id'],$board['name']);
     }
-    if ($links!=='') echo '<section class="card pad stack"><h2>Associated forums</h2><small>Forum permissions apply separately.</small><div class="tools">'.$links.'</div></section>';
+    if ($links!=='') echo '<section class="card pad stack"><h2>'.cxHtml('Associated forums').'</h2><small>Forum permissions apply separately.</small><div class="tools">'.$links.'</div></section>';
     if (!$club['archived']) {
-        echo '<details class="card pad"><summary>Start a club topic</summary>'.form('club-create',$id).clubRevisionField($club['revision']).input('title','Topic title');
+        echo '<details class="card pad"><summary>'.cxHtml('Start a club topic').'</summary>'.form('club-create',$id).clubRevisionField($club['revision']).input('title','Topic title');
         editor('Publish topic','',false);
         echo '</details>';
     }
@@ -340,11 +340,11 @@ function clubOverview(int $id): void {
     pagination($pages,'Top');
     $topics=rows("SELECT t.*,u.name username,(SELECT count(*) FROM club_posts p WHERE p.topic=t.id AND p.hidden=0) n
         FROM club_topics t JOIN users u ON u.id=t.author WHERE $where ORDER BY t.updated DESC,t.id DESC LIMIT ".PAGE." OFFSET $offset",[$id]);
-    echo '<section class="card list"><h2 class="pad">Club discussions</h2>';
-    if (!$topics) echo '<p class="empty">No discussions yet.</p>';
+    echo '<section class="card list"><h2 class="pad">'.cxHtml('Club discussions').'</h2>';
+    if (!$topics) echo '<p class="empty">'.cxHtml('No discussions yet.').'</p>';
     foreach ($topics as $t) {
         echo '<article class="row line">'.avatar($t['username'],$t['author']).'<div class="grow"><a class="subject" href="?p=club-topic&amp;id='.$t['id'].'">'.
-            esc($t['title']).'</a>'.($t['hidden']?' <span class="badge">Hidden</span>':'').($t['locked']?' <span class="badge">Locked</span>':'').
+            esc($t['title']).'</a>'.($t['hidden']?' <span class="badge">Hidden</span>':'').($t['locked']?' <span class="badge">'.cxHtml('Locked').'</span>':'').
             '<div>'.personLink($t).' · '.$t['n'].' '.($t['n']===1?'post':'posts').'</div></div>'.ago($t['updated']).'</article>';
     }
     echo '</section>';
@@ -378,7 +378,7 @@ function clubThread(int $id): void {
     pagination($pages);
     if ($club['archived'] || $topic['hidden'] || $topic['locked']) echo '<p class="notice">This discussion is closed.</p>';
     else {
-        echo '<section class="card pad"><h2>Reply to this discussion</h2>'.form('club-reply',$id).clubRevisionField($club['revision']);
+        echo '<section class="card pad"><h2>'.cxHtml('Reply to this discussion').'</h2>'.form('club-reply',$id).clubRevisionField($club['revision']);
         editor('Post reply','',false);
         echo '</section>';
     }

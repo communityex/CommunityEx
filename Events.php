@@ -250,21 +250,28 @@ function importEvent(array $r): ?int {
 function eventGlyph(): string {
     return '<svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4m8-4v4M3 10h18M8 14h2m4 0h2m-8 3h2"/></svg>';
 }
+function eventMonthLabel(DateTimeImmutable $date): string {
+    return cxLocale()==='en'?$date->format('M'):mb_substr(cxText($date->format('F')),0,3);
+}
+function eventDateLabel(DateTimeImmutable $date): string {
+    if (cxLocale()==='en') return $date->format('M j, Y');
+    return $date->format('j ').eventMonthLabel($date).$date->format(' Y');
+}
 function eventTile(DateTimeImmutable $start): string {
-    return '<span class="event-tile" aria-hidden="true"><span>'.$start->format('M').'</span><b>'.$start->format('d').'</b></span>';
+    return '<span class="event-tile" aria-hidden="true"><span>'.esc(eventMonthLabel($start)).'</span><b>'.$start->format('d').'</b></span>';
 }
 function eventHref(array $event): string {
     return '?p=events&amp;id='.$event['id'].'&amp;date='.$event['start']->format('Y-m-d');
 }
 function eventWhen(array $event): string {
     $start=$event['start'];$end=$event['end'];
-    $when=$start->format('D, M j, Y');
+    $when=cxText($start->format('D')).', '.eventDateLabel($start);
     if ($event['all_day']) {
-        if (eventLastDay($start,$end)!==$start->format('Y-m-d')) $when.=' – '.$end->modify('-1 day')->format('M j, Y');
-        $when.=' · All day';
+        if (eventLastDay($start,$end)!==$start->format('Y-m-d')) $when.=' – '.eventDateLabel($end->modify('-1 day'));
+        $when.=' · '.cxText('All day');
     } else {
         $when.=' · '.$start->format('H:i');
-        if ($end>$start) $when.=' – '.$end->format($start->format('Y-m-d')===$end->format('Y-m-d')?'H:i':'M j, Y H:i');
+        if ($end>$start) $when.=' – '.($start->format('Y-m-d')===$end->format('Y-m-d')?'':eventDateLabel($end).' ').$end->format('H:i');
         $when.=' '.$event['timezone'];
     }
     return '<time datetime="'.$start->format($event['all_day']?'Y-m-d':'c').'">'.esc($when).'</time>';
@@ -273,8 +280,8 @@ function eventRepeat(array $event): string {
     $freq=$event['recurrence'];
     if ($freq==='none') return '';
     $units=['daily'=>'days','weekly'=>'weeks','monthly'=>'months','yearly'=>'years'];
-    $text=$event['repeat_every']===1?EVENT_FREQUENCIES[$freq]:'Every '.$event['repeat_every'].' '.$units[$freq];
-    return esc($text.($event['until_date']?' through '.$event['until_date']:''));
+    $text=$event['repeat_every']===1?cxText(EVENT_FREQUENCIES[$freq]):cxText('Every {n} '.$units[$freq],['n'=>$event['repeat_every']]);
+    return esc($text.($event['until_date']?' '.cxText('through').' '.$event['until_date']:''));
 }
 function eventRow(array $event,bool $compact=false): void {
     global $admin;
@@ -285,19 +292,19 @@ function eventRow(array $event,bool $compact=false): void {
     if (!$compact) {
         if ($event['recurrence']!=='none') echo '<span class="badge">'.eventRepeat($event).'</span> ';
         if ($admin && $event['access']!=='public') echo '<span class="badge">'.esc(AUDIENCES[$event['access']]).'</span> ';
-        if (!empty($event['hidden'])) echo '<span class="badge">Draft</span>';
+        if (!empty($event['hidden'])) echo '<span class="badge">'.cxHtml('Draft').'</span>';
     }
     if ($event['body']!=='') echo '<div class="muted event-summary">'.esc(mb_strimwidth($event['body'],0,$compact?95:200,'…')).'</div>';
     echo '</div>';
-    if ($admin && !$compact) echo '<a class="btn soft" href="?p=event-edit&amp;id='.$event['id'].'">Edit</a>';
+    if ($admin && !$compact) echo '<a class="btn soft" href="?p=event-edit&amp;id='.$event['id'].'">'.cxHtml('Edit').'</a>';
     echo '</div>';
 }
 function eventPanel(?string $title=null): void {
     $items=eventSchedule(null,3);
-    echo '<section class="card pad highlights community-panel"><h2>'.eventGlyph().'<a href="?p=events">'.esc($title?:'Upcoming Events').'</a></h2>';
-    if (!$items) echo '<p class="muted panel-empty">No upcoming events.</p>';
+    echo '<section class="card pad highlights community-panel"><h2>'.eventGlyph().'<a href="?p=events">'.esc($title?:cxText('Upcoming Events')).'</a></h2>';
+    if (!$items) echo '<p class="muted panel-empty">'.cxHtml('No upcoming events.').'</p>';
     foreach ($items as $item) eventRow($item,true);
-    echo '<a class="more" href="?p=events&amp;view=month">View calendar '.icon('next',14).'</a></section>';
+    echo '<a class="more" href="?p=events&amp;view=month">'.cxHtml('View calendar').' '.icon('next',14).'</a></section>';
 }
 function topDownloadsPanel(?string $title=null): void {
     global $me;
@@ -305,33 +312,34 @@ function topDownloadsPanel(?string $title=null): void {
     if (!$collections) return;
     $period=downloadPeriod($_GET['period']??null);
     $list=topDownloadItems($collections,$period,intdiv(time(),86400));
-    $title=$title?:'Top Downloads';
+    $title=$title?:cxText('Top Downloads');
     echo '<section id="top-downloads" class="card pad highlights community-panel"><h2>'.icon('trend').'<a href="?p=downloads">'.esc($title).'</a></h2>';
     downloadPeriodLinks($period,$title);
-    if (!$list) echo '<p class="muted panel-empty">'.($period==='all'?'No downloads available yet.':'No downloads recorded for this period.').'</p>';
+    if (!$list) echo '<p class="muted panel-empty">'.($period==='all'?cxHtml('No downloads available yet.'):cxHtml('No downloads recorded for this period.')).'</p>';
     foreach ($list as $item) {
         $pic=$item['preview']?'<img alt="" loading="lazy" width="48" height="48" src="?p=preview&amp;id='.$item['preview'].'">':icon('layers');
         echo '<a class="download-entry" href="?p=downloads&amp;id='.$item['id'].'"><span class="download-tile">'.$pic.'</span>';
-        echo '<span class="grow"><b>'.esc($item['title']).'</b><span class="muted">'.number_format($item['hits']).($item['hits']===1?' download':' downloads');
+        echo '<span class="grow"><b>'.esc($item['title']).'</b><span class="muted">'.number_format($item['hits']).' '.cxHtml($item['hits']===1?'download':'downloads');
         if ($item['version']) echo ' · '.esc($item['version']);
         echo '</span></span></a>';
     }
-    echo '<a class="more" href="?p=downloads">All downloads '.icon('next',14).'</a></section>';
+    echo '<a class="more" href="?p=downloads">'.cxHtml('All downloads').' '.icon('next',14).'</a></section>';
 }
 function memberStatsPanel(?string $title=null): void {
     require_once __DIR__.'/SiteCache.php';
     $stats=GuestMemberStats::counts();
     $latest=one('SELECT id,name,joined FROM users WHERE listed=1 AND blocked=0 AND public_stats=1 ORDER BY joined DESC,id DESC LIMIT 1');
-    echo '<section class="card pad highlights community-panel"><h2>'.icon('members').esc($title?:'Member Statistics').'</h2>';
-    echo '<div class="member-totals"><div><b>'.number_format($stats['total']).'</b><span class="muted">Total members</span></div>';
-    echo '<div><b>'.number_format($stats['active']).'</b><span class="muted">Active in 24h</span></div></div>';
+    echo '<section class="card pad highlights community-panel"><h2>'.icon('members').esc($title?:cxText('Member Statistics')).'</h2>';
+    echo '<div class="member-totals"><div><b>'.number_format($stats['total']).'</b><span class="muted">'.cxHtml('Total members').'</span></div>';
+    echo '<div><b>'.number_format($stats['active']).'</b><span class="muted">'.cxHtml('Active in 24h').'</span></div></div>';
     if ($latest) {
         echo '<a class="newest-member" href="?p=member&amp;id='.$latest['id'].'">'.avatar($latest['name'],$latest['id']);
-        echo '<span><span class="muted">Newest member</span><b>'.esc($latest['name']).'</b>';
-        if ($latest['joined']) echo '<span class="muted">Joined '.ago($latest['joined']).'</span>';
+        echo '<span><span class="muted">'.cxHtml('Newest member').'</span><b>'.esc($latest['name']).'</b>';
+        if ($latest['joined']) echo '<span class="muted">'.cxHtml('Joined').' '.ago($latest['joined']).'</span>';
         echo '</span></a>';
     }
     echo '</section>';
+    if (function_exists('onlinePanel')) onlinePanel();
 }
 
 function eventMapLinks(string $venue,string $place): string {
@@ -343,9 +351,9 @@ function eventMapLinks(string $venue,string $place): string {
         $search['query_place_id']=$place;
         $directions['destination_place_id']=$place;
     }
-    return '<p><strong>Venue</strong> · '.esc($venue).'</p><div class="tools"><a class="btn soft" target="_blank" rel="noopener noreferrer nofollow" href="'.
-        esc($url.'search/?'.http_build_query($search)).'">Open in Google Maps</a><a class="btn soft" target="_blank" rel="noopener noreferrer nofollow" href="'.
-        esc($url.'dir/?'.http_build_query($directions)).'">Get directions</a></div>';
+    return '<p><strong>'.cxHtml('Venue').'</strong> · '.esc($venue).'</p><div class="tools"><a class="btn soft" target="_blank" rel="noopener noreferrer nofollow" href="'.
+        esc($url.'search/?'.http_build_query($search)).'">'.cxHtml('Open in Google Maps').'</a><a class="btn soft" target="_blank" rel="noopener noreferrer nofollow" href="'.
+        esc($url.'dir/?'.http_build_query($directions)).'">'.cxHtml('Get directions').'</a></div>';
 }
 function eventDetail(int $id): void {
     global $admin;
@@ -363,19 +371,19 @@ function eventDetail(int $id): void {
         $slot=nextEventSlot($row,time())??['start'=>eventDate($row['starts'],$zone),'end'=>eventDate($row['ends'],$zone)];
     }
     $event=$slot+$row;
-    $actions='<a class="btn soft" href="?p=events">All events</a><a class="btn soft" href="?p=events&amp;view=month&amp;month='.$slot['start']->format('Y-m').'">Month</a>';
-    if ($admin) $actions.='<a class="btn primary" href="?p=event-edit&amp;id='.$id.'">Edit event</a>';
+    $actions='<a class="btn soft" href="?p=events">'.cxHtml('All events').'</a><a class="btn soft" href="?p=events&amp;view=month&amp;month='.$slot['start']->format('Y-m').'">'.cxHtml('Month').'</a>';
+    if ($admin) $actions.='<a class="btn primary" href="?p=event-edit&amp;id='.$id.'">'.cxHtml('Edit event').'</a>';
     titleBar($row['title'],$actions);
     echo '<article class="card pad">';
     if ($admin && $row['hidden']) echo '<p class="notice">Administrator preview · Draft</p>';
     echo '<div class="row">'.eventTile($slot['start']).'<div><b>'.eventWhen($event).'</b>';
     if ($event['recurrence']!=='none') echo '<div class="muted">'.eventRepeat($event).'</div>';
     if ($row['author'] && ($name=value('SELECT name FROM users WHERE id=? AND blocked=0 AND listed=1',[$row['author']]))) {
-        echo '<div class="muted">By <a href="?p=member&amp;id='.$row['author'].'">'.esc($name).'</a></div>';
+        echo '<div class="muted">'.cxHtml('By').' <a href="?p=member&amp;id='.$row['author'].'">'.esc($name).'</a></div>';
     }
     echo '</div></div><div class="body">'.bodyHtml($row['body']).'</div>';
     echo eventMapLinks($row['venue'],$row['place_id']);
-    if (eventLinkValid($row['url'])) echo '<a class="btn soft" rel="noreferrer nofollow" href="'.esc($row['url']).'">Event website '.icon('next',14).'</a>';
+    if (eventLinkValid($row['url'])) echo '<a class="btn soft" rel="noreferrer nofollow" href="'.esc($row['url']).'">'.cxHtml('Event website').' '.icon('next',14).'</a>';
     echo '</article>';
     attendancePanel($event);
     feedbackPanel('event',$id);
@@ -387,20 +395,20 @@ function eventMonth(string $month): void {
     $last=$first->format('Y-m-t');
     $prev=$first->modify('-1 month')->format('Y-m');
     $next=$first->modify('+1 month')->format('Y-m');
-    echo '<div class="bar"><h2>'.$first->format('F Y').'</h2><div class="tools">';
-    if ($month!=='1000-01') echo '<a class="btn soft" rel="prev" href="?p=events&amp;view=month&amp;month='.$prev.'">← Previous</a>';
-    echo '<a class="btn soft" href="?p=events&amp;view=month">This month</a>';
-    if ($month!=='9999-12') echo '<a class="btn soft" rel="next" href="?p=events&amp;view=month&amp;month='.$next.'">Next →</a>';
+    echo '<div class="bar"><h2>'.cxHtml($first->format('F')).$first->format(' Y').'</h2><div class="tools">';
+    if ($month!=='1000-01') echo '<a class="btn soft" rel="prev" href="?p=events&amp;view=month&amp;month='.$prev.'">← '.cxHtml('Previous').'</a>';
+    echo '<a class="btn soft" href="?p=events&amp;view=month">'.cxHtml('This month').'</a>';
+    if ($month!=='9999-12') echo '<a class="btn soft" rel="next" href="?p=events&amp;view=month&amp;month='.$next.'">'.cxHtml('Next').' →</a>';
     echo '</div><form class="tools"><input type="hidden" name="p" value="events"><input type="hidden" name="view" value="month">';
-    echo '<input aria-label="Jump to month" type="month" name="month" value="'.$month.'" required><button class="soft">Go</button></form></div>';
+    echo '<input aria-label="'.cxHtml('Jump to month').'" type="month" name="month" value="'.$month.'" required><button class="soft">'.cxHtml('Go').'</button></form></div>';
     $days=[];
     foreach ($events as $event) {
         $begin=max($month.'-01',$event['start']->format('Y-m-d'));
         $finish=min($last,eventLastDay($event['start'],$event['end']));
         for ($day=(int)substr($begin,8);$day<=(int)substr($finish,8);$day++) $days[$day][]=$event;
     }
-    echo '<div class="card event-month" aria-label="'.$first->format('F Y').'">';
-    foreach (['Mon','Tue','Wed','Thu','Fri','Sat','Sun'] as $weekday) echo '<b class="event-weekday">'.$weekday.'</b>';
+    echo '<div class="card event-month" aria-label="'.cxHtml($first->format('F')).$first->format(' Y').'">';
+    foreach (['Mon','Tue','Wed','Thu','Fri','Sat','Sun'] as $weekday) echo '<b class="event-weekday">'.cxHtml($weekday).'</b>';
     echo str_repeat('<span class="event-blank"></span>',(int)$first->format('N')-1);
     for ($day=1;$day<=(int)$first->format('t');$day++) {
         $date=$month.'-'.sprintf('%02d',$day);
@@ -411,14 +419,14 @@ function eventMonth(string $month): void {
         if ($items) {
             $jump=$items[2]??$items[0];
             $anchor='#occurrence-'.$jump['id'].'-'.$jump['start']->format('Y-m-d');
-            if (count($items)>2) echo '<a class="day-link" href="'.$anchor.'">+'.(count($items)-2).' more</a>';
-            echo '<a class="day-count" aria-label="'.count($items).' events on '.$date.'" href="#occurrence-'.$items[0]['id'].'-'.$items[0]['start']->format('Y-m-d').'">'.count($items).'</a>';
+            if (count($items)>2) echo '<a class="day-link" href="'.$anchor.'">+'.(count($items)-2).' '.cxHtml('more').'</a>';
+            echo '<a class="day-count" aria-label="'.cxHtml('{count} events on {date}',['count'=>count($items),'date'=>$date]).'" href="#occurrence-'.$items[0]['id'].'-'.$items[0]['start']->format('Y-m-d').'">'.count($items).'</a>';
         }
         echo '</div>';
     }
-    echo '</div><h2 class="event-month-heading">Events in '.$first->format('F').'</h2><div class="card event-list">';
+    echo '</div><h2 class="event-month-heading">'.cxHtml('Events in {month}',['month'=>cxText($first->format('F'))]).'</h2><div class="card event-list">';
     foreach ($events as $event) eventRow($event);
-    if (!$events) echo '<p class="empty">No events scheduled this month.</p>';
+    if (!$events) echo '<p class="empty">'.cxHtml('No events scheduled this month.').'</p>';
     echo '</div>';
 }
 
@@ -428,13 +436,13 @@ function eventsPage(int $id): void {
     $filter=param('filter');
     $management=in_array($filter,['drafts','all'],true);
     if ($management) ensure($admin,'Administrator access required.',403);
-    $actions='<a class="btn soft" href="?p=events">Upcoming</a><a class="btn soft" href="?p=events&amp;view=month">'.eventGlyph().'Month</a>';
+    $actions='<a class="btn soft" href="?p=events">'.cxHtml('Upcoming').'</a><a class="btn soft" href="?p=events&amp;view=month">'.eventGlyph().cxHtml('Month').'</a>';
     if ($admin) {
         $drafts=value('SELECT COUNT(*) FROM events WHERE hidden=1');
-        $actions.='<a class="btn soft" href="?p=events&amp;filter=all">Manage</a><a class="btn soft" href="?p=events&amp;filter=drafts">Drafts ('.number_format($drafts).')</a>';
-        $actions.='<a class="btn primary" href="?p=event-edit">'.icon('plus',16).'Create event</a>';
+        $actions.='<a class="btn soft" href="?p=events&amp;filter=all">'.cxHtml('Manage').'</a><a class="btn soft" href="?p=events&amp;filter=drafts">'.cxHtml('Drafts').' ('.number_format($drafts).')</a>';
+        $actions.='<a class="btn primary" href="?p=event-edit">'.icon('plus',16).cxHtml('Create event').'</a>';
     }
-    titleBar(match($filter) {'drafts'=>'Event drafts','all'=>'Manage events',default=>'Events'},$actions);
+    titleBar(match($filter) {'drafts'=>cxText('Event drafts'),'all'=>cxText('Manage events'),default=>cxText('Events')},$actions);
     if (!$management && param('view')==='month') {eventMonth(param('month',siteDate('Y-m')));return;}
     if ($management) {
         $where=$filter==='drafts'?' WHERE hidden=1':'';
@@ -449,11 +457,11 @@ function eventsPage(int $id): void {
         $events=eventSchedule();
         $pages=pageCount(count($events));
         $events=array_slice($events,$offset,PAGE);
-        echo '<p class="muted">Upcoming events and the next date of each repeating series. Times are local to the event.</p>';
+        echo '<p class="muted">'.cxHtml('Upcoming events and the next date of each repeating series. Times are local to the event.').'</p>';
     }
     pagination($pages,'Top');
     echo '<div class="card event-list">';
-    if (!$events) echo '<p class="empty">'.($management?'No events to review.':'No upcoming events.').'</p>';
+    if (!$events) echo '<p class="empty">'.($management?'No events to review.':cxHtml('No upcoming events.')).'</p>';
     foreach ($events as $event) eventRow($event);
     echo '</div>';
     pagination($pages);
@@ -467,7 +475,7 @@ function editEventPage(int $id): void {
     $start=$id?eventDate($row['starts'],$zone):new DateTimeImmutable('tomorrow 12:00',$zone);
     $end=$id?eventDate($row['ends'],$zone):$start->modify('+1 hour');
     if (!empty($row['all_day'])) $end=$end->modify('-1 day');
-    titleBar($id?'Edit event':'Create event','<a class="btn soft" href="?p=events">All events</a>'.($id?'<a class="btn soft" href="?p=events&amp;id='.$id.'">View event</a>':''));
+    titleBar($id?cxText('Edit event'):cxText('Create event'),'<a class="btn soft" href="?p=events">'.cxHtml('All events').'</a>'.($id?'<a class="btn soft" href="?p=events&amp;id='.$id.'">'.cxHtml('View event').'</a>':''));
     echo form('event',$id).'<div class="columns admin"><section class="card pad stack">';
     if (!empty($row['source_id'])) {
         echo '<div class="notice">Imported event #'.$row['source_id'].'. Review the schedule, content and audience before publishing. '.esc($row['review']);

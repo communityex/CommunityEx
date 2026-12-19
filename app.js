@@ -1,6 +1,13 @@
 'use strict';
 
+// Localized strings stay in text-only properties. Missing labels use English.
+function cxLabelsFor(element) {
+    let labels;
+    try { labels = JSON.parse(element.dataset.cxLabels || '{}'); } catch {}
+    return key => labels && Object.hasOwn(labels,key) && typeof labels[key] === 'string' ? labels[key] : key;
+}
 const root = document.documentElement;
+const cxUi = cxLabelsFor(root);
 const themeKey = 'cx-theme-' + root.dataset.layout;
 try { root.dataset.theme = localStorage.getItem(themeKey) || root.dataset.theme || 'light'; } catch {}
 document.querySelectorAll('[data-art]').forEach(input => input.addEventListener('change', () => {
@@ -10,18 +17,18 @@ document.querySelectorAll('[data-art]').forEach(input => input.addEventListener(
     input.setCustomValidity('');
     if (!file) return;
     if (file.size > 2097152) {
-        input.setCustomValidity('Use an image up to 2 MiB.');
+        input.setCustomValidity(cxUi('Use an image up to 2 MiB.'));
         input.reportValidity();
         return;
     }
     const reader = new FileReader();
-    input.setCustomValidity('Reading artwork…');
+    input.setCustomValidity(cxUi('Reading artwork…'));
     reader.addEventListener('load', () => {
         if (file !== input.files[0]) return;
         target.value = reader.result;
         input.setCustomValidity('');
     });
-    reader.addEventListener('error', () => input.setCustomValidity('Cannot read this image.'));
+    reader.addEventListener('error', () => input.setCustomValidity(cxUi('Cannot read this image.')));
     reader.readAsDataURL(file);
 }));
 document.querySelector('.theme')?.addEventListener('click', () => {

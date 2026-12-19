@@ -47,7 +47,7 @@ final class Assurance {
         if (!self::restricted()) return;
         if (!$me) {
             if (!$write && $route==='home') redirectTo('?p=login');
-            ensure(in_array($route,$write?['login','second']:['login','second','privacy'],true),'Sign in to continue.',403);
+            ensure(in_array($route,$write?['login','second','language-pick']:['login','second','privacy'],true),'Sign in to continue.',403);
         } else {
             ensure(($_SESSION['verified_mfa']??0)===$me['id'] && value('SELECT 1 FROM two_step WHERE user=?',[$me['id']]),
                 'Two-step sign-in required.',403);

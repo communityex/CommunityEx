@@ -184,10 +184,12 @@ try {
     }
     $db=connect();
     checkClientNetwork();
+    UiLanguage::start($secure,substr($_SERVER['SCRIPT_NAME'],0,-strlen('index.php')));
     expireTimedBans();
     if ($requestPath==='' && ($_GET['p']??'')==='stripe-webhook') StripeCheckout::webhook($secure);
     $friendly=setting('friendly_urls','0')==='1';
     FriendlyUrls::dispatch($requestPath,$friendly);
+    ReadableUrls::start($friendly && !Assurance::restricted() && !maintenanceActive());
     refreshViewer();
     if ($requestPath==='forums/' && !$friendly && $admin) $_SESSION['notice']??='Friendly URL check passed.';
     $route=param('p','home');
@@ -205,6 +207,10 @@ try {
         maintenanceGate($action,true);
         $target=(int)field('id',16,false);
         $remote=Traffic::address($_SERVER['REMOTE_ADDR']);
+        if ($action==='language-pick') {
+            throttle('language:'.$remote,40,300);
+            redirectTo(UiLanguage::pick());
+        }
         if ($action==='theme-pick') {
             throttle('themes:'.$remote,40,300);
             redirectTo(atomic(function(){refreshViewer();return pickTheme();}));
@@ -260,6 +266,8 @@ try {
     if ($route==='preview') postImageOrPreview($id);
     if ($route==='file') download($id);
     if ($route==='jump') redirectTo(postUrl($id));
+    header('Content-Language: '.cxLocale());
+    touchOnlineGuest();
     render($route,$id);
 } catch (Throwable $e) {
     ob_clean();
@@ -275,6 +283,6 @@ try {
     http_response_code($status);
     header('X-Robots-Tag: noindex, nofollow');
     $msg=$e instanceof Problem ? $e->getMessage() : 'Something went wrong. Please try again.';
-    echo '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CommunityEx</title><link rel="stylesheet" href="theme.css"><main class="wrap narrow"><section class="card pad"><h1>'.esc($msg).'</h1><p><a href="./">Back to forums</a> &nbsp; <a href="?p=login">Sign in</a></p></section></main></html>';
+    echo '<!doctype html><html lang="'.cxLocale().'"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CommunityEx</title><link rel="stylesheet" href="theme.css"><main class="wrap narrow"><section class="card pad"><h1>'.cxHtml($msg).'</h1><p><a href="./">'.cxHtml('Back to forums').'</a> &nbsp; <a href="?p=login">'.cxHtml('Sign in').'</a></p></section></main></html>';
 }
 echo forumContentPolicy(FriendlyUrls::html(ob_get_clean()));

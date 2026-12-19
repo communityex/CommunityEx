@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/ReadableUrls.php';
 const SEO_SITEMAP_SIZE=2000;
 
 // The configured installation URL is the sole authority for published links.
@@ -29,7 +30,7 @@ function seoLocation(string $base,bool $friendly,string $route,string $key='',in
     $key=rawurlencode($key);
     if ($friendly) {
         $prefix=match ($route) {'board'=>'forum','topic'=>'topic','page'=>'pages'};
-        return $base.$prefix.'/'.$key.'/'.($page>1?'page/'.$page.'/':'');
+        return $base.$prefix.'/'.ReadableUrls::segment($route,$key).'/'.($page>1?'page/'.$page.'/':'');
     }
     return $base.'?p='.$route.($route==='page'?'&slug=':'&id=').$key.($page>1?'&page='.$page:'');
 }
@@ -216,6 +217,7 @@ function serveSeoSitemap(): never {
         for ($n=1;$n<=$parts;$n++)
             echo '<sitemap><loc>'.esc($base.'?p=sitemap&part='.$n).'</loc></sitemap>';
     } else {
+        if ($friendly) ReadableUrls::prime(array_column(array_filter($items,static fn($item)=>$item['kind']===3),'id'));
         foreach ($items as $item) {
             $route=['home','board','page','topic'][$item['kind']];
             $key=$route==='page'?$item['slug']:(string)$item['id'];

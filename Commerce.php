@@ -247,11 +247,11 @@ function shopNavigation(bool $manage=false): string {
     }
     $html='';
     foreach ($links as $key=>$label) if ($route!==$key || param('id')!=='' || param('filter')!=='')
-        $html.='<a class="btn soft" href="?p='.esc($key).'">'.$label.'</a>';
+        $html.='<a class="btn soft" href="?p='.esc($key).'">'.cxHtml($label).'</a>';
     return $html;
 }
 function shopPlan(int $days): string {
-    return $days?$days.'-day membership':'One-time item';
+    return $days?cxHtml('{days}-day membership',['days'=>$days]):cxHtml('One-time item');
 }
 function shopAdmin(): void {
     titleBar('Store settings',shopNavigation(true));
@@ -277,10 +277,10 @@ function shopAdmin(): void {
 }
 function shopPaymentNotice(): string {
     $mode=StripeCheckout::mode();
-    if (!$mode) return 'Staff review and fulfill requests manually. No online payment is taken.';
-    if ($mode==='test') return 'Stripe is in test mode. Do not enter real payment details.';
-    return 'Staff review orders before offering payment. Eligible orders can use Stripe Checkout.'.
-        (StripeCheckout::tax()?' Prices exclude tax. Stripe adds applicable tax before you pay.':'');
+    if (!$mode) return cxHtml('Staff review and fulfill requests manually. No online payment is taken.');
+    if ($mode==='test') return cxHtml('Stripe is in test mode. Do not enter real payment details.');
+    return cxHtml('Staff review orders before offering payment. Eligible orders can use Stripe Checkout.').
+        (StripeCheckout::tax()?' '.cxHtml('Prices exclude tax. Stripe adds applicable tax before you pay.'):'');
 }
 function shopProductForm(int $id): void {
     $row=$id?shopProduct($id,true):[];
@@ -312,7 +312,7 @@ function shopProductForm(int $id): void {
 function shopCatalog(bool $manage): void {
     global $me,$admin,$offset;
     $actions=$manage?'<a class="btn primary" href="?p=commerce-products&amp;edit=new">Add product</a>':'';
-    titleBar($manage?'Products':'Store',$actions.shopNavigation($manage));
+    titleBar($manage?cxText('Products'):cxText('Store'),$actions.shopNavigation($manage));
     if (!$manage) {
         if ($admin && !commerceOpen()) echo '<p class="notice">The store is closed. This is an administrator preview.</p>';
         echo '<p>'.shopPaymentNotice().'</p>';
@@ -324,15 +324,15 @@ function shopCatalog(bool $manage): void {
     if ($manage) $filters+=['hidden'=>'Hidden drafts','imports'=>'Catalog imports','empty'=>'Out of stock'];
     ensure(isset($filters[$filter]),'Unknown catalog filter.',404);
     $scope=$manage?'1':($me?"access IN ('members','public')":"access='public'");
-    $categories=[''=>'All categories'];
+    $categories=[''=>cxText('All categories')];
     foreach (rows("SELECT DISTINCT category FROM shop_products WHERE $scope AND category<>'' ORDER BY category COLLATE NOCASE") as $row)
         $categories[$row['category']]=$row['category'];
     $p=$manage?'commerce-products':'shop';
     echo '<form class="tools filters" method="get"><input type="hidden" name="p" value="'.$p.'">';
-    echo '<label class="grow">Search<input type="search" name="q" maxlength="250" value="'.esc($q).'"></label>';
-    echo '<label>Category<select name="category">'.options($categories,$category).'</select></label>';
-    echo '<label>Show<select name="filter">'.options($filters,$filter).'</select></label>';
-    echo '<button class="primary">Filter</button><a class="btn soft" href="?p='.$p.'">Clear</a></form>';
+    echo '<label class="grow">'.cxHtml('Search').'<input type="search" name="q" maxlength="250" value="'.esc($q).'"></label>';
+    echo '<label>'.cxHtml('Category').'<select name="category">'.options($categories,$category).'</select></label>';
+    echo '<label>'.cxHtml('Show').'<select name="filter">'.options(array_map('cxText',$filters),$filter).'</select></label>';
+    echo '<button class="primary">'.cxHtml('Filter').'</button><a class="btn soft" href="?p='.$p.'">'.cxHtml('Clear').'</a></form>';
     $where=" FROM shop_products WHERE $scope";
     $args=[];
     if ($q!=='') {$where.=' AND (instr(lower(name),lower(?)) OR instr(lower(description),lower(?)))';$args=[$q,$q];}
@@ -345,14 +345,14 @@ function shopCatalog(bool $manage): void {
     $pages=pageCount($count);
     pagination($pages,'Top');
     echo '<div class="card list">';
-    if (!$count) echo '<p class="empty">No matching products.</p>';
+    if (!$count) echo '<p class="empty">'.cxHtml('No matching products.').'</p>';
     foreach (rows('SELECT id,name,access,days,category,price,currency,stock'.$where.' ORDER BY name COLLATE NOCASE,id LIMIT '.PAGE.' OFFSET '.$offset,$args) as $row) {
         $url='?p='.($manage?'commerce-products':'product').'&amp;id='.$row['id'];
         echo '<a class="line row" href="'.$url.'"><div class="grow"><b>'.esc($row['name']).'</b>';
         if ($manage) echo ' <span class="badge">'.SHOP_ACCESS[$row['access']].'</span>';
         echo '<div class="muted">'.($row['category']!==''?esc($row['category']).' · ':'').shopPlan($row['days']);
-        if ($row['stock']===0) echo ' · Out of stock';
-        echo '</div></div><b>'.($row['price']===null?'Unpriced':shopMoney($row['price'],$row['currency'])).'</b></a>';
+        if ($row['stock']===0) echo ' · '.cxHtml('Out of stock');
+        echo '</div></div><b>'.($row['price']===null?cxHtml('Unpriced'):shopMoney($row['price'],$row['currency'])).'</b></a>';
     }
     echo '</div>';
     pagination($pages);
@@ -360,7 +360,7 @@ function shopCatalog(bool $manage): void {
 
 function shopQuantity(array $row,int $quantity=1): string {
     $max=$row['days']?1:min(99,$row['stock']??99);
-    return '<input type="hidden" name="revision" value="'.$row['revision'].'"><label>Quantity<input type="number" name="quantity" min="1" max="'.$max
+    return '<input type="hidden" name="revision" value="'.$row['revision'].'"><label>'.cxHtml('Quantity').'<input type="number" name="quantity" min="1" max="'.$max
         .'" value="'.min($quantity,$max).'" required></label>';
 }
 function shopProductPage(int $id): void {
@@ -370,23 +370,23 @@ function shopProductPage(int $id): void {
     echo '<div class="columns"><article class="card pad"><small>'.esc($row['category']).'</small>';
     echo '<div class="body">'.nl2br(esc($row['description'])).'</div></article><aside class="card pad stack">';
     echo '<h2>'.shopMoney($row['price'],$row['currency']).'</h2><b>'.shopPlan($row['days']).'</b>';
-    if ($row['days']) echo '<p>Starts when staff complete the order. This term expires automatically. There is no automatic renewal.</p>';
-    if ($row['stock']===0) echo '<p class="notice">Out of stock</p>';
-    elseif (!$me) echo '<a class="btn primary" href="?p=login">Sign in to order</a>';
+    if ($row['days']) echo '<p>'.cxHtml('Starts when staff complete the order. This term expires automatically. There is no automatic renewal.').'</p>';
+    if ($row['stock']===0) echo '<p class="notice">'.cxHtml('Out of stock').'</p>';
+    elseif (!$me) echo '<a class="btn primary" href="?p=login">'.cxHtml('Sign in to order').'</a>';
     elseif (commerceOpen()) {
-        if ($row['stock']!==null) echo '<small>'.number_format($row['stock']).' available</small>';
+        if ($row['stock']!==null) echo '<small>'.number_format($row['stock']).' '.cxHtml('available').'</small>';
         if ($row['days'] && (shopActiveTerm($me['id'],$id,time()) || shopPendingTerm($me['id'],$id)))
-            echo '<p class="notice">This membership is active or awaiting fulfillment.</p>';
-        else echo form('commerce-add',$id).shopQuantity($row).'<button class="primary">Add to cart</button></form>';
+            echo '<p class="notice">'.cxHtml('This membership is active or awaiting fulfillment.').'</p>';
+        else echo form('commerce-add',$id).shopQuantity($row).'<button class="primary">'.cxHtml('Add to cart').'</button></form>';
     }
     echo '<small>'.shopPaymentNotice().'</small></aside></div>';
 }
 
 function shopCartPage(int $uid): void {
-    titleBar('Cart',shopNavigation());
+    titleBar(cxText('Cart'),shopNavigation());
     commerceLocationNotice();
     $rows=shopCartRows($uid);
-    if (!$rows) {echo '<p class="empty">Your cart is empty.</p>';return;}
+    if (!$rows) {echo '<p class="empty">'.cxHtml('Your cart is empty.').'</p>';return;}
     $ready=true;
     $currency=null;
     $total=0;
@@ -395,27 +395,27 @@ function shopCartPage(int $uid): void {
         echo '<section class="card pad stack">';
         if ($row['access']==='hidden' || !commerceOpen()) {
             $ready=false;
-            echo '<b>Item unavailable</b>';
+            echo '<b>'.cxHtml('Item unavailable').'</b>';
         } else {
             $currency??=$row['currency'];
             echo '<a class="more" href="?p=product&amp;id='.$row['id'].'">'.esc($row['name']).'</a>';
             echo '<div class="row"><span class="grow">'.shopPlan($row['days']).' · '.shopMoney($row['price'],$row['currency']).' × '.$row['quantity'].'</span>';
             echo '<b>'.shopMoney($row['quantity']*$row['price'],$row['currency']).'</b></div>';
             if ($row['revision']!==$row['accepted'] || !shopAvailable($row,$row['quantity']) || $row['currency']!==$currency) {
-                echo '<p class="notice">Review changed terms, availability and currency. Update this item or remove it before ordering.</p>';
+                echo '<p class="notice">'.cxHtml('Review changed terms, availability and currency. Update this item or remove it before ordering.').'</p>';
                 $ready=false;
             }
             if ($row['stock']!==0)
-                echo form('commerce-update',$row['id'],'tools').shopQuantity($row,$row['quantity']).'<button class="soft">Update item</button></form>';
+                echo form('commerce-update',$row['id'],'tools').shopQuantity($row,$row['quantity']).'<button class="soft">'.cxHtml('Update item').'</button></form>';
             $total+=$row['quantity']*$row['price'];
         }
         echo actionBtn('commerce-remove',$row['id'],'Remove').'</section>';
     }
     if ($ready) {
-        echo '<section class="card pad"><h2>'.(StripeCheckout::mode() && StripeCheckout::tax()?'Subtotal':'Total').' · '.shopMoney($total,$currency).'</h2>';
+        echo '<section class="card pad"><h2>'.(StripeCheckout::mode() && StripeCheckout::tax()?cxHtml('Subtotal'):cxHtml('Total')).' · '.shopMoney($total,$currency).'</h2>';
         echo '<p>'.shopPaymentNotice().'</p>';
         echo form('commerce-checkout').shopRevision($rows).box('manual','I understand this is a manual order request. No payment will be taken here.',false);
-        echo '<button class="primary">Submit order request</button></form></section>';
+        echo '<button class="primary">'.cxHtml('Submit order request').'</button></form></section>';
     }
     echo '</div>';
 }
@@ -426,7 +426,7 @@ function shopPaymentLabel(array $p,string $state): string {
         'expired'=>'Checkout expired','paid'=>$p['mode']==='test'?'Simulated payment':'Paid'
     };
     if ($state==='cancelled' && $p['state']!=='paid') $status='Closed without payment';
-    return ($p['mode']==='test'?'Stripe test':'Stripe').' · '.$status;
+    return ($p['mode']==='test'?cxHtml('Stripe test'):'Stripe').' · '.cxHtml($status);
 }
 function shopPaymentPanel(array $order,?array $p,bool $manage): void {
     $id=$order['id'];
@@ -434,40 +434,40 @@ function shopPaymentPanel(array $order,?array $p,bool $manage): void {
     $currency=$order['currency'];
     if (!$p) {
         $offer=$order['state']==='submitted' && $mode && commerceOpen() && StripeCheckout::eligible($order);
-        echo '<h2>'.($offer && StripeCheckout::tax()?'Subtotal':'Total').' · '.shopMoney($order['total'],$currency).'</h2>';
+        echo '<h2>'.($offer && StripeCheckout::tax()?cxHtml('Subtotal'):cxHtml('Total')).' · '.shopMoney($order['total'],$currency).'</h2>';
         if ($offer) {
             echo '<p>'.shopPaymentNotice().'</p>';
             if ($manage) echo form('commerce-order',$id).shopRevision([$order,$mode,StripeCheckout::tax()])
                 .'<input type="hidden" name="previous" value="submitted"><input type="hidden" name="state" value="confirmed">'
                 .'<input type="hidden" name="stripe" value="'.$mode.'"><button class="primary">Confirm for Stripe '
                 .($mode==='test'?'test checkout':'payment').'</button></form>';
-        } else echo '<p>Staff handle this order manually.</p>';
+        } else echo '<p>'.cxHtml('Staff handle this order manually.').'</p>';
         return;
     }
     echo '<h2>'.shopPaymentLabel($p,$order['state']).'</h2>';
-    echo '<div class="row stat"><span>Subtotal</span><b>'.shopMoney($order['total'],$currency).'</b></div>';
-    if ($p['mode']==='test') echo '<p class="notice">Test order only. No real payment or fulfillment.</p>';
+    echo '<div class="row stat"><span>'.cxHtml('Subtotal').'</span><b>'.shopMoney($order['total'],$currency).'</b></div>';
+    if ($p['mode']==='test') echo '<p class="notice">'.cxHtml('Test order only. No real payment or fulfillment.').'</p>';
     if ($p['state']==='paid') {
-        echo '<div class="row stat"><span>'.($p['tax_enabled']?'Sales tax':'Additional tax').'</span><b>'.shopMoney($p['tax'],$currency).'</b></div>';
-        echo '<div class="row stat"><b>'.($p['mode']==='test'?'Test total':'Total paid').'</b><b>'.shopMoney($p['paid_total'],$currency).'</b></div>';
-        echo '<small>Payment confirmed '.ago($p['updated']).'</small>';
+        echo '<div class="row stat"><span>'.($p['tax_enabled']?cxHtml('Sales tax'):cxHtml('Additional tax')).'</span><b>'.shopMoney($p['tax'],$currency).'</b></div>';
+        echo '<div class="row stat"><b>'.($p['mode']==='test'?cxHtml('Test total'):cxHtml('Total paid')).'</b><b>'.shopMoney($p['paid_total'],$currency).'</b></div>';
+        echo '<small>'.cxHtml('Payment confirmed').' '.ago($p['updated']).'</small>';
         if ($manage) echo '<small>Stripe payment reference '.esc($p['intent']).'. Review refunds and disputes in Stripe before fulfillment.</small>';
         return;
     }
     if ($order['state']!=='confirmed') return;
-    if ($p['tax_enabled']) echo '<p>Stripe will calculate applicable sales tax from your billing address and show the final total before payment.</p>';
-    if ($p['state']==='open') echo '<p>Return here after checkout and refresh to see payment confirmation. Leaving checkout keeps the order open.</p>';
+    if ($p['tax_enabled']) echo '<p>'.cxHtml('Stripe will calculate applicable sales tax from your billing address and show the final total before payment.').'</p>';
+    if ($p['state']==='open') echo '<p>'.cxHtml('Return here after checkout and refresh to see payment confirmation. Leaving checkout keeps the order open.').'</p>';
     if ($manage) return;
     if (!commerceOpen() || $mode!==$p['mode'] || StripeCheckout::tax()!==$p['tax_enabled']) {
-        echo '<p>Checkout is paused. Please contact staff.</p>';
+        echo '<p>'.cxHtml('Checkout is paused. Please contact staff.').'</p>';
     } elseif ($link=StripeCheckout::link($p)) {
-        echo '<a class="btn primary" rel="noreferrer" href="'.esc($link).'">Continue to Stripe'.($p['mode']==='test'?' test checkout':'').'</a>';
+        echo '<a class="btn primary" rel="noreferrer" href="'.esc($link).'">'.cxHtml($p['mode']==='test'?'Continue to Stripe test checkout':'Continue to Stripe').'</a>';
     } elseif (in_array($p['state'],['starting','open'],true) && $p['expires']<=time() &&
         ($p['state']==='open' || $p['expires']+300>=time())) {
-        echo '<p>Waiting for the checkout status. Contact staff if the order does not update.</p>';
+        echo '<p>'.cxHtml('Waiting for the checkout status. Contact staff if the order does not update.').'</p>';
     } else {
         echo form('commerce-pay',$id).shopRevision([$order,$p])
-            .'<button class="primary">Prepare Stripe '.($p['mode']==='test'?'test ':'').'checkout</button></form>';
+            .'<button class="primary">'.cxHtml($p['mode']==='test'?'Prepare Stripe test checkout':'Prepare Stripe checkout').'</button></form>';
     }
 }
 
@@ -476,8 +476,8 @@ function shopOrdersPage(int $uid,bool $manage,int $id): void {
     $route=$manage?'commerce-orders':'orders';
     if ($id) {
         $order=shopOrder($id,$uid,$manage);
-        titleBar('Order #'.$id,shopNavigation($manage));
-        echo '<section class="card pad stack"><div class="row"><b>'.SHOP_STATES[$order['state']].'</b>'.ago($order['created']).'</div>';
+        titleBar(cxText('Order').' #'.$id,shopNavigation($manage));
+        echo '<section class="card pad stack"><div class="row"><b>'.cxHtml(SHOP_STATES[$order['state']]).'</b>'.ago($order['created']).'</div>';
         if ($manage) echo '<p>Requested by '.esc($order['username']).'</p>';
         foreach (rows('SELECT * FROM shop_items WHERE order_id=? ORDER BY id',[$id]) as $item) {
             echo '<div class="row stat"><div class="grow"><b>'.esc($item['name']).'</b><br><small>'.shopPlan($item['days'])
@@ -492,17 +492,17 @@ function shopOrdersPage(int $uid,bool $manage,int $id): void {
             if ($state==='confirmed') $label='Confirm manual order';
             echo '<input type="hidden" name="previous" value="'.$order['state'].'"><input type="hidden" name="state" value="'.$state.'">';
             if ($state==='completed') echo box('fulfilled','I verified manual fulfillment and approve starting the membership terms.',false);
-            echo '<button class="'.(in_array($state,['declined','cancelled'],true)?'soft':'primary').'">'.$label.'</button></form>';
+            echo '<button class="'.(in_array($state,['declined','cancelled'],true)?'soft':'primary').'">'.cxHtml($label).'</button></form>';
         }
         echo '</section>';
         return;
     }
-    titleBar($manage?'Orders':'My orders',shopNavigation($manage));
+    titleBar($manage?cxText('Orders'):cxText('My orders'),shopNavigation($manage));
     $filter=param('filter','all');
     $filters=['all'=>'All orders']+SHOP_STATES;
     ensure(isset($filters[$filter]),'Unknown order status.',404);
     echo '<form method="get" class="tools filters"><input type="hidden" name="p" value="'.$route.'">';
-    echo '<label>Status<select name="filter">'.options($filters,$filter).'</select></label><button class="primary">Filter</button></form>';
+    echo '<label>'.cxHtml('Status').'<select name="filter">'.options(array_map('cxText',$filters),$filter).'</select></label><button class="primary">'.cxHtml('Filter').'</button></form>';
     $where=' FROM shop_orders o JOIN users u ON u.id=o.member WHERE '.($manage?'1':'o.member=?');
     $args=$manage?[]:[$uid];
     if ($filter!=='all') {$where.=' AND o.state=?';$args[]=$filter;}
@@ -510,14 +510,14 @@ function shopOrdersPage(int $uid,bool $manage,int $id): void {
     $pages=pageCount($count);
     pagination($pages,'Top');
     echo '<div class="card list">';
-    if (!$count) echo '<p class="empty">No matching orders.</p>';
+    if (!$count) echo '<p class="empty">'.cxHtml('No matching orders.').'</p>';
     foreach (rows('SELECT o.*,u.name username'.$where.' ORDER BY o.id DESC LIMIT '.PAGE.' OFFSET '.$offset,$args) as $row) {
         $payment=StripeCheckout::payment($row['id']);
-        echo '<a class="line row" href="?p='.$route.'&amp;id='.$row['id'].'"><div class="grow"><b>Order #'.$row['id'].'</b>';
-        echo ' <span class="badge">'.SHOP_STATES[$row['state']].'</span><div class="muted">'.($manage?esc($row['username']).' · ':'').ago($row['created']).'</div>';
+        echo '<a class="line row" href="?p='.$route.'&amp;id='.$row['id'].'"><div class="grow"><b>'.cxHtml('Order').' #'.$row['id'].'</b>';
+        echo ' <span class="badge">'.cxHtml(SHOP_STATES[$row['state']]).'</span><div class="muted">'.($manage?esc($row['username']).' · ':'').ago($row['created']).'</div>';
         if ($payment) {
             echo '<small>'.shopPaymentLabel($payment,$row['state']);
-            if ($payment['state']==='paid' && $payment['tax_enabled']) echo ' · Tax '.shopMoney($payment['tax'],$row['currency']);
+            if ($payment['state']==='paid' && $payment['tax_enabled']) echo ' · '.cxHtml('Tax').' '.shopMoney($payment['tax'],$row['currency']);
             echo '</small>';
         }
         echo '</div><b>'.shopMoney($payment['paid_total']??$row['total'],$row['currency']).'</b></a>';
@@ -527,7 +527,7 @@ function shopOrdersPage(int $uid,bool $manage,int $id): void {
 }
 function shopMembershipsPage(int $uid,bool $manage): void {
     global $offset;
-    titleBar($manage?'Memberships':'My memberships',shopNavigation($manage));
+    titleBar($manage?cxText('Memberships'):cxText('My memberships'),shopNavigation($manage));
     $where=' FROM shop_memberships m JOIN shop_items i ON i.id=m.item JOIN users u ON u.id=m.member'.($manage?'':' WHERE m.member=?');
     $args=$manage?[]:[$uid];
     $count=value('SELECT count(*)'.$where,$args);
@@ -535,13 +535,13 @@ function shopMembershipsPage(int $uid,bool $manage): void {
     $now=time();
     pagination($pages,'Top');
     echo '<div class="stack">';
-    if (!$count) echo '<p class="empty">No membership terms yet.</p>';
+    if (!$count) echo '<p class="empty">'.cxHtml('No membership terms yet.').'</p>';
     foreach (rows('SELECT m.*,i.order_id,i.name,u.name username'.$where.' ORDER BY m.expires DESC,m.item DESC LIMIT '.PAGE.' OFFSET '.$offset,$args) as $row) {
         $state=$row['ended']?'Ended':($row['expires']<=$now?'Expired':'Active');
-        echo '<section class="card pad stack"><div class="row"><b>'.esc($row['name']).'</b><span class="badge">'.$state.'</span></div>';
+        echo '<section class="card pad stack"><div class="row"><b>'.esc($row['name']).'</b><span class="badge">'.cxHtml($state).'</span></div>';
         if ($manage) echo '<p>'.esc($row['username']).'</p>';
         echo '<small>'.esc(siteDate('M j, Y H:i',$row['starts'])).' – '.esc(siteDate('M j, Y H:i e',$row['ended']??$row['expires'])).'</small>';
-        echo '<a class="more" href="?p='.($manage?'commerce-orders':'orders').'&amp;id='.$row['order_id'].'">Order #'.$row['order_id'].'</a>';
+        echo '<a class="more" href="?p='.($manage?'commerce-orders':'orders').'&amp;id='.$row['order_id'].'">'.cxHtml('Order').' #'.$row['order_id'].'</a>';
         if ($manage && $state==='Active') echo form('commerce-end',$row['item']).box('confirmed','Confirm early expiry',false).'<button class="soft">End membership</button></form>';
         echo '</section>';
     }

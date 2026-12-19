@@ -106,7 +106,7 @@ function pagesDirectory(): void {
         echo '<div class="line row"><div class="grow"><a class="subject" href="?p=page&amp;slug='.rawurlencode($row['slug']).'">'.esc($row['title']).'</a>';
         if ($admin) echo '<div class="muted">'.esc(ucfirst($row['state'])).' · '.esc(AUDIENCES[$row['access']]).' · '.esc($row['slug']).'</div>';
         echo '</div>'.ago($row['updated']);
-        if ($admin) echo '<a class="btn soft" href="?p=page-editor&amp;id='.$row['id'].'">Edit</a>';
+        if ($admin) echo '<a class="btn soft" href="?p=page-editor&amp;id='.$row['id'].'">'.cxHtml('Edit').'</a>';
         echo '</div>';
     }
     if (!$shown) echo '<p class="empty">No pages available.</p>';
@@ -176,7 +176,7 @@ function menuUrl(array $r): ?string {
         'courses'=>courseDirectoryVisible()?'?p=courses':null,
         'blogs'=>blogDirectoryVisible()?'?p=blogs':null,
         'calendar'=>'?p=events','forums'=>'?p=home','pages','activity','members','gallery'=>'?p='.$kind,
-        'online','staff'=>'?p=members&filter='.$kind,
+        'online'=>onlinePolicy()!=='off'?'?p=members&filter=online':null,'staff'=>'?p=members&filter=staff',
         'search'=>'#forum-search',
         'mine','unread'=>$me?'?p=activity&filter='.$kind:null,
         'saved','following','inbox','settings','alerts','new'=>$me?'?p='.$kind:null,
@@ -212,7 +212,7 @@ function siteNavigation(string $route): void {
         }
         $links=$ordered;
     }
-    echo '<nav class="row tabs" aria-label="Main navigation">';
+    echo '<nav class="row tabs" aria-label="'.cxHtml('Main navigation').'">';
     // An empty or entirely private custom menu must never strand visitors.
     if ($mode!=='custom' || !$links) {
         $nav=['home'=>['Forums','chat'],'activity'=>['Activity','activity'],'members'=>['Members','members']];
@@ -224,16 +224,16 @@ function siteNavigation(string $route): void {
                 if (siteAccess($page)) {$nav['pages']=['Pages','book'];break;}
         }
         $extras=[];
-        if (clubDirectoryVisible()) $extras[]='<a href="?p=clubs">Clubs</a>';
-        if (courseDirectoryVisible()) $extras[]='<a href="?p=courses">Courses</a>';
-        if (blogDirectoryVisible()) $extras[]='<a href="?p=blogs">Blogs</a>';
-        if (statusDirectoryVisible()) $extras[]='<a href="?p=statuses">Status updates</a>';
-        if (achievementDirectoryVisible()) $extras[]='<a href="?p=leaderboard">Leaderboard</a>';
-        if (commerceDirectoryVisible()) $extras[]='<a href="?p=shop">Store</a>';
-        if ($extras) array_unshift($links,'<details class="drop" name="site-nav"><summary>More'.icon('down',14).'</summary><div class="card">'.implode('',$extras).'</div></details>');
+        if (clubDirectoryVisible()) $extras[]='<a href="?p=clubs">'.cxHtml('Clubs').'</a>';
+        if (courseDirectoryVisible()) $extras[]='<a href="?p=courses">'.cxHtml('Courses').'</a>';
+        if (blogDirectoryVisible()) $extras[]='<a href="?p=blogs">'.cxHtml('Blogs').'</a>';
+        if (statusDirectoryVisible()) $extras[]='<a href="?p=statuses">'.cxHtml('Status updates').'</a>';
+        if (achievementDirectoryVisible()) $extras[]='<a href="?p=leaderboard">'.cxHtml('Leaderboard').'</a>';
+        if (commerceDirectoryVisible()) $extras[]='<a href="?p=shop">'.cxHtml('Store').'</a>';
+        if ($extras) array_unshift($links,'<details class="drop" name="site-nav"><summary>'.cxHtml('More').icon('down',14).'</summary><div class="card">'.implode('',$extras).'</div></details>');
         foreach ($nav as $path=>[$label,$glyph]) {
             $active=$route===$path || ($path==='home' && in_array($route,['board','topic','new'],true));
-            echo '<a href="?p='.$path.'"'.($active?' aria-current="page"':'').'>'.icon($glyph,17).$label.'</a>';
+            echo '<a href="?p='.$path.'"'.($active?' aria-current="page"':'').'>'.icon($glyph,17).cxHtml($label).'</a>';
         }
     }
     echo implode('',$links).'</nav>';
@@ -288,7 +288,7 @@ function menuEditor(int $id): void {
     $page=(int)param('pageid');
     $r=$all[$id]??['kind'=>$page?'page':'dropdown','target'=>$page?(string)$page:'','parent'=>(int)param('parent'),
         'label'=>$page?(string)value('SELECT title FROM site_pages WHERE id=?',[$page]):'','position'=>10,'access'=>'admin','enabled'=>1];
-    titleBar('Navigation menus','<a class="btn soft" href="?p=pages">Pages</a><a class="btn primary" href="?p=menus#edit-menu">Add item</a>');
+    titleBar('Navigation menus','<a class="btn soft" href="?p=pages">'.cxHtml('Pages').'</a><a class="btn primary" href="?p=menus#edit-menu">Add item</a>');
     echo '<div class="columns admin"><div class="stack"><section class="card pad">'.form('save-menu');
     echo '<label>Header navigation<select name="mode">'.options(['standard'=>'Standard links','append'=>'Standard and custom links','custom'=>'Custom links only'],setting('navigation','append')).'</select></label>';
     echo '<small>Links to drafts and inaccessible destinations are hidden. Empty dropdowns disappear automatically.</small><button class="soft">Apply navigation</button></form></section>';
@@ -306,7 +306,7 @@ function menuEditor(int $id): void {
             echo '<div class="line row'.($link['parent']?' subitem':'').'"><div class="grow"><a class="subject" href="?p=menus&amp;id='.$link['id'].'#edit-menu">'.$label.'</a>';
             echo '<div class="muted">'.$link['position'].' · '.esc($kind).' · '.esc(AUDIENCES[$link['access']]).($link['enabled']?'':' · Disabled').'</div></div>';
             if ($link['kind']==='dropdown') echo '<a class="btn soft" href="?p=menus&amp;parent='.$link['id'].'#edit-menu">Add link</a>';
-            echo '<a class="more" href="?p=menus&amp;id='.$link['id'].'#edit-menu">Edit</a></div>';
+            echo '<a class="more" href="?p=menus&amp;id='.$link['id'].'#edit-menu">'.cxHtml('Edit').'</a></div>';
         }
     }
     echo '</section></div><section class="card pad" id="edit-menu"><h2>'.($id?'Edit item':'Add item').'</h2>'.form('save-menu',$id);
@@ -315,7 +315,7 @@ function menuEditor(int $id): void {
     $kinds=MENU_KINDS;
     if ($r['parent']) unset($kinds['dropdown']);
     if (!isset($kinds[$r['kind']])) $kinds=[''=>'Choose a destination']+$kinds;
-    echo '<label>Destination<select name="kind" data-destination>'.options($kinds,$r['kind']).'</select></label>';
+    echo '<label>'.cxHtml('Destination').'<select name="kind" data-destination>'.options($kinds,$r['kind']).'</select></label>';
     foreach (['page'=>['Page','site_pages','title'],'board'=>['Forum','boards','name'],'category'=>['Download category','collections','name']] as $key=>[$label,$table,$name]) {
         $items=array_column(rows("SELECT id,$name FROM $table ORDER BY $name"),$name,'id');
         echo '<label data-for="'.$key.'">'.$label.'<select name="target_'.$key.'">'.options([0=>'Select…']+$items,$key===$r['kind']?$r['target']:0).'</select></label>';

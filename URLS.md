@@ -1,18 +1,22 @@
-# Friendly URLs
+# Friendly URLs, search engines and feeds
 
-CommunityEx uses query links by default. Friendly URLs give forums, topics and other views shorter paths. Existing query links keep working in either mode. Forum and topic IDs stay stable when a title changes.
+CommunityEx uses query links by default. With **Friendly URLs** enabled, public forums and topics can include a short version of their title after the numeric ID. The ID identifies the record. Readers can still use old numeric paths and paths with an earlier title after a rename. Original query links work in either mode.
 
 | Destination | Original link | Friendly link |
 |---|---|---|
 | Forum directory | `/?p=home` | `/forums/` |
-| Forum | `/?p=board&id=12` | `/forum/12/` |
-| Topic and reply | `/?p=topic&id=34&page=2#post-41` | `/topic/34/page/2/#post-41` |
+| Forum | `/?p=board&id=12` | `/forum/12-product-support/` |
+| Topic and reply | `/?p=topic&id=34&page=2#post-41` | `/topic/34-installation-tips/page/2/#post-41` |
 | Link to a specific post | `/?p=jump&id=41` | `/post/41/` |
 | Member profile | `/?p=member&id=5` | `/members/5/` |
 | Published page | `/?p=page&slug=getting-started` | `/pages/getting-started/` |
 | Event | `/?p=events&id=7&date=2027-04-03` | `/events/7/?date=2027-04-03` |
 | Download category | `/?p=downloads&category=2` | `/downloads/?category=2` |
 | Conversation | `/?p=inbox&id=7&page=2#message-21` | `/inbox/7/page/2/#message-21` |
+
+For example, `/topic/34/` and `/topic/34-installation-tips/` open the same topic while friendly routing is on. When configured, the canonical link points to the current title. Use a permanent post link such as `/post/41/` when sharing a specific reply, especially if you plan to change the posts per page.
+
+Generated title segments use lowercase ASCII letters, numbers and hyphens. The software normalizes common accented letters and limits the title portion to 76 characters. A title with no usable characters produces an ID-only path. Titles appear only for guest-visible forums and eligible public topics. Restricted forum and topic links retain numeric IDs, including when an administrator views them. Links never grant access. Previously public titles can remain in shared links, logs and browser history after a visibility change.
 
 Other directory links include `/members/`, `/pages/`, `/events/`, `/downloads/`, `/activity/`, `/search/?q=example`, `/saved/`, `/following/`, `/inbox/` and `/alerts/`. Individual downloads use `/downloads/ID/`. The usual visibility and sign-in rules still apply. Keep filters and search terms in the query string. Do not add `p`, `id`, `slug` or `page` query fields to a friendly path.
 
@@ -24,6 +28,24 @@ Administration, account setup, sign-in, downloads of file bytes and image previe
 2. Sign in as an administrator. Open **Administration → General settings → Friendly URLs** and follow **the forums test page**. The forum directory should open with **Friendly URL check passed.** A successful GET to `/forums/` also returns the `X-CommunityEx-Routing: ready` response header. A redirect to the homepage without that header does not confirm routing.
 3. Select **Use readable links for forums and topics** and choose **Save general settings**. Open a board, follow a topic and go to another page. Check the address, heading, styles, images, search, post links and reply form. Test a restricted topic as a guest and a permitted member.
 4. If a test fails, open `/?p=general` directly, clear the checkbox and save. For a subfolder use `/community/?p=general`. If needed, sign in at `/?p=login` under the same installation root. Disable friendly links before removing rewrite rules. With the setting off, nested content paths return a 404 except for the directory probe.
+
+## Search engines and RSS
+
+Open **Administration → General settings → Search engines**. Enter the full **Public site address**, including HTTPS and any installation directory, such as `https://community.example.org/forum/`. Omit filenames, credentials, query strings and fragments. Set **Home page description** to a summary of up to 160 characters or leave it blank to use the welcome text. Save the settings.
+
+CommunityEx builds absolute links from this configured address. Query links and friendly links both support canonical URLs. The home page, public forums, topics with visible posts and published public pages can have canonical links. Eligible paginated views use their own page numbers. Other views receive `noindex, nofollow`. Public snippets can include forum descriptions, page text and excerpts of visible posts. Review what guests can read before enabling discovery.
+
+| Address relative to the installation | Contents |
+| --- | --- |
+| `?p=sitemap` | One entry per eligible public document. Above 2,000 entries, this returns an index linking to parts of up to 2,000 entries each. |
+| `?p=rss` | Latest public topic titles, links and dates across forums. |
+| `?p=rss&board=12` | Latest public topics in forum 12. A category feed includes its public descendants. |
+
+Under **RSS feeds**, choose the feed title and number of latest topics per feed, from 1 to 100. Defaults are the community name and 25 topics. Feed item identifiers keep the original query format across routing changes. [Importing feeds](RssImport.md) and [scheduled imports](RSS-SCHEDULES.md) are configured separately.
+
+Open **View XML sitemap** and **View RSS feed** as a guest. Check the hostname, installation folder and a sample of links, including a renamed topic. Verify that restricted forums and hidden topics are absent. Submit the checked sitemap address to your search engine if desired.
+
+Leave the public address blank to disable canonical links, the sitemap and feeds. Maintenance mode and the restricted profile also suppress these outputs. Search engines and feed readers may keep earlier copies.
 
 ## PHP development server
 
@@ -79,7 +101,7 @@ Verify that the FastCGI parameters include `SCRIPT_NAME` with the entry point, `
 
 ## Subfolder and troubleshooting checks
 
-- Prefix all examples with the installation path. A topic mounted under `/community/` becomes `/community/topic/34/`. Use simple directory names beginning with an ASCII letter, digit, underscore or hyphen. Following characters may also include dots.
-- For that example PHP must see `SCRIPT_NAME=/community/index.php` and `REQUEST_URI=/community/topic/34/`, with empty `PATH_INFO`. Preserve the installation prefix through any reverse proxy. Rewriting to `/index.php/community/topic/34/` will fail.
+- Prefix all examples with the installation path. A topic mounted under `/community/` becomes `/community/topic/34-installation-tips/`. Use simple directory names beginning with an ASCII letter, digit, underscore or hyphen. Following characters may also include dots.
+- For that example PHP must see `SCRIPT_NAME=/community/index.php` and `REQUEST_URI=/community/topic/34-installation-tips/`, with empty `PATH_INFO`. Preserve the installation prefix through any reverse proxy. Rewriting to `/index.php/community/topic/34-installation-tips/` will fail.
 - If the web server returns a 404 for the probe, check the document root, rewrite rules and access settings. If every link opens the homepage, verify that the rewrite preserves the original request URI.
 - If the layout is missing, request `theme.css` under the installation root. It should return a stylesheet. Check that static files were built with `php console.php build` and that the asset rules match the installed release.

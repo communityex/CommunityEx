@@ -2,6 +2,7 @@
 declare(strict_types=1);
 if (PHP_SAPI!=='cli') {http_response_code(404);exit;}
 
+require_once __DIR__.'/ReadableUrls.php';
 function friendlyUrlTests(string $dir): void {
     global $db;
     $old=$db??null;
@@ -44,9 +45,14 @@ function friendlyUrlTests(string $dir): void {
             check(str_contains($owner->headers,'X-CommunityEx-Routing: ready') && str_contains($probe,'Friendly URL check passed.'),'probe before activation');
             check(str_contains($probe,'href="/?p=board&amp;id=1"'),'probe links retain query routing');
             configure('friendly_urls','1');
-            check(str_contains($guest->request(),'href="/forum/1/"'),'homepage links to friendly board');
-            check(str_contains($guest->request('forum/1/'),'href="/topic/1/"'),'board links to topic');
+            check(str_contains($guest->request(),'href="/forum/1-open-board/"'),'homepage links to friendly board');
+            check(str_contains($guest->request('forum/1/'),'href="/topic/1-headings-anchors/"'),'board links to topic');
             $topicHtml=$guest->request('topic/1/');
+            foreach (['topic/1-headings-anchors/','topic/1-old-title/','?p=topic&id=1'] as $url)
+                check(str_contains($guest->request($url),'Headings &amp; anchors'),'current, older and query addresses retain topic identity');
+            $guest->request('topic/'.$hidden.'-hidden-name/',null,404);
+            $guest->request('forum/'.$staff.'-private-name/',null,404);
+            check(ReadableUrls::slug('Grüße · Café, città, año, pão!')==='grusse-cafe-citta-ano-pao','accented Latin titles');
             check(str_contains($topicHtml,'Headings &amp; anchors') && str_contains($topicHtml,'?p=topic&amp;id=37') &&
                 !str_contains($topicHtml,'/topic/37/'),'heading and post example unchanged');
             check(str_contains($topicHtml,'href="#main"') && str_contains($topicHtml,'href="/theme.css?') &&
@@ -69,14 +75,14 @@ function friendlyUrlTests(string $dir): void {
             $member=new TestClient($base);
             $member->request('?p=login');
             $member->action('login',['email'=>'reader@example.test','password'=>$password,'reply'=>$topic]);
-            check(str_contains($member->headers,'Location: /topic/1/#reply'),'sign-in retains reply anchor');
+            check(str_contains($member->headers,'Location: /topic/1-headings-anchors/#reply'),'sign-in retains reply anchor');
             check(str_contains($member->request('topic/1/'),'action="/"'),'posts submit at root');
             $member->action('reply',['id'=>$topic,'body'=>'New reply at the end']);
             $postId=(int)value('SELECT max(id) FROM posts');
-            $target='Location: /topic/1/page/2/#post-'.$postId;
+            $target='Location: /topic/1-headings-anchors/page/2/#post-'.$postId;
             check(str_contains($member->headers,$target),'reply jumps to last page and anchor');
             $last=$member->request('topic/1/page/2/');
-            check(str_contains($last,'New reply at the end') && str_contains($last,'href="/topic/1/" rel="prev"') &&
+            check(str_contains($last,'New reply at the end') && str_contains($last,'href="/topic/1-headings-anchors/" rel="prev"') &&
                 str_contains($last,'action="/" method="get" class="pagejump"'),'numbered pagination and page chooser');
             $member->request('post/'.$postId.'/',null,303);
             check(str_contains($member->headers,$target),'stable post alias resolves to the correct page');
@@ -94,12 +100,12 @@ function friendlyUrlTests(string $dir): void {
             $reader->request('?p=login');
             $reader->action('login',['email'=>'reader@example.test','password'=>$password]);
             $html=$reader->request('topic/1/');
-            foreach (['href="/community/"','action="/community/"','src="/community/app.js?','href="/community/topic/1/page/2/"',
+            foreach (['href="/community/"','action="/community/"','src="/community/app.js?','href="/community/topic/1-headings-anchors/page/2/"',
                 'href="/community/?p=edit&amp;id=1"','href="/community/members/2/"'] as $attr) {
                 check(str_contains($html,$attr),'subfolder '.$attr);
             }
             $reader->action('reply',['id'=>1,'body'=>'Subfolder response']);
-            check(str_contains($reader->headers,'Location: /community/topic/1/page/2/#post-'),'subfolder redirect');
+            check(str_contains($reader->headers,'Location: /community/topic/1-headings-anchors/page/2/#post-'),'subfolder redirect');
             (new TestClient($base))->request('topic/1/',null,404);
             configure('friendly_urls','0');
             $reader->request('topic/1/',null,404);

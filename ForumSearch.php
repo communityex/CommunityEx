@@ -5,10 +5,10 @@ declare(strict_types=1);
 // can only narrow it. Do not use staff-only or hidden content in public search.
 function forumSearch(string $scope): array {
     global $me,$boards,$offset;
-    ensure($me || setting('member_search')!=='1','Sign in to search this community.',403);
+    ensure($me || setting('member_search')!=='1',cxText('Sign in to search this community.'),403);
     $q=param('q');
     $min=postingOption('search_min_chars');
-    ensure(mb_strlen($q)<=150 && !preg_match('/[\p{Cc}]/u',$q),'Use a single search phrase of up to 150 characters.');
+    ensure(mb_strlen($q)<=150 && !preg_match('/[\p{Cc}]/u',$q),cxText('Use a single search phrase of up to 150 characters.'));
     $default=setting('search_area','all');
     $area=param('area',in_array($default,['all','titles','posts'],true)?$default:'all');
     $order=param('sort','latest');
@@ -18,25 +18,25 @@ function forumSearch(string $scope): array {
     $areas=['all'=>'Titles, tags and posts','titles'=>'Titles and tags','posts'=>'Post text'];
     $orders=['latest'=>'Latest activity','newest'=>'Newest topics','oldest'=>'Oldest topics'];
     $ranges=[0=>'Any time',1=>'Last 24 hours',7=>'Last 7 days',30=>'Last 30 days',365=>'Last year'];
-    $choices=[0=>'All accessible forums'];
+    $choices=[0=>cxText('All accessible forums')];
     foreach ($boards as $key=>$b)
         if (!in_array($b['kind'],['category','redirect'],true)) $choices[$key]=$b['name'].' (#'.$key.')';
-    ensure(isset($areas[$area],$orders[$order],$ranges[$when]),'Choose an available search filter.');
-    ensure(isset($choices[$forum]),'Forum unavailable.',404);
-    ensure(mb_strlen($author)<=40 && !preg_match('/[\p{Cc}]/u',$author),'Use a valid topic starter name.');
+    ensure(isset($areas[$area],$orders[$order],$ranges[$when]),cxText('Choose an available search filter.'));
+    ensure(isset($choices[$forum]),cxText('Forum unavailable.'),404);
+    ensure(mb_strlen($author)<=40 && !preg_match('/[\p{Cc}]/u',$author),cxText('Use a valid topic starter name.'));
     $filtered=$area!==$default || $order!=='latest' || $when!=='0' || $forum!=='0' || $author!=='';
-    titleBar($q===''?'Search forums':'Results for “'.$q.'”');
-    echo '<details class="card pad filters"'.($q==='' || $filtered || mb_strlen($q)<$min?' open':'').'><summary>Search options</summary>'.
+    titleBar($q===''?cxText('Search forums'):cxText('Results for “{query}”',['query'=>$q]));
+    echo '<details class="card pad filters"'.($q==='' || $filtered || mb_strlen($q)<$min?' open':'').'><summary>'.cxHtml('Search options').'</summary>'.
         '<form action="./" method="get" class="stack"><input type="hidden" name="p" value="search">'.
-        input('q','Search phrase',$q,'search',150).'<div class="tools"><label class="grow">Search in<select name="area">'.
-        options($areas,$area).'</select></label><label class="grow">Forum<select name="forum">'.options($choices,$forum).'</select></label></div>'.
-        '<div class="tools"><label class="grow">Activity<select name="days">'.options($ranges,$when).
-        '</select></label><label class="grow">Order<select name="sort">'.options($orders,$order).'</select></label></div>'.
+        input('q','Search phrase',$q,'search',150).'<div class="tools"><label class="grow">'.cxHtml('Search in').'<select name="area">'.
+        options(array_map('cxText',$areas),$area).'</select></label><label class="grow">'.cxHtml('Forum').'<select name="forum">'.options($choices,$forum).'</select></label></div>'.
+        '<div class="tools"><label class="grow">'.cxHtml('Activity').'<select name="days">'.options(array_map('cxText',$ranges),$when).
+        '</select></label><label class="grow">'.cxHtml('Order').'<select name="sort">'.options(array_map('cxText',$orders),$order).'</select></label></div>'.
         input('started_by','Topic starter (optional)',$author,'text',40,false).
-        '<small>Search for a literal phrase of '.$min.' to 150 characters. Use a full display name for the topic starter.</small>'.
-        '<div class="tools"><button class="primary">Search forums</button><a class="btn soft" href="?p=search">Clear filters</a></div></form></details>';
+        '<small>'.cxHtml('Search for a literal phrase of {min} to 150 characters. Use a full display name for the topic starter.',['min'=>$min]).'</small>'.
+        '<div class="tools"><button class="primary">'.cxHtml('Search forums').'</button><a class="btn soft" href="?p=search">'.cxHtml('Clear filters').'</a></div></form></details>';
     if ($q==='' || mb_strlen($q)<$min) {
-        if ($q!=='') echo '<p class="muted">Use at least '.$min.' characters to search.</p>';
+        if ($q!=='') echo '<p class="muted">'.cxHtml('Use at least {min} characters to search.',['min'=>$min]).'</p>';
         return [];
     }
     searchFloodCheck();
@@ -66,6 +66,6 @@ function forumSearch(string $scope): array {
         SELECT id,found FROM matching CROSS JOIN totals ORDER BY '.$sort.' LIMIT '.PAGE.'
         OFFSET (SELECT min('.(int)$offset.',max(0,(found-1)/'.PAGE.')*'.PAGE.') FROM totals)',$params);
     $count=(int)($hits[0]['found']??0);
-    echo '<p class="muted">'.number_format($count).($count===1?' topic':' topics').'</p>';
+    echo '<p class="muted">'.cxHtml($count===1?'{count} topic':'{count} topics',['count'=>number_format($count)]).'</p>';
     return [$count,array_column($hits,'id'),$sort];
 }

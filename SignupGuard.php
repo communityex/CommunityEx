@@ -30,7 +30,7 @@ final class SignupGuard {
         return $mode;
     }
     public static function post(string $url,#[SensitiveParameter] string $body): array {
-        ensure(in_array($url,self::VERIFY,true),'Invalid verification provider.',503);
+        ensure(in_array($url,self::VERIFY,true),cxText('Invalid verification provider.'),503);
         $request=curl_init($url);
         $response='';
         $options=[
@@ -50,15 +50,15 @@ final class SignupGuard {
         return [curl_getinfo($request,CURLINFO_RESPONSE_CODE),$response];
     }
     public static function verify(string $action,#[SensitiveParameter] array $form,callable $send): void {
-        ensure(in_array($action,['register','login'],true),'Unknown verification action.',400);
+        ensure(in_array($action,['register','login'],true),cxText('Unknown verification action.'),400);
         $mode=self::mode($action);
         if ($mode==='off' || $mode==='preview') return;
-        $unavailable='Verification is unavailable. Please try again later.';
+        $unavailable=cxText('Verification is unavailable. Please try again later.');
         ensure(isset(self::VERIFY[$mode]),$unavailable,503);
         $turnstile=$mode==='turnstile';
         $token=$form[$turnstile?'cf-turnstile-response':'h-captcha-response']??null;
         ensure(is_string($token) && $token!=='' && strlen($token)<=($turnstile?2048:65536)
-            && !preg_match('/[\x00-\x20\x7f]/',$token),'Complete the verification challenge.');
+            && !preg_match('/[\x00-\x20\x7f]/',$token),cxText('Complete the verification challenge.'));
         $fields=['secret'=>getenv('CX_CHALLENGE_SECRET'),'response'=>$token];
         // hCaptcha verifies the expected sitekey on the server. Its hostname
         // field is informational and may be omitted during heavy traffic.
@@ -77,13 +77,13 @@ final class SignupGuard {
             $ok=$ok && ($result['action']??null)===$action && is_string($result['hostname']??null)
                 && strcasecmp($result['hostname'],getenv('CX_CHALLENGE_HOSTNAME'))===0;
         }
-        ensure($ok,'Verification failed or expired. Please try again.',422);
+        ensure($ok,cxText('Verification failed or expired. Please try again.'),422);
     }
 }
 
 function challengeMarkup(string $action): string {
     $mode=SignupGuard::mode($action);
-    if ($mode==='unavailable') return '<p role="alert">Verification is unavailable. Please try again later.</p>';
+    if ($mode==='unavailable') return '<p role="alert">'.cxHtml('Verification is unavailable. Please try again later.').'</p>';
     if ($mode!=='turnstile' && $mode!=='hcaptcha') return '';
     $key=htmlspecialchars(getenv('CX_CHALLENGE_SITE_KEY'),ENT_QUOTES,'UTF-8');
     $widget=$mode==='turnstile'
@@ -91,7 +91,7 @@ function challengeMarkup(string $action): string {
             .'<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>'
         :'<div class="h-captcha" data-sitekey="'.$key.'" data-size="compact"></div>'
             .'<script src="https://js.hcaptcha.com/1/api.js" async defer></script>';
-    return $widget.'<noscript>Enable JavaScript to complete verification.</noscript>';
+    return $widget.'<noscript>'.cxHtml('Enable JavaScript to complete verification.').'</noscript>';
 }
 function requireChallenge(string $action): void {
     SignupGuard::verify($action,$_POST,SignupGuard::post(...));

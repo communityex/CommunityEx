@@ -165,14 +165,14 @@ function achievementPage(string $route,int $id=0): void {
     $own=$id===($me['id']??null);
     $user=achievementMember($id);
     ensure($user || $own,'Profile unavailable.',404);
-    titleBar($own?'My achievements':$user['name'].' · Achievements','<a class="btn soft" href="?p=leaderboard">Leaderboard</a>');
+    titleBar($own?cxText('My achievements'):$user['name'].' · '.cxText('Achievements'),'<a class="btn soft" href="?p=leaderboard">'.cxHtml('Leaderboard').'</a>');
     echo '<div class="stack">';
     if (!$user) {
         echo '<p class="notice">Your privacy settings exclude you from public scoring.</p>';
     } else {
         [$rank,$next]=achievementLevel(achievementRanks(),$user['points']);
         echo '<section class="card pad"><h2>'.esc($rank).'</h2>';
-        echo '<div class="tools"><strong>'.number_format($user['points']).' points</strong>';
+        echo '<div class="tools"><strong>'.number_format($user['points']).' '.cxHtml('points').'</strong>';
         if ($next) {
             echo '<progress aria-label="Progress toward next rank" max="'.$next['points'].'" value="'.$user['points'].'"></progress>';
             echo '<span>'.number_format($next['points']-$user['points']).' points to '.esc($next['title']).'</span>';
@@ -180,8 +180,8 @@ function achievementPage(string $route,int $id=0): void {
         echo '</div><p class="muted">'.number_format($user['posts']).' public posts · '.number_format($user['answers']).
             ' accepted answers · '.number_format($user['likes']).' reactions received</p></section>';
         $badges=achievementBadges($user);
-        echo '<section class="card list"><div class="line"><h2>Badges <span class="badge">'.count($badges).'</span></h2></div>';
-        if (!$badges) echo '<div class="line muted">No badges earned yet.</div>';
+        echo '<section class="card list"><div class="line"><h2>'.cxHtml('Badges').' <span class="badge">'.count($badges).'</span></h2></div>';
+        if (!$badges) echo '<div class="line muted">'.cxHtml('No badges earned yet.').'</div>';
         foreach ($badges as $badge) {
             echo '<div class="row line"><span class="tile">'.icon('heart',22).'</span><div class="grow"><strong>'.esc($badge['title']).'</strong>';
             if ($badge['description']!=='') echo '<div>'.esc($badge['description']).'</div>';
@@ -207,11 +207,11 @@ function achievementPage(string $route,int $id=0): void {
 function achievementLeaderboard(): void {
     global $admin,$me,$offset;
     $period=param('filter','all');
-    $periods=['all'=>'All time','30'=>'Last 30 days','7'=>'Last 7 days'];
+    $periods=['all'=>cxHtml('All time'),'30'=>cxHtml('Last {days} days',['days'=>30]),'7'=>cxHtml('Last {days} days',['days'=>7])];
     ensure(isset($periods[$period]),'Unknown scoring period.',400);
-    $actions=$me?'<a class="btn soft" href="?p=achievements">My achievements</a>':'';
+    $actions=$me?'<a class="btn soft" href="?p=achievements">'.cxHtml('My achievements').'</a>':'';
     if ($admin) $actions.='<a class="btn primary" href="?p=achievement-admin">Manage achievements</a>';
-    titleBar('Leaderboard',$actions);
+    titleBar(cxText('Leaderboard'),$actions);
     $sources=achievementSources(0,$period==='all'?0:time()-(int)$period*86400);
     $total=(int)value('SELECT count(DISTINCT p.author)'.$sources);
     $pages=pageCount($total,25);
@@ -219,7 +219,7 @@ function achievementLeaderboard(): void {
         FROM scores ORDER BY points DESC,name COLLATE NOCASE,id LIMIT 25 OFFSET ?',[$offset]);
     $ranks=achievementRanks();
     $weights=achievementWeights();
-    echo '<nav class="tools" aria-label="Scoring period">';
+    echo '<nav class="tools" aria-label="'.cxHtml('Scoring period').'">';
     foreach ($periods as $key=>$label) {
         $on=$period===(string)$key;
         echo '<a class="btn '.($on?'primary':'soft').'" href="?p=leaderboard&amp;filter='.$key.'"'.($on?' aria-current="page"':'').'>'.$label.'</a>';
@@ -227,14 +227,14 @@ function achievementLeaderboard(): void {
     echo '</nav><p>Public posts earn '.$weights['posts'].' points each, plus '.$weights['answers'].' per accepted answer and '.
         $weights['likes'].' per reaction received. Periods use the date of the post.</p>';
     echo '<section class="card list">';
-    if (!$leaders) echo '<p class="line">No public contributions in this period.</p>';
+    if (!$leaders) echo '<p class="line">'.cxHtml('No public contributions in this period.').'</p>';
     foreach ($leaders as $user) {
         $id=(int)$user['id'];
         echo '<div class="line tools"><strong>#'.number_format($user['place']).'</strong>'.avatar($user['name'],$id);
         echo '<div class="grow"><a class="subject" href="?p=achievements&amp;id='.$id.'">'.esc($user['name']).'</a>';
         if ($period==='all') echo '<span class="badge">'.esc(achievementLevel($ranks,$user['points'])[0]).'</span>';
         echo '<div class="muted">'.number_format($user['posts']).' posts · '.number_format($user['answers']).' answers · '.
-            number_format($user['likes']).' reactions</div></div><strong>'.number_format($user['points']).' points</strong></div>';
+            number_format($user['likes']).' reactions</div></div><strong>'.number_format($user['points']).' '.cxHtml('points').'</strong></div>';
     }
     echo '</section>';
     pagination($pages);

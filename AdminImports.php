@@ -235,56 +235,56 @@ function adminImportAction(string $action): string {
 
 function adminImportsPage(): void {
     AdminImport::administrator();
-    titleBar('Import forums','<a class="btn soft" href="?p=admin">Administration</a>');
+    titleBar(cxText('Import forums'),'<a class="btn soft" href="?p=admin">'.cxHtml('Administration').'</a>');
     $ready=AdminImport::ready();
     $files=$ready?AdminImport::choices():[];
     $state=$ready?AdminImport::preview():null;
     ?>
     <div class="columns admin"><div class="stack">
     <?php if ($state): ?>
-    <section class="card pad" id="review"><h2>Review your preview</h2>
-    <p><?=esc(AdminImport::PLATFORMS[$state['platform']])?> · <?=esc($state['name'])?> · <?=esc($state['prefix']!==''?'Prefix '.$state['prefix']:'No prefix')?></p>
-    <p>Validation passed. No records were saved. This preview expires at <?=gmdate('H:i',$state['expires'])?> UTC.</p>
+    <section class="card pad" id="review"><h2><?=cxHtml('Review your preview')?></h2>
+    <p><?=esc(AdminImport::PLATFORMS[$state['platform']])?> · <?=esc($state['name'])?> · <?=$state['prefix']!==''?cxHtml('Prefix {name}',['name'=>$state['prefix']]):cxHtml('No prefix')?></p>
+    <p><?=cxHtml('Validation passed. No records were saved. This preview expires at {time} UTC.',['time'=>gmdate('H:i',$state['expires'])])?></p>
     <?php foreach ($state['rows'] as $kind=>$count): if (!$count) continue; ?>
     <div class="stat row"><span><?=esc(ucfirst(preg_replace('/[A-Z]/',' $0',$kind)))?></span><b><?=number_format($count)?></b></div>
-    <?php endforeach; if ($state['review']): ?><h3>Skipped or needing review</h3>
+    <?php endforeach; if ($state['review']): ?><h3><?=cxHtml('Skipped or needing review')?></h3>
     <?php foreach ($state['review'] as $label=>$count): ?>
     <div class="stat row"><span><?=esc(ucfirst($label))?></span><b><?=number_format($count)?></b></div>
     <?php endforeach; endif;?>
-    <details class="review"><summary>SHA-256 checksums</summary>
+    <details class="review"><summary><?=cxHtml('SHA-256 checksums')?></summary>
     <?php foreach (['source'=>'Backup','digest'=>'Snapshot'] as $key=>$label): ?>
-    <p><?=$label?><br><code><?=implode('<wbr>',str_split(esc($state[$key]),12))?></code></p>
+    <p><?=cxHtml($label)?><br><code><?=implode('<wbr>',str_split(esc($state[$key]),12))?></code></p>
     <?php endforeach;?></details>
     <?=form('import-apply')?>
     <input type="hidden" name="ticket" value="<?=esc($state['ticket'])?>">
     <input type="hidden" name="digest" value="<?=esc($state['digest'])?>">
-    <label class="check"><input type="checkbox" name="confirm" required>I reviewed the counts and have a separate backup.</label>
-    <button class="primary">Apply private import</button></form></section>
+    <label class="check"><input type="checkbox" name="confirm" required><?=cxHtml('I reviewed the counts and have a separate backup.')?></label>
+    <button class="primary"><?=cxHtml('Apply private import')?></button></form></section>
     <?php endif;?>
-    <section class="card pad"><h2><?=$state?'Start another preview':'Choose your backup'?></h2>
+    <section class="card pad"><h2><?=cxHtml($state?'Start another preview':'Choose your backup')?></h2>
     <?php if (!$ready):?>
-    <p>Imports need an empty installation with registration closed and only its original administrator. Existing communities cannot be merged or overwritten.</p>
-    <?php if (value('SELECT 1 FROM imports LIMIT 1')): ?><a class="more" href="?p=migration">Review imported content</a><?php endif;?>
+    <p><?=cxHtml('Imports need an empty installation with registration closed and only its original administrator. Existing communities cannot be merged or overwritten.')?></p>
+    <?php if (value('SELECT 1 FROM imports LIMIT 1')): ?><a class="more" href="?p=migration"><?=cxHtml('Review imported content')?></a><?php endif;?>
     <?php elseif (!$files):?>
-    <p>No eligible backups found. Ask the server operator to put a .sql or .sql.gz backup in the private inbox.</p>
+    <p><?=cxHtml('No eligible backups found. Ask the server operator to put a .sql or .sql.gz backup in the private inbox.')?></p>
     <?php else:?>
     <?=form('import-preview')?>
-    <label>Source platform<select name="platform" required><?=options([''=>'Select a platform']+AdminImport::PLATFORMS,$state['platform']??'')?></select></label>
-    <label>Backup file<select name="backup" required><?=options([''=>'Select a backup']+$files,$state['name']??'')?></select></label>
+    <label><?=cxHtml('Source platform')?><select name="platform" required><?=options([''=>cxText('Select a platform')]+AdminImport::PLATFORMS,$state['platform']??'')?></select></label>
+    <label><?=cxHtml('Backup file')?><select name="backup" required><?=options([''=>cxText('Select a backup')]+$files,$state['name']??'')?></select></label>
     <?=input('prefix','Custom table prefix',$state['prefix']??'','text',64,false)?>
-    <small>Leave blank for the default prefix. Invision uses no prefix by default.</small>
+    <small><?=cxHtml('Leave blank for the default prefix. Invision uses no prefix by default.')?></small>
     <?=box('unprefixed','Use no prefix when blank',isset($state) && $state['prefix']==='')?>
-    <button class="primary">Run preview</button></form>
+    <button class="primary"><?=cxHtml('Run preview')?></button></form>
     <?php endif;?>
-    <p>A preview checks relationships and rolls back all imported records. Applying rebuilds the snapshot and checks both hashes. Forums start private and imported accounts have no passwords.</p></section>
-    <section class="card pad"><h2>What transfers</h2>
-    <p>Simple Machines Forum, MyBB, XenForo and phpBB support experimental core imports of members, groups, forums, topics and posts. Their private messages, themes and permissions require separate migration.</p>
-    <p>Invision 4 and 5 backups can also include private messages, downloads and other supported content. Review the migration guide before selecting a backup. Media files stay in their original storage.</p></section>
-    </div><aside class="stack"><section class="card pad"><h2>Private inbox</h2>
+    <p><?=cxHtml('A preview checks relationships and rolls back all imported records. Applying rebuilds the snapshot and checks both hashes. Forums start private and imported accounts have no passwords.')?></p></section>
+    <section class="card pad"><h2><?=cxHtml('What transfers')?></h2>
+    <p><?=cxHtml('Simple Machines Forum, MyBB, XenForo and phpBB support experimental core imports of members, groups, forums, topics and posts. Their private messages, themes and permissions require separate migration.')?></p>
+    <p><?=cxHtml('Invision 4 and 5 backups can also include private messages, downloads and other supported content. Review the migration guide before selecting a backup. Media files stay in their original storage.')?></p></section>
+    </div><aside class="stack"><section class="card pad"><h2><?=cxHtml('Private inbox')?></h2>
     <p>Create <code>import-inbox</code> inside the private <code>CX_DATA</code> folder, outside the web root. Limit write access to the server operator. Copy a trusted UTF-8 MySQL backup there and remove it after migration.</p>
     <p>Use plain SQL such as <code>forum.sql</code> or gzip such as <code>forum.sql.gz</code>. All six importers process the entire backup for their supported content.</p></section>
-    <section class="card pad"><h2>Larger backups</h2><p>CommunityEx sets no file size or record count cap. Available disk space, PHP memory and server timeouts still apply. Use the server console for large imports or detailed diagnostics.</p>
-    <p>Choose one conversion command and a new private snapshot folder.</p>
+    <section class="card pad"><h2><?=cxHtml('Larger backups')?></h2><p><?=cxHtml('CommunityEx sets no file size or record count cap. Available disk space, PHP memory and server timeouts still apply. Use the server console for large imports or detailed diagnostics.')?></p>
+    <p><?=cxHtml('Choose one conversion command and a new private snapshot folder.')?></p>
     <p><code>php console.php other smf forum.sql.gz snapshot</code></p>
     <p>Replace <code>smf</code> with <code>mybb</code>, <code>xenforo</code> or <code>phpbb</code> as needed.</p>
     <p><code>php console.php mysql 5 forum.sql snapshot</code></p>

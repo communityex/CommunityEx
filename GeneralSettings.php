@@ -35,7 +35,7 @@ function maintenanceGate(string $name,bool $write=false): void {
     // A query string cannot turn a protected write into a login request.
     if (in_array($name,$write?['login','second','logout']:['login','second','privacy'],true)) return;
     header('Retry-After: 600');
-    throw new Problem(setting('maintenance_text')?:'The community is temporarily closed for maintenance. Please try again later.',503);
+    throw new Problem(setting('maintenance_text')?:cxText('The community is temporarily closed for maintenance. Please try again later.'),503);
 }
 
 function saveGeneralSettings(int $actor): string {
@@ -66,6 +66,7 @@ function saveGeneralSettings(int $actor): string {
         configure($key,$value);
         $changed[]=str_replace('_',' ',$key);
     }
+    saveOnlinePolicy();
     if ($changed) audit($actor,'Updated community settings · '.implode(', ',$changed));
     $_SESSION['notice']='General settings saved.';
     return '?p=general';
@@ -74,73 +75,74 @@ function saveGeneralSettings(int $actor): string {
 function generalSettingsPage(): void {
     global $admin;
     ensure($admin,'Administrator access required.',403);
-    titleBar('General settings','<a class="btn soft" href="?p=admin">Administration</a>');
+    titleBar(cxText('General settings'),'<a class="btn soft" href="?p=admin">'.cxHtml('Administration').'</a>');
     $sizes=array_combine(TOPIC_SIZES,TOPIC_SIZES);
-    $windows=array_combine(ONLINE_WINDOWS,array_map(fn($n)=>"$n minutes",ONLINE_WINDOWS));
+    $windows=array_combine(ONLINE_WINDOWS,array_map(fn($n)=>cxText('{count} minutes',['count'=>$n]),ONLINE_WINDOWS));
     ?><div class="columns admin"><div>
     <?=form('general-settings',0,'stack')?>
     <section class="card pad stack">
-        <h2>Forum display</h2>
-        <label>Community time zone<select name="zone"><?=options(eventZones(),siteZone()->getName())?></select></label>
-        <small>Local time here is <?=esc(siteDate('M j, Y · H:i'))?>. Existing events keep their original time zones.</small>
-        <label>Posts per topic page<select name="posts_per_page"><?=options($sizes,postsPerPage())?></select></label>
-        <small>Changing this moves replies between pages. Permanent post links still find the right reply.</small>
-        <label>Count a member as online for<select name="online_minutes"><?=options($windows,onlineMinutes())?></select></label>
+        <h2><?=cxHtml('Forum display')?></h2>
+        <label><?=cxHtml('Community time zone')?><select name="zone"><?=options(eventZones(),siteZone()->getName())?></select></label>
+        <small><?=cxHtml('Local time here is {time}. Existing events keep their original time zones.',['time'=>siteDate('M j, Y · H:i')])?></small>
+        <label><?=cxHtml('Posts per topic page')?><select name="posts_per_page"><?=options($sizes,postsPerPage())?></select></label>
+        <small><?=cxHtml('Changing this moves replies between pages. Permanent post links still find the right reply.')?></small>
+        <label><?=cxHtml('Count a member as online for')?><select name="online_minutes"><?=options($windows,onlineMinutes())?></select></label>
+        <?php onlineAdminField();?>
         <?=input('announcement','Community announcement',setting('announcement'),'text',240,false)?>
-        <small>Shown to everyone. Clear the text to remove the announcement.</small>
+        <small><?=cxHtml('Shown to everyone. Clear the text to remove the announcement.')?></small>
     </section>
     <section class="card pad stack">
-        <h2>Friendly URLs</h2>
+        <h2><?=cxHtml('Friendly URLs')?></h2>
         <?=box('friendly_urls','Use readable links for forums and topics',setting('friendly_urls')==='1')?>
-        <p>Check that your server routes <a href="./forums/" target="_blank" rel="noopener">the forums test page</a> to this site before enabling. See URLS.md for setup.</p>
-        <small>Existing query links still work. To switch back, open <a href="?p=general">?p=general</a> at your forum root and clear this option.</small>
+        <p><?=cxHtml('Check that your server routes')?> <a href="./forums/" target="_blank" rel="noopener"><?=cxHtml('the forums test page')?></a> <?=cxHtml('to this site before enabling. See URLS.md for setup.')?></p>
+        <small><?=cxHtml('Existing query links still work. To switch back, open')?> <a href="?p=general">?p=general</a> <?=cxHtml('at your forum root and clear this option.')?></small>
     </section>
     <section class="card pad stack">
-        <h2>Search engines</h2>
+        <h2><?=cxHtml('Search engines')?></h2>
         <?=input('seo_url','Public site address',setting('seo_url'),'url',512,false)?>
-        <small>Use the full HTTPS address including any installation folder, such as <code>https://community.example.org/forum/</code>. Leave blank to disable canonical links, the XML sitemap and RSS.</small>
-        <label>Home page description<textarea rows="3" name="seo_description" maxlength="160"><?=esc(setting('seo_description'))?></textarea></label>
-        <small>Up to 160 characters. Leave blank to use the welcome text.</small>
-        <p>The sitemap lists the home page, public forums, topics with visible posts and published public pages. Sitemaps and RSS feeds close during maintenance and in restricted mode.</p>
+        <small><?=cxHtml('Use the full HTTPS address including any installation folder, such as')?> <code>https://community.example.org/forum/</code>. <?=cxHtml('Leave blank to disable canonical links, the XML sitemap and RSS.')?></small>
+        <label><?=cxHtml('Home page description')?><textarea rows="3" name="seo_description" maxlength="160"><?=esc(setting('seo_description'))?></textarea></label>
+        <small><?=cxHtml('Up to 160 characters. Leave blank to use the welcome text.')?></small>
+        <p><?=cxHtml('The sitemap lists the home page, public forums, topics with visible posts and published public pages. Sitemaps and RSS feeds close during maintenance and in restricted mode.')?></p>
         <?php if (($base=seoSiteUrl())!=='' && !Assurance::restricted() && !maintenanceActive()):?>
-            <a href="?p=sitemap" target="_blank" rel="noopener">View XML sitemap</a>
-            <small>Submit this address to your search engine after checking the links.</small>
+            <a href="?p=sitemap" target="_blank" rel="noopener"><?=cxHtml('View XML sitemap')?></a>
+            <small><?=cxHtml('Submit this address to your search engine after checking the links.')?></small>
             <code><?=esc($base.'?p=sitemap')?></code>
         <?php endif;?>
     </section>
     <section class="card pad stack">
-        <h2>RSS feeds</h2>
+        <h2><?=cxHtml('RSS feeds')?></h2>
         <?=input('rss_title','Feed title',setting('rss_title'),'text',100,false)?>
-        <small>Leave blank to use the community name. Each public forum has its own RSS link with the forum name added to this title.</small>
-        <label>Latest topics per feed<input name="rss_count" type="number" min="1" max="100" value="<?=seoFeedLimit()?>" required></label>
-        <small>Feeds include public topic titles, links and dates. Category feeds include the public forums beneath that category.</small>
+        <small><?=cxHtml('Leave blank to use the community name. Each public forum has its own RSS link with the forum name added to this title.')?></small>
+        <label><?=cxHtml('Latest topics per feed')?><input name="rss_count" type="number" min="1" max="100" value="<?=seoFeedLimit()?>" required></label>
+        <small><?=cxHtml('Feeds include public topic titles, links and dates. Category feeds include the public forums beneath that category.')?></small>
         <?php if ($base!=='' && !Assurance::restricted() && !maintenanceActive()):?>
-            <a href="?p=rss" target="_blank" rel="noopener">View RSS feed</a>
+            <a href="?p=rss" target="_blank" rel="noopener"><?=cxHtml('View RSS feed')?></a>
             <code><?=esc($base.'?p=rss')?></code>
         <?php elseif ($base===''):?>
-            <small>Set the public site address above to enable RSS feeds.</small>
+            <small><?=cxHtml('Set the public site address above to enable RSS feeds.')?></small>
         <?php endif;?>
     </section>
     <section class="card pad stack">
-        <h2>Maintenance</h2>
+        <h2><?=cxHtml('Maintenance')?></h2>
         <?=box('maintenance','Close the forum to visitors and members',maintenanceActive())?>
-        <small>Only administrators will have access. The sign-in page remains available. Registration settings are preserved.</small>
+        <small><?=cxHtml('Only administrators will have access. The sign-in page remains available. Registration settings are preserved.')?></small>
         <?=input('maintenance_text','Public maintenance message',setting('maintenance_text'),'text',240,false)?>
     </section>
-    <div><button class="primary">Save general settings</button></div></form></div>
+    <div><button class="primary"><?=cxHtml('Save general settings')?></button></div></form></div>
     <aside class="stack">
     <section class="card pad stack">
-        <h2>Member access</h2>
-        <p>Registration is <?=esc(setting('registration','closed'))?>. <?=esc(ACTIVATION[activationMode()]??'Review registration settings')?>.</p>
-        <a href="?p=guard">Registration and spam filters</a>
-        <a href="?p=email">Email settings</a>
-        <a href="?p=storage">Storage and upload types</a>
+        <h2><?=cxHtml('Member access')?></h2>
+        <p><?=cxHtml(setting('registration','closed')==='open'?'Registration is open.':'Registration is closed.')?> <?=cxHtml(ACTIVATION[activationMode()]??'Review registration settings')?>.</p>
+        <a href="?p=guard"><?=cxHtml('Registration and spam filters')?></a>
+        <a href="?p=email"><?=cxHtml('Email settings')?></a>
+        <a href="?p=storage"><?=cxHtml('Storage and upload types')?></a>
     </section>
     <section class="card pad stack">
-        <h2>Site management</h2>
-        <a href="?p=admin">Site name, welcome text and boards</a>
-        <a href="?p=appearance">Themes and artwork</a>
-        <a href="?p=menus">Navigation menus</a>
-        <a href="?p=imports">Import forums</a>
+        <h2><?=cxHtml('Site management')?></h2>
+        <a href="?p=admin"><?=cxHtml('Site name, welcome text and boards')?></a>
+        <a href="?p=appearance"><?=cxHtml('Themes and artwork')?></a>
+        <a href="?p=menus"><?=cxHtml('Navigation menus')?></a>
+        <a href="?p=imports"><?=cxHtml('Import forums')?></a>
     </section></aside></div><?php
 }

@@ -10,24 +10,24 @@ final class TwoStep {
     private static function key(bool $create): string {
         $root=realpath(dataDir());
         $web=realpath(__DIR__.'/public');
-        ensure($root && (!$web || !str_starts_with(strtolower($root.DIRECTORY_SEPARATOR),strtolower($web.DIRECTORY_SEPARATOR))),self::UNAVAILABLE,503);
+        ensure($root && (!$web || !str_starts_with(strtolower($root.DIRECTORY_SEPARATOR),strtolower($web.DIRECTORY_SEPARATOR))),cxText(self::UNAVAILABLE),503);
         $file=$root.'/two-step.key';
-        ensure(!is_link($file),self::UNAVAILABLE,503);
+        ensure(!is_link($file),cxText(self::UNAVAILABLE),503);
         // Setup holds the database write lock. Never silently replace a lost
         // key when existing users still have encrypted authenticator secrets.
         if ($create && !file_exists($file) && !value('SELECT 1 FROM two_step LIMIT 1')) {
             $old=umask(0077);
             try {$fp=@fopen($file,'xb');}
             finally {umask($old);}
-            ensure($fp,self::UNAVAILABLE,503);
+            ensure($fp,cxText(self::UNAVAILABLE),503);
             try {
-                ensure(@fwrite($fp,random_bytes(32))===32 && @fflush($fp),self::UNAVAILABLE,503);
+                ensure(@fwrite($fp,random_bytes(32))===32 && @fflush($fp),cxText(self::UNAVAILABLE),503);
             } finally {fclose($fp);}
         }
         // Windows inherits the private data folder's NTFS ACL on creation.
-        ensure(is_file($file) && (PHP_OS_FAMILY==='Windows' || (@fileperms($file)&0077)===0),self::UNAVAILABLE,503);
+        ensure(is_file($file) && (PHP_OS_FAMILY==='Windows' || (@fileperms($file)&0077)===0),cxText(self::UNAVAILABLE),503);
         $key=@file_get_contents($file,false,null,0,33);
-        ensure(is_string($key) && strlen($key)===32,self::UNAVAILABLE,503);
+        ensure(is_string($key) && strlen($key)===32,cxText(self::UNAVAILABLE),503);
         return $key;
     }
     public static function seal(int $uid,string $purpose,#[SensitiveParameter] string $plain,bool $create=false): string {
@@ -37,16 +37,16 @@ final class TwoStep {
             $data=sodium_crypto_aead_xchacha20poly1305_ietf_encrypt($plain,$aad,$nonce,self::key($create));
             return 's1:'.base64_encode($nonce.$data);
         }
-        ensure(function_exists('openssl_encrypt') && in_array('aes-256-gcm',openssl_get_cipher_methods(),true),self::UNAVAILABLE,503);
+        ensure(function_exists('openssl_encrypt') && in_array('aes-256-gcm',openssl_get_cipher_methods(),true),cxText(self::UNAVAILABLE),503);
         $iv=random_bytes(12);
         $data=openssl_encrypt($plain,'aes-256-gcm',self::key($create),OPENSSL_RAW_DATA,$iv,$tag,$aad,16);
-        ensure(is_string($data) && strlen($tag)===16,self::UNAVAILABLE,503);
+        ensure(is_string($data) && strlen($tag)===16,cxText(self::UNAVAILABLE),503);
         return 'g1:'.base64_encode($iv.$tag.$data);
     }
     public static function open(int $uid,string $purpose,#[SensitiveParameter] string $box): string {
         $aad="CommunityEx/two-step/$uid/$purpose";
         $data=base64_decode(substr($box,3),true);
-        ensure(is_string($data),self::UNAVAILABLE,503);
+        ensure(is_string($data),cxText(self::UNAVAILABLE),503);
         $plain=match (substr($box,0,3)) {
             's1:'=>strlen($data)>40 && function_exists('sodium_crypto_aead_xchacha20poly1305_ietf_decrypt')
                 ?sodium_crypto_aead_xchacha20poly1305_ietf_decrypt(substr($data,24),$aad,substr($data,0,24),self::key(false)):false,
@@ -54,7 +54,7 @@ final class TwoStep {
                 ?openssl_decrypt(substr($data,28),'aes-256-gcm',self::key(false),OPENSSL_RAW_DATA,substr($data,0,12),substr($data,12,16),$aad):false,
             default=>false
         };
-        ensure(is_string($plain),self::UNAVAILABLE,503);
+        ensure(is_string($plain),cxText(self::UNAVAILABLE),503);
         return $plain;
     }
     public static function base32(#[SensitiveParameter] string $seed): string {
@@ -127,35 +127,35 @@ function twoStepChange(string $action): string {
     global $me;
     $uid=$me['id'];
     $version=$me['version'];
-    ensure(($_SESSION['uid']??null)===$uid && ($_SESSION['version']??null)===$version,'Sign in again.',403);
+    ensure(($_SESSION['uid']??null)===$uid && ($_SESSION['version']??null)===$version,cxText('Sign in again.'),403);
     $return='?p=settings#two-step';
     if ($action==='two-step-finish') {
         unset($_SESSION['two_step_setup'],$_SESSION['two_step_codes']);
         return $return;
     }
-    ensure(in_array($action,['two-step-start','two-step-enable','two-step-disable'],true),'Invalid action.');
+    ensure(in_array($action,['two-step-start','two-step-enable','two-step-disable'],true),cxText('Invalid action.'));
     $active=(bool)value('SELECT 1 FROM two_step WHERE user=?',[$uid]);
-    ensure($active===($action==='two-step-disable'),'Two-step settings changed. Please reload the page.',409);
+    ensure($active===($action==='two-step-disable'),cxText('Two-step settings changed. Please reload the page.'),409);
     if ($action!=='two-step-enable') {
-        ensure(!empty($me['password']) && password_verify(secretField('current'),$me['password']),'Current password incorrect.',403);
+        ensure(!empty($me['password']) && password_verify(secretField('current'),$me['password']),cxText('Current password incorrect.'),403);
     }
     if ($action==='two-step-start') {
         TwoStep::remember('two_step_setup',$uid,$version,random_bytes(20),600);
         return $return;
     }
     $code=$_POST['code']??null;
-    ensure(is_string($code) && strlen($code)<=80,'Enter a verification code.');
+    ensure(is_string($code) && strlen($code)<=80,cxText('Enter a verification code.'));
     if ($active) {
-        ensure(verifySecondFactor($uid,$code),'Enter a fresh authenticator code or unused recovery code.',403);
+        ensure(verifySecondFactor($uid,$code),cxText('Enter a fresh authenticator code or unused recovery code.'),403);
         query('DELETE FROM recovery_codes WHERE user=?',[$uid]);
         query('DELETE FROM two_step WHERE user=?',[$uid]);
     } else {
         // Enrollment proof comes from the current-password step. It is bound
         // to this session and account version and expires after ten minutes.
         $seed=TwoStep::pending('two_step_setup',$uid,$version);
-        ensure($seed!==null,'Setup expired. Start again with your current password.',403);
+        ensure($seed!==null,cxText('Setup expired. Start again with your current password.'),403);
         $step=TwoStep::matchStep($seed,str_replace(' ','',$code));
-        ensure($step>=0,'Enter a current six-digit authenticator code.',403);
+        ensure($step>=0,cxText('Enter a current six-digit authenticator code.'),403);
         add('two_step',['user'=>$uid,'secret'=>TwoStep::seal($uid,'seed',$seed),'last_step'=>$step]);
         $backup=[];
         for ($n=0;$n<10;$n++) {
@@ -164,12 +164,12 @@ function twoStepChange(string $action): string {
             $backup[]=$item;
         }
     }
-    ensure(query('UPDATE users SET version=version+1 WHERE id=? AND version=?',[$uid,$version])->rowCount()===1,'Sign in again.',403);
+    ensure(query('UPDATE users SET version=version+1 WHERE id=? AND version=?',[$uid,$version])->rowCount()===1,cxText('Sign in again.'),403);
     audit($uid,$active?'Disabled two-step sign-in':'Enabled two-step sign-in');
     $me['version']++;
     sessionFor($me);
     if (!$active) TwoStep::remember('two_step_codes',$uid,$me['version'],implode("\n",$backup),300);
-    $_SESSION['notice']=$active?'Two-step sign-in is off.':'Two-step sign-in is on. Save your recovery codes now.';
+    $_SESSION['notice']=$active?cxText('Two-step sign-in is off.'):cxText('Two-step sign-in is on. Save your recovery codes now.');
     return $return;
 }
 
@@ -177,26 +177,26 @@ function twoStepSettings(): void {
     global $me;
     $uid=$me['id'];
     $active=(bool)value('SELECT 1 FROM two_step WHERE user=?',[$uid]);
-    $password=input('current','Current password','','password',512);
-    echo '<section class="card pad" id="two-step"><h2>Two-step sign-in</h2>';
+    $password=input('current',cxText('Current password'),'','password',512);
+    echo '<section class="card pad" id="two-step"><h2>'.cxHtml('Two-step sign-in').'</h2>';
     if ($active && ($codes=TwoStep::pending('two_step_codes',$uid,$me['version']))!==null) {
         unset($_SESSION['two_step_codes']);
-        echo '<p>Save these recovery codes in a secure place. Each works once. This is the only time they will appear.</p>';
-        echo '<pre class="body"><code>'.esc($codes).'</code></pre>'.form('two-step-finish').'<button class="primary">I saved my recovery codes</button></form>';
+        echo '<p>'.cxHtml('Save these recovery codes in a secure place. Each works once. This is the only time they will appear.').'</p>';
+        echo '<pre class="body"><code>'.esc($codes).'</code></pre>'.form('two-step-finish').'<button class="primary">'.cxHtml('I saved my recovery codes').'</button></form>';
     } elseif ($active) {
         $left=value('SELECT count(*) FROM recovery_codes WHERE user=?',[$uid]);
-        echo '<p>Enabled. You have '.(int)$left.' unused recovery codes.</p><details><summary>Turn off two-step sign-in</summary>';
-        echo '<p>This also invalidates any unused recovery codes.</p>'.form('two-step-disable').$password;
-        echo '<label>Authenticator or recovery code<input name="code" type="text" autocomplete="one-time-code" maxlength="80" required></label>';
-        echo '<button class="soft">Turn off two-step sign-in</button></form></details>';
+        echo '<p>'.cxHtml('Enabled. You have {count} unused recovery codes.',['count'=>(int)$left]).'</p><details><summary>'.cxHtml('Turn off two-step sign-in').'</summary>';
+        echo '<p>'.cxHtml('This also invalidates any unused recovery codes.').'</p>'.form('two-step-disable').$password;
+        echo '<label>'.cxHtml('Authenticator or recovery code').'<input name="code" type="text" autocomplete="one-time-code" maxlength="80" required></label>';
+        echo '<button class="soft">'.cxHtml('Turn off two-step sign-in').'</button></form></details>';
     } elseif (($seed=TwoStep::pending('two_step_setup',$uid,$me['version']))!==null) {
-        echo '<p>In your authenticator app, add a time-based account manually. Enter this setup key and select SHA-1, six digits and a 30-second interval. Keep the key private.</p>';
-        echo '<p><code>'.esc(TwoStep::base32($seed)).'</code></p><p>Complete setup within ten minutes.</p>';
-        echo form('two-step-enable').'<label>Six-digit code<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>';
-        echo '<button class="primary">Enable two-step sign-in</button></form>'.form('two-step-finish').'<button class="plain">Cancel setup</button></form>';
+        echo '<p>'.cxHtml('In your authenticator app, add a time-based account manually. Enter this setup key and select SHA-1, six digits and a 30-second interval. Keep the key private.').'</p>';
+        echo '<p><code>'.esc(TwoStep::base32($seed)).'</code></p><p>'.cxHtml('Complete setup within ten minutes.').'</p>';
+        echo form('two-step-enable').'<label>'.cxHtml('Six-digit code').'<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>';
+        echo '<button class="primary">'.cxHtml('Enable two-step sign-in').'</button></form>'.form('two-step-finish').'<button class="plain">'.cxHtml('Cancel setup').'</button></form>';
     } else {
-        echo '<p>Optional. Use a code from an authenticator app after entering your password.</p>';
-        echo form('two-step-start').$password.'<button class="soft">Set up authenticator</button></form>';
+        echo '<p>'.cxHtml('Optional. Use a code from an authenticator app after entering your password.').'</p>';
+        echo form('two-step-start').$password.'<button class="soft">'.cxHtml('Set up authenticator').'</button></form>';
     }
     echo '</section>';
 }

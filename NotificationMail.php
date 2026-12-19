@@ -14,24 +14,24 @@ function notificationMailControls(): void {
     $row=one('SELECT state,expires,topics,boards,downloads,staff FROM notification_mail WHERE user=?',[$me['id']]);
     $enabled=notificationMailEnabled() && activationMailbox((string)$me['email']);
     if (!$enabled && !$row) return;
-    echo '<section class="card pad stack" id="email-updates"><h2>Email updates</h2>';
+    echo '<section class="card pad stack" id="email-updates"><h2>'.cxHtml('Email updates').'</h2>';
     if (!$enabled) {
-        echo '<p>Email updates are paused. You can still stop them here.</p>';
+        echo '<p>'.cxHtml('Email updates are paused. You can still stop them here.').'</p>';
     } elseif ($row && $row['state']!=='active' && $row['expires']>time()) {
-        if ($row['state']==='pending') echo '<p>Your confirmation email is queued. Check back after the next mail run.</p>';
-        else echo '<p>Use the eight-digit code sent to your account address. It expires after 15 minutes.</p>'.
-            form('notification-confirm').'<label>Email verification code<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required></label>'.
-            '<button class="primary">Confirm email updates</button></form>';
+        if ($row['state']==='pending') echo '<p>'.cxHtml('Your confirmation email is queued. Check back after the next mail run.').'</p>';
+        else echo '<p>'.cxHtml('Use the eight-digit code sent to your account address. It expires after 15 minutes.').'</p>'.
+            form('notification-confirm').'<label>'.cxHtml('Email verification code').'<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required></label>'.
+            '<button class="primary">'.cxHtml('Confirm email updates').'</button></form>';
     } else {
         $active=($row['state']??'')==='active';
-        echo '<p>Receive an email at your account address about unread activity, at most once an hour. Messages link back here without including the content.</p>'.
-            form('notification-save').box('topics','Replies to topics I follow',!empty($row['topics'])).
-            box('boards','New topics in forums I follow',!empty($row['boards'])).
-            box('downloads','Changes to downloads I follow',!empty($row['downloads']));
-        if ($me['role']==='admin') echo box('staff','New work in the administration queues',!empty($row['staff']));
-        echo '<button class="primary">'.($active?'Save email preferences':'Send a verification code').'</button></form>';
+        echo '<p>'.cxHtml('Receive an email at your account address about unread activity, at most once an hour. Messages link back here without including the content.').'</p>'.
+            form('notification-save').box('topics',cxText('Replies to topics I follow'),!empty($row['topics'])).
+            box('boards',cxText('New topics in forums I follow'),!empty($row['boards'])).
+            box('downloads',cxText('Changes to downloads I follow'),!empty($row['downloads']));
+        if ($me['role']==='admin') echo box('staff',cxText('New work in the administration queues'),!empty($row['staff']));
+        echo '<button class="primary">'.($active?cxHtml('Save email preferences'):cxHtml('Send a verification code')).'</button></form>';
     }
-    if ($row) echo actionBtn('notification-stop',0,'Stop email updates');
+    if ($row) echo actionBtn('notification-stop',0,cxText('Stop email updates'));
     echo '</section>';
 }
 
@@ -41,47 +41,47 @@ function notificationCursors(): array {
 
 function notificationMailAction(string $action,int $uid): string {
     global $me,$db;
-    ensure($db->inTransaction() && ($me['id']??null)===$uid,'Account required.',403);
+    ensure($db->inTransaction() && ($me['id']??null)===$uid,cxText('Account required.'),403);
     $back='?p=settings#email-updates';
     if ($action==='notification-stop') {
         query('DELETE FROM notification_mail WHERE user=?',[$uid]);
-        $_SESSION['notice']='Email updates stopped.';
+        $_SESSION['notice']=cxText('Email updates stopped.');
         return $back;
     }
     $user=one('SELECT role,email FROM users WHERE id=? AND version=? AND blocked=0',[$uid,$me['version']]);
     ensure(notificationMailEnabled() && $user && activationMailbox((string)$user['email']),
-        'Email updates are unavailable for this account.',403);
+        cxText('Email updates are unavailable for this account.'),403);
     $old=one('SELECT * FROM notification_mail WHERE user=?',[$uid]);
     $now=time();
     if ($action==='notification-confirm') {
-        ensure($old && $old['state']==='sent' && $old['expires']>$now,'Request a new verification code.',409);
+        ensure($old && $old['state']==='sent' && $old['expires']>$now,cxText('Request a new verification code.'),409);
         if (!password_verify(field('code',8),$old['digest'])) {
             // Commit failed attempts even when verification fails.
             if ($old['attempts']>=4) query('DELETE FROM notification_mail WHERE user=?',[$uid]);
             else query('UPDATE notification_mail SET attempts=attempts+1 WHERE user=?',[$uid]);
-            $_SESSION['notice']=$old['attempts']>=4?'Code expired. Request a new code.':'Code not accepted.';
+            $_SESSION['notice']=$old['attempts']>=4?cxText('Code expired. Request a new code.'):cxText('Code not accepted.');
             return $back;
         }
         [$post,$edit]=notificationCursors();
         query("UPDATE notification_mail SET state='active',digest=NULL,expires=0,attempts=0,due=?,post_cursor=?,download_cursor=? WHERE user=?",
             [$now,$post,$edit,$uid]);
-        $_SESSION['notice']='Your email updates are confirmed.';
+        $_SESSION['notice']=cxText('Your email updates are confirmed.');
         return $back;
     }
-    ensure($action==='notification-save','Unknown email action.');
+    ensure($action==='notification-save',cxText('Unknown email action.'));
     $options=[];
     foreach (['topics','boards','downloads','staff'] as $k) $options[$k]=(int)isset($_POST[$k]);
-    ensure(array_sum($options)>0,'Choose at least one update or stop email updates.');
-    ensure(!$options['staff'] || $user['role']==='admin','Administrator required.',403);
+    ensure(array_sum($options)>0,cxText('Choose at least one update or stop email updates.'));
+    ensure(!$options['staff'] || $user['role']==='admin',cxText('Administrator required.'),403);
     if (($old['state']??'')==='active') {
         query('UPDATE notification_mail SET topics=?,boards=?,downloads=?,staff=? WHERE user=?',[...array_values($options),$uid]);
-        $_SESSION['notice']='Email preferences saved.';
+        $_SESSION['notice']=cxText('Email preferences saved.');
     } else {
-        ensure(!$old || $old['expires']<=$now,'A verification request is already pending.',409);
+        ensure(!$old || $old['expires']<=$now,cxText('A verification request is already pending.'),409);
         throttle('notify-address:'.strtolower($user['email']),3,3600);
         query('DELETE FROM notification_mail WHERE user=?',[$uid]);
         add('notification_mail',$options+['user'=>$uid,'state'=>'pending','expires'=>$now+86400,'due'=>$now]);
-        $_SESSION['notice']='Verification queued. No updates will be mailed until you enter the code.';
+        $_SESSION['notice']=cxText('Verification queued. No updates will be mailed until you enter the code.');
     }
     return $back;
 }

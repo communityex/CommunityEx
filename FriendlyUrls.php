@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/ReadableUrls.php';
 
 // The same table handles both directions. The two slots are the directory
 // and a single record. Authorization still happens in the normal controller.
@@ -47,6 +48,8 @@ final class FriendlyUrls {
         ensure(preg_match('~\A([a-z]+(?:-[a-z]+)*)(?:/([a-z0-9-]+))?(?:/page/([1-9][0-9]{0,6}))?/?\z~',$path,$m),'Page not found.',404);
         $key=$m[2]??'';
         $route=self::ROUTES[$m[1]][(int)($key!=='')]??null;
+        if (in_array($route,['board','topic'],true) && strlen($key)<=96 &&
+            preg_match('/^([1-9][0-9]{0,18})-[a-z0-9]+(?:-[a-z0-9]+)*$/D',$key,$parts)) $key=$parts[1];
         ensure($route!==null && ($key==='' || self::key($route,$key)),'Page not found.',404);
         // Reject ambiguous destinations instead of letting query parameters
         // override the path. Filters, dates and search text remain in $_GET.
@@ -85,7 +88,7 @@ final class FriendlyUrls {
             $url=self::$base.$prefix.'/';
             if ($key!==null) {
                 if (!self::key($route,$key)) return $fallback;
-                $url.=$key.'/';
+                $url.=ReadableUrls::segment($route,$key).'/';
             }
             if ($page!==null) {
                 if (!in_array($route,self::PAGED,true) || !self::key('id',$page) || (int)$page>1000000) return $fallback;
@@ -104,6 +107,8 @@ final class FriendlyUrls {
     // intact. No <base> tag or relaxation of the CSP is needed.
     public static function html(string $html): string {
         if (!self::$enabled && !self::$nested) return $html;
+        if (self::$enabled && preg_match_all('~href="\?p=topic&amp;id=([1-9][0-9]{0,18})(?:&|#|")~',$html,$matches))
+            ReadableUrls::prime($matches[1]);
         return preg_replace_callback('~<(a|img|script|link|form)\s[^<>]*>~',static function(array $match): string {
             $tag=$match[0];
             $attribute=match($match[1]) {'a','link'=>'href','img','script'=>'src','form'=>'action'};

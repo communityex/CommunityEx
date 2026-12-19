@@ -12,6 +12,8 @@ Enter a single phrase in the forum search box. Open **Search options** to narrow
 
 Search terms and starter names appear in the URL and can remain in browser history and server logs. Links reopen the search with the current reader's permissions.
 
+Changing the [interface language](LANGUAGES.md) leaves the original post text and your search phrase unchanged. To configure how public topics appear in external search engines, see [canonical links and the sitemap](URLS.md#search-engines-and-rss).
+
 ## Set search and posting rules
 
 In **Administration → Search & flood control**, choose the default search area and whether to **Require sign-in to search**. The initial setting includes titles, tags and posts. On large forums, searching post text can be expensive. Consider starting with **Titles and tags** and raising the minimum phrase length. Readers can still select another area.

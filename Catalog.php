@@ -15,7 +15,7 @@ function attachments(string $kind,int $id): void {
     foreach ($files as $f) {
         $image=$kind==='post' && postImageType($f['name']);
         if ($f['image_hidden']) {
-            if ($staff) echo '<a class="btn soft" href="?p=post-images&amp;id='.$f['id'].'">Review hidden image</a>';
+            if ($staff) echo '<a class="btn soft" href="?p=post-images&amp;id='.$f['id'].'">'.cxHtml('Review hidden image').'</a>';
             continue;
         }
         $size=$f['digest']?$f['bytes']:($f['root']===null?nativeFileSize($f):linkedSize($f));
@@ -27,8 +27,8 @@ function attachments(string $kind,int $id): void {
             $url='?p=preview&amp;id='.$f['id'];
             echo '<a class="thumbnail" href="'.$url.'" target="_blank" rel="noopener"><img loading="lazy" decoding="async" alt="'.esc($f['name']).'" src="'.$url.($image?'&amp;size=thumb':'').'"></a>';
         }
-        $body=icon('file',16).'<span>'.esc($f['name']).'</span><small>'.($ok?$label:'Unavailable').'</small>';
-        if ($ok && $f['root']==='downloads') echo '<a class="btn primary" href="?p=file&amp;id='.$f['id'].'">Download '.$body.'</a>';
+        $body=icon('file',16).'<span>'.esc($f['name']).'</span><small>'.($ok?$label:cxHtml('Unavailable')).'</small>';
+        if ($ok && $f['root']==='downloads') echo '<a class="btn primary" href="?p=file&amp;id='.$f['id'].'">'.cxHtml('Download').' '.$body.'</a>';
         elseif ($ok) echo '<a class="btn soft" href="?p=file&amp;id='.$f['id'].'">'.$body.'</a>';
         else echo '<span class="btn unavailable">'.$body.'</span>';
         if ($image && $staff) echo postImageControl($f,'post');
@@ -47,23 +47,23 @@ function catalogPage(int $id): void {
             LEFT JOIN download_changes c ON c.download=d.id
             WHERE d.id=? AND collection IN ($scope)",[$me['id']??null,$id]);
         ensure($d && ($admin || (!$d['hidden'] && !$d['paid'])),'Download not found.',404);
-        $tools='<a class="btn soft" href="?p=downloads&amp;category='.$d['collection'].'">Back to category</a>';
+        $tools='<a class="btn soft" href="?p=downloads&amp;category='.$d['collection'].'">'.cxHtml('Back to category').'</a>';
         if ($me && !$d['hidden'] && !$d['paid']) {
             $following=$d['seen']!==null;
             $tools.=actionBtn($following?'download-unfollow':'download-follow',$id,$following?'Unfollow download':'Follow download','bell');
             $changes=downloadChangeLabels($d);
-            if ($changes!=='') echo '<p class="notice">Since your last visit · '.$changes.'</p>';
+            if ($changes!=='') echo '<p class="notice">'.cxHtml('Since your last visit').' · '.$changes.'</p>';
             markDownloadSeen($d);
         }
         titleBar($d['title'],$tools.downloadFollowingLink($collections));
-        echo '<article class="card pad"><div class="muted">'.personLink($d).' · Updated '.ago($d['updated']).' · '.number_format($d['hits']).' downloads</div>';
-        if ($d['hidden'] || $d['paid']) echo '<p class="notice">Restricted listing. Review access before publishing.</p>';
-        if ($d['version']) echo '<p class="badge">Version '.esc($d['version']).'</p>';
+        echo '<article class="card pad"><div class="muted">'.personLink($d).' · '.cxHtml('Updated').' '.ago($d['updated']).' · '.number_format($d['hits']).' '.cxHtml('downloads').'</div>';
+        if ($d['hidden'] || $d['paid']) echo '<p class="notice">'.cxHtml('Restricted listing. Review access before publishing.').'</p>';
+        if ($d['version']) echo '<p class="badge">'.cxHtml('Version').' '.esc($d['version']).'</p>';
         attachments('download',$id);
         echo '<div class="body">'.bodyHtml($d['description']).'</div>';
         if ($d['topic']) {
             $topic=one('SELECT board,hidden FROM topics WHERE id=?',[$d['topic']]);
-            if ($topic && isset($boards[$topic['board']]) && !$topic['hidden']) echo '<p><a class="more" href="?p=topic&amp;id='.$d['topic'].'">Join the discussion →</a></p>';
+            if ($topic && isset($boards[$topic['board']]) && !$topic['hidden']) echo '<p><a class="more" href="?p=topic&amp;id='.$d['topic'].'">'.cxHtml('Join the discussion').' →</a></p>';
         }
         echo '</article>';
         feedbackPanel('download',$id);
@@ -75,17 +75,17 @@ function catalogPage(int $id): void {
     $cond="collection IN ($scope) AND instr(lower(title),lower(?))";
     if (!$admin) $cond.=' AND hidden=0 AND paid=0';
     if ($cat) {$cond.=' AND collection=?';$params[]=$cat;}
-    titleBar($collections[$cat]['name']??'Downloads',downloadFollowingLink($collections));
-    echo '<form class="row filters"><input type="hidden" name="p" value="downloads"><select aria-label="Category" name="category">'.options([0=>'All categories']+array_column($collections,'name','id'),$cat).'</select><input type="search" placeholder="Find a download" aria-label="Find a download" name="q" value="'.esc($q).'"><button class="primary">Filter</button></form>';
+    titleBar($collections[$cat]['name']??cxText('Downloads'),downloadFollowingLink($collections));
+    echo '<form class="row filters"><input type="hidden" name="p" value="downloads"><select aria-label="'.cxHtml('Category').'" name="category">'.options([0=>cxText('All categories')]+array_column($collections,'name','id'),$cat).'</select><input type="search" placeholder="'.cxHtml('Find a download').'" aria-label="'.cxHtml('Find a download').'" name="q" value="'.esc($q).'"><button class="primary">'.cxHtml('Filter').'</button></form>';
     $pages=pageCount(value("SELECT COUNT(*) FROM downloads WHERE $cond",$params));
     pagination($pages,'Top');
     $list=rows("SELECT id,title,collection,version,updated,hits,hidden,paid FROM downloads WHERE $cond ORDER BY updated DESC,id DESC LIMIT ".(PAGE+1)." OFFSET $offset",$params);
     echo '<div class="card list">';
-    if (!$list) echo '<p class="empty">No downloads found.</p>';
+    if (!$list) echo '<p class="empty">'.cxHtml('No downloads found.').'</p>';
     foreach(array_slice($list,0,PAGE) as $d) {
         echo '<a class="line row" href="?p=downloads&amp;id='.$d['id'].'"><span class="tile">'.icon('layers').'</span><div class="grow"><b>'.esc($d['title']).'</b> '.esc($d['version']);
-        if ($d['hidden'] || $d['paid']) echo '<span class="badge">Restricted</span>';
-        echo '<div class="muted">'.esc($collections[$d['collection']]['name']).' · '.number_format($d['hits']).' downloads</div></div><span class="muted">'.ago($d['updated']).'</span></a>';
+        if ($d['hidden'] || $d['paid']) echo '<span class="badge">'.cxHtml('Restricted').'</span>';
+        echo '<div class="muted">'.esc($collections[$d['collection']]['name']).' · '.number_format($d['hits']).' '.cxHtml('downloads').'</div></div><span class="muted">'.ago($d['updated']).'</span></a>';
     }
     echo '</div>';pagination($pages);
 }

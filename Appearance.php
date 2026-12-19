@@ -133,26 +133,29 @@ function nightBanner(): void {
       <path d="M0 219Q141 181 288 205T509 212Q600 170 690 165V226H0Z" fill="#0b1a20"/>
       <g fill="none" stroke="#789789" stroke-opacity=".4"><path d="M515 216Q605 176 690 172M535 219Q620 184 690 181M554 222Q628 193 690 189M577 225Q640 202 690 198"/></g>
     </svg>
-    <div><span class="star-label"><?=esc(themeValue('eyebrow')?:'Community')?></span><h1>Forums</h1>
+    <div><span class="star-label"><?=esc(themeValue('eyebrow')?:'Community')?></span><h1><?=cxHtml('Forums')?></h1>
     <?php if (($intro=setting('intro'))!=='') echo '<p>'.esc($intro).'</p>';?>
     <div class="row"><?php if (boardChoices()) echo newTopic();
-    else if (!$me) echo '<a class="btn primary" href="?p=login">Sign in</a>';?>
-    <a class="sky-link" href="?p=members&amp;filter=online">Who&#8217;s Online</a>
-    <?php if ($admin) echo '<a class="sky-link" href="?p=admin">Manage</a>';?>
+    else if (!$me) echo '<a class="btn primary" href="?p=login">'.cxHtml('Sign in').'</a>';?>
+    <?php if (onlinePolicy()!=='off'):?><a class="sky-link" href="?p=members&amp;filter=online"><?=cxHtml('Who’s online')?></a><?php endif;?>
+    <?php if ($admin) echo '<a class="sky-link" href="?p=admin">'.cxHtml('Manage').'</a>';?>
     </div></div></section><?php
 }
 
 function featureBanner(): void {
     global $me,$admin;
-    echo '<div class="presence card row"><b>Who’s Online</b>';
+    if (onlinePolicy()!=='off') {
+    echo '<div class="presence card row"><a href="?p=members&amp;filter=online"><b>'.cxHtml('Who’s online').'</b></a>';
     $active=rows('SELECT name FROM users WHERE listed=1 AND blocked=0 AND public_stats=1 AND seen>? ORDER BY seen DESC LIMIT 6',[time()-60*onlineMinutes()]);
     echo '<span class="muted">'.($active?esc(implode(', ',array_column($active,'name'))):'No publicly listed members online').'</span>';
-    if ($admin) echo '<a class="more" href="?p=admin">Manage</a>';
-    echo '</div><section class="spotlight card">';
+    if ($admin) echo '<a class="more" href="?p=admin">'.cxHtml('Manage').'</a>';
+    echo '</div>';
+    }
+    echo '<section class="spotlight card">';
     if ($url=artUrl('banner')) echo '<img alt="" src="'.$url.'">';
-    echo '<div><b>'.esc(themeValue('eyebrow')).'</b><h1>Forums</h1>';
+    echo '<div><b>'.esc(themeValue('eyebrow')).'</b><h1>'.cxHtml('Forums').'</h1>';
     if (($intro=setting('intro'))!=='') echo '<p>'.esc($intro).'</p>';
     if (boardChoices()) echo newTopic();
-    elseif (!$me) echo '<a class="btn primary" href="?p=login">Sign in</a>';
+    elseif (!$me) echo '<a class="btn primary" href="?p=login">'.cxHtml('Sign in').'</a>';
     echo '</div></section>';
 }

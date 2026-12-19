@@ -593,6 +593,8 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         adminNoticesTests($dir);
         require_once __DIR__.'/SearchFloodTests.php';
         searchFloodTests($dir);
+        require_once __DIR__.'/LanguageTests.php';
+        languageTests($dir);
         require_once __DIR__.'/NotificationMailTests.php';
         notificationMailTests($dir);
         echo "PASS $checks assertions.\n";

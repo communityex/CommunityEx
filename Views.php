@@ -41,8 +41,9 @@ function icon(string $key,int $size=19): string {
 function ago(int $stamp): string {
     $d=max(0,time()-$stamp);
     $s=match(true) {
-        $d<60=>'Just now',$d<3600=>intdiv($d,60).' min ago',$d<86400=>intdiv($d,3600).' hr ago',
-        $d<172800=>'Yesterday',default=>siteDate('M j, Y',$stamp)
+        $d<60=>cxHtml('Just now'),$d<3600=>cxHtml('{n} min ago',['n'=>intdiv($d,60)]),
+        $d<86400=>cxHtml('{n} hr ago',['n'=>intdiv($d,3600)]),
+        $d<172800=>cxHtml('Yesterday'),default=>siteDate(cxLocale()==='en'?'M j, Y':'d.m.Y',$stamp)
     };
     return '<time datetime="'.gmdate('c',$stamp).'" title="'.esc(siteDate('Y-m-d H:i e',$stamp)).'">'.$s.'</time>';
 }
@@ -65,20 +66,20 @@ function avatar(string $name,int $id=0): string {
     return '<span aria-hidden="true" class="avatar a'.(($id?:crc32($name))%8).'">'.esc(mb_strtoupper($initials)).$image.'</span>';
 }
 function personLink(array $row): string {
-    $name=esc($row['username']??$row['guest']??'Guest');
+    $name=esc($row['username']??$row['guest']??cxText('Guest'));
     return !visibleProfile((int)($row['author']??0))?$name:'<a href="?p=member&amp;id='.(int)$row['author'].'">'.$name.'</a>';
 }
 function form(string $action,int $id=0,string $class='stack'): string {
     return '<form method="post" action="./" class="'.esc($class).'"'.(in_array($action,['create','reply'])?' enctype="multipart/form-data"':'').'><input type="hidden" name="csrf" value="'.esc($_SESSION['csrf']).'"><input type="hidden" name="action" value="'.esc($action).'"><input type="hidden" name="id" value="'.$id.'">';
 }
 function actionBtn(string $action,int $id,string $label,string $icon='',string $style='soft'): string {
-    return form($action,$id,'inline').'<button class="'.esc($style).'">'.($icon?icon($icon,16):'').esc($label).'</button></form>';
+    return form($action,$id,'inline').'<button class="'.esc($style).'">'.($icon?icon($icon,16):'').cxHtml($label).'</button></form>';
 }
 function input(string $name,string $label,string $value='',string $type='text',int $max=180,bool $required=true): string {
-    return '<label>'.esc($label).'<input type="'.$type.'" name="'.$name.'" value="'.esc($value).'" maxlength="'.$max.'"'.($type==='password'?' autocomplete="'.($name==='current'?'current-password':'new-password').'"':'').($required?' required':'').'></label>';
+    return '<label>'.cxHtml($label).'<input type="'.$type.'" name="'.$name.'" value="'.esc($value).'" maxlength="'.$max.'"'.($type==='password'?' autocomplete="'.($name==='current'?'current-password':'new-password').'"':'').($required?' required':'').'></label>';
 }
 function box(string $name,string $label,bool $on): string {
-    return '<label class="check"><input type="checkbox" name="'.$name.'"'.($on?' checked':'').'>'.esc($label).'</label>';
+    return '<label class="check"><input type="checkbox" name="'.$name.'"'.($on?' checked':'').'>'.cxHtml($label).'</label>';
 }
 function options(array $choices,mixed $selected): string {
     $s='';
@@ -102,10 +103,10 @@ function pagination(int $pages,string $where='Bottom'): void {
     }
     $link=static function(int $number,string $label,string $rel='') use($params) {
         $href=esc(http_build_query(['page'=>$number]+$params));
-        $attr=$rel?' rel="'.$rel.'"':' aria-label="Page '.$number.'"';
-        echo '<a class="btn soft" href="?'.$href.'"'.$attr.'>'.$label.'</a>';
+        $attr=$rel?' rel="'.$rel.'"':' aria-label="'.cxHtml('Page').' '.$number.'"';
+        echo '<a class="btn soft" href="?'.$href.'"'.$attr.'>'.cxHtml($label).'</a>';
     };
-    echo '<nav class="pager" aria-label="'.$where.' pagination"><div class="steps">';
+    echo '<nav class="pager" aria-label="'.cxHtml($where.' pagination').'"><div class="steps">';
     if ($page>1) $link($page-1,'← Previous','prev');
     // Keep the two endpoints reachable even in an inbox with thousands of pages.
     $start=max(2,min($page-2,$pages-5));
@@ -121,7 +122,7 @@ function pagination(int $pages,string $where='Bottom'): void {
     if ($page<$pages) $link($page+1,'Next →','next');
     echo '</div><form method="get" class="pagejump">';
     foreach ($params as $key=>$value) echo '<input type="hidden" name="'.$key.'" value="'.esc($value).'">';
-    echo '<label>Page <input type="number" name="page" aria-label="Jump to page" inputmode="numeric" min="1" max="'.$pages.'" value="'.$page.'" required> of '.$pages.'</label><button class="btn soft">Go</button></form></nav>';
+    echo '<label>'.cxHtml('Page').' <input type="number" name="page" aria-label="'.cxHtml('Jump to page').'" inputmode="numeric" min="1" max="'.$pages.'" value="'.$page.'" required> '.cxHtml('of').' '.$pages.'</label><button class="btn soft">'.cxHtml('Go').'</button></form></nav>';
 }
 function titleBar(string $title,string $actions=''): void {
     echo '<div class="bar"><h1>'.esc($title).'</h1><div class="tools">'.$actions.'</div></div>';
@@ -129,7 +130,7 @@ function titleBar(string $title,string $actions=''): void {
 function newTopic(int $id=0): string {
     global $me;
     $href=$me?'?p=new&amp;id='.$id:'?p=login&amp;next=new&amp;id='.$id;
-    return '<a class="btn primary" href="'.$href.'">'.icon('plus').'Start topic</a>';
+    return '<a class="btn primary" href="'.$href.'">'.icon('plus').cxHtml('Start topic').'</a>';
 }
 function top(string $title,string $route,int $id): void {
     global $site,$me,$staff,$admin,$scope,$page;
@@ -137,46 +138,47 @@ function top(string $title,string $route,int $id): void {
     $midnight=themeValue('layout')==='midnight';
     $logo=artUrl('logo');
     ?><!doctype html>
-<html lang="en"<?=$midnight && !artUrl('banner')?' data-night':''?> data-layout="<?=$midnight?'midnight':'classic'?>" data-theme="<?=$midnight?'dark':'light'?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="<?=cxLocale()?>"<?=cxScriptLabels()?><?=$midnight && !artUrl('banner')?' data-night':''?> data-layout="<?=$midnight?'midnight':'classic'?>" data-theme="<?=$midnight?'dark':'light'?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?=esc($title)?> · <?=esc($site)?></title>
 <?php seoHead($route,$id,$page);?>
-<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=8"><link rel="stylesheet" href="editor.css?v=4"><link rel="stylesheet" href="panels.css?v=2"><?php themeHead($route);
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=9"><link rel="stylesheet" href="editor.css?v=4"><link rel="stylesheet" href="panels.css?v=2"><?php themeHead($route);
 if (in_array($route,['gallery','album','photo','gallery-review','post-images'],true)) echo '<link rel="stylesheet" href="gallery.css?v=1"><script src="gallery.js?v=1" defer></script>';
-if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css?v=2">';?><script src="app.js?v=6" defer></script><script src="editor.js?v=4" defer></script></head>
-<body><a class="skip" href="#main">Skip to content</a>
+if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css?v=2">';?><script src="app.js?v=7" defer></script><script src="editor.js?v=5" defer></script></head>
+<body><a class="skip" href="#main"><?=cxHtml('Skip to content')?></a>
 <?php themePreviewNotice(); supportBar();?>
 <header><div class="wrap row mast">
 <a href="./" class="brand"><?php if($logo):?><img class="wordmark" src="<?=$logo?>" alt="<?=esc($site)?>"><?php if (themeValue('strapline')):?><small><?=esc(themeValue('strapline'))?></small><?php endif;?>
 <?php else:?><img src="mark.svg" width="35" height="35" alt=""><?php if ($site==='CommunityEx'): ?>Community<span>Ex</span><?php else: ?><?=esc($site)?><?php endif;endif;?></a>
 <?php siteNavigation($route);?>
-<?php ob_start();?><form method="get" class="search"><?=icon('search',18)?><input name="p" type="hidden" value="search"><input id="forum-search" aria-label="Search forums" type="search" name="q" maxlength="150" placeholder="Search forums" value="<?=esc(param('q'))?>" required><kbd>/</kbd></form><?php $search=ob_get_clean(); if (!$midnight) echo $search;?>
+<?php ob_start();?><form method="get" class="search"><?=icon('search',18)?><input name="p" type="hidden" value="search"><input id="forum-search" aria-label="<?=cxHtml('Search forums')?>" type="search" name="q" maxlength="150" placeholder="<?=cxHtml('Search forums')?>" value="<?=esc(param('q'))?>" required><kbd>/</kbd></form><?php $search=ob_get_clean(); if (!$midnight) echo $search;?>
 <div class="userbar row">
-<button class="plain theme" aria-label="Toggle color theme"><?=icon('moon',19)?></button>
+<?php if (UiLanguage::selectable()):?><a class="language-jump" href="#language-picker" aria-label="<?=cxHtml('Language')?>" title="<?=cxHtml('Language')?>"><?=icon('globe',17)?> <?=strtoupper(cxLocale())?></a><?php endif;?>
+<button class="plain theme" aria-label="<?=cxHtml('Toggle color theme')?>"><?=icon('moon',19)?></button>
 <?php if ($me):
 $unread=value("SELECT count(*) FROM alerts a JOIN posts p ON p.id=a.post JOIN topics t ON t.id=p.topic WHERE t.board IN ($scope) AND a.user=? AND a.seen=0 AND p.hidden=0 AND t.hidden=0",[$me['id']]);
 $dm=value('SELECT COUNT(*) FROM participants WHERE user=? AND seen=0',[$me['id']]);?>
-<a aria-label="Inbox (<?=$dm?> unread)" class="glyph <?=$dm?'dot':''?>" href="?p=inbox"><?=icon('mail')?></a>
-<a aria-label="Notifications (<?=$unread?> unread)" class="glyph <?=$unread?'dot':''?>" href="?p=alerts"><?=icon('bell')?></a>
+<a aria-label="<?=cxHtml('Inbox ({count} unread)',['count'=>$dm])?>" class="glyph <?=$dm?'dot':''?>" href="?p=inbox"><?=icon('mail')?></a>
+<a aria-label="<?=cxHtml('Notifications ({count} unread)',['count'=>$unread])?>" class="glyph <?=$unread?'dot':''?>" href="?p=alerts"><?=icon('bell')?></a>
 <?php if ($admin) echo adminNoticeBadge();?>
-<details class="menu"><summary aria-label="Account menu"><?=avatar($me['name'],$me['id'])?><?php if ($midnight) echo '<span class="viewer-name">'.esc($me['name']).'</span>';?><?=icon('down',14)?></summary>
-<div class="panel card"><strong><?=esc($me['name'])?></strong><a href="?p=member&amp;id=<?=$me['id']?>">Profile</a>
-<a href="?p=warnings">My notices<?php if ($n=moderationNoticeCount()) echo ' ('.$n.')';?></a>
-<a href="?p=saved">Saved topics</a><a href="?p=following">Following</a><a href="?p=settings">Account settings</a>
-<?php if($staff):?><a href="?p=reports">Reports</a><a href="?p=post-images">Post images</a><?php endif;if($admin):?><a href="?p=admin">Administration</a><?php endif;?>
+<details class="menu"><summary aria-label="<?=cxHtml('Account menu')?>"><?=avatar($me['name'],$me['id'])?><?php if ($midnight) echo '<span class="viewer-name">'.esc($me['name']).'</span>';?><?=icon('down',14)?></summary>
+<div class="panel card"><strong><?=esc($me['name'])?></strong><a href="?p=member&amp;id=<?=$me['id']?>"><?=cxHtml('Profile')?></a>
+<a href="?p=warnings"><?=cxHtml('My notices')?><?php if ($n=moderationNoticeCount()) echo ' ('.$n.')';?></a>
+<a href="?p=saved"><?=cxHtml('Saved topics')?></a><a href="?p=following"><?=cxHtml('Following')?></a><a href="?p=settings"><?=cxHtml('Account settings')?></a>
+<?php if($staff):?><a href="?p=reports"><?=cxHtml('Reports')?></a><a href="?p=post-images"><?=cxHtml('Post images')?></a><?php endif;if($admin):?><a href="?p=admin"><?=cxHtml('Administration')?></a><?php endif;?>
 <?=actionBtn('logout',0,'Sign out','','plain')?></div></details>
-<?php else:?><a class="signin" href="?p=login">Sign in</a><?php if ($open):?><a class="btn primary join" href="?p=register">Join now</a><?php endif;endif;?>
+<?php else:?><a class="signin" href="?p=login"><?=cxHtml('Sign in')?></a><?php if ($open):?><a class="btn primary join" href="?p=register"><?=cxHtml('Join now')?></a><?php endif;endif;?>
 </div></div></header>
-<?php if ($midnight):?><div class="trail"><div class="wrap row"><a href="./"><?=icon('layers',16)?> Home</a><?php if ($route!=='home') echo icon('next',14).esc($title);echo $search;?></div></div><?php endif;?>
+<?php if ($midnight):?><div class="trail"><div class="wrap row"><a href="./"><?=icon('layers',16)?> <?=cxHtml('Home')?></a><?php if ($route!=='home') echo icon('next',14).esc($title);echo $search;?></div></div><?php endif;?>
 <main class="wrap" id="main">
 <?php if ($admin && maintenanceActive()):?><p class="notice">Maintenance mode is on. <a href="?p=general">Reopen the forum</a></p><?php endif;?>
 <?php if (!maintenanceActive() && ($announcement=setting('announcement'))!==''):?><p class="notice"><?=esc($announcement)?></p><?php endif;?>
-<?php if (!empty($_SESSION['notice'])) { echo '<p class="notice">'.esc($_SESSION['notice']).'</p>'; unset($_SESSION['notice']); }
-    if (!$midnight && $route!=='home') echo '<div class="crumb"><a href="./">Forums</a>'.icon('next',14).esc($title).'</div>';
+<?php if (!empty($_SESSION['notice'])) { echo '<p class="notice">'.cxHtml($_SESSION['notice']).'</p>'; unset($_SESSION['notice']); }
+    if (!$midnight && $route!=='home') echo '<div class="crumb"><a href="./">'.cxHtml('Forums').'</a>'.icon('next',14).esc($title).'</div>';
 }
 function render(string $route,int $id): void {
     global $boards,$me,$staff,$admin,$scope;
     $title=match($route) {
-        'blocks'=>'Sidebar blocks',
+        'blocks'=>'Sidebar blocks','languages'=>'Languages',
         'site-controls'=>'IP blocks & embeds','site-cache'=>'Caching','posting-controls'=>'Posting controls',
         'rss-import'=>'Import RSS','following-downloads'=>'Following downloads',
         'group-limits'=>'Group limits','group-access'=>'Group access',
@@ -200,12 +202,14 @@ function render(string $route,int $id): void {
         'login'=>'Sign in','register'=>'Create an account','settings'=>'Account settings','alerts'=>'Notifications',
         'inbox'=>'Private messages','compose'=>'New message','downloads'=>'Downloads','migration'=>'Migration review','events'=>'Events','event-edit'=>'Edit event','guard'=>'Registration & spam','activate','activate-confirm'=>'Activate account','confirm'=>'Confirm email','second'=>'Two-step sign-in','storage'=>'File storage','appearance'=>'Appearance',default=>throw new Problem('Page not found.',404)
     };
+    if (!in_array($route,['board','topic','page','album'],true)) $title=cxText($title);
     if (Assurance::restricted() && !$me) {
-        echo '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'.
+        echo '<!doctype html><html lang="'.cxLocale().'"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'.
             esc($title).'</title><meta name="robots" content="noindex, nofollow"><link rel="stylesheet" href="theme.css"><main class="wrap narrow">';
         if ($route==='privacy') privacyCenter();
         elseif ($route==='second') verificationPage('second');
         else authPage('login');
+        UiLanguage::picker();
         echo privacyFooter().'</main></html>';
         return;
     }
@@ -213,6 +217,7 @@ function render(string $route,int $id): void {
     $panel=$admin && adminSection($route);
     if ($panel) adminNav($route);
     switch ($route) {
+        case 'languages': UiLanguage::settings();break;
         case 'blocks': blockAdminPage($id);break;
         case 'site-controls': siteControlsPage();break;
         case 'site-cache': siteCachePage();break;
@@ -268,5 +273,5 @@ function render(string $route,int $id): void {
         case 'appearance': appearancePage($id);break;
     }
     if ($panel) echo '</div></div>';
-    echo '</main><footer class="wrap row"><span>Powered by <b>CommunityEx</b> '.VERSION.'</span>';themePicker();echo privacyFooter();echo '<a href="#main">Back to top ↑</a></footer></body></html>';
+    echo '</main><footer class="wrap row"><span>'.cxHtml('Powered by').' <b>CommunityEx</b> '.VERSION.'</span>';UiLanguage::picker();themePicker();echo privacyFooter();echo '<a href="#main">'.cxHtml('Back to top ↑').'</a></footer></body></html>';
 }

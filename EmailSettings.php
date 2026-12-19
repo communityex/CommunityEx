@@ -152,38 +152,38 @@ function emailSettingsPage(): void {
     $transport=match(mailTransport()) {'php'=>'PHP mail','starttls'=>'SMTP with STARTTLS','smtps'=>'SMTP over TLS',default=>'Unavailable'};
     $issue=mailTransportIssue();
     $ready=siteMailReady() && activationMailbox((string)($me['email']??''));
-    titleBar('Email settings','<a class="btn soft" href="?p=admin">Administration</a>');
+    titleBar(cxText('Email settings'),'<a class="btn soft" href="?p=admin">'.cxHtml('Administration').'</a>');
     ?>
     <div class="columns admin"><div class="stack">
-    <section class="card pad"><h2>Sender identity</h2>
-    <p>This identity appears on registration confirmation and imported account activation emails. Use an address your mail service allows.</p>
+    <section class="card pad"><h2><?=cxHtml('Sender identity')?></h2>
+    <p><?=cxHtml('This identity appears on registration confirmation and imported account activation emails. Use an address your mail service allows.')?></p>
     <?=form('email-settings')?>
     <?php if ($override):?>
-    <label>Sender email<input type="email" disabled value="<?=esc($valid?$address:'')?>"></label>
-    <small>The server uses <code>CX_MAIL_FROM</code> in place of the saved address. Contact the server operator to change it.</small>
+    <label><?=cxHtml('Sender email')?><input type="email" disabled value="<?=esc($valid?$address:'')?>"></label>
+    <small><?=cxHtml('The server uses')?> <code>CX_MAIL_FROM</code> <?=cxHtml('in place of the saved address. Contact the server operator to change it.')?></small>
     <?php else:?>
     <?=input('mail_from','Sender email',$valid?$address:'','email',254,false)?>
     <?php endif;?>
     <?=input('mail_name','Sender display name',$name,'text',60,false)?>
-    <small>Leave the name empty to use only the email address.</small>
-    <button class="primary">Save email settings</button></form></section>
-    <section class="card pad"><h2>Test delivery</h2>
-    <p>Send a short message to the email address on your administrator account. Save any changes first.</p>
+    <small><?=cxHtml('Leave the name empty to use only the email address.')?></small>
+    <button class="primary"><?=cxHtml('Save email settings')?></button></form></section>
+    <section class="card pad"><h2><?=cxHtml('Test delivery')?></h2>
+    <p><?=cxHtml('Send a short message to the email address on your administrator account. Save any changes first.')?></p>
     <?php if ($ready):?>
-    <?=form('test-email')?><button class="soft">Send test to my administrator email</button></form>
-    <p class="muted">Up to three tests per hour. Transport acceptance does not guarantee inbox delivery.</p>
-    <?php else:?><p class="notice">Check the sender, administrator address and transport before testing.</p><?php endif;?>
+    <?=form('test-email')?><button class="soft"><?=cxHtml('Send test to my administrator email')?></button></form>
+    <p class="muted"><?=cxHtml('Up to three tests per hour. Transport acceptance does not guarantee inbox delivery.')?></p>
+    <?php else:?><p class="notice"><?=cxHtml('Check the sender, administrator address and transport before testing.')?></p><?php endif;?>
     </section></div><aside class="stack">
-    <section class="card pad"><h2>Mail readiness</h2>
-    <p><?=$valid && validMailName($name)?'Sender configured':'Sender missing or invalid'?></p>
-    <p><?=esc($transport)?></p>
-    <p><?=esc($issue?:'Local configuration checks passed. Delivery has not been verified.')?></p>
-    <small>For PHP mail, configure the host’s mail service. For SMTP, set relay credentials and TLS options on the server. See MAIL.md.</small></section>
-    <section class="card pad"><h2>Account messages</h2>
-    <p>Registration confirmation is <?=setting('activation')==='email'?'selected':'off'?>.</p>
-    <a href="?p=guard">Registration and approval settings</a>
-    <p>Imported account activation is <?=importedActivationEnabled()?'enabled':'off or unavailable'?>.</p>
-    <small>Imported activation also requires server opt-in and a scheduled mail worker.</small></section>
+    <section class="card pad"><h2><?=cxHtml('Mail readiness')?></h2>
+    <p><?=cxHtml($valid && validMailName($name)?'Sender configured':'Sender missing or invalid')?></p>
+    <p><?=cxHtml($transport)?></p>
+    <p><?=cxHtml($issue?:'Local configuration checks passed. Delivery has not been verified.')?></p>
+    <small><?=cxHtml('For PHP mail, configure the host’s mail service. For SMTP, set relay credentials and TLS options on the server. See MAIL.md.')?></small></section>
+    <section class="card pad"><h2><?=cxHtml('Account messages')?></h2>
+    <p><?=cxHtml(setting('activation')==='email'?'Registration confirmation is selected.':'Registration confirmation is off.')?></p>
+    <a href="?p=guard"><?=cxHtml('Registration and approval settings')?></a>
+    <p><?=cxHtml(importedActivationEnabled()?'Imported account activation is enabled.':'Imported account activation is off or unavailable.')?></p>
+    <small><?=cxHtml('Imported activation also requires server opt-in and a scheduled mail worker.')?></small></section>
     </aside></div>
     <?php
 }

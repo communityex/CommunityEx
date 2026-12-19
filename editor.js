@@ -5,6 +5,7 @@
 document.addEventListener('click', event => {
     const button = event.target.closest('.body .post-video > button[data-load-video]');
     if (!button || !event.isTrusted) return;
+    const ui = typeof cxUi === 'function' ? cxUi : key => key;
     const id = button.dataset.loadVideo;
     if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return;
     const box = button.parentElement;
@@ -12,18 +13,18 @@ document.addEventListener('click', event => {
     if (existing) {
         existing.remove();
         button.setAttribute('aria-expanded','false');
-        button.textContent = 'Load YouTube video';
+        button.textContent = ui('Load YouTube video');
         return;
     }
     const player = document.createElement('iframe');
-    player.title = 'YouTube video ' + id;
+    player.title = ui('YouTube video') + ' ' + id;
     player.referrerPolicy = 'strict-origin-when-cross-origin';
     player.allow = 'encrypted-media; picture-in-picture; fullscreen';
     player.allowFullscreen = true;
     player.src = 'https://www.youtube-nocookie.com/embed/' + id;
     box.append(player);
     button.setAttribute('aria-expanded','true');
-    button.textContent = 'Close YouTube player';
+    button.textContent = ui('Close YouTube player');
 });
 
 (() => {
@@ -193,7 +194,7 @@ document.addEventListener('click', event => {
         element.contentEditable = 'true';
         element.setAttribute('role','textbox');
         element.setAttribute('aria-multiline','true');
-        element.setAttribute('aria-label',body.getAttribute('aria-label') || 'Message');
+        element.setAttribute('aria-label',body.getAttribute('aria-label') || options.messageLabel || 'Message');
         element.setAttribute('aria-placeholder',body.placeholder);
         element.setAttribute('aria-required',String(body.required));
         element.dataset.placeholder = body.placeholder;
@@ -642,6 +643,7 @@ document.addEventListener('click', event => {
     ];
 
     function composer(box) {
+        const t = typeof cxLabelsFor === 'function' ? cxLabelsFor(box) : key => key;
         const find = selector => box.querySelector(selector);
         const form = box.closest('form');
         const body = find('textarea[name="body"]');
@@ -693,11 +695,11 @@ document.addEventListener('click', event => {
         function refresh() {
             const length = body.value.length;
             const words = body.value.trim().match(/\S+/gu)?.length || 0;
-            count.textContent = formatCount.format(words) + (words === 1 ? ' word · ' : ' words · ') +
+            count.textContent = formatCount.format(words) + ' ' + t(words === 1 ? 'word' : 'words') + ' · ' +
                 formatCount.format(length) + ' / ' + formatCount.format(max);
             count.classList.toggle('near-limit', length >= max * .95);
-            body.setCustomValidity(length>max ? 'Please shorten your message.' :
-                length && !body.value.trim() ? 'Enter some text.' : '');
+            body.setCustomValidity(length>max ? t('Please shorten your message.') :
+                length && !body.value.trim() ? t('Enter some text.') : '');
             paintTools(visual() ? rich.state() : null);
         }
         function changed() {
@@ -734,7 +736,7 @@ document.addEventListener('click', event => {
         // All selection changes use the same length guard and preserve the rest of the draft.
         function replace(text, left = text.length, right = left, start = body.selectionStart, end = body.selectionEnd) {
             if (body.value.length - (end - start) + text.length > max) {
-                status('This would exceed the character limit. Select a shorter passage.', true);
+                status(t('This would exceed the character limit. Select a shorter passage.'), true);
                 return;
             }
             checkpoint();
@@ -834,12 +836,12 @@ document.addEventListener('click', event => {
             let parsed;
             try { parsed = new URL(url); } catch {}
             if (!parsed || !/^https?:\/\//i.test(url) || parsed.username || parsed.password || /[\\\s<>"`]/.test(url)) {
-                status('Enter a full HTTP or HTTPS web address without sign-in details.',true);
+                status(t('Enter a full HTTP or HTTPS web address without sign-in details.'),true);
                 address.focus();
                 return;
             }
             if (/[\[\]]/.test(label)) {
-                status('Remove square brackets from the link text.',true);
+                status(t('Remove square brackets from the link text.'),true);
                 caption.focus();
                 return;
             }
@@ -854,8 +856,8 @@ document.addEventListener('click', event => {
             pick.type = 'button';
             pick.dataset.emoji = symbol;
             pick.textContent = symbol;
-            pick.title = label;
-            pick.setAttribute('aria-label',label);
+            pick.title = t(label);
+            pick.setAttribute('aria-label',pick.title);
             pick.addEventListener('click', () => { closePanels(); if (visual()) rich.command('insert',symbol); else replace(symbol); });
             emoji.append(pick);
         }
@@ -885,7 +887,7 @@ document.addEventListener('click', event => {
                 return;
             }
             const wraps = {bold:['**','bold text'], italic:['*','italic text'], underline:['++','underlined text'], strike:['~~','struck text'], inline:['`','code']};
-            if (wraps[tool]) wrap(...wraps[tool]);
+            if (wraps[tool]) wrap(wraps[tool][0], t(wraps[tool][1]));
             else if (tool==='code') codeBlock();
             else if (tool==='undo' || tool==='redo') travel(tool==='undo');
             else lines(tool);
@@ -955,7 +957,7 @@ document.addEventListener('click', event => {
         expand.addEventListener('click', () => {
             const open = box.classList.toggle('is-expanded');
             expand.setAttribute('aria-pressed',String(open));
-            expand.title = open ? 'Collapse editor' : 'Expand editor';
+            expand.title = open ? t('Collapse editor') : t('Expand editor');
             expand.setAttribute('aria-label',expand.title);
             box.scrollIntoView({block:'nearest'});
             if (output.hidden) focusEdit();
@@ -964,7 +966,7 @@ document.addEventListener('click', event => {
             if (body.hidden) {
                 event.preventDefault();
                 mode(false);
-                status(body.validationMessage || 'Enter a message.',true);
+                status(body.validationMessage || t('Enter a message.'),true);
             }
         });
         preview.addEventListener('click', async () => {
@@ -972,7 +974,7 @@ document.addEventListener('click', event => {
             if (!body.value.trim()) { status('Write something to preview first.'); focusEdit(); return; }
             status();
             mode(true);
-            output.textContent = 'Preparing preview…';
+            output.textContent = t('Preparing preview…');
             output.setAttribute('aria-busy','true');
             const controller = new AbortController();
             pending = controller;
@@ -996,7 +998,7 @@ document.addEventListener('click', event => {
             } catch {
                 if (controller.signal.aborted) return;
                 mode(false);
-                status('Preview unavailable. Your text is still here. Try again in a moment.',true);
+                status(t('Preview unavailable. Your text is still here. Try again in a moment.'),true);
             } finally {
                 if (pending === controller) output.removeAttribute('aria-busy');
             }
@@ -1035,8 +1037,8 @@ document.addEventListener('click', event => {
                     const words = (event.detail && excerpt) || selectedExcerpt() || quotedBody();
                     excerpt = '';
                     if (!words) return;
-                    const author = source.querySelector('.row strong,.row b')?.textContent.trim() || 'Guest';
-                    const quote = '> ' + author + ' wrote:\n' + words.split(/\r?\n/).map(line => '> ' + line).join('\n');
+                    const author = source.querySelector('.row strong,.row b')?.textContent.trim() || t('Guest');
+                    const quote = '> ' + t('{author} wrote:').replace('{author}', () => author) + '\n' + words.split(/\r?\n/).map(line => '> ' + line).join('\n');
                     mode(false);
                     if (visual()) {
                         rich.command('markdown',(body.value.trim() ? '\n\n' : '') + quote + '\n\n');
@@ -1062,7 +1064,7 @@ document.addEventListener('click', event => {
                 name.textContent = item ? item.name : hint;
                 const allowed = file.accept.toLowerCase().split(',').map(type => type.trim()).filter(Boolean);
                 if (item && (item.size > 5*1024*1024 || !allowed.some(type => item.name.toLowerCase().endsWith(type)))) {
-                    file.setCustomValidity('Choose a permitted file. ' + hint);
+                    file.setCustomValidity(t('Choose a permitted file.') + ' ' + hint);
                     status(file.validationMessage,true);
                 } else status();
             }
@@ -1083,7 +1085,7 @@ document.addEventListener('click', event => {
                 event.preventDefault();
                 if (files.length !== 1) { status('Drop one file at a time.',true); return; }
                 try { file.files = files; updateFile(); }
-                catch { status('Use “Attach a file” to choose this file.',true); }
+                catch { status(t('Use “Attach a file” to choose this file.'),true); }
             });
         }
 
@@ -1099,7 +1101,7 @@ document.addEventListener('click', event => {
             function unavailable() {
                 options.hidden = true;
                 keep.checked = false;
-                status('Tab storage is unavailable. Your message is still in the editor.',true);
+                status(t('Tab storage is unavailable. Your message is still in the editor.'),true);
             }
             function reset() {
                 keep.checked = false;
@@ -1127,7 +1129,7 @@ document.addEventListener('click', event => {
             }
             restore.addEventListener('click', () => {
                 if (fields.some(field => field.value.trim())) {
-                    status('Clear the current text before restoring a draft.',true);
+                    status(t('Clear the current text before restoring a draft.'),true);
                     return;
                 }
                 try {
@@ -1140,13 +1142,13 @@ document.addEventListener('click', event => {
                     keep.parentElement.hidden = false;
                     restore.hidden = true;
                     changed();
-                    status('Draft restored. Attach files again if needed.');
-                } catch { status('This draft could not be restored.',true); }
+                    status(t('Draft restored. Attach files again if needed.'));
+                } catch { status(t('This draft could not be restored.'),true); }
             });
-            discard.addEventListener('click', () => { if (clearDraft()) status('Saved draft removed.'); });
+            discard.addEventListener('click', () => { if (clearDraft()) status(t('Saved draft removed.')); });
             keep.addEventListener('change', () => {
-                if (keep.checked) { store(); if (keep.checked) status('Text will stay in this tab until you submit or discard.'); }
-                else if (clearDraft()) status('Saved draft removed.');
+                if (keep.checked) { store(); if (keep.checked) status(t('Text will stay in this tab until you submit or discard.')); }
+                else if (clearDraft()) status(t('Saved draft removed.'));
             });
             fields.forEach(field => field.addEventListener('input',store));
             board?.addEventListener('change', () => { status(); reset(); });
@@ -1159,7 +1161,8 @@ document.addEventListener('click', event => {
             try {
                 rich = window.CommunityExRich(body,{
                     allowLinks,
-                    onError:message=>status(message,true),
+                    messageLabel:t('Message'),
+                    onError:message=>status(t(message),true),
                     onLink:()=>panel('link'),
                     onState:state=>{if (visual()) paintTools(state);}
                 });
@@ -1168,7 +1171,7 @@ document.addEventListener('click', event => {
                 find('.compose-rich')?.remove();
                 body.hidden = false;
                 rich = null;
-                status('Visual editing unavailable. You can still use the text tools.');
+                status(t('Visual editing unavailable. You can still use the text tools.'));
             }
         }
         box.classList.add('is-interactive');

@@ -96,17 +96,16 @@ function siteCachePage(): void {
     ensure($admin,'Administrator access required.',403);
     [$revision,$ttl]=GuestMemberStats::policy();
     $cached=GuestMemberStats::read($revision,$ttl,time());
-    titleBar('Caching');
-    echo '<div class="stack"><section class="card pad stack"><h2>Guest member statistics</h2>'.
-        '<p>Reuse the public member total and active count on guest visits. Counts can lag behind changes until the selected interval ends. '.
-        'The newest member and all signed-in views stay live.</p>';
+    titleBar(cxText('Caching'));
+    echo '<div class="stack"><section class="card pad stack"><h2>'.cxHtml('Guest member statistics').'</h2>'.
+        '<p>'.cxHtml('Reuse the public member total and active count on guest visits. Counts can lag behind changes until the selected interval ends. The newest member and all signed-in views stay live.').'</p>';
     if (Assurance::restricted() || setting('maintenance')==='1')
-        echo '<p class="notice">Statistics caching is paused during maintenance and in restricted mode.</p>';
+        echo '<p class="notice">'.cxHtml('Statistics caching is paused during maintenance and in restricted mode.').'</p>';
     echo form('site-cache-save').'<input type="hidden" name="revision" value="'.esc($revision).'">'.
-        '<label>Refresh interval<select name="seconds">'.options(GuestMemberStats::DURATIONS,$ttl).'</select></label>'.
-        '<button class="primary">Save cache settings</button></form></section>'.
-        '<section class="card pad stack"><h2>Clear cached counts</h2><p>'.
-        ($cached?'Last calculated '.gmdate('Y-m-d H:i:s',$cached['saved']).' UTC.':'No current counts are cached.').
-        ' Clearing keeps your interval. The next eligible visit recalculates both counts.</p>'.
-        form('site-cache-purge').'<button class="soft">Clear statistics cache</button></form></section></div>';
+        '<label>'.cxHtml('Refresh interval').'<select name="seconds">'.options(array_map('cxText',GuestMemberStats::DURATIONS),$ttl).'</select></label>'.
+        '<button class="primary">'.cxHtml('Save cache settings').'</button></form></section>'.
+        '<section class="card pad stack"><h2>'.cxHtml('Clear cached counts').'</h2><p>'.
+        ($cached?cxHtml('Last calculated {time} UTC.',['time'=>gmdate('Y-m-d H:i:s',$cached['saved'])]):cxHtml('No current counts are cached.')).
+        ' '.cxHtml('Clearing keeps your interval. The next eligible visit recalculates both counts.').'</p>'.
+        form('site-cache-purge').'<button class="soft">'.cxHtml('Clear statistics cache').'</button></form></section></div>';
 }
