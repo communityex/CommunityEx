@@ -94,6 +94,8 @@ function postingControlsPage(): void {
     echo '<section class="card pad">'.form('posting-controls').'<h2>'.cxHtml('Search and posts').'</h2>';
     echo '<label>'.cxHtml('Default search area').'<select name="search_area">'.options(array_map('cxText',['all'=>'Titles, tags and posts','titles'=>'Titles and tags','posts'=>'Post text']),setting('search_area','all')).'</select></label>';
     echo box('member_search','Require sign-in to search',setting('member_search')==='1');
+    require_once __DIR__.'/SimilarTopics.php';
+    similarTopicsSettingsForm();
     foreach (POSTING_OPTIONS as $key=>$_) echo postingInput($key,$spec);
     echo '<small>'.cxHtml('Post lengths apply to new topics, replies and edits. Zero disables the optional delay. Private messages keep their separate length limit.').'</small>';
     echo '<h2>'.cxHtml('Flood control').'</h2><p>'.cxHtml('Set the number of attempts and the window for each activity. A new window starts with the first attempt. Network limits can affect several people sharing an address.').'</p>';
@@ -118,6 +120,8 @@ function savePostingControls(int $uid): string {
     ensure(in_array($settings['search_area'],['all','titles','posts'],true),'Choose a search area.');
     $settings['member_search']=isset($_POST['member_search'])?'1':'0';
     foreach ($settings as $key=>$value) configure($key,$value);
+    require_once __DIR__.'/SimilarTopics.php';
+    saveSimilarTopicsSettings();
     audit($uid,'Updated search, posting and flood controls');
     $_SESSION['notice']='Search and posting controls saved.';
     return '?p=posting-controls';

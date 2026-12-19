@@ -67,6 +67,17 @@ function activationStaffFlags(array $record): bool {
         if (!empty($record[$flag])) return true;
     return false;
 }
+// Imported labels can retain separators such as GLOBAL_MODERATORS even
+// when an operator has renamed the local group.
+function staffGroupLabel(string $name): bool {
+    return (bool)preg_match('/\b(?:super[ -]?)?(?:admins?|administrators?|moderators?|staff)\b/iu',str_replace('_',' ',$name));
+}
+function staffGroupRecord(array $record): bool {
+    if (activationStaffFlags($record)) return true;
+    foreach (['name','title','group_name','g_title'] as $key)
+        if (is_string($record[$key]??null) && staffGroupLabel($record[$key])) return true;
+    return false;
+}
 function activationNeedsReview(int $id,array $member): bool {
     $restricted=activationReviewGroups();
     if ($restricted===null || activationStaffFlags($member)) return true;
@@ -89,8 +100,8 @@ function activationNeedsReview(int $id,array $member): bool {
         if (!$g['user'] && ($g['source_id']===null || !isset($originalGroups[$g['source_id']]))) continue;
         if (isset($restricted[$g['id']])) return true;
         $source=json_decode($g['original']??'{}',true,128,JSON_THROW_ON_ERROR);
-        if (activationStaffFlags($source) || (is_array($source['original']??null) && activationStaffFlags($source['original']))) return true;
-        if (preg_match('/\b(?:super[ -]?)?(?:admins?|administrators?|moderators?|staff)\b/iu',$g['name'])) return true;
+        if (staffGroupRecord($source) || (is_array($source['original']??null) && staffGroupRecord($source['original']))) return true;
+        if (staffGroupLabel($g['name'])) return true;
     }
     return false;
 }

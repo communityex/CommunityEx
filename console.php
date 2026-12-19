@@ -21,7 +21,7 @@ function buildWeb(): void {
     $index = "<?php\ndeclare(strict_types=1);\nrequire dirname(__DIR__).'/Forum.php';\n";
     ensure(file_put_contents($web.'/index.php',$index)!==false,'Cannot build entry point.');
     foreach (['theme.css','app.js','editor.js','editor.css','panels.css','theme-studio.css','theme-studio.js','admin.css','gallery.css','gallery.js','chat.css','chat.js',
-        'voice-notes.js','turn-relay.js','voice-calls.js','addons.css','landscape.svg','mark.svg'] as $name) {
+        'similar-topics.js','voice-notes.js','turn-relay.js','voice-calls.js','addons.css','landscape.svg','mark.svg'] as $name) {
         ensure(copy(__DIR__.'/'.$name,$web.'/'.$name),'Cannot build static assets.');
         chmod($web.'/'.$name,0644);
     }
@@ -143,6 +143,7 @@ CommunityEx • PHP forum software
   group USER_ID GROUP_ID          Grant an existing user group membership
   revoke USER_ID GROUP_ID         Revoke group membership
   groups                          List group IDs
+  promotions                      Process one scheduled batch of enabled group rules
   new-group NAME                  Create a group
 TXT;
         return;
@@ -346,8 +347,27 @@ TXT;
         case 'groups':
             foreach (query('SELECT id,name FROM teams') as $g) echo json_encode($g)."\n";
             break;
+        case 'promotions':
+            ensure(count($args)===2,'Use promotions without arguments.');
+            require_once __DIR__.'/Promotions.php';
+            echo json_encode(runPromotions(),JSON_THROW_ON_ERROR|JSON_PRETTY_PRINT).PHP_EOL;
+            break;
         case 'group': case 'revoke':
-            query(($cmd==='group'?'INSERT OR IGNORE INTO membership(user,team) VALUES(?,?)':'DELETE FROM membership WHERE user=? AND team=?'),[(int)($args[2]??0),(int)($args[3]??0)]);
+            require_once __DIR__.'/Promotions.php';
+            ensure(count($args)===4 && (string)(int)$args[2]===$args[2] && (string)(int)$args[3]===$args[3],
+                'Use a positive member ID and group ID.');
+            atomic(static function() use($cmd,$args){
+                $user=(int)($args[2]??0);$team=(int)($args[3]??0);
+                ensure($user>0 && $team>0 && value('SELECT 1 FROM users WHERE id=?',[$user])
+                    && value('SELECT 1 FROM teams WHERE id=?',[$team]),'Choose a member and group.');
+                $changed=query($cmd==='group'?'INSERT OR IGNORE INTO membership(user,team,main) VALUES(?,?,0)':
+                    'DELETE FROM membership WHERE user=? AND team=?',[$user,$team])->rowCount();
+                promotionManualChange($user,$team);
+                if ($changed) {
+                    query('UPDATE users SET version=version+1 WHERE id=?',[$user]);
+                    query('DELETE FROM activation_requests WHERE user=?',[$user]);
+                }
+            });
             break;
         default: throw new Problem('Unknown command. Try php console.php help.');
     }

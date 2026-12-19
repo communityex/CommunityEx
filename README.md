@@ -1,6 +1,6 @@
 # CommunityEx
 
-**Self-hosted PHP forum software · 0.3.15**
+**Self-hosted PHP forum software · 0.3.16**
 
 [Administrator manual](ADMINISTRATOR.md) · [Developer manual](DEVELOPER.md) · [Try the public demo](https://communityex.org/) · [Languages](#languages) · [Install](#install-communityex) · [Upgrade](UPGRADE.md) · [Import a forum](#import-a-forum) · [Security](SECURITY.md) · [Review and testing](#what-was-reviewed-and-what-worked)
 
@@ -20,6 +20,9 @@ You can rehearse a migration from a self-hosted Invision 4 or 5 backup before sw
 | --- | --- |
 | [Rehearse the import](#import-a-forum) | Preview the conversion, review what was staged and check forum permissions before opening the new site. Preserve the original forum and uploads separately. |
 | [Keep group allowances](GROUP-LIMITS.md#import-group-quotas) | Preview post limits, retained attachment space, download counts and transfer caps. Inspect exceptions by group and check how primary and secondary memberships interact. |
+| [Explain a member’s access](PERMISSION-ANALYZER.md) | Choose a guest or member, forum and download category. Review which settings affect access before changing a group. |
+| [Automate group membership](PROMOTIONS.md) | Preview an optional membership rule, then run it manually or schedule it on your server. |
+| [Find similar topics](SIMILAR-TOPICS.md) | Offer related discussions under a topic and let members check for earlier answers while composing. Matching stays on your installation. |
 | [Choose where to host](#install-communityex) | Start on SQLite or install directly on MySQL, MariaDB or PostgreSQL. The same application supports all four. |
 | [Choose how voice travels](VOICE-CALLS.md) | Relay one-to-one calls through your existing HTTPS host, require TURN, or offer direct connections with a warning for both participants. [Voice notes](VOICE-NOTES.md) have a separate switch. |
 | [Extend the forum](ADDONS.md) | Start with six packages, add a localized page, react to published posts or run scheduled tasks. [Build and inspect packages](ADDON-TOOLS.md) from the command line. |
@@ -146,7 +149,7 @@ Sign in to the forum with an administrator account and select **Administration**
 
 ## Upgrade an existing installation
 
-**Back up with the installed release before connecting newer code.** CommunityEx 0.3.15 keeps schema 20 on all four engines from 0.3.7 through 0.3.14. It also keeps SQLite schema 20 from 0.3.5 and 0.3.6. It upgrades 0.3.4 from schema 19 to 20. Direct upgrades also support 0.3.2 and 0.3.3 (schema 18), 0.3.1 (schema 17), 0.3.0 (schema 16) and 0.1.0 and 0.2.0 (schema 8). The first connection to an older database runs the migration, even during `php console.php check`. Changing `CX_DB_DRIVER` does not convert an installed database.
+**Back up with the installed release before connecting newer code.** CommunityEx 0.3.16 keeps schema 20 on all four engines from 0.3.7 through 0.3.15. It also keeps SQLite schema 20 from 0.3.5 and 0.3.6. It upgrades 0.3.4 from schema 19 to 20. Direct upgrades also support 0.3.2 and 0.3.3 (schema 18), 0.3.1 (schema 17), 0.3.0 (schema 16) and 0.1.0 and 0.2.0 (schema 8). The first connection to an older database runs the migration, even during `php console.php check`. Changing `CX_DB_DRIVER` does not convert an installed database.
 
 Pause traffic and jobs. For SQLite, run `php console.php backup /private/before.sqlite` with a new private filename. For a server database, use the [native backup and restore tools](UPGRADE.md#server-database-snapshot). Save external media, configuration, keys and the matching code separately. Rehearse a restore. With `CX_DATA` set to the intended installation, run `php console.php chat-setup` from the new release to prepare chat storage, then `php console.php build` and `php console.php check`. Skip the fresh installer and core import during upgrades. See [Upgrade and rollback](UPGRADE.md) for the full sequence and recovery checks.
 
@@ -266,6 +269,12 @@ Under **Administration → Publishing → Blocks**, use [Safe HTML](BLOCKS.md#sa
 A private migration rehearsal used an Invision Community 5.1.1 backup. Other source adapters were exercised with synthetic fixtures. Windows testing with PHP 8.5 covered installation, imports, rollback, member and administrator workflows, private conversations, file permissions and moderation. Earlier layout checks used Chromium at widths from 320 to 1440 pixels and included editor testing in Brave. Browser coverage varies by feature.
 
 The 0.3.2 suite included synthetic checks for forum search permissions, post validation, sign-in and publishing limits, administrator review queues, guest statistics caching and opt-in email delivery. Notification tests capture messages in memory. Earlier tests covered a schema 16 upgrade, UTC download history, reader-specific topic cards, site controls and local HTTP requests. Stripe Checkout and Stripe Tax tests used simulated provider responses and signed test events. No live charges were made. Provider configuration, real webhook delivery and tax treatment still require operator verification.
+
+### Release checks for 0.3.16
+
+The Windows regression run with PHP 8.5.14 and GD passed 17,505 assertions. The separate SQLite security suite passed 439 checks. The database runs covered topic suggestions and promotion grants and reversals among 877 checks on SQLite, 899 on MySQL, 899 on MariaDB and 907 on PostgreSQL.
+
+Headless Chromium checks at 320, 390 and 1366 pixels covered the permission analyzer, promotion previews and similar topics. An explicit lookup kept the draft body and files on the device. Review each target group before enabling a promotion. The analyzer cannot predict every item-specific access decision.
 
 ### Release checks for 0.3.15
 

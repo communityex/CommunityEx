@@ -13,7 +13,7 @@ function workflowLogin(string $base,string $email,string $password): TestClient 
     return $client;
 }
 
-function workflowRoles(TestClient $admin,TestClient $mod,TestClient $writer,TestClient $reader,TestClient $guest): void {
+function workflowRoles(TestClient $admin,TestClient $mod,TestClient $writer,TestClient $reader,TestClient $guest,string $password): void {
     foreach ([$writer,$reader,$mod,$guest] as $visitor) {
         foreach (['admin','migration','appearance','storage'] as $route) $visitor->request('?p='.$route,null,403);
     }
@@ -34,6 +34,8 @@ function workflowRoles(TestClient $admin,TestClient $mod,TestClient $writer,Test
 
     child(['new-group','Project team']);
     child(['group','2','1']);
+    $writer->request('?p=settings',null,403);
+    $writer->action('login',['email'=>'writer@example.test','password'=>$password]);
     $boards=[
         ['name'=>'Discussion','access'=>'public','kind'=>'category'],
         ['name'=>'Open questions','access'=>'public','parent'=>1,'kind'=>'questions'],
@@ -68,7 +70,7 @@ function workflowRoles(TestClient $admin,TestClient $mod,TestClient $writer,Test
     check(value('SELECT COUNT(*) FROM posts WHERE topic=?',[$notice])===2,'moderator may post in a read-only forum');
 }
 
-function workflowDiscussion(string $dir,TestClient $admin,TestClient $mod,TestClient $writer,TestClient $reader,TestClient $guest): void {
+function workflowDiscussion(string $dir,TestClient $admin,TestClient $mod,TestClient $writer,TestClient $reader,TestClient $guest,string $password): void {
     $reader->action('watch',['id'=>2]);
     $sample="Fixture for the discussion.\n";
     file_put_contents($dir.'/sample.txt',$sample);
@@ -134,6 +136,8 @@ function workflowDiscussion(string $dir,TestClient $admin,TestClient $mod,TestCl
     $writer->request('?p=topic&id='.$tid);
     check($writer->request('?p=file&id='.$fid)===$sample,'team member retains access after move');
     child(['revoke','2','1']);
+    $writer->request('?p=settings',null,403);
+    $writer->action('login',['email'=>'writer@example.test','password'=>$password]);
     foreach ([$guest,$reader,$mod,$writer] as $visitor) {
         $visitor->request('?p=topic&id='.$tid,null,404);
         $visitor->request('?p=jump&id='.$pid,null,404);
@@ -349,8 +353,8 @@ function workflowTests(string $parent): void {
             $admin->action('account',['id'=>4,'role'=>'moderator']);
             $mod->request('?p=settings',null,403);
             $mod=workflowLogin($base,'moderator@example.test',$password);
-            workflowRoles($admin,$mod,$writer,$reader,$guest);
-            workflowDiscussion($dir,$admin,$mod,$writer,$reader,$guest);
+            workflowRoles($admin,$mod,$writer,$reader,$guest,$password);
+            workflowDiscussion($dir,$admin,$mod,$writer,$reader,$guest,$password);
             workflowPrivacy($admin,$mod,$writer,$reader,$guest);
             workflowLibrary($dir,$admin,$reader,$guest);
             workflowAppearance($admin,$guest);

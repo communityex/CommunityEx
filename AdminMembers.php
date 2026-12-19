@@ -88,6 +88,8 @@ function manageMember(string $action,int $id,int $uid): string {
                     'This membership no longer exists.',409);
                 $event="Removed account #$id from group #$team";
             }
+            require_once __DIR__.'/Promotions.php';
+            promotionManualChange((int)$id,(int)$team);
             break;
         default: throw new Problem('Unknown member action.',400);
     }
@@ -190,7 +192,7 @@ function memberAdminDetail(int $id,int $actor,string $filter,string $suffix): vo
     $form=static fn(string $action,string $style='stack')=>form('manage-member-'.$action,$id,$style).
         '<input type="hidden" name="member_version" value="'.$u['version'].'">'.
         '<input type="hidden" name="filter" value="'.esc($filter).'"><input type="hidden" name="page" value="'.$page.'">';
-    titleBar($u['name'],'<a class="btn soft" href="?p=admin-members'.$suffix.'">'.cxHtml('Back to members').'</a>'.
+    titleBar($u['name'],'<a class="btn soft" href="?p=permission-analyzer&amp;id='.$id.'">'.cxHtml('Permission analyzer').'</a>'.'<a class="btn soft" href="?p=admin-members'.$suffix.'">'.cxHtml('Back to members').'</a>'.
         '<a class="btn soft" href="?p=member&amp;id='.$id.'">'.cxHtml('View profile').'</a>');
     echo '<div class="columns admin"><div class="stack"><section class="card pad"><h2>'.cxHtml('Account #{id}',['id'=>$id]).'</h2>'.
         '<p>'.avatar($u['name'],$id).' <b>'.esc($u['name']).'</b> <span class="badge">'.cxHtml(memberAdminStatus($u)).'</span></p>'.

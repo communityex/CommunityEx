@@ -7,7 +7,7 @@ require_once __DIR__.'/ApprovalPolicy.php';
 require_once __DIR__.'/AdminDownloads.php';
 
 const ADMIN_NAV=[
-    'Community'=>['admin'=>'Overview','chat-admin'=>'Chat','admin-members'=>'Members','group-access'=>'Group access','group-limits'=>'Group limits','admin-forums'=>'Forums','admin-downloads'=>'Downloads',
+    'Community'=>['admin'=>'Overview','chat-admin'=>'Chat','admin-members'=>'Members','group-access'=>'Group access','group-limits'=>'Group limits','permission-analyzer'=>'Permission analyzer','promotions'=>'Group promotions','admin-forums'=>'Forums','admin-downloads'=>'Downloads',
         'gallery-review'=>'Gallery review','post-images'=>'Post images','reports'=>'Reports'],
     'Publishing'=>['appearance'=>'Themes','blocks'=>'Blocks','pages'=>'Pages','menus'=>'Menus','events'=>'Events','gallery'=>'Albums',
         'clubs'=>'Clubs','blog-settings'=>'Blogs','blog-review'=>'Review entries','courses'=>'Courses'],

@@ -168,6 +168,11 @@ function change(string $action,int $id): string {
     if (str_starts_with($action,'block-')) return blockAction($action,$id);
     if (str_starts_with($action,'chat-')) return chatChange($action,$id);
     if (str_starts_with($action,'addon-')) return addonChange($action,$id);
+    if (str_starts_with($action,'promotion-')) {
+        ensure($admin,'Administrator access required.',403);
+        require_once __DIR__.'/Promotions.php';
+        return promotionAction($action,$id,$uid);
+    }
     if (in_array($action,['post-image-hide','post-image-restore'],true)) return postImageAction($action,$id);
     if (str_starts_with($action,'moderation-')) return moderationAction($action,$id);
     if (str_starts_with($action,'status-')) return statusAction($action,$id);

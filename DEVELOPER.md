@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.15** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.16** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 When changing [interface translations](LANGUAGES.md), keep catalog columns aligned with `UiLanguage::NAMES` and preserve interpolation tokens. Run `php tests.php` to check each picker choice, regional matching, translated editor labels and the unchanged member content. The regional identifier `pt-BR` must survive both the cookie and the HTML language attribute.
 
@@ -169,6 +169,12 @@ Report security concerns using the [private reporting instructions](SECURITY.md#
 ## Attachment submissions
 
 The editor posts `attachment[]` as multipart form data. The server still accepts a scalar `attachment` from older clients. When supplied, `attachment_count` must match the complete selection. Never use the browser count, extension or MIME declaration as authorization. `Actions.php` validates PHP upload results and calculates sizes before `saveAttachment()` validates each file and charges usage inside the post transaction. Keep the post and all files in that transaction so a later failure rolls back earlier files and charges.
+
+### Access diagnostics, scheduled membership and topic discovery
+
+The [analyzer](PERMISSION-ANALYZER.md) is an administrator-only read path. Keep the caller’s session intact. [Group promotions](PROMOTIONS.md) write secondary memberships. Manual membership changes must call `promotionManualChange` in the same transaction. A grant can affect both visibility and quotas. The [related topic lookup](SIMILAR-TOPICS.md) checks the selected board and uses a bounded set of visible topics. The composer sends only the chosen forum, title and tags after an explicit action.
+
+Run `php tests.php` after `php console.php build`. The suite includes [permission checks](PermissionAnalyzerTests.php), [promotion tests](PromotionsTests.php) and [similar topic tests](SimilarTopicsTests.php). Use a disposable installation for any manual run of a membership rule.
 
 [GroupLimitImport.php](GroupLimitImport.php) validates the optional `limits` and `limitsReview` fields on normalized group rows. Adapters translate source-specific sentinels and units. Use canonical integer values or null for inheritance. The accepted keys are defined in `GROUP_LIMIT_FIELDS`, `POST_ATTACHMENT_FIELDS` and [GROUP_QUOTA_FIELDS](GroupQuotas.php). Restrict review codes to the static dictionary. Keep untrusted data and group names out of review messages.
 

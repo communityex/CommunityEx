@@ -383,7 +383,7 @@ function sqlTestForum(string $base,#[SensitiveParameter] string $password): void
     $owner->request('?p=admin');
     $owner->action('settings',['title'=>'Closed','intro'=>'Not allowed'],403);
     $owner->unlockAdmin($password);
-    foreach (['general','admin-forums','admin-members','group-limits','admin-downloads','commerce-orders','admin-audit'] as $route) {
+    foreach (['general','admin-forums','admin-members','group-limits','admin-downloads','commerce-orders','admin-audit','permission-analyzer','promotions'] as $route) {
         $owner->request('?p='.$route);
         $guest->request('?p='.$route,null,403);
     }
@@ -416,6 +416,11 @@ function sqlTestForum(string $base,#[SensitiveParameter] string $password): void
     $url='?p=topic&id='.$topic;
     $first=(int)value('SELECT id FROM posts WHERE topic=?',[$topic]);
     $uid=(int)value('SELECT author FROM posts WHERE id=?',[$first]);
+    $reader->request('?p=permission-analyzer&id='.$uid,null,403);
+    $reader->request('?p=promotions',null,403);
+    $owner->request('?p=permission-analyzer&id='.$uid.'&board='.$board);
+    $suggestions=json_decode($reader->action('similar-topics',['board'=>$board,'title'=>'Astronomy','tags'=>'space'],200),true,8,JSON_THROW_ON_ERROR);
+    check((int)($suggestions['topics'][0]['id']??0)===$topic,'same-board discussion suggestion');
     query('UPDATE users SET seen=1 WHERE id=?',[$uid]);
     $views=static fn()=>value('SELECT views FROM topics WHERE id=?',[$topic]);
     $read=static fn()=>value('SELECT last_post FROM reads WHERE topic=? AND user=?',[$topic,$uid]);
@@ -477,9 +482,33 @@ function sqlTestForum(string $base,#[SensitiveParameter] string $password): void
     sqlTestSocialStorage();
     require_once __DIR__.'/ChatHttpTests.php';
     chatHttpTests($owner,$guest);
+    sqlTestPromotion($owner,$guest,$board);
     $owner->action('admin-lock');
     $owner->request('?p=settings');
     check(str_contains($owner->request('?p=admin'),'admin-unlock'),'admin area locked independently');
+}
+
+function sqlTestPromotion(TestClient $owner,TestClient $guest,int $board): void {
+    $uid=add('users',['name'=>'Promotion reader','joined'=>time()-864000,'reputation'=>7000,
+        'password'=>passwordFor(bin2hex(random_bytes(18)))]);
+    $team=add('teams',['name'=>'Long service']);
+    $access=static fn()=>value('SELECT 1 FROM membership WHERE user=? AND team=?',[$uid,$team]);
+    $owner->action('promotion-preview',['team'=>$team,'days'=>1,'posts'=>0,'reputation'=>7000,'reverse'=>1]);
+    $page=$owner->request('?p=promotions&review=1');
+    check(!$access() && preg_match('/name="token" value="([a-f0-9]{48})"/',$page,$m),'group preview without membership changes');
+    $owner->action('promotion-enable',['id'=>$team,'confirm'=>1,'token'=>$m[1]]);
+    $rules=json_decode(setting('promotion_rules'),true,8,JSON_THROW_ON_ERROR);
+    $data=['id'=>$team,'revision'=>$rules[$team]['revision']];
+    $guest->request();
+    $guest->action('promotion-run',$data,403);
+    check(!$access(),'a guest cannot trigger a rule');
+    $owner->action('promotion-run',$data);
+    check($access() && value('SELECT version FROM users WHERE id=?',[$uid])===2,'secondary membership grant and session revocation');
+    $owner->request('?p=permission-analyzer&id='.$uid.'&board='.$board);
+    query('UPDATE users SET reputation=0 WHERE id=?',[$uid]);
+    $owner->action('promotion-run',$data);
+    check(!$access(),'automatic membership removed after eligibility change');
+    $owner->action('promotion-pause',$data);
 }
 
 function sqlTestSocialStorage(): void {

@@ -203,7 +203,7 @@ function render(string $route,int $id): void {
         'blocks'=>'Sidebar blocks','languages'=>'Languages',
         'site-controls'=>'IP blocks & embeds','site-cache'=>'Caching','posting-controls'=>'Posting controls',
         'rss-import'=>'Import RSS','following-downloads'=>'Following downloads',
-        'group-limits'=>'Group limits','group-access'=>'Group access',
+        'group-limits'=>'Group limits','permission-analyzer'=>'Permission analyzer','promotions'=>'Group promotions','group-access'=>'Group access',
         'post-images'=>'Post images','submit-download'=>'Submit a download',
         'page'=>($sitePage=pageRecord(param('slug')))['title'],'pages'=>'Pages','page-editor'=>'Edit page','menus'=>'Navigation menus',
         'homepage'=>$homepage['title'],'home'=>'Forums','board'=>board($id)['name'],'topic'=>topic($id)['title'],'new'=>'New topic',
@@ -291,6 +291,14 @@ function render(string $route,int $id): void {
         case 'imports': adminImportsPage();break;
         case 'rss-import': rssImportPage();break;
         case 'group-limits': groupLimitsPage();break;
+        case 'permission-analyzer':
+            ensure($admin,'Administrator access required.',403);
+            require_once __DIR__.'/PermissionAnalyzer.php';
+            permissionAnalyzerPage($id);break;
+        case 'promotions':
+            ensure($admin,'Administrator access required.',403);
+            require_once __DIR__.'/Promotions.php';
+            promotionsPage();break;
         case 'group-access': groupAccessPage();break;
         case 'following-downloads': downloadFollowsPage();break;
         case 'general': generalSettingsPage();break;

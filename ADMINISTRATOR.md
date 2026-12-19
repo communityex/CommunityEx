@@ -1,4 +1,4 @@
-# CommunityEx 0.3.15 administrator guide
+# CommunityEx 0.3.16 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
@@ -26,7 +26,7 @@ The administrator controls community settings in the browser. The server operato
 - For browser setup, run `php console.php setup-web` instead. Open `?p=setup`, enter the single-use key within 30 minutes and finish the database and owner form within 15 minutes. Supply the database password in that form. Keep the key and passwords out of URLs and logs.
 - For a migration, use an owner email distinct from imported addresses and leave the installation empty.
 
-**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Version 0.3.15 keeps schema 20 for all four database engines in 0.3.7 through 0.3.14. SQLite sites on 0.3.5 and 0.3.6 also use schema 20. The first connection to an older database can migrate it, including a connection made by `check`. Drain traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php chat-setup` to prepare chat storage, then `php console.php build` and `php console.php check`. Keep the existing installation and skip the fresh installer and core import.
+**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Version 0.3.16 keeps schema 20 for all four database engines in 0.3.7 through 0.3.15. SQLite sites on 0.3.5 and 0.3.6 also use schema 20. The first connection to an older database can migrate it, including a connection made by `check`. Drain traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php chat-setup` to prepare chat storage, then `php console.php build` and `php console.php check`. Keep the existing installation and skip the fresh installer and core import.
 
 **Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only. Invision add-ons cannot run here. The importer does not convert plugin code. Identify which functions you still need, find or commission a [native package](ADDONS.md) and arrange separate data mapping where necessary.
 
@@ -85,6 +85,13 @@ In **Configuration → Registration & spam**, open **Signup notices**. The priva
 CommunityEx checks required responses when the form is submitted. Applicants who still have an older form open should reload it. A pending application keeps the version accepted when submitted. Changing a notice does not ask existing members to sign again. Keep private, dated copies of published notices. The activity log records required responses, time, revision numbers and a content fingerprint when membership is created. It does not keep a full copy of every notice. Acknowledging the privacy notice does not opt anyone into email or advertising.
 
 ### Attachments on new topics and replies
+
+### Help a member who cannot post or download
+
+1. Unlock **Administration → Community → Members** and open the member. Choose [Permission analyzer](PERMISSION-ANALYZER.md). Select the forum and download category in question. Check the guest result too when public browsing is intended.
+2. Check parent visibility first. Compare group assignments, posting restrictions and remaining allowances. An exhausted limit may explain a failure even when the member has permission to see the item.
+3. Review [group promotions](PROMOTIONS.md) before enabling any rules. Joining a secondary group may open private areas or add restrictions. Test on a staging copy first and keep an administrator in control of access decisions.
+4. In **Configuration → Search & flood control**, choose whether [similar topics](SIMILAR-TOPICS.md) appear under discussions and whether authors can check for matches before posting.
 
 ### Review imported quotas
 

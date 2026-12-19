@@ -6,7 +6,7 @@ declare(strict_types=1);
 if (PHP_SAPI!=='cli-server') {http_response_code(404);exit;}
 $path=explode('?',$_SERVER['REQUEST_URI']??'',2)[0];
 $assets=['theme.css','app.js','editor.js','editor.css','panels.css','theme-studio.css','theme-studio.js','admin.css','gallery.css','gallery.js','chat.css','chat.js',
-    'voice-notes.js','turn-relay.js','voice-calls.js','addons.css','landscape.svg','mark.svg'];
+    'similar-topics.js','voice-notes.js','turn-relay.js','voice-calls.js','addons.css','landscape.svg','mark.svg'];
 if (str_starts_with($path,'/') && in_array(substr($path,1),$assets,true)) {
     $file=__DIR__.'/public'.$path;
     if (is_file($file) && !is_link($file)) return false;

@@ -183,6 +183,7 @@ function editorPage(string $route,int $id): void {
         $review=PostApprovals::required('topics');
         if ($review) echo '<p class="notice">An administrator must approve your topic before other members can see it.</p>';
         echo input('title','Topic title').input('tags','Tags, separated by commas','','text',150,false);
+        similarTopicsComposer();
         pollEditor();
         editor($review?'Submit topic for approval':'Publish topic');
     }
@@ -268,6 +269,7 @@ function discussion(int $id): void {
         editor($review?'Submit reply for approval':'Post reply');echo '</section>';
     } elseif (!$me && !$t['locked'] && !$t['archived'] && !$b['readonly']) echo '<a class="btn primary" href="?p=login&amp;next=reply&amp;id='.$id.'&amp;page='.$page.'">'.cxHtml('Sign in to reply').'</a>';
     else echo '<p class="notice">'.cxHtml('This discussion is closed.').'</p>';
+    similarTopicsPanel($t);
 }
 
 function authPage(string $route): void {

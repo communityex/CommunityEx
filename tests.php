@@ -661,6 +661,12 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         groupLimitBackfillTests($dir);
         require_once __DIR__.'/GroupQuotaTests.php';
         groupQuotaTests($dir);
+        require_once __DIR__.'/PermissionAnalyzerTests.php';
+        permissionAnalyzerTests($dir);
+        require_once __DIR__.'/PromotionsTests.php';
+        promotionsTests($dir);
+        require_once __DIR__.'/SimilarTopicsTests.php';
+        similarTopicsTests($dir);
         require_once __DIR__.'/GroupAccessTests.php';
         groupAccessTests($dir);
         require_once __DIR__.'/AccountLifecycleTests.php';

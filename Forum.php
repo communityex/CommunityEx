@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require __DIR__.'/Database.php';
 require_once __DIR__.'/AdminSession.php';
+require_once __DIR__.'/SimilarTopics.php';
 require_once __DIR__.'/Traffic.php';
 require_once __DIR__.'/FriendlyUrls.php';
 require __DIR__.'/Actions.php';
@@ -269,6 +270,7 @@ try {
         }
         member();
         throttle('write:'.$me['id'],70,60);
+        if ($action==='similar-topics') similarTopicsEndpoint();
         if ($action==='chat-call') callEndpoint($target);
         if ($admin && $action==='manage-download-listing') prepareManagedDownload();
         if ($admin && $action==='approve-download') {
