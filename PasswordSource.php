@@ -11,18 +11,21 @@ require_once __DIR__.'/PasswordBridge.php';
  */
 final class PasswordSource {
     private const MEMBERS=[
+        'invision'=>['core_members','member_id','email','members_pass_hash'],
         'phpbb'=>['users','user_id','user_email','user_password'],
         'smf'=>['members','id_member','email_address','passwd'],
         'mybb'=>['users','uid','email','password'],
         'xenforo'=>['user','user_id','email',null],
     ];
     private const RELATED=[
+        'invision'=>['core_validating','core_admin_permission_rows','core_moderators','core_login_links','core_members_mfa'],
         'phpbb'=>['groups','user_group','banlist','acl_users'],
         'smf'=>['ban_items','moderators','moderator_groups','permissions','membergroups'],
         'mybb'=>['banned','awaitingactivation','moderators','usergroups','adminoptions'],
         'xenforo'=>['user_authenticate','user_ban','admin','moderator','user_tfa','user_external_auth','user_connected_account'],
     ];
     private const RESERVED=[
+        'invision'=>[1,2,4,5,6],
         'phpbb'=>[1,4,5,6], 'smf'=>[1,2,3], 'mybb'=>[1,3,4,5,6,7], 'xenforo'=>[1,3,4],
     ];
     private array $members=[];
@@ -48,8 +51,8 @@ final class PasswordSource {
      * @return Generator<int,array{email:string,hash:?string,prefix:string}>
      */
     public static function read(string $family,string $path,?string $prefix=null,?array $approved=null): Generator {
-        ensure(isset(self::MEMBERS[$family]),'Choose phpbb, xenforo, smf or mybb.');
-        $prefix??=$family==='xenforo'?'xf_':$family.'_';
+        ensure(isset(self::MEMBERS[$family]),'Choose invision, phpbb, xenforo, smf or mybb.');
+        $prefix??=match($family){'invision'=>'','xenforo'=>'xf_',default=>$family.'_'};
         ensure(preg_match('/^[A-Za-z0-9_]{0,64}$/D',$prefix),'Invalid password source prefix.');
         ensure(!preg_match('~^[A-Za-z][A-Za-z0-9+.-]*://~',$path) && is_file($path),'Use a local SQL backup.');
         $source=new self($family,$prefix,$approved);
@@ -153,7 +156,19 @@ final class PasswordSource {
             // 72-byte boundary. Non-ASCII case folding needs verified recovery.
             $this->prefixes[$id]=strtolower($login);
         }
+        if ($this->family==='invision') {
+            // Empty provider lists can be serialized as JSON. Never import a
+            // second factor, a recovery secret, a pending reset or a lockout.
+            foreach (['mfa_details','failed_logins'] as $key) {
+                if (in_array($r[$key]??null,['[]','{}'],true)) unset($r[$key]);
+            }
+        }
         [$valid,$primary,$other]=match($this->family) {
+            'invision'=>[($r['temp_ban']??null)==='0' && ($r['restrict_post']??null)==='0'
+                && empty($r['failed_logins']) && empty($r['failed_login_count']) && empty($r['members_pass_salt'])
+                && empty($r['members_pass_failed']) && empty($r['spam_flag'])
+                && empty($r['is_spammer']),
+                $r['member_group_id']??null,$r['mgroup_others']??''],
             'phpbb'=>[$id!==1 && ($r['user_type']??null)==='0',$r['group_id']??null,''],
             'smf'=>[($r['is_activated']??null)==='1',$r['id_group']??null,
                 ($r['additional_groups']??'').','.($r['id_post_group']??'')],
@@ -181,6 +196,18 @@ final class PasswordSource {
     }
 
     private function related(string $table,#[SensitiveParameter] array $r): void {
+        if ($this->family==='invision') {
+            if ($table==='core_admin_permission_rows' || $table==='core_moderators') {
+                $kind=$table==='core_moderators'?($r['type']??null):($r['row_id_type']??null);
+                $id=self::id($table==='core_moderators'?($r['id']??null):($r['row_id']??null));
+                if ($kind==='g' || $kind==='group') $this->excludedGroups[$id]=true;
+                elseif ($kind==='m' || $kind==='member') $this->excluded[$id]=true;
+                else $this->unknownBan=true;
+            } else {
+                $this->excluded[self::id($r['member_id']??$r['token_member']??null)]=true;
+            }
+            return;
+        }
         // A global options row cannot identify any positive member ID.
         if ($table==='adminoptions' && ($r['uid']??null)==='0') return;
         if ($table==='user_authenticate') {

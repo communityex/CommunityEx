@@ -68,7 +68,7 @@ function command(array $args): void {
         ensure(DatabaseConfig::installed(dataDir()),'Set CX_DATA to the existing site.');
         // Bootstrap installations that predate the updater from an unpacked
         // release. Keep the previous source tree available for recovery.
-        $db=connect();
+        $db=connect(upgradeServer:true);
         require_once __DIR__.'/Chat.php';
         chatInstall($db);
         verifyDatabase();
@@ -197,7 +197,9 @@ CommunityEx • PHP forum software
 TXT;
         return;
     }
-    $db=connect();
+    // Older updaters call chat-setup as their first post-publish operation.
+    $upgrading=$cmd==='chat-setup' && preg_match('/^[a-f0-9]{32}$/D',(string)getenv('CX_UPGRADE_CHILD'));
+    $db=connect(upgradeServer:$upgrading);
     switch ($cmd) {
         case 'addon-tasks':
             ensure(count($args)===2,'No extra arguments expected.');

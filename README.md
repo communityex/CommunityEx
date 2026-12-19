@@ -1,6 +1,6 @@
 # CommunityEx
 
-**Self-hosted PHP forum software · 0.3.24**
+**Self-hosted PHP forum software · 0.3.25**
 
 [Administrator manual](ADMINISTRATOR.md) · [Developer manual](DEVELOPER.md) · [Try the public demo](https://communityex.org/) · [Languages](#languages) · [Install](#install-communityex) · [Upgrade](UPGRADE.md) · [Import a forum](#import-a-forum) · [Security](SECURITY.md) · [Review and testing](#what-was-reviewed-and-what-worked)
 
@@ -35,7 +35,7 @@ Themes and add-ons use different APIs. Theme import transfers supported design d
 | Area | Capabilities |
 | --- | --- |
 | Forums | Discussion boards, expandable quick replies, [attachment previews and split transfers](ADMINISTRATOR.md#attach-files-and-preview-images), visual post editor, polls, accepted answers, [filtered forum search](SEARCH.md) and optional topic and YouTube cards |
-| Members | [Avatars and signatures](PROFILE.md), private messaging, online member lists, forum and topic alerts, download subscriptions, [optional email digests](NOTIFICATIONS.md), [profile updates](STATUSES.md), [ranks and badges](ACHIEVEMENTS.md) |
+| Members | [Member profiles, avatars and signatures](PROFILE.md), private messaging, online member lists, forum and topic alerts, download subscriptions, [optional email digests](NOTIFICATIONS.md), [profile updates](STATUSES.md), [ranks and badges](ACHIEVEMENTS.md) |
 | [Chat](CHAT.md) | Member, group and staff rooms, optional direct chats, unread counts, replies, reactions, history search, pins, reports, mutes and retention controls |
 | [Add-ons](ADDONS.md) | Install trusted native packages, choose audiences and display order, configure options and manage versions and dependencies |
 | Publishing | Pages, a [custom homepage](#choose-a-homepage), menus, [member blogs and searchable writer directory](BLOGS.md), [clubs](CLUBS.md), events with venue links and [free courses](COURSES.md) |
@@ -160,7 +160,7 @@ Sign in to the forum with an administrator account and select **Administration**
 
 **Moving from 0.3.18 or earlier?** Start with the [one-time upgrade procedure](UPGRADE.md#first-upgrade-from-older-releases). For subsequent releases, see [Update from GitHub or a ZIP](UPGRADE.md#update-from-github-or-a-zip).
 
-**Back up with the installed release before connecting newer code.** The 0.3.24 release retains schema 20 used by all four engines from 0.3.7 through 0.3.20. It also keeps SQLite schema 20 from 0.3.5 and 0.3.6. It upgrades 0.3.4 from schema 19 to 20. Direct upgrades also support 0.3.2 and 0.3.3 (schema 18), 0.3.1 (schema 17), 0.3.0 (schema 16) and 0.1.0 and 0.2.0 (schema 8). The first connection to an older database runs the migration, even during `php console.php check`. Changing `CX_DB_DRIVER` does not convert an installed database.
+**Back up with the installed release before connecting newer code.** This build uses schema 21. Pause traffic and workers, verify the recovery copy and follow [Upgrade and rollback](UPGRADE.md). SQLite can upgrade on first connection. For an existing server database, run `php console.php upgrade-existing --backup-confirmed` from the fresh release with the existing private data directory. Changing the database driver does not convert a site.
 
 Pause traffic and jobs. For SQLite, run `php console.php backup /private/before.sqlite` with a new private filename. For a server database, use the [native backup and restore tools](UPGRADE.md#server-database-snapshot). Save external media, configuration, keys and the matching code separately. Rehearse a restore. With `CX_DATA` set to the intended installation, run `php console.php chat-setup` from the new release to prepare chat storage, then `php console.php build` and `php console.php check`. Skip the fresh installer and core import during upgrades. See [Upgrade and rollback](UPGRADE.md) for the full sequence and recovery checks.
 
@@ -175,7 +175,7 @@ Start with one empty installation, a trusted UTF-8 MySQL or MariaDB backup and m
 | Simple Machines Forum 2.x | Experimental core import, categories, subscriptions, calendar drafts and supported post attachments |
 | MyBB 1.8 | Experimental core import, subscriptions, reputation, non-private calendar drafts and supported post attachments |
 | phpBB 3.x | Experimental core import, bookmarks, board subscriptions, global announcements and supported post attachments. Bot accounts are excluded. |
-| XenForo 2.x | Experimental core import, node hierarchy and secondary groups. Supported post attachments from standard storage layouts. |
+| XenForo 2.x | Experimental core import, nodes, secondary groups, forum watches and saved topics. Supported post attachments from standard storage layouts. |
 
 The experimental adapters cover members, groups, boards, topics, posts, moderation flags and topic subscriptions. They exclude private messages, plug-ins and custom permissions. All ordinary imports leave accounts without usable passwords and never grant staff privileges.
 
@@ -183,7 +183,7 @@ The experimental adapters cover members, groups, boards, topics, posts, moderati
 
 **Invision add-ons cannot run on CommunityEx.** The importer does not convert plugin code. Recreate the required behavior independently with the [native add-on API](ADDONS.md#build-a-package). Where a feature has its own data, plan a separate migration and verify its permissions before enabling it.
 
-**Optional sign-in migration** for phpBB, SMF, MyBB and XenForo is a separate [operator procedure](PASSWORD-IMPORT.md). It needs the original backup and a list of reviewed source IDs. Compatible modern hashes are encrypted for up to seven days. The first successful sign-in upgrades the password to Argon2id. Standard MyBB 1.8 credentials, unsupported formats, old short passwords and privileged accounts need verified recovery.
+**Optional sign-in migration** for Invision 4 and 5 SQL backups, phpBB, SMF, MyBB and XenForo is a separate [operator procedure](PASSWORD-IMPORT.md). It needs the original backup and a list of reviewed source IDs. Compatible modern hashes are encrypted for up to seven days. The first successful sign-in upgrades the password to Argon2id. Standard MyBB 1.8 credentials, unsupported formats, old short passwords and privileged accounts need verified recovery.
 
 ### Preview and apply
 
@@ -293,7 +293,11 @@ A private migration rehearsal used an Invision Community 5.1.1 backup. Other sou
 
 The 0.3.2 suite included synthetic checks for forum search permissions, post validation, sign-in and publishing limits, administrator review queues, guest statistics caching and opt-in email delivery. Notification tests capture messages in memory. Earlier tests covered a schema 16 upgrade, UTC download history, reader-specific topic cards, site controls and local HTTP requests. Stripe Checkout and Stripe Tax tests used simulated provider responses and signed test events. No live charges were made. Provider configuration, real webhook delivery and tax treatment still require operator verification.
 
-### Import checks for 0.3.24
+### Import checks for 0.3.25
+
+Synthetic SQL backups covered Invision 4.7 and 5, phpBB, SMF, MyBB and XenForo. Tests checked the import preview, ownership, supported password transfers, one-time activation and exclusion of credential material from portable snapshots. The Invision 4.7 test used a generated dump. Rehearse on a private copy of your own database before opening registration.
+
+### Prior import rehearsals
 
 Two full Invision 5 rehearsals checked the original submitter IDs for 2,375 downloads, guest permissions, one-time donation labels and calendar rendering. Both preserved 243 events, including nine administrator drafts. The player-enabled run rendered 164 YouTube references as click-to-load controls. The other kept the links. A missing discussion has no local destination. Check external video availability and custom menu entries on your own installation.
 

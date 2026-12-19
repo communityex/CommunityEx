@@ -144,7 +144,7 @@ final class PrivacyErasure {
             $uid=$case['user'];
             $alias='Former member '.bin2hex(random_bytes(8));
             ensure(query("UPDATE users SET name=?,email=NULL,password=NULL,bio='',listed=0,public_stats=0,
-                blocked=1,seen=0,joined=0,reputation=0,version=version+1
+                blocked=1,seen=0,joined=0,last_login=0,reputation=0,version=version+1
                 WHERE id=? AND id>1 AND role='member' AND version=? AND blocked=0",
                 [$alias,$uid,$case['version']])->rowCount()===1,'The account changed. Run a new preview.',409);
             // The account update also revokes the staged login via revoke_import_password.

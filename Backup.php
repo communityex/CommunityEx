@@ -97,7 +97,7 @@ final class Backup {
             $ban=(int)$m['temp_ban'];
             $restricted=(int)$m['restrict_post'];
             yield ['id'=>(int)$m['member_id'],'name'=>$m['name'],'email'=>$m['email'],'joined'=>(int)$m['joined'],
-                'lastActivity'=>(int)$m['last_activity'],'primaryGroup'=>isset($this->groups[$primary])?$primary:null,
+                'lastActivity'=>(int)$m['last_activity'],'lastLogin'=>(int)($m['last_login']??0),'primaryGroup'=>isset($this->groups[$primary])?$primary:null,
                 'secondaryGroups'=>$other,'reputationPoints'=>(int)$m['pp_reputation_points'],
                 'validating'=>(bool)$m['validating'],'banned'=>!isset($this->groups[$primary]) || $ban===-1 || $ban>time() || $restricted===-1 || $restricted>time(),
                 'profile'=>array_intersect_key($m,array_flip(['pp_main_photo','pp_thumb_photo','signature','member_title','member_posts','restrict_post','temp_ban','members_bitoptions','members_bitoptions2','member_group_id','mgroup_others']))];
@@ -307,7 +307,7 @@ final class Backup {
         foreach ($this->s->all('SELECT f.*,m.member_id,t.tid FROM downloads_files f LEFT JOIN core_members m ON m.member_id=f.file_submitter LEFT JOIN forums_topics t ON t.tid=f.file_topicid') as $r)
             yield ['id'=>$r['file_id'],'collection'=>$r['file_cat'],'title'=>$r['file_name']??'(untitled)','content'=>$r['file_desc']??'',
                 'author'=>!empty($r['file_is_anon'])?0:(int)$r['member_id'],'created'=>(int)$r['file_submitted'],'updated'=>(int)($r['file_updated']?:$r['file_submitted']),
-                'version'=>$r['file_version'],'topic'=>(int)$r['tid'],'hits'=>(int)$r['file_downloads'],'hidden'=>$r['file_open']!=='1',
+                'version'=>$r['file_version'],'topic'=>(int)$r['tid'],'hits'=>(int)$r['file_downloads'],'views'=>(int)($r['file_views']??0),'hidden'=>$r['file_open']!=='1',
                 'paid'=>!empty($r['file_cost']) || (float)$r['file_purchasable']>0];
     }
     // Keep exact storage keys, including case, spaces and literal '#' characters.

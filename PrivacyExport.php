@@ -56,7 +56,7 @@ final class PrivacyExport {
         $edits=isServerDb($GLOBALS['db']) || (bool)value("SELECT 1 FROM sqlite_master WHERE type='table' AND name='post_revisions'");
         $ownBody=$edits?' AND NOT EXISTS (SELECT 1 FROM post_revisions e WHERE e.post=p.id AND e.editor<>:uid)':'';
         $queries=[
-            'profile'=>'SELECT id,name,email,joined,seen,bio,listed,public_stats FROM users WHERE id=:uid',
+            'profile'=>'SELECT id,name,email,joined,last_login,seen,bio,listed,public_stats FROM users WHERE id=:uid',
             'profile_identity'=>'SELECT p.signature,p.signature_visible,p.show_signatures,p.legacy_reviewed,p.avatar_override,
                 f.bytes AS uploaded_avatar_bytes FROM profile_identity p LEFT JOIN files f ON f.id=p.avatar_file AND f.avatar=p.member
                 WHERE p.member=:uid',

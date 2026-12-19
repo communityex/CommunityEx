@@ -9,7 +9,7 @@ require_once __DIR__.'/GroupQuotas.php';
 final class OtherForums {
     private const PHPBB=[
         'groups'=>'group_id group_name group_message_limit group_max_recipients',
-        'users'=>'user_id username user_email group_id user_regdate user_type user_lastvisit',
+        'users'=>'user_id username user_email group_id user_regdate user_type user_lastvisit user_sig',
         'user_group'=>'group_id user_id user_pending',
         'forums'=>'forum_id parent_id forum_name forum_desc forum_type forum_status left_id',
         'topics'=>'topic_id forum_id topic_title topic_poster topic_time topic_status topic_type topic_visibility topic_approved topic_views topic_moved_id',
@@ -22,18 +22,21 @@ final class OtherForums {
     ];
     private const XF=[
         'user_group'=>'user_group_id title',
+        'user_profile'=>'user_id signature',
         'user'=>'user_id username email user_group_id secondary_group_ids register_date user_state is_banned last_activity',
         'node'=>'node_id parent_node_id node_type_id title description display_order',
         'thread'=>'thread_id node_id title user_id post_date discussion_open sticky discussion_state view_count discussion_type',
         'post'=>'post_id thread_id user_id username post_date message message_state last_edit_date',
         'attachment'=>'attachment_id data_id content_type content_id unassociated',
         'attachment_data'=>'data_id filename file_size file_hash file_key file_path',
+        'forum_watch'=>'node_id user_id',
+        'bookmark_item'=>'user_id content_type content_id',
         'thread_watch'=>'thread_id user_id'
     ];
     private const SMF=[
         'calendar'=>'id_event start_date end_date start_time end_time timezone title location id_member id_board id_topic',
         'membergroups'=>'id_group group_name max_messages',
-        'members'=>'id_member member_name real_name email_address date_registered last_login id_group additional_groups id_post_group is_activated',
+        'members'=>'id_member member_name real_name email_address date_registered last_login id_group additional_groups id_post_group is_activated signature',
         'ban_items'=>'id_member',
         'categories'=>'id_cat name cat_order',
         'boards'=>'id_board id_cat id_parent name description board_order redirect',
@@ -45,7 +48,7 @@ final class OtherForums {
     private const MYBB=[
         'events'=>'eid uid name description visible private starttime endtime timezone usingtime repeats',
         'usergroups'=>'gid title isbannedgroup maxposts attachquota pmquota maxpmrecipients canpostattachments',
-        'users'=>'uid username email usergroup additionalgroups regdate lastactive reputation',
+        'users'=>'uid username email usergroup additionalgroups regdate lastactive reputation signature',
         'banned'=>'uid',
         'awaitingactivation'=>'uid type',
         'forums'=>'fid pid name description type disporder active open link',
@@ -122,6 +125,17 @@ final class OtherForums {
         };
     }
     private function scan(string $sql): PDOStatement {return $this->db->query($sql);}
+    // A private suggestion only. The normal signature reviewer will strip links
+    // and markup again and still requires the owner to publish it explicitly.
+    private static function draftSignature(string $value): array {
+        $text=trim(mb_substr($value,0,8192));
+        if ($text==='') return [];
+        $text=preg_replace('~<(script|style|iframe|object)\b[^>]*>.*?</\1\s*>~is','',$text)??'';
+        $text=preg_replace('~<br\s*/?>\n?~i',"\n",$text)??'';
+        $text=trim(strip_tags($text));
+        return $text===''?[]:['signature'=>$text];
+    }
+
     /** Convert the source's text syntax, never run a source formatter or fetch media. */
     private static function postText(string $raw,bool $phpbb=false): string {
         $raw=str_replace(["\r\n","\r"],"\n",$raw);
@@ -451,10 +465,10 @@ final class OtherForums {
             case 'members':
                 $q=$smf?
                     "SELECT id_member id,COALESCE(NULLIF(real_name,''),member_name) name,email_address email,date_registered joined,last_login seen,
-                        id_group main,additional_groups extra,id_post_group post_group,0 reputation,
+                        id_group main,additional_groups extra,id_post_group post_group,0 reputation,signature,
                         (COALESCE(is_activated,'0')<>'1' OR id_member IN (SELECT id_member FROM src_ban_items WHERE id_member IS NOT NULL)) blocked
                      FROM src_members":
-                    "SELECT uid id,username name,email,regdate joined,lastactive seen,usergroup main,additionalgroups extra,NULL post_group,reputation,
+                    "SELECT uid id,username name,email,regdate joined,lastactive seen,usergroup main,additionalgroups extra,NULL post_group,reputation,signature,
                         (usergroup='5' OR usergroup IN (SELECT gid FROM src_usergroups WHERE isbannedgroup='1')
                         OR uid IN (SELECT uid FROM src_banned) OR uid IN (SELECT uid FROM src_awaitingactivation WHERE type='r')) blocked
                      FROM src_users";
@@ -474,6 +488,7 @@ final class OtherForums {
                     }
                     // SMF group zero means ordinary members and has no membergroups row.
                     yield ['id'=>$r['id'],'name'=>$r['name'],'email'=>$r['email'],'joined'=>(int)$r['joined'],'lastActivity'=>(int)$r['seen'],
+                        'lastLogin'=>$smf?(int)$r['seen']:0,'profile'=>self::draftSignature($r['signature']??''),
                         'primaryGroup'=>$main>0 && isset($groups[$main])?$main:null,'secondaryGroups'=>array_values($extra),
                         'reputationPoints'=>(int)$r['reputation'],'banned'=>(bool)$r['blocked'] || ($main>0 && !isset($groups[$main]))];
                 }
@@ -559,11 +574,14 @@ final class OtherForums {
             case 'members':
                 $q=$bb?
                     "SELECT u.*,group_concat(g.group_id) secondary FROM transfer_users u LEFT JOIN src_user_group g ON u.user_id=g.user_id AND g.user_pending='0' GROUP BY u.user_id":
-                    "SELECT *,secondary_group_ids secondary FROM src_user";
+                    "SELECT u.*,u.secondary_group_ids secondary,p.signature FROM src_user u LEFT JOIN
+                        (SELECT user_id,MIN(signature) signature FROM src_user_profile GROUP BY user_id HAVING COUNT(*)=1) p
+                        ON p.user_id=u.user_id";
                 foreach ($this->scan($q) as $r) {
                     $blocked=$bb?!in_array($r['user_type'],['0','3'],true):($r['user_state']!=='valid' || !empty($r['is_banned']));
                     yield ['id'=>(int)$r['user_id'],'name'=>$r['username'],'email'=>$bb?$r['user_email']:$r['email'],
                         'joined'=>(int)($bb?$r['user_regdate']:$r['register_date']),'lastActivity'=>(int)($bb?$r['user_lastvisit']:$r['last_activity']),
+                        'profile'=>self::draftSignature(($bb?$r['user_sig']:$r['signature'])??''),
                         'primaryGroup'=>(int)($bb?$r['group_id']:$r['user_group_id'])?:null,
                         'secondaryGroups'=>array_values(array_filter(array_map('intval',explode(',',(string)$r['secondary'])))),'banned'=>$blocked];
                 }
@@ -612,9 +630,21 @@ final class OtherForums {
             case 'boardFollows':
                 if ($bb) yield from $this->scan('SELECT DISTINCT w.user_id member,w.forum_id forum FROM src_forums_watch w
                     JOIN transfer_users u ON u.user_id=w.user_id JOIN src_forums f ON f.forum_id=w.forum_id');
+                else yield from $this->scan("SELECT DISTINCT w.user_id member,w.node_id forum
+                    FROM src_forum_watch w JOIN src_user u ON u.user_id=w.user_id
+                    JOIN src_node n ON n.node_id=w.node_id WHERE n.node_type_id='Forum'");
                 return;
             case 'follows':case 'bookmarks':
-                if (!$bb && $kind==='bookmarks') return;
+                if (!$bb && $kind==='bookmarks') {
+                    // CommunityEx saves topics. Collapse several saved posts in
+                    // one discussion and never carry over private bookmark notes.
+                    yield from $this->scan("SELECT DISTINCT b.user_id member,t.thread_id topic
+                        FROM src_bookmark_item b JOIN src_user u ON u.user_id=b.user_id
+                        JOIN src_post p ON p.post_id=b.content_id JOIN src_thread t ON t.thread_id=p.thread_id
+                        WHERE b.content_type='post' AND p.message_state='visible'
+                        AND t.discussion_state='visible' AND COALESCE(t.discussion_type,'')!='redirect'");
+                    return;
+                }
                 $table=$kind==='bookmarks'?'bookmarks':($bb?'topics_watch':'thread_watch');
                 $q=$bb?"SELECT DISTINCT w.user_id member,w.topic_id topic FROM src_$table w JOIN transfer_users u ON u.user_id=w.user_id JOIN src_topics t ON t.topic_id=w.topic_id WHERE COALESCE(t.topic_moved_id,'0')='0'":
                     "SELECT w.user_id member,w.thread_id topic FROM src_thread_watch w JOIN src_user u ON u.user_id=w.user_id JOIN src_thread t ON w.thread_id=t.thread_id WHERE COALESCE(t.discussion_type,'')!='redirect'";
@@ -631,7 +661,7 @@ final class OtherForums {
         $version=match($this->family){'phpbb'=>3,'mybb'=>1,default=>2};
         $m=['format'=>1,'source'=>$this->family,'version'=>$version,'inputSha256'=>$digest,'prefix'=>$this->prefix,'files'=>[]];
         $kinds=['groups','members','forums','topics','posts','follows','bookmarks','media'];
-        if (in_array($this->family,['smf','mybb','phpbb'],true)) $kinds[]='boardFollows';
+        $kinds[]='boardFollows';
         if (in_array($this->family,['smf','mybb'],true)) $kinds[]='history';
         foreach ($kinds as $kind)
             $m['files'][$kind]=snapshotFile($dest,$kind,$this->records($kind));

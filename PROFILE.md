@@ -1,4 +1,8 @@
-# Avatars and signatures
+# Member profiles, avatars and signatures
+
+Open a name in the member directory or a discussion to see the member’s accessible profile. The profile shows the join date and recorded last sign-in when statistics are visible. Members see their own exact time. Administrators see the exact time and email with their ordinary forum login. Other eligible visitors see only the sign-in date, subject to the site’s presence settings. Missing sign-in dates stay unknown.
+
+The activity list separates topics, replies and other contributions. It checks the reader’s forum, blog, gallery and download permissions before counting and paging. Selecting a reply goes to that post. Private messages, browsing and file download histories do not appear here. Profile visibility does not change access to individual posts.
 
 CommunityEx 0.3.5 adds profile controls in **Account settings**. Schema 20 creates a
 profile settings table on upgrade. Existing members keep their current directory

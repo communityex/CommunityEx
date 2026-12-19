@@ -169,7 +169,28 @@ SQL,16],
             "\nINSERT INTO xf_user_authenticate (user_id,scheme_class,data) VALUES (2,'XF:Core','unsupported-marker');");
         rejects(fn()=>PasswordSource::read('xenforo',$file)->current(),'duplicate IDs');
         rejects(fn()=>PasswordSource::read('xenforo',$file,null,[3=>true])->current(),'duplicate IDs');
-        rejects(fn()=>PasswordSource::read('unsupported',$file)->current(),'Choose phpbb');
+        // Only the first source account is eligible. Includes late status
+        // tables so a grant cannot be issued before the entire dump is read.
+        $rows=[];
+        foreach (range(10,20) as $id) {
+            $group=$id===11?4:($id===19?20:3);
+            $ban=(int)($id===12);
+            $lock=(int)($id===13);
+            $mfa=$id===14?'active':'[]';
+            $fail=$id===15?'recent':'{}';
+            $salt=$id===20?'legacy':'';
+            $rows[]="($id,'user$id@example.test',$group,$ban,$lock,'$mfa','$fail','$salt','$bcrypt')";
+        }
+        file_put_contents($file,'INSERT INTO core_members (member_id,email,member_group_id,temp_ban,restrict_post,'.
+            'mfa_details,failed_logins,members_pass_salt,members_pass_hash) VALUES '.implode(',',$rows).";\n".
+            "INSERT INTO core_validating (member_id) VALUES (16);\n".
+            "INSERT INTO core_login_links (token_member) VALUES (17);\n".
+            "INSERT INTO core_admin_permission_rows (row_id_type,row_id) VALUES ('member',18);\n".
+            "INSERT INTO core_moderators (type,id) VALUES ('g',20);");
+        $accounts=iterator_to_array(PasswordSource::read('invision',$file));
+        check(count($accounts)===11 && array_keys(array_filter($accounts,fn($r)=>$r['hash']!==null))===[10],
+            'Invision staff, pending, external, restricted, legacy, MFA and locked logins require recovery');
+        rejects(fn()=>PasswordSource::read('unsupported',$file)->current(),'Choose invision');
         rejects(fn()=>PasswordSource::read('mybb',$file,'../')->current(),'prefix');
         rejects(fn()=>PasswordSource::read('mybb',$file)->current(),'No source accounts');
     } finally {

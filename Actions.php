@@ -18,9 +18,15 @@ function field(string $k,int $max=100,bool $required=true): string {
     return trim($v);
 }
 require_once __DIR__.'/Flood.php';
-function sessionFor(?array $u): void {
+function sessionFor(?array $u,bool $signIn=false): void {
     if ($u) forgetOnlineGuest();
-    session_regenerate_id(true);
+    ensure(session_regenerate_id(true),'Unable to renew your session. Sign in again.',503);
+    // A session rotation, admin unlock or unfinished MFA challenge is not a login.
+    if ($u && $signIn) {
+        $now=time();
+        query('UPDATE users SET last_login=? WHERE id=? AND version=? AND blocked=0 AND last_login<?',
+            [$now,$u['id'],$u['version'],$now]);
+    }
     $_SESSION=['csrf'=>bin2hex(random_bytes(32)),'touched'=>time(),'started'=>time()];
     if ($u) $_SESSION+=['uid'=>$u['id'],'version'=>$u['version']];
 }
@@ -69,7 +75,7 @@ function completeCommunityLogin(array $user,string $next): string {
         return '?p=second';
     }
     ensure(!Assurance::restricted(),'Sign-in details were not accepted.',403);
-    sessionFor($user);
+    sessionFor($user,true);
     return $next;
 }
 // PHP sends one scalar file for older clients and parallel arrays for a

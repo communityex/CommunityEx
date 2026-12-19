@@ -16,7 +16,7 @@ final class FriendlyUrls {
         'courses'=>['courses','course'],'lessons'=>[null,'lesson'],
         'gallery'=>['gallery',null], 'album'=>[null,'album'], 'photo'=>[null,'photo']
     ];
-    private const PAGED=['board','topic','members','downloads','events','activity','search','saved','following','following-downloads','inbox','alerts','gallery','album','clubs','club','club-topic','blogs','blog','courses'];
+    private const PAGED=['board','topic','members','member','downloads','events','activity','search','saved','following','following-downloads','inbox','alerts','gallery','album','clubs','club','club-topic','blogs','blog','courses'];
     private static string $base='/';
     private static bool $enabled=false;
     private static bool $nested=false;

@@ -1,0 +1,138 @@
+<?php
+declare(strict_types=1);
+// Independent CLI entry point. Exercise the renderers without starting a server.
+if (PHP_SAPI!=='cli' || realpath($_SERVER['SCRIPT_FILENAME'])!==__FILE__) exit;
+require __DIR__.'/tests.php';
+foreach (['AdminSession','Actions','Views','Appearance','Themes','Content','Events','Gallery','Editor',
+    'Accounts','Blogs','Feedback','Achievements','Privacy','Statuses','Moderation','SiteControls',
+    'DownloadFollows','Addons','FriendlyUrls','GroupLimits','Commerce'] as $unit) require_once __DIR__.'/'.$unit.'.php';
+
+function param(string $key,string $fallback=''): string {return $_GET[$key]??$fallback;}
+function member(): int {global $me;ensure($me,'Login required',403);return $me['id'];}
+function capturedPage(callable $render): string {
+    $level=ob_get_level();
+    ob_start();
+    try {$render();return ob_get_contents();}
+    finally {while (ob_get_level()>$level) ob_end_clean();}
+}
+function asVisitor(int $viewer=0,bool $unlock=false): string {
+    global $me,$admin,$staff,$scope,$boards,$page,$offset,$route;
+    $_SESSION['admin_grant']=null;
+    $me=$viewer?one('SELECT * FROM users WHERE id=?',[$viewer]):null;
+    if ($unlock) $_SESSION['admin_grant']=['id'=>$viewer,'version'=>$me['version'],'at'=>time()];
+    $admin=AdminSession::resolve($me);
+    $staff=$admin || ($me['role']??'')==='moderator';
+    $boards=accessible($me);
+    $scope=implode(',',array_keys($boards))?:'0';
+    $page=1;$offset=0;$route='member';
+    $_GET=['p'=>'member','id'=>'2'];
+    return capturedPage(fn()=>peoplePage('member',2));
+}
+$dir=sys_get_temp_dir().'/cx-activity-'.bin2hex(random_bytes(10));
+ensure(mkdir($dir,0700),'Unable to create scratch directory.');
+putenv('CX_DATA='.$dir);
+putenv('CX_DB_DRIVER=sqlite');
+putenv('CX_LOCAL_ONLY=1');
+set_error_handler(static function(int $n,string $message,string $file,int $line):bool {
+    if (error_reporting() & $n) throw new ErrorException($message,0,$n,$file,$line);
+    return false;
+});
+try {
+    session_save_path($dir);
+    session_start();
+    $_SESSION['csrf']=bin2hex(random_bytes(32));
+    $_SERVER['REQUEST_METHOD']='GET';
+    $db=connect(true,$dir.'/activity.sqlite');
+    $date=1693311135;$login=$date+733;
+    foreach (['admin','member','moderator','member'] as $k=>$role) {
+        add('users',['name'=>'Tester '.($k+1),'email'=>'member'.$k.'@example.test','joined'=>1515200000,
+            'role'=>$role,'listed'=>1,'public_stats'=>1,'last_login'=>$login,'bio'=>'Example <bio>']);
+    }
+    $open=add('boards',['name'=>'Public','access'=>'public']);
+    $secret=add('boards',['name'=>'Staff','access'=>'admin']);
+    $stamp=['created'=>$date,'updated'=>$date];
+    foreach (['Public item','Concealed','Archived','Restricted'] as $index=>$title) {
+        $topic=add('topics',$stamp+['title'=>$title,'board'=>$index===3?$secret:$open,'hidden'=>(int)($index===1),'archived'=>(int)($index===2)]);
+        add('posts',['topic'=>$topic,'author'=>2,'body'=>$title.' text','created'=>$date]);
+    }
+    add('posts',['topic'=>1,'author'=>2,'body'=>'Exact reply','created'=>$date+2]);
+    add('posts',['topic'=>1,'author'=>2,'body'=>'Suppressed reply','created'=>$date+4,'hidden'=>1]);
+    $collection=add('collections',['name'=>'Catalog','access'=>'public']);
+    foreach ([0,1] as $hidden) add('downloads',$stamp+['collection'=>$collection,'author'=>2,'description'=>'A package',
+        'title'=>$hidden?'Concealed file':'Visible file','hits'=>12,'views'=>54,'hidden'=>$hidden]);
+    configure('blogs_access','public');
+    $cat=add('blog_categories',['name'=>'News','access'=>'public']);
+    foreach (['draft','published'] as $state) add('blog_entries',$stamp+['category'=>$cat,'author'=>2,
+        'title'=>'A '.$state.' entry','body'=>'Story','state'=>$state]);
+    $guest=asVisitor();
+    foreach (['Example &lt;bio&gt;',gmdate('Y-m-d',$date),'Exact reply','Public item','Visible file','A published entry','?p=jump&amp;id=5'] as $part)
+        check(str_contains($guest,$part),'Visible profile '.$part);
+    foreach (['@example.test',gmdate('H:i:s',$login),'Suppressed reply','Concealed','Archived','Restricted','A draft entry','<bio>'] as $part)
+        check(!str_contains($guest,$part),'Profile excludes '.$part);
+    check(memberTimeline(2)['totals']===['all'=>4,'topics'=>1,'replies'=>1,'other'=>2],'Reader scoped counts');
+    foreach (['replies'=>1,'topics'=>1,'other'=>2] as $filter=>$expected) {
+        $_GET['filter']=$filter;
+        check(count(memberTimeline(2)['cards'])===$expected,'Filtered activity '.$filter);
+    }
+    foreach ([1,2,3,4] as $uid) {
+        $html=asVisitor($uid);
+        check(str_contains($html,'member1@example.test')===($uid===1),'Email visible only to the administrator '.$uid);
+        if ($uid===1) check(!$admin && !isset($_SESSION['admin_grant']) && !str_contains($html,'Manage account')
+            && !str_contains($html,'Restricted'),'Email does not grant administrative access');
+        check(str_contains($html,gmdate('H:i:s',$login))===in_array($uid,[1,2],true),'Sign-in precision for viewer '.$uid);
+    }
+    $adminPage=asVisitor(1,true);
+    check(str_contains($adminPage,'member1@example.test') && str_contains($adminPage,gmdate('H:i:s',$login)),'Unlocked administrator');
+    query('UPDATE users SET public_stats=0 WHERE id=2');
+    $limited=asVisitor();
+    check(!str_contains($limited,'Last login') && !str_contains($limited,'Exact reply'),'Hidden stats');
+    query('UPDATE users SET public_stats=1,listed=0 WHERE id=2');
+    rejects(fn()=>asVisitor(),'Profile unavailable');
+    check(str_contains(asVisitor(2),'Edit profile'),'Unlisted owner can edit');
+    query('UPDATE users SET listed=1 WHERE id=2');
+    asVisitor();
+    $_GET=['p'=>'downloads','id'=>'1'];
+    $route='downloads';
+    $html=capturedPage(fn()=>catalogPage(1));
+    check(str_contains($html,'55 views') && str_contains($html,'12 downloads'),'Distinct totals');
+    $_SERVER['REQUEST_METHOD']='HEAD';
+    capturedPage(fn()=>catalogPage(1));
+    $_SERVER['REQUEST_METHOD']='GET';
+    $_GET['filter']='reviews';
+    capturedPage(fn()=>catalogPage(1));
+    rejects(fn()=>catalogPage(2),'Download not found');
+    check(array_column(rows('SELECT views FROM downloads ORDER BY id'),'views')===[55,54],'No secondary, HEAD or hidden views');
+    for ($i=0;$i<PAGE;$i++) add('posts',['topic'=>1,'body'=>'Later '.$i,'author'=>2,'created'=>$date+10+$i]);
+    asVisitor();
+    $page=2;
+    $next=memberTimeline(2);
+    check($next['pages']===2 && count($next['cards'])===4,'Stable activity pagination');
+    $album=add('gallery_albums',$stamp+['title'=>'Member photos','access'=>'members']);
+    foreach (['published','pending'] as $state) {
+        query("INSERT INTO gallery_images(album,author,caption,state,created,updated,width,height,mime,bytes,photo,thumb)
+            VALUES(?,2,?,?,1,1,1,1,'image/png',1,X'01',X'02')",[$album,'Example '.$state.' photo',$state]);
+        add('status_updates',$stamp+['profile'=>2,'author'=>2,'body'=>'Example '.$state.' update','state'=>$state]);
+    }
+    $guest=asVisitor();
+    check(!str_contains($guest,'Member photos') && !str_contains($guest,'Example published update'),'Member-only activity hidden from guests');
+    asVisitor(4);
+    $_GET['filter']='other';
+    $items=memberTimeline(2);
+    $snippets=implode(' ',array_column($items['cards'],'sample_text'));
+    check(str_contains($snippets,'Example published photo') && str_contains($snippets,'Example published update')
+        && !str_contains($snippets,'pending'),'Gallery and member updates honor publication state');
+    configure('status_enabled','0');
+    query('UPDATE gallery_albums SET archived=1');
+    check(memberTimeline(2)['totals']['other']===2,'Disabled updates and archived photos disappear from totals');
+    $account=one('SELECT * FROM users WHERE id=2');
+    sessionFor($account);
+    check(value('SELECT last_login FROM users WHERE id=2')===$login,'Session refresh preserves time');
+    sessionFor($account,true);
+    check(value('SELECT last_login FROM users WHERE id=2')>=time()-2,'Successful sign-in updates time');
+    echo "$checks profile and download checks passed.\n";
+} finally {
+    if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
+    $db=null;
+    restore_error_handler();
+    clearTestDir($dir);
+}

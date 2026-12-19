@@ -149,7 +149,7 @@ function downloadAudienceLabel(array $categories,array $rules,int $id): string {
     return $rank===1?'Members':'Everyone';
 }
 function downloadEditKey(array $row,array $categories,array $rules): string {
-    unset($row['hits']); // Normal downloads must not invalidate an open editor.
+    unset($row['hits'],$row['views']); // Visits and transfers must not invalidate an open editor.
     if (!isset($row['collection']) && isset($row['id'])) $row['_import']=setting('imported_catalog_'.$row['id']);
     if (isset($row['collection'])) {
         $row['_approval']=setting('download_review_'.$row['id']);
@@ -377,7 +377,7 @@ function downloadAdminPage(int $id): void {
             'listed'=>' AND d.hidden=0 AND d.paid=0','pending'=>' AND d.hidden=2 AND d.paid=0','hidden'=>' AND d.hidden=1 AND d.paid=0',
             'paid'=>' AND d.paid=1','unlinked'=>' AND '.$packages.'=0',default=>''
         };
-        $columns='d.id,d.collection,d.title,d.hidden,d.paid,d.hits,d.version,d.updated,'.$packages.' total';
+        $columns='d.id,d.collection,d.title,d.hidden,d.paid,d.hits,d.views,d.version,d.updated,'.$packages.' total';
         $order='d.updated DESC,d.id DESC';
     }
     echo '<button class="primary">'.cxHtml('Filter').'</button><a class="btn soft" href="?p=admin-downloads'.($category?'&amp;filter=categories':'').'">'.cxHtml('Clear').'</a></form>';
@@ -393,7 +393,7 @@ function downloadAdminPage(int $id): void {
         $audience=downloadAudienceLabel($categories,$rules,$cat);
         $status=$category?$audience:($row['paid']?'Paid · restricted':match($row['hidden']) {2=>'Awaiting approval',1=>'Hidden',default=>$audience});
         $title=$category?$labels[$cat]:$row['title'];
-        $meta=$category?cxText('{count} listings',['count'=>number_format($row['total'])]):$labels[$cat].' · '.cxText('{count} packages',['count'=>number_format($row['total'])]).' · '.cxText('{count} downloads',['count'=>number_format($row['hits'])]);
+        $meta=$category?cxText('{count} listings',['count'=>number_format($row['total'])]):$labels[$cat].' · '.cxText('{count} packages',['count'=>number_format($row['total'])]).' · '.number_format($row['views']).' '.cxText((int)$row['views']===1?'view':'views').' · '.cxText('{count} downloads',['count'=>number_format($row['hits'])]);
         echo '<a class="line row" href="'.$url.'"><div class="grow"><b>'.esc($title).'</b> '.esc($row['version']??'').' <span class="badge">'.cxHtml($status).'</span><div class="muted">'.esc($meta).'</div></div><span class="more">'.cxHtml('Edit').'</span></a>';
     }
     echo '</div>';

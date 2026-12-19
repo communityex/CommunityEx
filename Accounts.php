@@ -107,7 +107,7 @@ function registerMember(string $email,#[SensitiveParameter] string $password,?ca
     });
     unset($_SESSION['social_signup']);
     if ($method==='direct') {
-        sessionFor(one('SELECT * FROM users WHERE id=?',[$id]));
+        sessionFor(one('SELECT * FROM users WHERE id=?',[$id]),true);
         return '';
     }
     if ($code) {
@@ -141,7 +141,7 @@ function confirmSignup(): string {
         return $id;
     });
     ensure($id,cxText('Code not accepted. Go back to try again.'),403);
-    sessionFor(one('SELECT * FROM users WHERE id=?',[$id]));
+    sessionFor(one('SELECT * FROM users WHERE id=?',[$id]),true);
     return '';
 }
 function secondLogin(): string {
@@ -154,7 +154,7 @@ function secondLogin(): string {
         ensure($row && verifySecondFactor((int)$row['id'],$code),cxText('Code not accepted. Go back to try again.'),403);
         return $row;
     });
-    sessionFor($user);
+    sessionFor($user,true);
     $_SESSION['verified_mfa']=$user['id'];
     return $task['next'];
 }

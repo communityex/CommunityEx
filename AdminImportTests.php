@@ -25,7 +25,7 @@ function adminImportLargeSample(string $path): void {
     } finally {fclose($file);}
 }
 
-function adminOwnerRightsTests(string $dir): void {
+function adminOwnerRightsTests(string $dir,bool $web): void {
     global $db,$admin;
     $root=$dir.'/owner-rights';
     ensure(mkdir($root.'/import-inbox',0700,true),'Cannot create owner test fixture.');
@@ -147,6 +147,7 @@ SQL;
     // Supply new local test passwords only after checking the imported accounts.
     $topic=$local('topics',103);
     query('UPDATE users SET password=? WHERE id IN (?,?)',[$hash,$local('members',31),$local('members',42)]);
+    if (!$web) return;
     withServer($root,static function(string $base) use($secret,$open,$topic,$forum):void {
         $login=static function(string $address) use($base,$secret,$topic):TestClient {
             $client=new TestClient($base);
@@ -232,7 +233,7 @@ function adminCollisionTests(string $dir,array $examples): void {
     }
 }
 
-function adminImportTests(string $dir): void {
+function adminImportTests(string $dir,bool $web=true): void {
     global $admin,$db;
     $old=[getenv('CX_DATA'),$admin??null,$_SESSION??null,$_POST,$_SERVER['REQUEST_METHOD']??null];
     $examples=[
@@ -458,7 +459,7 @@ SQL
             verifyDatabase();
             $db=null;
         }
-        adminOwnerRightsTests($dir);
+        adminOwnerRightsTests($dir,$web);
         adminCollisionTests($dir,$examples);
         $sample="<p>\n\t<strong>Start</strong><br>\n\tCafé&nbsp;雪<br>\n\t<br>\n\tNext\n</p>\n\n<p>\n\tEnd\n</p>";
         check(importedDownloadText($sample)==="**Start**\nCafé 雪\n\nNext\n\nEnd",'formatting follows HTML instead of source indentation');

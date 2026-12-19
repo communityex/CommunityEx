@@ -3,6 +3,17 @@ declare(strict_types=1);
 
 // Translation order follows UiLanguage::NAMES, excluding the English source key.
 return [
+    'Last login'=>['Letzte Anmeldung','Último inicio de sesión','Dernière connexion','Ultimo accesso','Laatste aanmelding','Último início de sessão','Ostatnie logowanie','Son giriş','最終ログイン','Último login'],
+    'Not recorded'=>['Nicht erfasst','Sin registrar','Non enregistré','Non registrato','Niet geregistreerd','Sem registo','Brak danych','Kayıt yok','記録なし','Sem registro'],
+    'Recent activity'=>['Letzte Aktivitäten','Actividad reciente','Activité récente','Attività recente','Recente activiteit','Atividade recente','Ostatnia aktywność','Son etkinlikler','最近のアクティビティ','Atividade recente'],
+    'Other activity'=>['Weitere Aktivitäten','Otra actividad','Autres activités','Altre attività','Andere activiteit','Outra atividade','Inna aktywność','Diğer etkinlikler','その他のアクティビティ','Outras atividades'],
+    'Topic'=>['Thema','Tema','Sujet','Discussione','Onderwerp','Tópico','Temat','Konu','トピック','Tópico'],
+    'Reply'=>['Antwort','Respuesta','Réponse','Risposta','Reactie','Resposta','Odpowiedź','Yanıt','返信','Resposta'],
+    'Blog entry'=>['Blogbeitrag','Entrada de blog','Billet de blog','Articolo del blog','Blogbericht','Artigo do blogue','Wpis na blogu','Blog yazısı','ブログ記事','Post do blog'],
+    'Photo'=>['Foto','Foto','Photo','Foto','Foto','Fotografia','Zdjęcie','Fotoğraf','写真','Foto'],
+    'Status update'=>['Statusmeldung','Actualización de estado','Mise à jour du statut','Aggiornamento di stato','Statusupdate','Atualização de estado','Aktualizacja statusu','Durum güncellemesi','ステータス更新','Atualização de status'],
+    'No visible activity yet.'=>['Noch keine sichtbaren Aktivitäten.','Aún no hay actividad visible.','Aucune activité visible pour le moment.','Ancora nessuna attività visibile.','Nog geen zichtbare activiteit.','Ainda não há atividade visível.','Brak widocznej aktywności.','Henüz görünür etkinlik yok.','表示できるアクティビティはまだありません。','Ainda não há atividades visíveis.'],
+    'view'=>['Aufruf','vista','vue','visualizzazione','weergave','visualização','wyświetlenie','görüntüleme','回の閲覧','visualização'],
     'Menu'=>['Menü','Menú','Menu','Menu','Menu','Menu','Menu','Menü','メニュー','Menu'],
     'Cancel upload'=>['Upload abbrechen','Cancelar subida','Annuler l’envoi','Annulla caricamento','Upload annuleren','Cancelar carregamento','Anuluj przesyłanie','Yüklemeyi iptal et','アップロードを中止','Cancelar envio'],
     'Retry upload'=>['Erneut hochladen','Volver a subir','Réessayer l’envoi','Riprova a caricare','Opnieuw uploaden','Tentar carregar de novo','Prześlij ponownie','Yeniden yükle','再アップロード','Tentar enviar novamente'],

@@ -62,7 +62,7 @@ function topDownloadItems(array $collections,string $period,int $today): array {
     }
     $catalog=implode(',',$browse)?:'0';
     $external=ExternalPackages::countSql();
-    $items=rows("SELECT d.id,d.title,d.version,$hits AS hits,
+    $items=rows("SELECT d.id,d.title,d.version,d.views,$hits AS hits,
         CASE WHEN d.collection IN ($catalog) THEN 1 ELSE 0 END AS listing_only,
         CASE WHEN d.collection IN ($catalog) THEN NULL ELSE (SELECT f.id FROM files f JOIN media m ON m.file=f.id WHERE f.download=d.id AND m.root='screenshots'
             AND $available AND f.bytes BETWEEN 1 AND 12582912 ORDER BY f.id LIMIT 1) END AS preview

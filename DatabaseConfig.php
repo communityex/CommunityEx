@@ -113,11 +113,47 @@ final class DatabaseConfig {
         return hash_equals($private['site'],(string)value('SELECT site FROM cx_install WHERE id=1'));
     }
 
-    public static function open(string $root): PDO {
+    // The upgrade CLI runs with a verified backup and paused writers. Only it
+    // may apply DDL to an existing server database. MySQL commits each ALTER,
+    // so validate any column already present before resuming a partial upgrade.
+    private static function migrate20(PDO $db,string $site): void {
+        $pg=isPgsql($db);
+        $schema=$pg?"'public'":'DATABASE()';
+        $check=$db->prepare("SELECT data_type,is_nullable,column_default FROM information_schema.columns
+            WHERE table_schema=$schema AND table_name=? AND column_name=?");
+        if ($pg) $db->beginTransaction();
+        try {
+            foreach (['users'=>'last_login','downloads'=>'views'] as $table=>$column) {
+                $check->execute([$table,$column]);
+                $field=$check->fetch(PDO::FETCH_NUM);
+                $check->closeCursor();
+                if (!$field) {
+                    $db->exec("ALTER TABLE $table ADD COLUMN $column BIGINT NOT NULL DEFAULT 0");
+                } else {
+                    ensure(strtolower($field[0])==='bigint' && $field[1]==='NO'
+                        && (string)$field[2]==='0','Unexpected column in the database upgrade.',503);
+                }
+            }
+            $change=$db->prepare('UPDATE cx_install SET schema_version=21 WHERE id=1 AND site=? AND schema_version=20');
+            $change->execute([$site]);
+            ensure($change->rowCount()===1,'Database upgrade conflict.',503);
+            if ($pg) $db->commit();
+        } catch (Throwable $e) {
+            if ($pg && $db->inTransaction()) $db->rollBack();
+            throw $e;
+        }
+    }
+
+    public static function open(string $root,bool $upgrade=false): PDO {
         $c=self::read($root);
         try {
             $db=self::server($c);
             $row=$db->query('SELECT site,schema_version FROM cx_install WHERE id=1')->fetch();
+            ensure($row && hash_equals($c['site'],$row['site']),'Check the selected database and application version.',503);
+            if ($upgrade && PHP_SAPI==='cli' && (int)$row['schema_version']===20) {
+                self::migrate20($db,$c['site']);
+                $row=$db->query('SELECT site,schema_version FROM cx_install WHERE id=1')->fetch();
+            }
             ensure($row && hash_equals($c['site'],$row['site']) && (int)$row['schema_version']===DATABASE_SCHEMA_VERSION,
                 'Check the selected database and application version.',503);
             return $db;

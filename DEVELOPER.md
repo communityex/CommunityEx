@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.24 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.25 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 When changing [interface translations](LANGUAGES.md), keep catalog columns aligned with `UiLanguage::NAMES` and preserve interpolation tokens. Run `php tests.php` to check each picker choice, regional matching, translated editor labels and the unchanged member content. The regional identifier `pt-BR` must survive both the cookie and the HTML language attribute.
 
@@ -88,7 +88,7 @@ Read the [chat guide](CHAT.md), then follow [ChatViews.php](ChatViews.php) and [
 
 Run changes through the normal POST gate and `chatChange()` inside `atomic()`. The client acknowledges the last displayed message using a separate form. Keep the read cursor monotonic and verify the message belongs to that room. Background poll, read and typing traffic must not extend the authenticated session. A direct chat uses the inbox's conversation allowance when opened for the first time and its message allowance on each send.
 
-[ChatSchema.php](ChatSchema.php) provisions storage during a fresh installation or via `php console.php chat-setup` on an upgraded site. Run it outside a MySQL write transaction. Core schema 20 does not imply that chat storage exists. Check `chatInstalled()` before using optional tables. Apply retention on reads, exports and cleanup. Include changes in the [erasure review](PRIVACY-ERASURE.md) and test preservation holds.
+[ChatSchema.php](ChatSchema.php) provisions storage during a fresh installation or via `php console.php chat-setup` on an upgraded site. Run it outside a MySQL write transaction. Core schema 21 does not imply that chat storage exists. Check `chatInstalled()` before using optional tables. Apply retention on reads, exports and cleanup. Include changes in the [erasure review](PRIVACY-ERASURE.md) and test preservation holds.
 
 ## Add a small feature
 
@@ -237,3 +237,9 @@ See [Seo.php](Seo.php) and [SeoTests.php](SeoTests.php). Keep preview metadata a
 [SocialLogin.php](SocialLogin.php) binds the browser session, flow purpose, current account version and provider to a single-use callback. [ProviderClient.php](ProviderClient.php) uses fixed HTTPS endpoints. The application keys identities to the provider, client ID and subject. Never substitute an email match. Keep network requests outside database transactions. Pending associations use foreign keys and move into the new member account within the activation transaction.
 
 Run `php ProviderClientTests.php` and `php SocialLoginTests.php` against the release sources. Both use offline fixtures. Run the four database checks and the [provider sandbox checklist](SOCIAL-LOGIN.md) before deployment.
+
+## Profile and migration checks
+
+Run `php MemberActivityTests.php` for isolated SQLite tests of profile visibility, administrator identity, filtered activity, pagination, login timestamps and file counters. Run `php tests.php` for the full suite including loopback HTTP sign-in. The password fixtures cover both Invision SQL versions and all four other adapters. Only the operator’s separate password pass reads eligible credentials. Keep new adapters out of that pass until their source identity and account restrictions are verified.
+
+Schema 21 adds two counters with zero defaults. Keep the SQLite transition in `Database.php`, both server DDL files and the operator-only server upgrade in `DatabaseConfig.php` aligned. Ordinary web requests must never run server DDL.

@@ -1,6 +1,6 @@
 # Migrating a self-hosted forum to CommunityEx
 
-For the CommunityEx 0.3.24 release, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in your selected database. SQLite is the installer default. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
+For the CommunityEx 0.3.25 release, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in your selected database. SQLite is the installer default. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
 
 **Check quotas before opening the forum.** SQL import previews list recognized group limits and rules needing review. Compare units, time windows and memberships in [Group limits](GROUP-LIMITS.md#import-group-quotas). For a previous import, [regenerate the snapshot and preview only the quotas](GROUP-LIMITS.md#existing-imports).
 
@@ -181,12 +181,14 @@ php console.php other xenforo /private/xf.sql /private/snapshot xf_
 
 All four map members, groups, nested forums, topics, posts, moderation flags and topic subscriptions. Boards start administrator-only. Missing visibility flags keep topics and posts hidden. Check `skipped` in `manifest.json`. Snapshots exclude private messages, passwords, custom permission rules and plug-ins. A [separate password import](PASSWORD-IMPORT.md) can accept compatible hashes for approved members from the original SQL or gzip file within seven days. The coverage below applies to both the admin and CLI importers. Tests use synthetic fixtures, so compare actual totals, permissions and sample files before release.
 
+All four adapters retain supported signature text as a private draft. Members review and save it in their own profile. Simple Machines can supply the last sign-in time. A last visit or last activity timestamp alone does not establish a successful login. Supported XenForo post bookmarks become saved topics. Several saved posts in one topic collapse to a single record. Bookmark notes, deleted posts and redirect targets are excluded.
+
 | Source | Additional coverage | What to check |
 |---|---|---|
 | Simple Machines Forum 2.x | Categories, opening-message subjects, additional groups, board subscriptions and approved post attachments | Category IDs in the snapshot start above the largest board ID. Group zero has no separate membership. Use an uploads folder containing files named `<id_attach>_<file_hash>.dat` on SMF 2.1 or `<id_attach>_<file_hash>` on older versions with a 40-character hexadecimal hash. For multiple storage folders, preserve each numbered folder under the uploads root. The snapshot retains the source folder number. Older filename formats are skipped. |
 | MyBB 1.8 | Additional groups, reputation, forum subscriptions and approved post attachments | Use the original uploads tree so relative `attachname` paths resolve. Private drafts and moved-thread stubs are omitted. Unapproved and soft-deleted content stays hidden. |
 | phpBB 3.x | Bookmarks, subscriptions, global announcements and non-orphaned post attachments. Bot accounts are skipped. | Point the uploads root at the folder containing the physical filenames. Verify guest attribution and the read-only global announcements forum. |
-| XenForo 2.x | Node hierarchy and secondary groups | Review non-forum nodes converted to categories. Use a private copy of the standard attachment tree, including numeric subfolders. Check custom paths manually. |
+| XenForo 2.x | Node hierarchy, secondary groups, forum watches and saved topics | Review non-forum nodes converted to categories. Use a private copy of the standard attachment tree, including numeric subfolders. Check custom paths manually. |
 
 For SMF and MyBB, check unactivated accounts, custom groups and bans. Account-specific ban records can keep a member blocked after the source ban has expired.
 
@@ -389,7 +391,7 @@ Plug-ins, dynamic CMS applications, existing payment arrangements, subscription 
 
 ### Activate imported accounts
 
-For new migrations from phpBB, SMF, MyBB or XenForo, review [optional password migration](PASSWORD-IMPORT.md) before choosing activation. All other imported members need a new password. Imported account activation is separate from new registrations. Keep email activation off during a rehearsal with real member addresses unless you intend to send mail.
+For new migrations from Invision 4 or 5 SQL backups, phpBB, SMF, MyBB or XenForo, review [optional password migration](PASSWORD-IMPORT.md) before choosing activation. All other imported members need a new password. Imported account activation is separate from new registrations. Keep email activation off during a rehearsal with real member addresses unless you intend to send mail.
 
 **Manual activation** works without email delivery. Run `php console.php accounts` privately to find **local** user IDs. Verify identity, contact details, restrictions and group access first.
 

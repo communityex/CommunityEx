@@ -7,9 +7,14 @@ require_once __DIR__.'/PasswordSource.php';
 final class PasswordImport {
     private static function local(string $file): string {
         $path=realpath($file);
-        ensure($path && is_file($path) && !is_link($file) && is_readable($path)
+        ensure($path && is_file($path) && !is_link($file)
             && !str_starts_with(strtolower($path),strtolower(__DIR__.DIRECTORY_SEPARATOR.'public'.DIRECTORY_SEPARATOR)),
             'Use a readable private local file outside the web root.');
+        // Windows ACL probes can disagree with the process token. Validate
+        // access by opening the resolved regular file in read-only mode.
+        $handle=@fopen($path,'rb');
+        ensure($handle!==false,'Cannot open the private import file for reading.');
+        fclose($handle);
         return $path;
     }
 
@@ -33,9 +38,18 @@ final class PasswordImport {
         ensure(PHP_SAPI==='cli' && !defined('HOSTED_PATH') && Assurance::validProfile() && !Assurance::restricted(),
             'Imported passwords require an unrestricted self-hosted operator console.');
         ensure(setting('registration','closed')==='closed','Close registration before staging imported logins.');
-        ensure(in_array($family,['phpbb','xenforo','mybb','smf'],true),'Unsupported password import family.');
-        $source=one('SELECT p.digest,p.prefix,i.completed FROM import_password_sources p
-            JOIN imports i ON i.source=p.source WHERE p.source=?',[$family]);
+        if (in_array($family,['invision4','invision5'],true)) {
+            $source=one("SELECT completed FROM imports WHERE source='mysql-backup' AND version=?",[(int)substr($family,-1)]);
+            $digest=setting('mysql_import_digest');
+            $prefix=setting('mysql_import_prefix','!');
+            ensure($source && preg_match('/^[a-f0-9]{64}$/D',$digest) && preg_match('/^[A-Za-z0-9_]{0,64}$/D',$prefix),
+                'Import a matching Invision SQL backup with backup identity first.');
+            $source+=['digest'=>$digest,'prefix'=>$prefix];
+        } else {
+            ensure(in_array($family,['phpbb','xenforo','mybb','smf'],true),'Unsupported password import family.');
+            $source=one('SELECT p.digest,p.prefix,i.completed FROM import_password_sources p
+                JOIN imports i ON i.source=p.source WHERE p.source=?',[$family]);
+        }
         ensure($source,'Import a matching forum snapshot with backup identity first.');
         ensure($source['completed']<=time() && $source['completed']+604800>time(),'The seven-day migration window is closed.');
         return $source;
@@ -47,7 +61,7 @@ final class PasswordImport {
         $file=self::local($file);
         $counts=$candidates=[];
         try {
-            $records=PasswordSource::read($family,$file,$source['prefix'],$approved);
+            $records=PasswordSource::read(str_starts_with($family,'invision')?'invision':$family,$file,$source['prefix'],$approved);
             foreach ($records as $id=>$record) {
                 $address=strtolower(trim($record['email']));
                 $counts[$address]=1+($counts[$address]??0);

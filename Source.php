@@ -16,7 +16,7 @@ final class Source {
         'cms_pages'=>'page_id page_name page_title page_seo_name page_full_path page_type page_content page_folder_id page_has_error',
         'cms_page_widget_areas'=>'area_page_id area_widgets',
         'core_groups'=>'g_id g_name g_title g_view_board g_use_search g_access_cp g_hide_from_list g_post_new_topics g_reply_own_topics g_reply_other_topics g_ppd_limit g_ppd_unit g_use_pm g_pm_perday g_pm_flood_mins g_attach_max g_attach_per_post idm_restrictions idm_wait_period idm_throttling',
-        'core_members'=>'member_id name email joined member_group_id mgroup_others last_activity last_visit member_last_post temp_ban members_bitoptions members_bitoptions2 member_posts pp_reputation_points pp_main_photo pp_thumb_photo pp_photo_type signature member_title restrict_post',
+        'core_members'=>'member_id name email joined member_group_id mgroup_others last_activity last_visit last_login member_last_post temp_ban members_bitoptions members_bitoptions2 member_posts pp_reputation_points pp_main_photo pp_thumb_photo pp_photo_type signature member_title restrict_post',
         'core_validating'=>'member_id new_reg',
         'core_pfields_content'=>'member_id',
         'core_pfields_data'=>'pf_id pf_type pf_member_hide pf_admin_only pf_topic_hide pf_group_id pf_contains_pii',
@@ -47,7 +47,7 @@ final class Source {
         'core_polls'=>'pid tid choices start_date votes poll_question poll_only',
         'forums_polls'=>'pid tid choices start_date votes poll_question poll_only',
         'downloads_categories'=>'cid cparent cposition cname cdesc cclub_id copen',
-        'downloads_files'=>'file_id file_name file_desc file_cat file_submitter file_submitted file_updated file_version file_open file_downloads file_topicid file_pinned file_cost file_is_anon file_purchasable',
+        'downloads_files'=>'file_id file_name file_desc file_cat file_submitter file_submitted file_updated file_version file_open file_downloads file_views file_topicid file_pinned file_cost file_is_anon file_purchasable',
         'downloads_files_records'=>'record_id record_file_id record_type record_location record_realname record_size record_backup record_hidden',
         'core_clubs'=>'id name type created about owner',
         'core_clubs_members'=>'club_id member_id status joined'

@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/LoginIdentity.php';
+require_once __DIR__.'/MemberActivity.php';
 
 function boardChoices(): array {
     global $boards,$staff;
@@ -352,38 +353,56 @@ function peoplePage(string $route,int $id): void {
         notificationMailControls();
         echo '</div>';
     } elseif ($route==='member') {
-        $u=one('SELECT * FROM users WHERE id=?',[$id]);
-        if ($u && !visibleProfile($id) && importedPortraitVisible($id)) {
-            // Deliberately separate from a claimed member's profile. This
-            // projection cannot display private fields, links or account tools.
-            echo '<section class="card pad stack"><header class="row profile-photo">'.avatar($u['name'],$id).'<h1>'.esc($u['name']).'</h1></header>';
-            echo '<h2>'.cxHtml('Recent topics').'</h2>';
-            foreach (rows("SELECT t.id,t.title,MAX(p.created) recent FROM posts p JOIN topics t ON t.id=p.topic
-                WHERE p.author=? AND p.hidden=0 AND t.hidden=0 AND t.archived=0 AND t.board IN ($scope)
-                GROUP BY t.id,t.title ORDER BY recent DESC,t.id DESC LIMIT 12",[$id]) as $item)
-                echo '<a class="line row" href="?p=topic&amp;id='.$item['id'].'"><b class="grow">'.esc($item['title']).'</b><small>'.ago($item['recent']).'</small></a>';
-            echo '</section>';
+        // The current forum session identifies administrators. Allow email on
+        // readable profiles without granting control-panel or moderation rights.
+        $showEmail=$admin || ($me && class_exists(AdminSession::class) && AdminSession::eligible());
+        $u=one('SELECT id,name,role,bio,listed,blocked,public_stats,joined,last_login,
+            CASE WHEN password IS NULL THEN 0 ELSE 1 END can_message'.($showEmail?',email':'').' FROM users WHERE id=?',[$id]);
+        $own=$me && $me['id']===$id;
+        $listed=$u && $u['listed'] && !$u['blocked'];
+        $portrait=$u && !$listed && !$own && !$admin && importedPortraitVisible($id);
+        ensure($u && ($admin || $own || $listed || $portrait),'Profile unavailable.',404);
+        if ($portrait) {
+            // Unclaimed authors get only a public portrait and readable forum work.
+            echo '<div class="stack member-page"><header class="card pad row profile-photo">'.avatar($u['name'],$id).
+                '<h1>'.esc($u['name']).'</h1></header>';
+            memberFeed($id,memberTimeline($id,true));
+            echo '</div>';
             return;
         }
-        ensure($u && ($admin || ($me['id']??0)===$id || ($u['listed'] && !$u['blocked'])),'Profile unavailable.',404);
-        $count=value("SELECT COUNT(*) FROM posts p JOIN topics t ON t.id=p.topic WHERE p.author=? AND p.hidden=0 AND t.hidden=0 AND t.board IN ($scope)",[$id]);
-        echo '<section class="card pad narrow"><div class="row">'.avatar($u['name'],$id).'<h1>'.esc($u['name']).'</h1></div>';
-        echo '<p class="muted">'.(cxLocale()==='en'?esc(ucfirst($u['role'])):cxHtml($u['role'])).(privacyShowStats($id)?' · '.cxHtml('Joined').' '.siteDate(cxLocale()==='en'?'F Y':'m/Y',$u['joined']).' · '.number_format($count).' '.cxHtml('posts'):'').'</p><p class="body">'.esc($u['bio']).'</p>';
-        if ($u['listed'] && !$u['blocked'])
-            echo addonRender('member.top',['profile'=>array_intersect_key($u,array_flip(['id','name','role','bio']))]);
-        if ($u['listed'] && !$u['blocked'])
-            echo addonRender('profile.actions',['profile'=>array_intersect_key($u,array_flip(['id','name','role']))]);
-        if ($u['listed'] && !$u['blocked'] && profileSignatureEnabled()) {
+        $stats=$own || $admin || ($listed && $u['public_stats']);
+        $feed=$stats?memberTimeline($id):null;
+        $role=cxLocale()==='en'?esc(ucfirst($u['role'])):cxHtml($u['role']);
+        echo '<div class="stack member-page"><header class="card member-hero"><div class="member-intro">'.
+            avatar($u['name'],$id).'<div class="grow"><span class="badge">'.$role.'</span><h1 dir="auto">'.esc($u['name']).'</h1></div><div class="tools">';
+        if ($own) echo '<a class="btn primary" href="?p=settings">'.cxHtml('Edit profile').'</a>';
+        elseif ($me && $listed && $u['can_message']) echo '<a class="btn primary" href="?p=compose&amp;id='.$id.'">'.icon('mail',16).cxHtml('Send message').'</a>';
+        if ($admin) echo '<a class="btn soft" href="?p=admin-members&amp;id='.$id.'">'.cxHtml('Manage account').'</a>';
+        if ($listed) echo addonRender('profile.actions',['profile'=>array_intersect_key($u,array_flip(['id','name','role']))]);
+        echo '</div></div>';
+        if ($stats) {
+            $exact=$own || $showEmail;
+            memberFacts($u,$exact,$exact || onlinePolicy()!=='off',$showEmail);
+        } elseif ($showEmail) {
+            echo '<dl class="member-facts">'.memberEmail($u).'</dl>';
+        }
+        echo '</header><div class="member-columns"><aside class="stack">';
+        ob_start();
+        if ($u['bio']!=='') echo '<div><h2>'.cxHtml('About me').'</h2><p class="body" dir="auto">'.esc($u['bio']).'</p></div>';
+        if ($listed) echo addonRender('member.top',['profile'=>array_intersect_key($u,array_flip(['id','name','role','bio']))]);
+        if ($listed && profileSignatureEnabled()) {
             $identity=profileIdentity($id);
             if ($identity['signature_visible']) echo profileSignatureHtml($identity['signature']);
         }
-        if ($me && $id===$me['id']) echo privateSignatureImage($id).'<a class="btn soft" href="?p=settings">'.cxHtml('Edit profile').'</a>';
-        elseif ($me && $u['listed'] && $u['password'] && !$u['blocked']) echo '<a class="btn primary" href="?p=compose&amp;id='.$id.'">'.cxHtml('Send message').'</a>';
-        achievementProfile($id);
-        if ($admin) echo ' <a class="btn soft" href="?p=admin-members&amp;id='.$id.'">'.cxHtml('Manage account').'</a>';
-        else profileModerationControls($u);
-        echo '</section>';
+        if ($own) echo privateSignatureImage($id);
+        if ($stats) achievementProfile($id);
+        if (!$admin) profileModerationControls($u);
+        $details=ob_get_clean();
+        if ($details!=='') echo '<section class="card pad stack member-about">'.$details.'</section>';
         statusProfile($id);
+        echo '</aside>';
+        if ($feed) memberFeed($id,$feed);
+        echo '</div></div>';
     } else {
         $q=param('q');
         $filter=param('filter');

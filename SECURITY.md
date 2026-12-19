@@ -1,6 +1,6 @@
 # Security and deployment
 
-CommunityEx 0.3.24 is a self-hosted release using schema 20. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
+CommunityEx 0.3.25 is a self-hosted release using schema 21. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
 
 ## Deployment boundaries
 
@@ -200,7 +200,7 @@ Treat the optional [Commerce history](COMMERCE-IMPORT.md) and its backups as pri
 
 ## Operational checks
 
-1. Before upgrading, take a recovery copy with the installed version. The 0.3.24 release retains core schema 20. A first connection can upgrade an older SQLite schema. Run `php console.php chat-setup` in the rehearsal environment before rebuilding assets. Follow the [upgrade guide](UPGRADE.md).
+1. Take a recovery copy with the installed version. The 0.3.25 release upgrades to core schema 21. A first connection can upgrade an older SQLite schema. For server databases, use the confirmed upgrade command. Follow the [upgrade guide](UPGRADE.md).
 2. For SQLite, back up to a new protected file with `php console.php backup PATH`. For server databases, use the engine’s native backup tools and preserve the matching private configuration. Preserve linked libraries, native upload folders, path configuration, authenticator and audit keys, and applicable private operational keys separately. Test an isolated restore.
 3. Run `php console.php check` and compare source totals. Run `php tests.php` in an isolated checkout. Check denied access through search, direct links, private messages, profiles, files and notifications using separate roles.
 4. Measure a representative workload on the intended host. SQLite serializes writers. Keep the original system available for rollback until cutover is accepted.
@@ -220,3 +220,7 @@ A verified release executes PHP and can migrate the site database. Keep the appl
 ## File migration and external links
 
 Use dedicated read-only sources and a private, offline staging folder. Verify the SFTP host fingerprint separately. Require trusted TLS certificates for FTPS. Plain FTP exposes the login and file contents. Keep profiles, keys and [media reports](MEDIA-IMPORT.md) outside web and source directories. Never use reusable secrets in [outbound download links](ADMINISTRATOR.md#external-downloads). Anyone following a link can retain it.
+
+### Member profile access
+
+The administrator account’s ordinary forum session can read email on otherwise accessible profiles. Administration and privileged actions still require a separate unlock. A locked panel does not conceal these email addresses from someone using the administrator’s forum session. Sign out before leaving a shared device.

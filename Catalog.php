@@ -78,6 +78,13 @@ function downloadBylines(array $items,bool $detail=false): array {
     return $out;
 }
 
+function downloadTotals(array $item): string {
+    $views=(int)$item['views'];
+    $hits=(int)$item['hits'];
+    return '<span class="download-counts">'.number_format($views).' '.cxHtml($views===1?'view':'views').
+        ' · '.number_format($hits).' '.cxHtml($hits===1?'download':'downloads').'</span>';
+}
+
 function catalogPage(int $id): void {
     global $me,$admin,$offset,$boards;
     $collections=collectionsFor($me);
@@ -90,6 +97,13 @@ function catalogPage(int $id): void {
             LEFT JOIN download_changes c ON c.download=d.id
             WHERE d.id=? AND collection IN ($scope)",[$me['id']??null,$id]);
         ensure($d && ($admin || (!$d['hidden'] && !$d['paid'])),'Download not found.',404);
+        // Count a visible listing page, independently of package transfers.
+        // Feedback paging, category searches, HEAD and staff previews do not count.
+        if (!$d['hidden'] && !$d['paid'] && ($_SERVER['REQUEST_METHOD']??'')==='GET'
+            && !isset($_GET['filter']) && (int)($GLOBALS['page']??1)===1) {
+            $changed=query('UPDATE downloads SET views=views+1 WHERE id=? AND hidden=0 AND paid=0 AND views<9223372036854775807',[$id]);
+            if ($changed->rowCount()) $d['views']++;
+        }
         $tools='<a class="btn soft" href="?p=downloads&amp;category='.$d['collection'].'">'.cxHtml('Back to category').'</a>';
         if ($me && !$d['hidden'] && !$d['paid']) {
             $following=$d['seen']!==null;
@@ -102,7 +116,7 @@ function catalogPage(int $id): void {
         if (!$d['hidden'] && !$d['paid']) echo addonRender('download.top',['download'=>
             array_intersect_key($d,array_flip(['id','title','collection','author','updated','hits']))]);
         $byline=downloadBylines([$d],true)[$id]??'';
-        echo '<article class="card pad"><div class="muted">'.($byline!==''?$byline.' · ':'').cxHtml('Updated').' '.ago($d['updated']).' · '.number_format($d['hits']).' '.cxHtml('downloads').'</div>';
+        echo '<article class="card pad"><div class="muted">'.($byline!==''?$byline.' · ':'').cxHtml('Updated').' '.ago($d['updated']).' · '.downloadTotals($d).'</div>';
         if ($d['hidden'] || $d['paid']) echo '<p class="notice">'.cxHtml('Restricted listing. Review access before publishing.').'</p>';
         if (!$d['hidden'] && !$d['paid']) {
             $stats=one("SELECT COUNT(*) total,COUNT(CASE WHEN kind='review' THEN 1 END) reviews,
@@ -136,7 +150,7 @@ function catalogPage(int $id): void {
     echo '<form class="row filters"><input type="hidden" name="p" value="downloads"><select aria-label="'.cxHtml('Category').'" name="category">'.options([0=>cxText('All categories')]+array_column($collections,'name','id'),$cat).'</select><input type="search" placeholder="'.cxHtml('Find a download').'" aria-label="'.cxHtml('Find a download').'" name="q" value="'.esc($q).'"><button class="primary">'.cxHtml('Filter').'</button></form>';
     $pages=pageCount(value("SELECT COUNT(*) FROM downloads WHERE $cond",$params));
     pagination($pages,'Top');
-    $list=rows("SELECT id,title,collection,version,updated,hits,hidden,paid FROM downloads WHERE $cond ORDER BY updated DESC,id DESC LIMIT ".(PAGE+1)." OFFSET $offset",$params);
+    $list=rows("SELECT id,title,collection,version,updated,hits,views,hidden,paid FROM downloads WHERE $cond ORDER BY updated DESC,id DESC LIMIT ".(PAGE+1)." OFFSET $offset",$params);
     $ratings=[];
     $visible=array_column(array_filter($list,static fn($d)=>!$d['hidden'] && !$d['paid']),'id');
     if ($visible) {
@@ -152,7 +166,7 @@ function catalogPage(int $id): void {
         if (isset($ratings[$d['id']])) echo ' <span class="badge">★ '.number_format((float)$ratings[$d['id']],1).'/5</span>';
         if ($d['hidden'] || $d['paid']) echo '<span class="badge">'.cxHtml('Restricted').'</span>';
         $byline=$bylines[$d['id']]??'';
-        echo '<div class="muted">'.($byline!==''?$byline.' · ':'').esc($collections[$d['collection']]['name']).' · '.number_format($d['hits']).' '.cxHtml('downloads').'</div></div><span class="muted">'.ago($d['updated']).'</span></a>';
+        echo '<div class="muted">'.($byline!==''?$byline.' · ':'').esc($collections[$d['collection']]['name']).' · '.downloadTotals($d).'</div></div><span class="muted">'.ago($d['updated']).'</span></a>';
     }
     echo '</div>';pagination($pages);
 }

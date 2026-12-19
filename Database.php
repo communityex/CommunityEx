@@ -9,10 +9,10 @@ require_once __DIR__.'/Assurance.php';
 
 require_once __DIR__.'/DatabaseConfig.php';
 
-const VERSION = '0.3.24';
+const VERSION = '0.3.25';
 const ICONS = ['chat','announce','help','code','rocket','layers','coffee','globe','heart','tool','book'];
 const PAGE = 20;
-const DATABASE_SCHEMA_VERSION = 20;
+const DATABASE_SCHEMA_VERSION = 21;
 
 class Problem extends RuntimeException {}
 
@@ -32,10 +32,10 @@ function databaseSchemaVersion(PDO $connection): int {
     ensure($version>=1 && $version<=DATABASE_SCHEMA_VERSION,'Unsupported schema version.',503);
     return $version;
 }
-function connect(bool $new = false, ?string $path = null, bool $importPoll = false): PDO {
+function connect(bool $new = false, ?string $path = null, bool $importPoll = false, bool $upgradeServer = false): PDO {
     if (!$new && $path===null && DatabaseConfig::driver()!=='sqlite') {
         ensure(DatabaseConfig::installed(dataDir()),'Run the installer first.',503);
-        return DatabaseConfig::open(dataDir());
+        return DatabaseConfig::open(dataDir(),$upgradeServer);
     }
     $file = $path ?? dataDir().'/community.sqlite';
     if ($new) {
@@ -101,6 +101,10 @@ function connect(bool $new = false, ?string $path = null, bool $importPoll = fal
                     ensure(is_string($sql) && trim($sql)!=='','Missing membership schema.',503);
                     $db->exec($sql);
                 }
+            }
+            if ($version<21) {
+                $db->exec('ALTER TABLE users ADD COLUMN last_login INTEGER NOT NULL DEFAULT 0');
+                $db->exec('ALTER TABLE downloads ADD COLUMN views INTEGER NOT NULL DEFAULT 0');
             }
             if ($version<DATABASE_SCHEMA_VERSION) $db->exec('PRAGMA user_version='.DATABASE_SCHEMA_VERSION);
             $db->exec('COMMIT');

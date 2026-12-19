@@ -276,6 +276,7 @@ final class Migrator {
         }
         return add('users',[
             'name'=>$name,'email'=>$mail,'joined'=>stamp($r['joined']??0),'seen'=>isset($r['lastActivity'])?stamp($r['lastActivity']):0,
+            'last_login'=>!empty($r['lastLogin'])?max(0,stamp($r['lastLogin'])):0,
             'blocked'=>(int)(!empty($r['banned'])||!empty($r['validating'])||!empty($r['spammer'])),
             'listed'=>0,'reputation'=>(int)($r['reputationPoints']??0),'bio'=>plain($r['bio']??'')
         ]);
@@ -373,7 +374,8 @@ final class Migrator {
                 $local=add('downloads',['collection'=>$this->mapped('collections',$r['collection']),'title'=>$r['title'],
                     'description'=>importedDownloadText($r['content']),'author'=>$this->mapped('members',$r['author']??null,true),
                     'topic'=>$this->mapped('topics',$r['topic']??null,true),'created'=>stamp($r['created']),'updated'=>stamp($r['updated']),
-                    'version'=>$r['version']??null,'hits'=>(int)($r['hits']??0),'hidden'=>(int)!empty($r['hidden']),'paid'=>(int)!empty($r['paid'])]);
+                    'version'=>$r['version']??null,'hits'=>max(0,(int)($r['hits']??0)),'views'=>max(0,(int)($r['views']??0)),
+                    'hidden'=>(int)!empty($r['hidden']),'paid'=>(int)!empty($r['paid'])]);
                 break;
             case 'media':
                 $key=$r['kind'];

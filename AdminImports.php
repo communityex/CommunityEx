@@ -724,7 +724,7 @@ function adminImportsPage(): void {
     <p><code>php console.php other smf forum.sql.gz snapshot</code></p>
     <p>Replace <code>smf</code> with <code>mybb</code>, <code>xenforo</code> or <code>phpbb</code> as needed.</p>
     <h3>Optional password migration</h3>
-    <p>For eligible members of these four platforms, the server operator can preview a second pass with the original backup and a private list of reviewed source IDs.</p>
+    <p>For eligible members, the server operator can preview a second pass with the original SQL backup and a private list of reviewed source IDs. Choose <code>invision4</code>, <code>invision5</code>, <code>phpbb</code>, <code>smf</code>, <code>mybb</code> or <code>xenforo</code>.</p>
     <p><code>php console.php import-passwords smf forum.sql.gz approved.txt</code></p>
     <p>Only compatible modern hashes qualify during the first seven days. See <code>PASSWORD-IMPORT.md</code> for supported formats and verified activation options.</p>
     <h3>Invision Community</h3>
