@@ -15,6 +15,7 @@
 !/schema.sql
 !/Accounts.sql
 !/Activation.sql
+!/PasswordImport.sql
 !/Content.sql
 !/Events.sql
 !/Gallery.sql

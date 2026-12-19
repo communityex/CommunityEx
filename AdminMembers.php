@@ -200,6 +200,8 @@ function memberAdminDetail(int $id,int $actor,string $filter,string $suffix): vo
     if ($u['ban_until']) echo '<p class="notice">'.cxHtml('Timed ban ends').' <time datetime="'.gmdate('c',$u['ban_until']).'">'.
         esc(siteDate('j M Y, H:i:s T',$u['ban_until'])).'</time>. '.cxHtml('A new sign-in will be required.').'</p>';
     if (!usableLoginAddress($u['email'])) echo '<p class="notice">'.cxHtml('A server operator must verify the missing login email before this account can sign in.').'</p>';
+    elseif (!$u['has_password'] && getenv('CX_PASSWORD_IMPORT_KEY') && !defined('HOSTED_PATH') && !Assurance::restricted())
+        echo '<p class="notice">This member needs verified activation unless an approved password migration is available.</p>';
     elseif (!$u['has_password']) echo '<p class="notice">'.cxHtml('This account still needs a password before it can sign in.').'</p>';
     echo '</section><section class="card pad"><h2>'.cxHtml('Group memberships').'</h2>'.
         '<p class="muted">'.cxHtml('Groups can grant access to private forums and pages. Check the audience before changing a membership.').'</p>';

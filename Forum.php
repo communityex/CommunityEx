@@ -186,6 +186,8 @@ try {
     checkClientNetwork();
     UiLanguage::start($secure,substr($_SERVER['SCRIPT_NAME'],0,-strlen('index.php')));
     expireTimedBans();
+    if (value('SELECT 1 FROM import_credentials WHERE expires<=? LIMIT 1',[time()]))
+        query('DELETE FROM import_credentials WHERE expires<=?',[time()]);
     if ($requestPath==='' && ($_GET['p']??'')==='stripe-webhook') StripeCheckout::webhook($secure);
     $friendly=setting('friendly_urls','0')==='1';
     FriendlyUrls::dispatch($requestPath,$friendly);

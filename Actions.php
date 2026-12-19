@@ -25,17 +25,29 @@ function authenticate(string $action): string {
     $password=secretField('password');
     if ($action==='register') return registerMember($email,$password);
     throttle('login-email:'.$email,12,600);
-    $user=one('SELECT * FROM users WHERE email=?',[$email]);
-    $hash=$user['password']??null;
-    if (!$hash) password_hash('unavailable', PASSWORD_ARGON2ID);
-    ensure($hash && password_verify($password,$hash) && !$user['blocked'],'Sign-in details were not accepted.',403);
-    if (password_needs_rehash($hash,PASSWORD_ARGON2ID)) {
-        // Rehashing doesn't change the minimum length for an existing account.
-        query('UPDATE users SET password=? WHERE id=? AND version=?',[password_hash($password,PASSWORD_ARGON2ID),$user['id'],$user['version']]);
-    }
     $reply=isset($_POST['reply'])?(int)field('reply',16):0;
     $page=isset($_POST['page'])?max(1,min(1000000,(int)field('page',7))):1;
     $next=$reply>0?'?p=topic&id='.$reply.'&page='.$page.'#reply':(isset($_POST['new'])?'?p=new&id='.(int)field('new',16):'');
+    $user=one('SELECT * FROM users WHERE email=?',[$email]);
+    $hash=$user['password']??null;
+    if (!$hash) {
+        $activated=null;
+        if ($user && getenv('CX_PASSWORD_IMPORT_KEY')) {
+            require_once __DIR__.'/PasswordBridge.php';
+            $activated=PasswordBridge::exchange($user,$password);
+        }
+        if (!$activated) {
+            password_hash('unavailable', PASSWORD_ARGON2ID);
+            throw new Problem('Sign-in details were not accepted.',403);
+        }
+        $user=$activated;
+    } else {
+        ensure(password_verify($password,$hash) && !$user['blocked'],'Sign-in details were not accepted.',403);
+    }
+    if ($hash && password_needs_rehash($hash,PASSWORD_ARGON2ID)) {
+        // Rehashing doesn't change the minimum length for an existing account.
+        query('UPDATE users SET password=? WHERE id=? AND version=?',[password_hash($password,PASSWORD_ARGON2ID),$user['id'],$user['version']]);
+    }
     if (value('SELECT 1 FROM two_step WHERE user=?',[$user['id']])) {
         sessionFor(null);
         $_SESSION['second']=['uid'=>$user['id'],'version'=>$user['version'],'expires'=>time()+300,'next'=>$next];

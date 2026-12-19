@@ -14,13 +14,15 @@ The operation refuses an owner, administrator, moderator, blocked account, unver
 
 Run `php console.php privacy-erase CASE_ID` using the request number. Review the account and case numbers, versions, credential counts and retained records. The preview leaves account and case data untouched. On first use it creates a private 32-byte `privacy-confirmation.key` in the data directory. The operating system account running the console needs access to this key.
 
+The `remove.import_credentials` count shows whether the account has a staged login from [optional password migration](PASSWORD-IMPORT.md). A value of 1 means a record is still stored, even if its sign-in window has expired. The report omits the encrypted value. Anonymization works without the migration key. Run a new preview if the staged login is added, replaced, rescheduled or removed after review.
+
 The preview returns a private `confirmation` token that expires after ten minutes. It is bound to the case, account, affected credentials, site directory and preview summary. Keep console output private. Do not copy the token into chat, a permanent environment file, a command argument or a shared log.
 
 ## Apply only after review
 
 Pass the token as `CX_ERASURE_CONFIRM` for one invocation of `php console.php privacy-erase CASE_ID --apply`. Use your host’s private environment injection or a hidden-input prompt. Remove the variable immediately afterward. If the preview expires, a hold changes or relevant data changes, review a fresh preview.
 
-CommunityEx rechecks authorization and the preview under the same database write lock as the changes. It replaces the display name with a random alias, clears the account email, password, biography, reputation and join and activity times, disables public listing and statistics, blocks access and revokes existing sessions. It removes that account's authenticator credentials, recovery codes and linked activation requests. A successful operation records an audit entry and, where configured, a sealed security event. The case stays **In review**.
+CommunityEx rechecks authorization and the preview under the same database write lock as the changes. It replaces the display name with a random alias, clears the account email, password, biography, reputation and join and activity times, disables public listing and statistics, blocks access and revokes existing sessions. It removes that account's staged imported login, authenticator credentials, recovery codes and linked activation requests. A successful operation records an audit entry and, where configured, a sealed security event. The case stays **In review**.
 
 ## Finish the request manually
 
@@ -30,4 +32,4 @@ The displayed counts cover selected records only. Database updates do not secure
 
 ## Tests
 
-Run `php PrivacyErasureTests.php` to check disposable synthetic accounts, stale previews, legal holds, staff protections, transactional rollback, credential removal, preservation of other records and manual closure. The test creates its own temporary database and keys.
+Run `php PrivacyErasureTests.php` to check disposable synthetic accounts, stale previews, legal holds, staff protections, transactional rollback, credential removal, preservation of other records and manual closure. The tests also verify that a change to a staged login invalidates a preview even when its count stays the same. The test creates its own temporary database and keys.

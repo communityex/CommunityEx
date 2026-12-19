@@ -485,6 +485,12 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         registrationTests($dir);
         require_once __DIR__.'/ActivationTests.php';
         activationTests($dir);
+        require_once __DIR__.'/PasswordSourceTests.php';
+        passwordSourceTests($dir);
+        require_once __DIR__.'/PasswordBridgeTests.php';
+        passwordBridgeTests($dir);
+        require_once __DIR__.'/PasswordImportTests.php';
+        passwordImportTests($dir);
         require_once __DIR__.'/PaletteTests.php';
         paletteTests($dir);
         require_once __DIR__.'/ThemeTests.php';

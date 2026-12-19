@@ -16,11 +16,11 @@ Choose **one core import method**. Use the separate [module review and import st
 | phpBB 3.x | `phpbb_` | Experimental core import, bookmarks, global announcements and supported attachments |
 | XenForo 2.x | `xf_` | Experimental core import, node hierarchy and secondary groups |
 
-Each import targets **one empty installation**. There is no incremental merge or live synchronization. All imported forums begin with administrator-only access. Verify each audience, file and account policy before release. Existing passwords and staff roles do not transfer.
+Each import targets **one empty installation**. There is no incremental merge or live synchronization. All imported forums begin with administrator-only access. Verify each audience, file and account policy before release. Standard imports omit passwords and staff roles. See [optional password migration](PASSWORD-IMPORT.md) for an additional operator step.
 
 ## 1. Prepare a private installation
 
-If you are already running CommunityEx, follow the [upgrade procedure](UPGRADE.md) instead. The first connection from 0.3.2 upgrades earlier supported databases, including 0.3.1 at schema 17 and 0.3.0 at schema 16, to schema 18. Even a check opens this connection. Take a backup using the installed release first.
+If you are already running CommunityEx, follow the [upgrade procedure](UPGRADE.md) instead. The first connection from 0.3.4 upgrades earlier supported databases to schema 19. Even a check opens this connection. Take a backup using the installed release first.
 
 Rehearse migrations in an isolated **standard** installation. Keep registration closed and outbound email disabled. The [restricted profile](SECURITY.md#standard-and-restricted-profiles) blocks browser setup and import routes and requires an enrolled second factor at sign-in. Prepare and verify the administrator’s access before selecting that profile.
 
@@ -134,7 +134,7 @@ php console.php other phpbb /private/phpbb.sql /private/snapshot phpbb_
 php console.php other xenforo /private/xf.sql /private/snapshot xf_
 ```
 
-All four map members, groups, nested forums, topics, posts, moderation flags and topic subscriptions. Boards start administrator-only. Missing visibility flags keep topics and posts hidden. Check `skipped` in `manifest.json`. These paths exclude private messages, passwords, custom permission rules and plug-ins. The coverage below applies to both the admin and CLI importers. Tests use synthetic fixtures, so compare actual totals, permissions and sample files before release.
+All four map members, groups, nested forums, topics, posts, moderation flags and topic subscriptions. Boards start administrator-only. Missing visibility flags keep topics and posts hidden. Check `skipped` in `manifest.json`. Snapshots exclude private messages, passwords, custom permission rules and plug-ins. A [separate password import](PASSWORD-IMPORT.md) can accept compatible hashes for approved members from the original SQL or gzip file within seven days. The coverage below applies to both the admin and CLI importers. Tests use synthetic fixtures, so compare actual totals, permissions and sample files before release.
 
 | Source | Additional coverage | What to check |
 |---|---|---|
@@ -319,7 +319,7 @@ Plug-ins, dynamic CMS applications, existing payment arrangements, subscription 
 
 ### Activate imported accounts
 
-Old passwords do not transfer. Imported account activation is separate from new registrations. Keep email activation off during a rehearsal with real member addresses unless you intend to send mail.
+For new migrations from phpBB, SMF, MyBB or XenForo, review [optional password migration](PASSWORD-IMPORT.md) before choosing activation. All other imported members need a new password. Imported account activation is separate from new registrations. Keep email activation off during a rehearsal with real member addresses unless you intend to send mail.
 
 **Manual activation** works without email delivery. Run `php console.php accounts` privately to find **local** user IDs. Verify identity, contact details, restrictions and group access first.
 

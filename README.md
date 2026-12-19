@@ -1,8 +1,8 @@
 # CommunityEx
 
-**Self-hosted PHP forum software · 0.3.3**
+**Self-hosted PHP forum software · 0.3.4**
 
-[Try the public demo](https://communityex.org/) · [Install](#install-communityex) · [Upgrade](UPGRADE.md) · [Import a forum](#import-a-forum) · [Security](SECURITY.md) · [Review and testing](#what-was-reviewed-and-what-worked)
+[Try the public demo](https://communityex.org/) · [Languages](#languages) · [Install](#install-communityex) · [Upgrade](UPGRADE.md) · [Import a forum](#import-a-forum) · [Security](SECURITY.md) · [Review and testing](#what-was-reviewed-and-what-worked)
 
 CommunityEx brings discussions, private messages, events, downloads and publishing together on a site you host. It runs on PHP and SQLite, so you can rehearse a migration on a local PC with a MySQL backup and a copy of your uploads.
 
@@ -24,6 +24,12 @@ The public demo is a shared sandbox with sample content and limited features. Us
 | Store | [Manual orders and optional Stripe Checkout](COMMERCE.md), Stripe Tax and fixed-term memberships with staff fulfillment |
 | Administration | [Seven interface languages](LANGUAGES.md), review queues, themes, [sidebar blocks](BLOCKS.md), [site controls](SITE-CONTROLS.md), member permissions, [group limits](GROUP-LIMITS.md), [publishing limits](PUBLISHING.md) and [moderation](MODERATION.md) |
 
+## Languages
+
+Members and guests can choose **English, German, Spanish, French, Italian, Dutch or Portuguese**. Use the globe in the header to reach the language picker. Each browser remembers its choice for that site.
+
+In **Administration → Configuration → Languages**, choose which languages to offer, set a default and optionally use the browser’s preferred language. Untranslated labels fall back to English. Member posts stay in their original language. See the [language guide](LANGUAGES.md) for coverage and configuration.
+
 ## Install CommunityEx
 
 Use **64-bit PHP 8.5 or later** with current security updates, Argon2id, PDO SQLite with JSON functions and `RETURNING` support, mbstring, DOM, fileinfo, filter, session and zlib. No Composer or Node build is required. MySQL and MariaDB are optional even when importing a MySQL dump.
@@ -33,7 +39,7 @@ Use **64-bit PHP 8.5 or later** with current security updates, Argon2id, PDO SQL
 | cURL | REST capture, CAPTCHA checks, Stripe Checkout, scheduled feed retrieval and HTTP tests |
 | GD with JPEG and PNG | Gallery processing, sample artwork, post image previews and local logo conversion |
 | Zip and XMLReader | ZIP and XML design imports. Zip also enables inspected ZIP attachments |
-| Sodium or OpenSSL | Two-step enrollment |
+| Sodium or OpenSSL | Two-step enrollment and [optional password migration](PASSWORD-IMPORT.md) |
 | PDO MySQL | Reading a separately restored local Invision database |
 
 Extract a release or clone this repository. Open a terminal in the directory containing `console.php`. Run `php -v` and `php -m` to check your PHP installation. Choose one setup method for a **new installation**. Both create one administrator and start with registration closed.
@@ -73,7 +79,7 @@ Keep `CX_DATA` and sessions on private, unsynchronized local storage outside the
 
 ## Upgrade an existing installation
 
-**Back up with the installed release before connecting newer code.** CommunityEx 0.3.3 keeps schema 18 from 0.3.2. You can also upgrade directly from 0.3.1 (schema 17), 0.3.0 (schema 16) or 0.1.0 and 0.2.0 (schema 8). The first connection to an older database runs the migration, even during `php console.php check`.
+**Back up with the installed release before connecting newer code.** CommunityEx 0.3.4 upgrades 0.3.2 and 0.3.3 from schema 18 to 19. You can also upgrade directly from 0.3.1 (schema 17), 0.3.0 (schema 16) or 0.1.0 and 0.2.0 (schema 8). The first connection to an older database runs the migration, even during `php console.php check`.
 
 Pause traffic and jobs. Run `php console.php backup /private/before.sqlite` with a new private filename. Save external media, configuration, keys and the matching code separately. Rehearse a restore, then run `php console.php build` and `php console.php check` from the new release with the intended `CX_DATA`. Skip setup and core import during upgrades. See [Upgrade and rollback](UPGRADE.md) for the full sequence and recovery checks.
 
@@ -90,7 +96,9 @@ Start with one empty installation, a trusted UTF-8 `.sql` or `.sql.gz` backup an
 | phpBB 3.x | Experimental core import, bookmarks, global announcements and supported post attachments |
 | XenForo 2.x | Experimental core import, node hierarchy and secondary groups. Move attachments separately. |
 
-The experimental adapters cover members, groups, boards, topics, posts, moderation flags and topic subscriptions. They exclude private messages, plug-ins and custom permissions. None of the import paths transfers usable source passwords or grants staff privileges.
+The experimental adapters cover members, groups, boards, topics, posts, moderation flags and topic subscriptions. They exclude private messages, plug-ins and custom permissions. All ordinary imports leave accounts without usable passwords and never grant staff privileges.
+
+**Optional sign-in migration** for phpBB, SMF, MyBB and XenForo is a separate [operator procedure](PASSWORD-IMPORT.md). It needs the original backup and a list of reviewed source IDs. Compatible modern hashes are encrypted for up to seven days. The first successful sign-in upgrades the password to Argon2id. Standard MyBB 1.8 credentials, unsupported formats, old short passwords and privileged accounts need verified recovery.
 
 ### Preview and apply
 
@@ -148,7 +156,7 @@ php console.php media --hash
 
 Review **Administration → Migration review** and file status. Imported forums and download categories start administrator-only. Check every parent audience, private message participant, hidden record and paid listing. Compare older posts, formatting, internal links and add-ons with the original. Test direct links as a guest, member, moderator and administrator.
 
-Imported members need a verified recovery process and a new password. Choose manual recovery or explicitly enable [imported account activation](SECURITY.md#identity-and-access) with a configured mail worker. Keep delivery off during rehearsals. Retain the original forum and media until you have tested access and rollback.
+Imported members outside the optional sign-in migration need verified recovery and a new password. Choose manual recovery or explicitly enable [imported account activation](SECURITY.md#identity-and-access) with a configured mail worker. Keep delivery off during rehearsals. Retain the original forum and media until you have tested access and rollback.
 
 ## Operate your site
 

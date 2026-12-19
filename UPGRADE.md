@@ -1,4 +1,4 @@
-# Upgrading CommunityEx to 0.3.3
+# Upgrading CommunityEx to 0.3.4
 
 **Take the recovery snapshot with the currently installed release.** The first database connection from newer code can upgrade the database, even during `check`, `backup` or an import preview. Keep traffic and jobs stopped until a single operator has completed the upgrade.
 
@@ -6,12 +6,12 @@
 
 | Starting point | SQLite `user_version` | Upgrade path |
 | --- | --- | --- |
-| 0.1.0 or 0.2.0 | 8 | Upgrade directly to 0.3.3 using the existing database. |
+| 0.1.0 or 0.2.0 | 8 | Upgrade directly to 0.3.4 using the existing database. |
 | Earlier development database | 1–7 or 9–15 | The migrator recognizes these numbers. Rehearse against a copy and check for divergent development schemas. |
-| 0.3.0 | 16 | Upgrade directly to schema 18 with 0.3.3. Existing manual orders remain manual. |
-| 0.3.1 | 17 | Upgrade directly to schema 18 with 0.3.3. Existing follows stay in place. |
-| 0.3.2 or 0.3.3 | 18 | Refresh the matching code and public assets. No database migration is needed. |
-| Unknown, zero or newer than 18 | Outside this build's range | Stop. Identify the originating release and check the supported range in its `Database.php`. |
+| 0.3.0 | 16 | Upgrade directly to schema 19 with 0.3.4. Existing manual orders remain manual. |
+| 0.3.1 | 17 | Upgrade directly to schema 19 with 0.3.4. Existing follows stay in place. |
+| 0.3.2 or 0.3.3 | 18 | Upgrade directly to schema 19 with 0.3.4. |
+| Unknown, zero or newer than 19 | Outside this build's range | Stop. Identify the originating release and check the supported range in its `Database.php`. |
 
 The schema number is independent of the application version. Schemas 9–10 add the gallery and upload accounting. Schemas 11–12 add clubs, blogs, courses, feedback, commerce, achievements and participation. Schemas 13–16 add privacy cases, profile updates, assurance records and moderation cases respectively. An upgrade creates structures. Transferring optional legacy content is a separate decision.
 
@@ -19,9 +19,11 @@ The schema number is independent of the application version. Schemas 9–10 add 
 
 **Schema 18** adds `notification_mail` for email preferences and verification, and `notification_edits` to track the latest change to each download. Database triggers clear a member's email preferences and verification when their email address, role, blocked state or sign-in version changes. [Email updates](NOTIFICATIONS.md) are off by default. An upgrade does not enroll existing subscribers or schedule a worker.
 
-## Review 0.3.3 defaults
+**Schema 19** adds the original backup identity, optional encrypted credentials and triggers that revoke pending sign-ins on account changes. Existing users and passwords stay as they are. Old imports without a backup fingerprint remain on verified recovery.
 
-The upgrade from 0.3.2 keeps schema 18. Replace all application files and rebuild the public assets together. Include the four language catalogs. Existing forum and topic IDs stay the same.
+## Review 0.3.4 defaults
+
+[Password migration](PASSWORD-IMPORT.md) starts disabled. Replace all application files and rebuild the public assets together. Include the four language catalogs. Existing forum and topic IDs stay the same.
 
 - English is the default [interface language](LANGUAGES.md), with all seven choices available and browser matching off. Enable just one language to hide the picker.
 - [Who’s online](SECURITY.md#online-visibility) initially shows eligible members and an aggregate guest session count. Review the visibility mode, activity window and your privacy notice before reopening.
@@ -69,7 +71,7 @@ php console.php build
 php console.php check
 ~~~
 
-4. Confirm schema 18 and compare users, boards, topics, posts, files, messages and reactions with the baseline. Review storage selections. Run `php console.php media --hash` only after verifying the paths. This scan updates media status and can take considerable time. Resolve unexpected missing files, size differences or hash failures. The local size exception does not carry over to a hosted installation.
+4. Confirm schema 19 and compare users, boards, topics, posts, files, messages and reactions with the baseline. Review storage selections. Run `php console.php media --hash` only after verifying the paths. This scan updates media status and can take considerable time. Resolve unexpected missing files, size differences or hash failures. The local size exception does not carry over to a hosted installation.
 5. Time the rollback procedure below on a separate restored copy. Adjust the maintenance window to the measured times. For production, repeat the freeze, create a **new** recovery set and perform the rehearsed upgrade on the production database. Keep rehearsal changes out of production.
 
 Never run `setup`, `setup-web`, `install`, `demo` or a fresh core `import` as an upgrade. Never force `user_version`, apply individual SQL files or allow mixed releases to access one database.

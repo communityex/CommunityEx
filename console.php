@@ -111,6 +111,8 @@ CommunityEx • PHP forum software
   activation-mail                 Process imported account activation requests
   recover-email ID                Assign CX_VERIFIED_EMAIL to an import missing an address
   password ID                     Reset a verified account using CX_PASSWORD
+  import-passwords FAMILY FILE IDS [--apply]  Preview or stage approved modern logins
+  revoke-import-passwords [--apply]           Count or cancel outstanding login migrations
   accounts                        List account IDs, names and status
   group USER_ID GROUP_ID          Grant an existing user group membership
   revoke USER_ID GROUP_ID         Revoke group membership
@@ -121,6 +123,18 @@ TXT;
     }
     $db=connect();
     switch ($cmd) {
+        case 'import-passwords':
+            require_once __DIR__.'/PasswordImport.php';
+            ensure(count($args)===5 || (count($args)===6 && $args[5]==='--apply'),
+                'Use import-passwords FAMILY FILE IDS [--apply]. See PASSWORD-IMPORT.md.');
+            echo json_encode(PasswordImport::run($args[2],$args[3],$args[4],isset($args[5])),JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
+            break;
+        case 'revoke-import-passwords':
+            require_once __DIR__.'/PasswordImport.php';
+            ensure(in_array(array_slice($args,2),[[],['--apply']],true),'Use revoke-import-passwords [--apply].');
+            $count=PasswordImport::revoke(isset($args[2]));
+            echo $count.(isset($args[2])?' migrations revoked.':' pending migrations. No changes made.').PHP_EOL;
+            break;
         case 'security-check':
             require_once __DIR__.'/Traffic.php';
             require_once __DIR__.'/Privacy.php';

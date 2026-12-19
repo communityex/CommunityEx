@@ -6,10 +6,10 @@ require_once __DIR__.'/Languages.php';
 require_once __DIR__.'/Online.php';
 require_once __DIR__.'/Assurance.php';
 
-const VERSION = '0.3.3';
+const VERSION = '0.3.4';
 const ICONS = ['chat','announce','help','code','rocket','layers','coffee','globe','heart','tool','book'];
 const PAGE = 20;
-const DATABASE_SCHEMA_VERSION = 18;
+const DATABASE_SCHEMA_VERSION = 19;
 
 class Problem extends RuntimeException {}
 
@@ -68,6 +68,11 @@ function connect(bool $new = false, ?string $path = null): PDO {
             if ($version<18) {
                 $sql=file_get_contents(__DIR__.'/NotificationMail.sql');
                 ensure(is_string($sql) && trim($sql)!=='','Missing notification schema.',503);
+                $db->exec($sql);
+            }
+            if ($version<19) {
+                $sql=file_get_contents(__DIR__.'/PasswordImport.sql');
+                ensure(is_string($sql) && trim($sql)!=='','Missing imported login schema.',503);
                 $db->exec($sql);
             }
             if ($version<DATABASE_SCHEMA_VERSION) $db->exec('PRAGMA user_version='.DATABASE_SCHEMA_VERSION);

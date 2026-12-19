@@ -72,6 +72,7 @@ final class PrivacyErasure {
             'operation'=>'Replace account identity, clear contact and profile fields, block sign-in and revoke sessions.',
             'remove'=>[
                 'activation_requests'=>(int)value('SELECT count(*) FROM activation_requests WHERE user=?',[$uid]),
+                'import_credentials'=>(int)value('SELECT count(*) FROM import_credentials WHERE user=?',[$uid]),
                 'authenticators'=>(int)value('SELECT count(*) FROM two_step WHERE user=?',[$uid]),
                 'recovery_codes'=>(int)value('SELECT count(*) FROM recovery_codes WHERE user=?',[$uid])
             ],
@@ -88,6 +89,7 @@ final class PrivacyErasure {
         foreach ([
             'SELECT * FROM users WHERE id=?',
             'SELECT * FROM activation_requests WHERE user=? ORDER BY ticket',
+            'SELECT * FROM import_credentials WHERE user=?',
             'SELECT * FROM two_step WHERE user=?',
             'SELECT * FROM recovery_codes WHERE user=? ORDER BY digest',
             'SELECT id,revision,legal_hold FROM privacy_cases WHERE user=? ORDER BY id'
@@ -129,6 +131,7 @@ final class PrivacyErasure {
                 blocked=1,seen=0,joined=0,reputation=0,version=version+1
                 WHERE id=? AND id>1 AND role='member' AND version=? AND blocked=0",
                 [$alias,$uid,$case['version']])->rowCount()===1,'The account changed. Run a new preview.',409);
+            // The account update also revokes the staged login via revoke_import_password.
             foreach (['activation_requests','recovery_codes','two_step','download_follows'] as $table)
                 query("DELETE FROM $table WHERE user=?",[$uid]);
             ensure(query("UPDATE privacy_cases SET updated=?,revision=revision+1 WHERE id=? AND user=? AND revision=?

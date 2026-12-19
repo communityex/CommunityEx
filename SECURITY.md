@@ -1,6 +1,6 @@
 # Security and deployment
 
-CommunityEx 0.3.3 is an early self-hosted release using schema 18. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
+CommunityEx 0.3.4 is an early self-hosted release using schema 19. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
 
 ## Deployment boundaries
 
@@ -96,7 +96,7 @@ In production, sign-up challenges fail closed unless a provider is ready or an o
 
 Passwords use Argon2id. New passwords require at least 15 characters excluding leading and trailing whitespace and must fit within 512 UTF-8 bytes. They must pass basic repetition and common-password checks. Use the exact passphrase at sign-in, including any spaces. Use unique passphrases or a password manager. Members can enroll an authenticator under account settings. Keep the ten recovery codes private. Back up `CX_DATA/two-step.key` separately from the database and retain support for the same encryption provider after a server move.
 
-Imported password hashes, sessions and staff roles do not transfer. Review identity, mailbox ownership, bans, validation flags and privileged groups individually. Imported email activation is off by default. Keep it off during a rehearsal with real addresses and in restricted deployments. See [account activation and recovery](MIGRATION.md#activate-imported-accounts) for manual recovery and optional mail worker instructions.
+Standard imports exclude password hashes, sessions and staff roles. The [optional credential procedure](PASSWORD-IMPORT.md) requires a trusted operator, a matching original backup and an external key. It is unavailable on hosted demos and restricted installations. Remove the key and revoke pending credentials before enabling a restricted profile. Review identity, mailbox ownership, bans, validation flags and privileged groups individually. Imported email activation is off by default. Keep it off during a rehearsal with real addresses and in restricted deployments. See [account activation and recovery](MIGRATION.md#activate-imported-accounts) for manual recovery and optional mail worker instructions.
 
 Run `php console.php groups` to find local group IDs. Use `php console.php new-group NAME`, `php console.php group USER_ID GROUP_ID` and `php console.php revoke USER_ID GROUP_ID` to manage membership. A group does not confer a staff role. Review every ancestor before changing a forum audience. Private conversations require participant access. Historical moderation cases remain [administrator-only](MODERATION.md).
 
@@ -128,7 +128,7 @@ Customize the [privacy notice and request workflow](PRIVACY.md) for the actual i
 
 ## Operational checks
 
-1. Before upgrading, take a recovery copy with the installed version. The first connection from 0.3.3 can migrate 0.3.1 from schema 17 to 18. The 0.3.2 release already uses schema 18. Follow the [upgrade guide](UPGRADE.md).
+1. Before upgrading, take a recovery copy with the installed version. The first connection from 0.3.4 migrates supported databases to schema 19. Follow the [upgrade guide](UPGRADE.md).
 2. Back up to a new protected file with `php console.php backup PATH`. Preserve linked libraries, native upload folders, path configuration, authenticator and audit keys, and applicable private operational keys separately. Test an isolated restore.
 3. Run `php console.php check` and compare source totals. Run `php tests.php` in an isolated checkout. Check denied access through search, direct links, private messages, profiles, files and notifications using separate roles.
 4. Measure a representative workload on the intended host. SQLite serializes writers. Keep the original system available for rollback until cutover is accepted.

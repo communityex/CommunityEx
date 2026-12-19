@@ -287,6 +287,11 @@ function adminImportsPage(): void {
     <p><?=cxHtml('Choose one conversion command and a new private snapshot folder.')?></p>
     <p><code>php console.php other smf forum.sql.gz snapshot</code></p>
     <p>Replace <code>smf</code> with <code>mybb</code>, <code>xenforo</code> or <code>phpbb</code> as needed.</p>
+    <h3>Optional password migration</h3>
+    <p>For eligible members of these four platforms, the server operator can preview a second pass with the original backup and a private list of reviewed source IDs.</p>
+    <p><code>php console.php import-passwords smf forum.sql.gz approved.txt</code></p>
+    <p>Only compatible modern hashes qualify during the first seven days. See <code>PASSWORD-IMPORT.md</code> for supported formats and verified activation options.</p>
+    <h3>Invision Community</h3>
     <p><code>php console.php mysql 5 forum.sql snapshot</code></p>
     <p>Use 4 for Invision 4. Preview the snapshot with <code>php console.php import snapshot</code>. Add <code>--apply</code> only after reviewing the results.</p></section></aside></div>
     <?php

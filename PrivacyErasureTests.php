@@ -2,6 +2,57 @@
 declare(strict_types=1);
 if (PHP_SAPI!=='cli') {http_response_code(404);exit;}
 
+// The erasure operator needs no migration key. Treat the staged value as opaque
+// and check that even a replacement with the same count invalidates approval.
+function privacyErasureImportedLoginTests(): void {
+    $now=time();
+    $addMember=static function(string $name) use($now): int {
+        $email=$name.'@example.test';
+        $id=add('users',['name'=>$name,'joined'=>$now,'email'=>$email]);
+        add('legacy',['kind'=>'members','source_id'=>'synthetic-'.$id,'local_id'=>$id,
+            'original'=>json_encode(['email'=>$email],JSON_THROW_ON_ERROR)]);
+        return $id;
+    };
+    $uid=$addMember('ImportedReader');
+    $other=$addMember('ImportedNeighbor');
+    $case=add('privacy_cases',['user'=>$uid,'kind'=>'deletion','status'=>'review','verified'=>1,
+        'verified_by'=>1,'verified_at'=>$now,'verified_version'=>1,'created'=>$now,'updated'=>$now]);
+    $stage=static fn(int $id)=>add('import_credentials',['user'=>$id,'version'=>1,'expires'=>$now+3600,
+        'sealed'=>'synthetic-sealed-'.bin2hex(random_bytes(12))]);
+    $grant=static fn(int $id)=>one('SELECT * FROM import_credentials WHERE user=?',[$id]);
+    $empty=privacyErasure($case);
+    $stage($uid);
+    rejects(fn()=>privacyErasure($case,true,$empty['confirmation']),'changed preview');
+    $preview=privacyErasure($case);
+    check($empty['remove']['import_credentials']===0 && $preview['remove']['import_credentials']===1 &&
+        !str_contains(json_encode($preview,JSON_THROW_ON_ERROR),'synthetic-sealed-'),'preview reports only the staged login count');
+    query('UPDATE import_credentials SET sealed=? WHERE user=?',['synthetic-sealed-replacement',$uid]);
+    rejects(fn()=>privacyErasure($case,true,$preview['confirmation']),'changed preview');
+    $token=privacyErasure($case)['confirmation'];
+    query('UPDATE import_credentials SET expires=expires-1 WHERE user=?',[$uid]);
+    rejects(fn()=>privacyErasure($case,true,$token),'changed preview');
+    $token=privacyErasure($case)['confirmation'];
+    query('DELETE FROM import_credentials WHERE user=?',[$uid]);
+    rejects(fn()=>privacyErasure($case,true,$token),'changed preview');
+    $stage($uid);
+    $preview=privacyErasure($case);
+    $before=$grant($uid);
+    $stage($other);
+    $unrelated=$grant($other);
+    $key=getenv('CX_AUDIT_KEY');
+    putenv('CX_AUDIT_KEY=invalid-synthetic-key');
+    try {
+        rejects(fn()=>privacyErasure($case,true,$preview['confirmation']),'Audit key unavailable');
+        check($before!==null && $grant($uid)===$before,'failed erasure restores the staged login');
+    } finally {
+        putenv($key===false?'CX_AUDIT_KEY':'CX_AUDIT_KEY='.$key);
+    }
+    $result=privacyErasure($case,true,$preview['confirmation']);
+    check($result['remove']['import_credentials']===1 && !str_contains(json_encode($result,JSON_THROW_ON_ERROR),'synthetic-sealed-'),
+        'application reports the count without the sealed login');
+    check($grant($uid)===null && $unrelated!==null && $grant($other)===$unrelated,'only the reviewed account loses its staged login');
+}
+
 function privacyErasureTests(string $dir): void {
     global $db;
     require_once __DIR__.'/PrivacyErasure.php';
@@ -11,7 +62,8 @@ function privacyErasureTests(string $dir): void {
     $key=bin2hex(random_bytes(32));
     $env=[];
     foreach (['CX_DATA'=>$root,'CX_LOCAL_ONLY'=>'1','CX_HTTPS'=>null,'CX_CAPTCHA_MODE'=>'off','CX_CHALLENGE_LOGIN'=>null,
-        'CX_ERASURE_HOLD'=>null,'CX_ERASURE_CONFIRM'=>null,'CX_SECURITY_PROFILE'=>'standard','CX_AUDIT_KEY'=>$key] as $name=>$val) {
+        'CX_ERASURE_HOLD'=>null,'CX_ERASURE_CONFIRM'=>null,'CX_PASSWORD_IMPORT_KEY'=>null,
+        'CX_SECURITY_PROFILE'=>'standard','CX_AUDIT_KEY'=>$key] as $name=>$val) {
         $env[$name]=getenv($name);
         putenv($val===null?$name:$name.'='.$val);
     }
@@ -75,7 +127,7 @@ function privacyErasureTests(string $dir): void {
             rejects(fn()=>privacyErasure($id,true),'CX_ERASURE_CONFIRM');
             $preview=privacyErasure($id);
             check($preview['status']==='preview' && $preview['account_id']===2 && $preview['case_id']===$id &&
-                $preview['remove']===['activation_requests'=>1,'authenticators'=>1,'recovery_codes'=>1] &&
+                $preview['remove']===['activation_requests'=>1,'import_credentials'=>0,'authenticators'=>1,'recovery_codes'=>1] &&
                 $preview['retained_examples_for_review']['posts']===1 && $preview['retained_examples_for_review']['private_messages']===1,
                 'preview counts core credentials and retained material');
             $report=json_encode($preview,JSON_THROW_ON_ERROR);
@@ -142,6 +194,7 @@ function privacyErasureTests(string $dir): void {
             check(value('SELECT status FROM privacy_cases WHERE id=?',[$id])==='completed',
                 'separate administrator review closes only the verified anonymization case');
         });
+        privacyErasureImportedLoginTests();
         verifyDatabase();
         echo "Synthetic core anonymization, case authority, holds, rollback and residual checks passed.\n";
     } finally {

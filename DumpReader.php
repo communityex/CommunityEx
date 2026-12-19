@@ -8,6 +8,7 @@ declare(strict_types=1);
  */
 final class DumpReader {
     private $file;
+    private HashContext $digest;
     private string $chunk='';
     private int $pos=0;
     private int $line=1;
@@ -18,6 +19,7 @@ final class DumpReader {
             $this->chunk=gzread($this->file,131072);
             $this->pos=0;
             ensure($this->chunk!==false,'Cannot read backup.');
+            hash_update($this->digest,$this->chunk);
             if ($this->chunk==='') {
                 ensure(gzeof($this->file),'Short read in backup.');
                 return null;
@@ -122,7 +124,9 @@ final class DumpReader {
         } while ($next===',');
         ensure($next===';',"Incomplete INSERT on line {$this->line}.");
     }
-    public function read(string $path,callable $prepare): void {
+    public function read(string $path,callable $prepare): string {
+        // Fingerprint the SQL bytes actually read, regardless of compression.
+        $this->digest=hash_init('sha256');
         ensure(is_file($path),'Backup not found.');
         $this->file=gzopen($path,'rb');
         ensure($this->file!==false,'Cannot open SQL backup.');
@@ -199,5 +203,6 @@ final class DumpReader {
                 }
             }
         } finally {gzclose($this->file);}
+        return hash_final($this->digest);
     }
 }

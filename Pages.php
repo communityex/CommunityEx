@@ -244,7 +244,13 @@ function authPage(string $route): void {
     echo '<div class="card pad auth"><h1>'.(cxHtml($new?'Join the community':'Sign in')).'</h1>';
     if (!$new && !Assurance::restricted() && !maintenanceActive() && value('SELECT 1 FROM imports LIMIT 1')) {
         $help=importedActivationEnabled()?'<a href="?p=activate">Activate your imported account</a>.':'Contact the site owner if you have not set one yet.';
-        echo '<p class="notice">Moved here from another forum? Use your new CommunityEx password. Previous passwords did not transfer. '.$help.'</p>';
+        $advice='Use your new CommunityEx password. Previous passwords did not transfer.';
+        if (getenv('CX_PASSWORD_IMPORT_KEY')) {
+            require_once __DIR__.'/PasswordBridge.php';
+            if (PasswordBridge::enabled() && value('SELECT 1 FROM import_credentials WHERE expires>? LIMIT 1',[time()]))
+                $advice='Use your CommunityEx password. During migration, eligible members can also sign in with their previous forum password.';
+        }
+        echo '<p class="notice">Moved here from another forum? '.$advice.' '.$help.'</p>';
     }
     echo privacyCollectionNotice();
     echo form($route);

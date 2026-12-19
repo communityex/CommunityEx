@@ -320,11 +320,11 @@ final class OtherForums {
     public function convert(string $input,string $dest): array {
         ensure($dest!=='' && !file_exists($dest) && mkdir($dest,0700,true),'Supply a new snapshot directory.');
         ensure(!str_starts_with(strtolower(realpath($dest).DIRECTORY_SEPARATOR),strtolower(__DIR__.DIRECTORY_SEPARATOR.'public'.DIRECTORY_SEPARATOR)),'Choose a private directory.');
-        (new DumpReader())->read($input,$this->prepare(...));
+        $digest=(new DumpReader())->read($input,$this->prepare(...));
         $this->validateTables();
         $this->db->commit();
         $version=match($this->family){'phpbb'=>3,'mybb'=>1,default=>2};
-        $m=['format'=>1,'source'=>$this->family,'version'=>$version,'files'=>[]];
+        $m=['format'=>1,'source'=>$this->family,'version'=>$version,'inputSha256'=>$digest,'prefix'=>$this->prefix,'files'=>[]];
         $kinds=['groups','members','forums','topics','posts','follows','bookmarks','media'];
         if (in_array($this->family,['smf','mybb'],true)) $kinds[]='boardFollows';
         foreach ($kinds as $kind)

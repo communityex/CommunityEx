@@ -1,6 +1,6 @@
 # Interface languages
 
-CommunityEx 0.3.3 includes English, German, Spanish, French, Italian, Dutch and Portuguese. The default installation enables all seven and starts in English. Browser language detection starts off.
+CommunityEx 0.3.4 includes English, German, Spanish, French, Italian, Dutch and Portuguese. The default installation enables all seven and starts in English. Browser language detection starts off.
 
 ## Choose a language
 
