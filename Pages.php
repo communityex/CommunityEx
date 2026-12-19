@@ -217,11 +217,25 @@ function discussion(int $id): void {
         LEFT JOIN profile_identity pi ON pi.member=u.id AND u.listed=1 AND u.blocked=0 AND pi.signature_visible=1
         WHERE p.topic=?'.($staff?'':' AND p.hidden=0').' ORDER BY p.created,p.id LIMIT '.($size+1)." OFFSET $offset",[$id]);
     $visible=array_slice($list,0,$size);
-    if ($page===1) query('UPDATE topics SET views=views+1 WHERE id=?',[$id]);
-    if ($me && $visible) query('INSERT INTO reads(topic,user,last_post) VALUES(?,?,?) ON CONFLICT(topic,user) DO UPDATE SET last_post=max(last_post,excluded.last_post)',[$id,$me['id'],max(array_column($visible,'id'))]);
+    $ids=array_column($visible,'id');
+    if (($_SERVER['REQUEST_METHOD']??'')==='GET') {
+        if ($page===1) query('UPDATE topics SET views=views+1 WHERE id=?',[$id]);
+        if ($me && $ids) query('INSERT INTO reads(topic,user,last_post) VALUES(?,?,?) ON CONFLICT(topic,user) DO UPDATE SET last_post=max(last_post,excluded.last_post)',[$id,$me['id'],max($ids)]);
+    }
+    // Only fetch metadata for visible posts, excluding the pagination lookahead.
+    $files=attachmentGroups('post',$ids);
+    $reactions=$reacted=[];
+    if ($ids) {
+        $slots=implode(',',array_fill(0,count($ids),'?'));
+        foreach (rows("SELECT r.post,r.label,COUNT(*) n,MAX(CASE WHEN r.user=? THEN 1 ELSE 0 END) AS mine
+            FROM reactions r WHERE r.post IN ($slots) GROUP BY r.post,r.label",[$me['id']??null,...$ids]) as $reaction) {
+            $reactions[$reaction['post']][]=$reaction;
+            if ($reaction['mine']) $reacted[$reaction['post']]=true;
+        }
+    }
     foreach ($visible as $idx=>$p):
         $pid=$p['id'];
-        $likes=rows('SELECT label,COUNT(*) n FROM reactions WHERE post=? GROUP BY label',[$pid]);
+        $likes=$reactions[$pid]??[];
         ?><article class="card pad post" id="post-<?=$pid?>"><div class="row">
         <?=avatar($p['username']??'Guest',$p['author']??0)?><div class="grow"><strong><?=personLink($p)?></strong>
         <?php if (isset($p['role']) && $p['role']!=='member') echo '<span class="badge">'.cxHtml($p['role']).'</span>';
@@ -230,14 +244,14 @@ function discussion(int $id): void {
         <div class="muted"><?=ago($p['created'])?><?=$p['edited']?' · '.cxHtml('Edited'):''?></div></div>
         <a class="muted" href="?p=jump&amp;id=<?=$pid?>">#<?=$offset+$idx+1?></a></div>
         <div class="body"><?=bodyHtml($p['body'],true)?></div>
-        <?php attachments('post',$pid);
+        <?php renderAttachmentList('post',$files[$pid]??[]);
         if ($signatures && !$p['hidden'] && $p['signature']!==null) echo profileSignatureHtml($p['signature']);?>
         <div class="tools postbar">
         <?php foreach ($likes as $like) echo '<span class="badge">'.esc($like['label']).' '.$like['n'].'</span>';
         if ($admin && (int)$p['hidden']===PostApprovals::PENDING)
             echo '<a href="?p=approvals#pending-posts">Review pending posts</a>';
         if ($me && !$managed && !PostApprovals::managed($p)):
-            echo actionBtn('like',$pid,value('SELECT 1 FROM reactions WHERE post=? AND user=?',[$pid,$me['id']])?'Undo reaction':'Like','heart','plain');
+            echo actionBtn('like',$pid,isset($reacted[$pid])?'Undo reaction':'Like','heart','plain');
             if ($write) echo '<button class="plain" data-quote="'.$pid.'">'.cxHtml('Quote').'</button>';
             if ($write && ($staff || $p['author']===$me['id'])) echo '<a href="?p=edit&amp;id='.$pid.'">'.cxHtml('Edit').'</a>';
             if ($staff) echo actionBtn('moderate',$pid,$p['hidden']?'Restore':'Hide','','plain').actionBtn('answer',$pid,$t['answer']===$pid?'Unmark solution':'Mark solution','','plain');
@@ -357,7 +371,7 @@ function messagesPage(string $route,int $id): void {
         $pages=pageCount(value('SELECT COUNT(*) FROM messages WHERE thread=?',[$id]));
         pagination($pages,'Top');
         $messages=rows('SELECT m.*,u.name username FROM messages m LEFT JOIN users u ON u.id=m.author WHERE thread=? ORDER BY created,m.id LIMIT '.(PAGE+1)." OFFSET $offset",[$id]);
-        if (count($messages)<=PAGE) query('UPDATE participants SET seen=1 WHERE thread=? AND user=?',[$id,$uid]);
+        if (($_SERVER['REQUEST_METHOD']??'')==='GET' && count($messages)<=PAGE) query('UPDATE participants SET seen=1 WHERE thread=? AND user=?',[$id,$uid]);
         foreach (array_slice($messages,0,PAGE) as $index=>$m) {
             echo '<article id="message-'.$m['id'].'" class="card pad post"><div class="row"><b class="grow">'.personLink($m).'</b>'.ago($m['created']).'<a class="muted" href="#message-'.$m['id'].'">#'.($offset+$index+1).'</a></div><div class="body">'.bodyHtml($m['body']).'</div>';
             attachments('message',$m['id']);

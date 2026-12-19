@@ -105,6 +105,48 @@ function sqlTestPasswordBridge(): void {
     }
 }
 
+// Use the actor's existing authenticated session. Sending HEAD as a guest
+// would leave all member read cursors untouched even on a broken build.
+function sqlTestHead(TestClient $actor,string $path,int $expected=200): void {
+    $ch=curl_init($actor->origin.'/'.$path);
+    curl_setopt_array($ch,[CURLOPT_NOBODY=>true,CURLOPT_RETURNTRANSFER=>true,CURLOPT_COOKIE=>$actor->cookie,
+        CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>35,CURLOPT_PROXY=>'',CURLOPT_FOLLOWLOCATION=>false]);
+    check(curl_exec($ch)==='' && curl_getinfo($ch,CURLINFO_RESPONSE_CODE)===$expected,
+        "HEAD $path returns $expected without a body");
+}
+
+function sqlTestReactions(TestClient $owner,TestClient $reader,TestClient $guest,string $url,int $first,int $reply): void {
+    $owner->action('like',['id'=>$first]);
+    $reader->action('like',['id'=>$reply]);
+    // Imported labels share the same post/user key as a local Like.
+    $other=(int)value("SELECT id FROM users WHERE email='reader@example.test'");
+    add('reactions',['post'=>$first,'user'=>$other,'label'=>'Like']);
+    add('reactions',['post'=>$reply,'user'=>$other,'label'=>'<Helpful>']);
+    $article=static function(string $html,int $post): string {
+        check((bool)preg_match('~<article\b[^>]*\bid="post-'.$post.'">(.*?)</article>~s',$html,$match),'post rendered for reaction check');
+        return $match[1];
+    };
+    foreach ([$guest,$reader,$owner] as $actor) {
+        $html=$actor->request($url);
+        $opening=$article($html,$first);
+        $response=$article($html,$reply);
+        check(str_contains($opening,'>Like 2</span>') && !str_contains($opening,'Helpful')
+            && str_contains($response,'>Like 1</span>') && str_contains($response,'>&lt;Helpful&gt; 1</span>')
+            && !str_contains($html,'<Helpful>'),'reaction counts stay grouped by post and escaped label');
+        if ($actor===$guest) {
+            check(!str_contains($html,'name="action" value="like"'),'guest sees badges without reaction controls');
+        } else {
+            check(str_contains($opening,$actor===$owner?'Undo reaction</button>':'Like</button>')
+                && str_contains($response,$actor===$reader?'Undo reaction</button>':'Like</button>'),
+                'undo state belongs to this viewer and post only');
+        }
+    }
+    $reader->action('like',['id'=>$reply]);
+    $response=$article($reader->request($url),$reply);
+    check(str_contains($response,'Like</button>') && !str_contains($response,'>Like 1</span>')
+        && str_contains($response,'>&lt;Helpful&gt; 1</span>'),'withdrawing one reaction preserves another label');
+}
+
 function sqlTestDownloads(TestClient $owner,TestClient $reader,TestClient $guest): void {
     $collection=add('collections',['name'=>'Public files','access'=>'public']);
     $id=add('downloads',['collection'=>$collection,'title'=>'Sky chart','author'=>1,'description'=>'Printable map',
@@ -126,6 +168,10 @@ function sqlTestDownloads(TestClient $owner,TestClient $reader,TestClient $guest
     require_once __DIR__.'/DownloadFollows.php';
     recordDownloadEdit($id,true,false,false);
     check(str_contains($reader->request('?p=following-downloads&filter=updated'),'Sky chart'),'followed version is marked updated');
+    sqlTestHead($reader,$page);
+    check(value('SELECT seen FROM download_follows WHERE download=?',[$id])===0,'HEAD preserves unread download revisions');
+    $reader->request($page);
+    check(value('SELECT seen FROM download_follows WHERE download=?',[$id])===1,'GET marks the followed revision seen');
     $reader->action('feedback-download',['id'=>$id,'body'=>'A useful printable map for an evening walk','rating'=>4]);
     $entry=value('SELECT id FROM feedback WHERE download=?',[$id]);
     check(!str_contains($guest->request($page),'evening walk'),'unapproved review stays private');
@@ -229,7 +275,18 @@ function sqlTestForum(string $base,#[SensitiveParameter] string $password): void
         'poll_question'=>'What should we observe?','poll_choices'=>"Moon\nPlanets"]);
     $topic=(int)value('SELECT id FROM topics WHERE board=?',[$board]);
     $url='?p=topic&id='.$topic;
+    $first=(int)value('SELECT id FROM posts WHERE topic=?',[$topic]);
+    $uid=(int)value('SELECT author FROM posts WHERE id=?',[$first]);
+    query('UPDATE users SET seen=1 WHERE id=?',[$uid]);
+    $views=static fn()=>value('SELECT views FROM topics WHERE id=?',[$topic]);
+    $read=static fn()=>value('SELECT last_post FROM reads WHERE topic=? AND user=?',[$topic,$uid]);
+    $seen=static fn()=>value('SELECT seen FROM users WHERE id=?',[$uid]);
+    $before=$views();
+    sqlTestHead($guest,$url);
+    sqlTestHead($reader,$url);
+    check($views()===$before && !$read() && $seen()===1,'HEAD leaves topic views, read state and member activity untouched');
     check(str_contains($reader->request($url),'&lt;em&gt;sun&lt;/em&gt;'),'escaped post');
+    check($views()===$before+1 && $read()===$first && $seen()>1,'GET records one topic view, first read and member activity');
     check(str_contains($owner->request($url),'Clear skies'),'published signature survives a stale edit');
     $ballot=['id'=>$topic,'choices[0]'=>'0'];
     $owner->action('poll-vote',$ballot);
@@ -237,15 +294,20 @@ function sqlTestForum(string $base,#[SensitiveParameter] string $password): void
     $reader->action('poll-vote',$ballot,409);
     check(value('SELECT votes FROM poll_counts WHERE topic=? AND choice=0',[$topic])===2,'one vote per member');
     $owner->action('reply',['id'=>$topic,'body'=>'A unique stargazing marker']);
+    sqlTestHead($reader,$url);
+    check($read()===$first,'HEAD does not advance an existing read cursor');
     check(str_contains($reader->request($url),'unique stargazing marker'),'posted reply');
     $search='?p=search&q=stargazing';
     check(str_contains($guest->request($search),'Astronomy 🌙'),'guest search indexes visible reply');
     $post=(int)value('SELECT max(id) FROM posts WHERE topic=?',[$topic]);
+    check($read()===$post,'GET advances to the newly visible reply');
+    sqlTestReactions($owner,$reader,$guest,$url,$first,$post);
     $reader->action('report',['id'=>$post,'reason'=>'Synthetic review']);
     check(str_contains($owner->request('?p=reports'),'Synthetic review'),'moderation report');
     $owner->action('resolve',['id'=>$post]);
     $owner->action('moderate',['id'=>$post]);
     check(!str_contains($guest->request($search),'Astronomy 🌙'),'hidden replies excluded from search');
+    check(!str_contains($guest->request($url),'&lt;Helpful&gt;'),'hidden reply badges stay hidden from guests');
     $owner->action('moderate',['id'=>$post]);
     $reader->action('reply',['id'=>$topic,'body'=>'My telescope is ready for tonight.']);
     check(str_contains($guest->request($url),'My telescope is ready'),'guest can read new member reply');
@@ -254,7 +316,12 @@ function sqlTestForum(string $base,#[SensitiveParameter] string $password): void
     $owner->request('?p=leaderboard&filter=7');
     $reader->action('send',['recipient'=>1,'title'=>'A direct message','body'=>'Personal message marker']);
     $thread=(int)value("SELECT id FROM threads WHERE title='A direct message'");
+    $inboxSeen=static fn()=>value('SELECT seen FROM participants WHERE thread=? AND user=1',[$thread]);
+    sqlTestHead($guest,'?p=inbox&id='.$thread,403);
+    sqlTestHead($owner,'?p=inbox&id='.$thread);
+    check($inboxSeen()===0,'HEAD leaves the private conversation unread');
     check(str_contains($owner->request('?p=inbox&id='.$thread),'Personal message marker'),'private message');
+    check($inboxSeen()===1,'GET marks the last conversation page read');
     $guest->request('?p=inbox&id='.$thread,null,403);
     foreach (['languages','blocks','site-controls','site-cache','posting-controls','post-images','moderation','warnings',
         'statuses','status-review','privacy','privacy-admin','security-review','polls','commerce-donations','commerce-plans',

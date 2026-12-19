@@ -2,15 +2,28 @@
 declare(strict_types=1);
 require_once __DIR__.'/MemberPackages.php';
 
-// Every file link is checked again at download time, including message files.
-function attachments(string $kind,int $id): void {
+// Callers supply IDs from an already-authorized page. The download and preview
+// endpoints still recheck the requesting viewer's access to each file.
+function attachmentGroups(string $kind,array $ids): array {
     global $staff;
     ensure(in_array($kind,['post','message','download','avatar'],true),'Unknown file context.');
+    if (!$ids) return [];
     $hidden=$kind==='post' && !$staff?' AND COALESCE(pm.hidden,0)=0':'';
-    $files=rows("SELECT f.id,f.name,f.post,f.bytes,f.digest,m.state,m.root,m.relative_path,m.expected,m.sha256,s.actual,
+    $slots=implode(',',array_fill(0,count($ids),'?'));
+    $groups=[];
+    foreach (rows("SELECT f.$kind AS owner_id,f.id,f.name,f.post,f.bytes,f.digest,m.state,m.root,m.relative_path,m.expected,m.sha256,s.actual,
         COALESCE(pm.hidden,0) AS image_hidden,COALESCE(pm.revision,0) AS image_revision
         FROM files f LEFT JOIN media m ON m.file=f.id LEFT JOIN media_sizes s ON s.file=f.id
-        LEFT JOIN post_image_moderation pm ON pm.file=f.id WHERE f.$kind=? $hidden ORDER BY f.id",[$id]);
+        LEFT JOIN post_image_moderation pm ON pm.file=f.id WHERE f.$kind IN ($slots) $hidden ORDER BY f.id",$ids) as $file) {
+        $groups[$file['owner_id']][]=$file;
+    }
+    return $groups;
+}
+function attachments(string $kind,int $id): void {
+    renderAttachmentList($kind,attachmentGroups($kind,[$id])[$id]??[]);
+}
+function renderAttachmentList(string $kind,array $files): void {
+    global $staff;
     if (!$files) return;
     echo '<div class="filelist">';
     foreach ($files as $f) {
@@ -54,7 +67,7 @@ function catalogPage(int $id): void {
             $tools.=actionBtn($following?'download-unfollow':'download-follow',$id,$following?'Unfollow download':'Follow download','bell');
             $changes=downloadChangeLabels($d);
             if ($changes!=='') echo '<p class="notice">'.cxHtml('Since your last visit').' · '.$changes.'</p>';
-            markDownloadSeen($d);
+            if (($_SERVER['REQUEST_METHOD']??'')==='GET') markDownloadSeen($d);
         }
         titleBar($d['title'],$tools.downloadFollowingLink($collections));
         echo '<article class="card pad"><div class="muted">'.personLink($d).' · '.cxHtml('Updated').' '.ago($d['updated']).' · '.number_format($d['hits']).' '.cxHtml('downloads').'</div>';

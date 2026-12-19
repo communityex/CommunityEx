@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.10** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.11** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 When changing [interface translations](LANGUAGES.md), keep catalog columns aligned with `UiLanguage::NAMES` and preserve interpolation tokens. Run `php tests.php` to check each picker choice, regional matching, translated editor labels and the unchanged member content. The regional identifier `pt-BR` must survive both the cookie and the HTML language attribute.
 
@@ -58,6 +58,12 @@ Suppose you want a new announcement setting.
 7. Update the corresponding section of the [administrator manual](ADMINISTRATOR.md) and document any environment variables, recovery steps and compatibility considerations here.
 
 Edit asset sources at the repository root. Run `php console.php build` after changing them. The build replaces generated copies in `public/`. Review cache versions when a script depends on new markup.
+
+## Testing concurrent reads
+
+Use a disposable installation for load tests. Keep production traffic bounded and check each response for the expected status and body. Measure first visits with separate cookie jars, then request gallery thumbnails in parallel with one session. On MySQL, check the change in the InnoDB deadlock counter during simultaneous guest arrivals.
+
+The database integration suite compares GET and HEAD using signed-in and guest sessions. HEAD must preserve topic views, read positions, inbox state, followed download revisions and the member’s last activity. Reaction and attachment queries must stay within the visible page, even when the next post is hidden.
 
 ## Permission and session rules
 

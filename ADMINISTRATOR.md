@@ -1,4 +1,4 @@
-# CommunityEx 0.3.10 administrator guide
+# CommunityEx 0.3.11 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
@@ -26,7 +26,7 @@ The administrator controls community settings in the browser. The server operato
 - For browser setup, run `php console.php setup-web` instead. Open `?p=setup`, enter the single-use key within 30 minutes and finish the database and owner form within 15 minutes. Supply the database password in that form. Keep the key and passwords out of URLs and logs.
 - For a migration, use an owner email distinct from imported addresses and leave the installation empty.
 
-**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Version 0.3.10 keeps schema 20 for all four database engines in 0.3.7 through 0.3.9. SQLite sites on 0.3.5 and 0.3.6 also use schema 20. The first connection to an older database can migrate it, including a connection made by `check`. Drain traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php build` and `php console.php check`. Skip setup and import.
+**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Version 0.3.11 keeps schema 20 for all four database engines in 0.3.7 through 0.3.10. SQLite sites on 0.3.5 and 0.3.6 also use schema 20. The first connection to an older database can migrate it, including a connection made by `check`. Drain traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php build` and `php console.php check`. Skip setup and import.
 
 **Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only.
 
@@ -137,3 +137,7 @@ Configure [mail](MAIL.md) for both PHP environments. Run each enabled command on
 ## Recover safely
 
 If checks fail, keep traffic and jobs paused. Restore the verified snapshot into a clean private directory with matching code, keys, configuration and media. Use fresh sessions. Compare counts, confirm administrator access and repeat the audience tests. Reconcile any intervening orders and external activity before reopening. Follow the [recovery procedure](UPGRADE.md) for database sidecars and rollback checks.
+
+## Monitoring busy periods
+
+Check request duration, server errors, database lock waits and available memory together. Use HEAD for basic health checks without advancing topic and message read markers. Use a separate guest session for full page checks. Keep normal request limits in place. Verify the nightly reset on a disposable copy if you operate a resettable demonstration.

@@ -281,14 +281,19 @@ try {
         require_once __DIR__.'/RoutingDownloads.php';
         RoutingDownloads::serve();
     }
-    if ($me && $me['seen']<time()-300) query('UPDATE users SET seen=? WHERE id=?',[time(),$me['id']]);
+    if ($_SERVER['REQUEST_METHOD']==='GET' && $me && $me['seen']<time()-300) query('UPDATE users SET seen=? WHERE id=?',[time(),$me['id']]);
     if ($route==='sitemap') serveSeoSitemap();
     if ($route==='rss') serveSeoRss();
     if (in_array($route,['art','gallery-file','file','preview','theme-css'],true)) header('X-Robots-Tag: noindex, nofollow');
     if ($route==='block-html') serveRawBlock($id);
     if ($route==='art') serveArt(param('slot'));
     if ($route==='theme-css') themeStylesheet($id);
-    if ($route==='gallery-file') serveGalleryFile($id,param('size','photo'));
+    if ($route==='gallery-file') {
+        // All request gates have run. Let the same browser fetch other
+        // thumbnails while this request checks image visibility and reads data.
+        session_write_close();
+        serveGalleryFile($id,param('size','photo'));
+    }
     if ($route==='preview') postImageOrPreview($id);
     if ($route==='file') download($id);
     if ($route==='jump') redirectTo(postUrl($id));

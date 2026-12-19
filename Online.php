@@ -34,12 +34,28 @@ function touchOnlineGuest(): void {
     if (onlinePolicy()!=='all') return;
     $now=time();
     $marker=$_SESSION['guest_marker']??=bin2hex(random_bytes(16));
-    // Keep expired markers out of all counts, even when cleanup has not run.
-    // A full table can omit visitors, but must never stop them from browsing.
-    if (random_int(1,80)===1) query("DELETE FROM limits WHERE bucket GLOB 'online:*' AND expires<=?",[$now]);
-    query("INSERT INTO limits(bucket,hits,expires)
-        SELECT ?,1,? WHERE (SELECT COUNT(*) FROM limits WHERE bucket GLOB 'online:*')<10000
-        ON CONFLICT(bucket) DO UPDATE SET expires=excluded.expires",['online:'.$marker,$now+3600]);
+    // The guest count and insert must run in sequence on MySQL. Two simultaneous
+    // INSERT ... SELECT statements can otherwise deadlock on the same index range.
+    $refresh=static function() use ($marker,$now): void {
+        if (random_int(1,80)===1) query("DELETE FROM limits WHERE bucket GLOB 'online:*' AND expires<=?",[$now]);
+        query("INSERT INTO limits(bucket,hits,expires)
+            SELECT ?,1,? WHERE (SELECT COUNT(*) FROM limits WHERE bucket GLOB 'online:*')<10000
+            ON CONFLICT(bucket) DO UPDATE SET expires=excluded.expires",['online:'.$marker,$now+3600]);
+    };
+    global $db;
+    if (isMysql($db) && !$db->inTransaction()) {
+        try {
+            atomic($refresh);
+        } catch (PDOException $e) {
+            // Only this optional counter may be deferred. Never suppress a
+            // failed throttle, login, post, or an unrelated database error.
+            if (!in_array($e->errorInfo[1]??0,[1205,1213],true)) throw $e;
+            $_SESSION['guest_refresh']=$now+5;
+            return;
+        }
+    } else {
+        $refresh();
+    }
     $_SESSION['guest_refresh']=$now+60;
 }
 function onlinePanel(bool $directory=false): void {
