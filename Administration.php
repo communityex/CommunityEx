@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/AdminMembers.php';
 require_once __DIR__.'/AdminNotices.php';
+require_once __DIR__.'/ApprovalPolicy.php';
 require_once __DIR__.'/AdminDownloads.php';
 
 const ADMIN_NAV=[
@@ -10,7 +11,7 @@ const ADMIN_NAV=[
         'gallery-review'=>'Gallery review','post-images'=>'Post images','reports'=>'Reports'],
     'Publishing'=>['appearance'=>'Themes','blocks'=>'Blocks','pages'=>'Pages','menus'=>'Menus','events'=>'Events','gallery'=>'Albums',
         'clubs'=>'Clubs','blog-settings'=>'Blogs','blog-review'=>'Review entries','courses'=>'Courses'],
-    'Moderation'=>['moderation'=>'Case history','polls'=>'Polls','status-review'=>'Member updates','feedback-review'=>'Comments & ratings','achievement-admin'=>'Achievements'],
+    'Moderation'=>['approvals'=>'Publishing approvals','moderation'=>'Case history','polls'=>'Polls','status-review'=>'Member updates','feedback-review'=>'Comments & ratings','achievement-admin'=>'Achievements'],
     'Commerce'=>['commerce-admin'=>'Store settings','commerce-products'=>'Products','commerce-orders'=>'Orders','commerce-plans'=>'Manage plans','commerce-subscriptions'=>'Subscriptions','commerce-history'=>'Imported history','commerce-donations'=>'Donate'],
     'Configuration'=>['general'=>'General settings','languages'=>'Languages','security-review'=>'Security review','privacy-admin'=>'Privacy & requests','guard'=>'Registration & spam','email'=>'Email settings',
         'posting-controls'=>'Search & flood control','site-cache'=>'Caching',

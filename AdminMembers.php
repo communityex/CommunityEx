@@ -225,6 +225,7 @@ function memberAdminDetail(int $id,int $actor,string $filter,string $suffix): vo
             '<button class="soft">'.cxHtml('Add membership').'</button></form>';
     }
     echo '</section></div><aside class="stack">';
+    if (!$protected) echo ApprovalPolicy::controls('member',$id);
     if ($protected) {
         echo '<section class="card pad"><h2>'.cxHtml('Protected account').'</h2><p>'.cxHtml('You can review this account here. The owner, administrators and your own account cannot be changed on this screen.').'</p></section>';
     } else {

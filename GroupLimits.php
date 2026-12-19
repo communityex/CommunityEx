@@ -111,5 +111,5 @@ function groupLimitsPage(): void {
         echo '<label>'.$label.' per day<input name="'.$key.'" type="number" inputmode="numeric" min="0" max="'.
             ($key==='upload_mib'?1000000:10000).'" step="1" placeholder="Inherit" value="'.esc($row[$key]??'').'"></label>';
     }
-    echo '<button class="primary">Save group limits</button></form></section></div>';
+    echo '<button class="primary">Save group limits</button></form></section>'.ApprovalPolicy::controls('group',$id).'</div>';
 }

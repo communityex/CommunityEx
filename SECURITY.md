@@ -1,6 +1,6 @@
 # Security and deployment
 
-CommunityEx 0.3.8 is an early self-hosted release using schema 20. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
+CommunityEx 0.3.9 is an early self-hosted release using schema 20. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
 
 ## Deployment boundaries
 

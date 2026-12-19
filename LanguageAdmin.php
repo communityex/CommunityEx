@@ -195,6 +195,16 @@ return [
     'Navigation menus'=>['Navigationsmenüs','Menús de navegación','Menus de navigation','Menu di navigazione','Navigatiemenu’s','Menus de navegação'],
     'The community is temporarily closed for maintenance. Please try again later.'=>['Die Community ist wegen Wartungsarbeiten vorübergehend geschlossen. Bitte versuchen Sie es später erneut.','La comunidad está cerrada temporalmente por mantenimiento. Vuelva a intentarlo más tarde.','La communauté est temporairement fermée pour maintenance. Veuillez réessayer plus tard.','La community è temporaneamente chiusa per manutenzione. Riprova più tardi.','De community is tijdelijk gesloten voor onderhoud. Probeer het later opnieuw.','A comunidade está temporariamente fechada para manutenção. Tente novamente mais tarde.'],
 
+    // Signup notices
+    'Signup notices'=>['Hinweise zur Registrierung','Avisos de registro','Avis d’inscription','Avvisi di registrazione','Meldingen bij registratie','Avisos de registo'],
+    'Privacy and terms'=>['Datenschutz und Nutzungsbedingungen','Privacidad y condiciones de uso','Confidentialité et conditions d’utilisation','Privacy e condizioni d’uso','Privacy en gebruiksvoorwaarden','Privacidade e termos de utilização'],
+    'Link only'=>['Nur Link','Solo enlace','Lien uniquement','Solo link','Alleen link','Apenas ligação'],
+    'Collapsed'=>['Eingeklappt','Contraído','Replié','Compresso','Ingeklapt','Recolhido'],
+    'Expanded'=>['Ausgeklappt','Expandido','Déplié','Espanso','Uitgeklapt','Expandido'],
+    'How to display'=>['Darstellung','Modo de visualización','Mode d’affichage','Modalità di visualizzazione','Weergave','Modo de apresentação'],
+    'Require acknowledgement'=>['Bestätigung der Kenntnisnahme verlangen','Exigir confirmación de lectura','Exiger une confirmation de prise de connaissance','Richiedi conferma di presa visione','Bevestiging van kennisname vereisen','Exigir confirmação de tomada de conhecimento'],
+    'Require acceptance'=>['Zustimmung verlangen','Exigir aceptación','Exiger l’acceptation','Richiedi accettazione','Instemming vereisen','Exigir aceitação'],
+    'Save signup notices'=>['Hinweise zur Registrierung speichern','Guardar avisos de registro','Enregistrer les avis d’inscription','Salva avvisi di registrazione','Meldingen bij registratie opslaan','Guardar avisos de registo'],
     // Member administration
     'Member'=>['Mitglied','Miembro','Membre','Membro','Lid','Membro'],
     'Moderator'=>['Moderator','Moderador','Modérateur','Moderatore','Moderator','Moderador'],

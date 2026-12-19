@@ -515,6 +515,12 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         eventsTests($dir);
         require_once __DIR__.'/RegistrationTests.php';
         registrationTests($dir);
+        require_once __DIR__.'/SignupPoliciesTests.php';
+        signupPoliciesTests($dir);
+        require_once __DIR__.'/ApprovalPolicyTests.php';
+        approvalPolicyTests($dir);
+        require_once __DIR__.'/PostApprovalsTests.php';
+        postApprovalsTests($dir);
         require_once __DIR__.'/ActivationTests.php';
         activationTests($dir);
         require_once __DIR__.'/PasswordSourceTests.php';
@@ -553,6 +559,8 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         adminMembersTests($dir);
         require_once __DIR__.'/AdminDownloadsTests.php';
         adminDownloadsTests($dir);
+        require_once __DIR__.'/DownloadApprovalsTests.php';
+        downloadApprovalsTests($dir);
         require_once __DIR__.'/ThemeLibraryTests.php';
         themeLibraryTests($dir);
         require_once __DIR__.'/PublishingLimitsTests.php';

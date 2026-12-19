@@ -242,6 +242,10 @@ try {
         member();
         throttle('write:'.$me['id'],70,60);
         if ($admin && $action==='manage-download-listing') prepareManagedDownload();
+        if ($admin && $action==='approve-download') {
+            require_once __DIR__.'/DownloadApprovals.php';
+            DownloadApprovals::prepare($target);
+        }
         // Migration controls its own transaction, including rollback of a preview.
         if (in_array($action,['import-preview','import-apply'],true)) redirectTo(adminImportAction($action));
         // The provider request must never hold the forum write transaction.
@@ -253,7 +257,7 @@ try {
         if ($action==='editor-preview') editorPreview();
         if (str_starts_with($action,'two-step-') || in_array($action,['password','delete-reply','delete-topic'],true) ||
             ($action==='privacy-case' && ($_POST['decision']??'')==='release')) throttle('security:'.$me['id'],10,300);
-        if (in_array($action,['create','reply','send','edit','gallery-upload','identity-avatar','identity-signature'],true)) applyFloodRule('publish',(string)$me['id']);
+        if (in_array($action,['create','reply','send','edit','submit-download','gallery-upload','identity-avatar','identity-signature'],true)) applyFloodRule('publish',(string)$me['id']);
         validatePostInput($action,$target);
         screenPost($action);
         $dest=atomic(function() use ($action,$target){

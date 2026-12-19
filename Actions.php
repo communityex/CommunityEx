@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/DeleteReply.php';
+require_once __DIR__.'/PostApprovals.php';
 require_once __DIR__.'/LoginIdentity.php';
 require_once __DIR__.'/ProfileIdentity.php';
 
@@ -118,6 +119,7 @@ function change(string $action,int $id): string {
     global $me,$staff,$admin;
     $uid=member();
     $now=time();
+    if ($action==='submit-download') return MemberPackages::submit();
     if (in_array($action,['notification-save','notification-confirm','notification-stop'],true)) return notificationMailAction($action,$uid);
     if (in_array($action,['download-follow','download-unfollow'],true)) return downloadFollowAction($action,$id);
     if (str_starts_with($action,'block-')) return blockAction($action,$id);
@@ -126,7 +128,10 @@ function change(string $action,int $id): string {
     if (str_starts_with($action,'status-')) return statusAction($action,$id);
     if (str_starts_with($action,'privacy-')) return privacyAction($action,$id,$uid);
     if (str_starts_with($action,'identity-')) return profileIdentityAction($action,$id);
-    if (str_starts_with($action,'poll-')) return pollAction($action,$id);
+    if (str_starts_with($action,'poll-')) {
+        if ($action!=='poll-setting') PostApprovals::requireOpen(topic($id));
+        return pollAction($action,$id);
+    }
     if ($action==='event-rsvp') return attendEvent($id);
     if (str_starts_with($action,'commerce-')) return commerceAction($action,$id);
     if (str_starts_with($action,'achievement-')) return achievementAction($action,$id);
@@ -152,33 +157,47 @@ function change(string $action,int $id): string {
             query('UPDATE users SET password=?,version=version+1 WHERE id=?',[passwordFor(secretField('password')),$uid]);
             sessionFor(null); return '?p=login';
         case 'create': case 'reply':
+            $review=PostApprovals::required($action==='create'?'topics':'replies');
+            $hidden=$review?PostApprovals::PENDING:0;
+            $board=null;
             if ($action==='create') {
                 $board=(int)field('board',16);
                 board($board,true);
-                $id=addForumRecord('topics',['board'=>$board,'title'=>field('title',180),'tags'=>field('tags',150,false),'created'=>$now,'updated'=>$now,'author'=>$uid]);
+                $id=addForumRecord('topics',['board'=>$board,'title'=>field('title',180),'tags'=>field('tags',150,false),
+                    'created'=>$now,'updated'=>$now,'author'=>$uid,'hidden'=>$hidden]);
                 createPoll($id);
                 add('follows',['topic'=>$id,'user'=>$uid]);
-            } else topic($id,true);
-            $pid=addForumRecord('posts',['author'=>$uid,'topic'=>$id,'created'=>$now,'body'=>field('body',50000)]);
+            } else {
+                $parent=topic($id,true);
+                PostApprovals::requireOpen($parent);
+                ensure(!$review || !$parent['hidden'],'Restore the discussion before submitting a reply for review.',409);
+            }
+            $pid=addForumRecord('posts',['author'=>$uid,'topic'=>$id,'created'=>$now,'body'=>field('body',50000),'hidden'=>$hidden]);
             upload($pid);
-            query('UPDATE topics SET updated=? WHERE id=?',[$now,$id]);
-            query('INSERT INTO alerts(user,post) SELECT user,? FROM follows WHERE topic=? AND user!=?',[$pid,$id,$uid]);
-            if ($action==='create') query('INSERT INTO alerts(user,post) SELECT user,? FROM board_follows WHERE board=? AND user!=?',[$pid,$board,$uid]);
+            if ($review) return PostApprovals::submitted($action,$id,$board);
+            PostApprovals::publish($pid,$id,$uid,$board);
             return postUrl($pid);
         case 'edit':
             $p=post($id,true);
             ensure($staff || $p['author']===$uid,'Access denied.',403);
+            PostApprovals::requireOpen($p);
+            $review=PostApprovals::required('edits');
+            ensure(!$review || (!$p['hidden'] && !topic($p['topic'])['hidden']),'Restore hidden content before submitting an edit for review.',409);
             Assurance::captureEdit($p,$uid);
-            query('UPDATE posts SET body=?,edited=? WHERE id=?',[field('body',50000),$now,$id]);
+            // A second edit in the same second must invalidate any earlier review.
+            $edited=max($now,(int)$p['edited']+1);
+            query('UPDATE posts SET body=?,edited=?,hidden=? WHERE id=?',
+                [field('body',50000),$edited,$review?PostApprovals::PENDING:$p['hidden'],$id]);
             if ($staff && $p['author']!==$uid) audit($uid,"Edited post #$id");
+            if ($review) return PostApprovals::submitted($action,$p['topic'],null);
             return postUrl($id);
         case 'like':
-            post($id);
+            PostApprovals::requireOpen(post($id));
             if (!query('DELETE FROM reactions WHERE post=? AND user=?',[$id,$uid])->rowCount())
                 add('reactions',['post'=>$id,'user'=>$uid,'label'=>'Like']);
             return postUrl($id);
         case 'report':
-            post($id);
+            PostApprovals::requireOpen(post($id));
             query('INSERT OR REPLACE INTO flags(post,user,reason) VALUES(?,?,?)',[$id,$uid,field('reason',500)]);
             $_SESSION['notice']='Report submitted for review.';return postUrl($id);
         case 'watch':
@@ -187,7 +206,7 @@ function change(string $action,int $id): string {
                 add('board_follows',['user'=>$uid,'board'=>$id]);
             return '?p=board&id='.$id;
         case 'bookmark': case 'follow':
-            topic($id);
+            PostApprovals::requireOpen(topic($id));
             $table=$action==='bookmark'?'bookmarks':'follows';
             if (!query("DELETE FROM $table WHERE topic=? AND user=?",[$id,$uid])->rowCount()) add($table,['topic'=>$id,'user'=>$uid]);
             return '?p=topic&id='.$id;
@@ -210,18 +229,20 @@ function change(string $action,int $id): string {
     ensure($staff,'Staff only.',403);
     switch ($action) {
         case 'locked': case 'pinned': case 'hidden':
-            topic($id);
+            PostApprovals::requireOpen(topic($id));
             query("UPDATE topics SET $action=1-$action WHERE id=?",[$id]);
             audit($uid,"Toggled $action on topic #$id");return '?p=topic&id='.$id;
         case 'move':
-            topic($id);
+            PostApprovals::requireOpen(topic($id));
             $target=(int)field('board',16);
             board($target,true);
             ensure($admin,'Only administrators can move topics across audiences.',403);
+            ensure(!value('SELECT 1 FROM posts WHERE topic=? AND hidden=2 LIMIT 1',[$id]),'Review pending posts before moving this discussion.',409);
             query('UPDATE topics SET board=? WHERE id=?',[$target,$id]);
             audit($uid,"Moved topic #$id to forum #$target");return '?p=topic&id='.$id;
         case 'moderate': case 'resolve': case 'answer':
             $p=post($id);
+            if ($action!=='resolve') PostApprovals::requireOpen($p);
             if ($action==='moderate') {
                 query('UPDATE posts SET hidden=1-hidden WHERE id=?',[$id]);
                 updateTopic($p['topic']);
@@ -231,6 +252,12 @@ function change(string $action,int $id): string {
             return $action==='resolve'?'?p=reports':postUrl($id);
     }
     ensure($admin,'Administrator access required.',403);
+    if ($action==='approval-settings') return ApprovalPolicy::save($id);
+    if (in_array($action,['approve-post','decline-post'],true)) return PostApprovals::decide($id,$action==='approve-post');
+    if (in_array($action,['approve-download','decline-download'],true)) {
+        require_once __DIR__.'/DownloadApprovals.php';
+        return DownloadApprovals::decide($id,$action==='approve-download');
+    }
     if ($action==='languages') return UiLanguage::save();
     if (str_starts_with($action,'manage-member-')) return manageMember($action,$id,$uid);
     if (in_array($action,['manage-download-category','manage-download-listing'],true)) return manageDownload($action,$id,$uid);

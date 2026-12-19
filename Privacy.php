@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/SignupPolicies.php';
 
 const PRIVACY_KINDS=[
     'access'=>'Access my information',
@@ -217,6 +218,7 @@ function privacyAction(string $action,int $id,int $uid): string {
     global $db;
     ensure($uid===member() && $db->inTransaction(),'Privacy changes require a signed-in write transaction.',403);
     return match ($action) {
+        'privacy-signup'=>SignupPolicies::save($uid),
         'privacy-notice'=>privacySaveNotice($uid),
         'privacy-preferences'=>privacyPreferences($uid),
         'privacy-request'=>privacyNewCase($uid),
@@ -233,8 +235,9 @@ function privacyTextArea(string $name,string $label,string $value,int $limit=300
 function privacyCenter(): void {
     global $me,$admin,$offset;
     titleBar('Privacy and your choices',$admin?'<a class="btn soft" href="?p=privacy-admin">Manage requests and notice</a>':'');
-    echo '<div class="stack narrow"><section class="card pad stack"><h2>Privacy notice</h2>'.privacyNoticeBody().
+    echo '<div class="stack narrow"><section class="card pad stack" id="notice"><h2>Privacy notice</h2>'.privacyNoticeBody().
         '<p>Session cookies support sign-in and form security. Theme choices may be stored in your browser. Optional sign-in checks may contact a verification provider.</p></section>';
+    echo SignupPolicies::published();
     echo '<section class="card pad stack"><h2>Do not sell or share my personal information</h2>';
     if (privacyNoSaleOrSharing()) echo '<p>Sale and advertising sharing are off for everyone, including visitors who are signed out. No opt-in switch is offered.</p>';
     echo '<p>'.(privacyGpc()?'Global Privacy Control detected and honored for this request.':'No Global Privacy Control signal was detected on this request. The same protection applies.').
@@ -274,7 +277,8 @@ function privacyCenter(): void {
 
 function privacyNoticeEditor(): void {
     $updated=(int)setting('privacy_updated','0');
-    echo '<details class="card pad"'.(!$updated?' open':'').'><summary>Public privacy notice</summary>'.
+    echo SignupPolicies::adminLink();
+    echo '<details id="public-notice" class="card pad"'.(!$updated?' open':'').'><summary>Public privacy notice</summary>'.
         '<p>Provide details for this installation, including hosting, mail, storage, verification and any outside services. The public notice is available before sign-in.</p>'.
         form('privacy-notice').'<input type="hidden" name="revision" value="'.esc(setting('privacy_revision','0')).'">'.
         input('controller','Controller or operator name',setting('privacy_controller')?:setting('title'),'text',180).

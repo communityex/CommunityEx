@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/MemberPackages.php';
 
 // Every file link is checked again at download time, including message files.
 function attachments(string $kind,int $id): void {
@@ -75,7 +76,7 @@ function catalogPage(int $id): void {
     $cond="collection IN ($scope) AND instr(lower(title),lower(?))";
     if (!$admin) $cond.=' AND hidden=0 AND paid=0';
     if ($cat) {$cond.=' AND collection=?';$params[]=$cat;}
-    titleBar($collections[$cat]['name']??cxText('Downloads'),downloadFollowingLink($collections));
+    titleBar($collections[$cat]['name']??cxText('Downloads'),MemberPackages::link($collections).downloadFollowingLink($collections));
     echo '<form class="row filters"><input type="hidden" name="p" value="downloads"><select aria-label="'.cxHtml('Category').'" name="category">'.options([0=>cxText('All categories')]+array_column($collections,'name','id'),$cat).'</select><input type="search" placeholder="'.cxHtml('Find a download').'" aria-label="'.cxHtml('Find a download').'" name="q" value="'.esc($q).'"><button class="primary">'.cxHtml('Filter').'</button></form>';
     $pages=pageCount(value("SELECT COUNT(*) FROM downloads WHERE $cond",$params));
     pagination($pages,'Top');

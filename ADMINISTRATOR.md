@@ -1,4 +1,4 @@
-# CommunityEx 0.3.8 administrator guide
+# CommunityEx 0.3.9 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
@@ -26,7 +26,7 @@ The administrator controls community settings in the browser. The server operato
 - For browser setup, run `php console.php setup-web` instead. Open `?p=setup`, enter the single-use key within 30 minutes and finish the database and owner form within 15 minutes. Supply the database password in that form. Keep the key and passwords out of URLs and logs.
 - For a migration, use an owner email distinct from imported addresses and leave the installation empty.
 
-**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Version 0.3.8 keeps schema 20 for all four database engines in 0.3.7. SQLite sites on 0.3.5 and 0.3.6 also use schema 20. The first connection to an older database can migrate it, including a connection made by `check`. Drain traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php build` and `php console.php check`. Skip setup and import.
+**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Version 0.3.9 keeps schema 20 for all four database engines in 0.3.7 and 0.3.8. SQLite sites on 0.3.5 and 0.3.6 also use schema 20. The first connection to an older database can migrate it, including a connection made by `check`. Drain traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php build` and `php console.php check`. Skip setup and import.
 
 **Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only.
 
@@ -66,6 +66,26 @@ To **require email for every sign-in**, open **Configuration → General setting
 Mailbox confirmation is a separate decision. Configure **Email settings** and send a test to your administrator mailbox. Check receipt. In **Registration & spam → Activation**, choose **Confirm email with a code**, **Administrator approval** or **Immediate access**. Review spam filters and [daily publishing limits](PUBLISHING.md). Configure the production signup challenge and verify it on your host before enabling **Allow new accounts** in **Overview**.
 
 Enroll administrators in two-step sign-in and protect recovery codes. Review **Security review**, **Search & flood control** and **Activity log**. Follow the [security guide](SECURITY.md) before switching profiles or changing network controls.
+
+### Set signup notices and approval
+
+In **Configuration → Registration & spam**, open **Signup notices**. The privacy notice and terms have separate display choices. Use a link, a collapsed section, an expanded section or hide the item on the form. Applicants can read the published text before registering. Links open in a new tab.
+
+- Use **Privacy & requests → Public privacy notice** to describe the operator, contact method and data practices. The optional signup introduction appears above the notice. Hiding the signup notice leaves the public privacy page available.
+- Enter the community’s terms of use as plain text. Hidden terms stay private until you select another display style and save.
+- Select **Require acknowledgement** for privacy or **Require acceptance** for terms, or both. Each required checkbox starts clear. To hide a notice, first clear its requirement. Choose **Save signup notices**. Check the result in a separate signed-out session.
+- Use **New accounts → Activation** to choose immediate access, email confirmation or administrator approval. These controls are independent of the notice checkboxes. For administrator approval, review **Applications** before accepting a new member.
+
+CommunityEx checks required responses when the form is submitted. Applicants who still have an older form open should reload it. A pending application keeps the version accepted when submitted. Changing a notice does not ask existing members to sign again. Keep private, dated copies of published notices. The activity log records required responses, time, revision numbers and a content fingerprint when membership is created. It does not keep a full copy of every notice. Acknowledging the privacy notice does not opt anyone into email or advertising.
+
+### Review posts and downloads
+
+Open **Moderation → Publishing approvals** and choose **Approval settings**. New topics, replies, post edits and download submissions each default to **Publish immediately**. Change any of them to **Require approval**. Only an administrator with an unlocked administration session can decide. Administrators can publish their own forum posts directly. The downloads rule also applies when listing an item through download management.
+
+1. In **Community → Group limits**, select a group and save its publishing rules. If primary and secondary groups disagree, approval wins.
+2. In **Community → Members**, open a member and set individual exceptions. An explicit choice here takes priority over every group. Choose the inherited option to remove it. These choices leave forum permissions, upload limits and category access intact.
+3. Open **Publishing approvals** to check pending content. Approve or decline each item. A held edit temporarily hides the edited post or listing. Declining keeps it hidden. Changing the policy leaves pending items in the queue.
+4. To accept new member packages, explicitly enable **Allow members to submit download files**. Choose a review policy first. Signed-in members with upload permission can use **Downloads → Submit a download** in categories they can access. Each submission uses one file up to 5 MiB, the configured attachment formats, daily allowances and storage budget. Files stay in private database storage. Verify the contents before publishing. A successful file type check cannot establish that a file is safe.
 
 ### Choose a verification challenge
 

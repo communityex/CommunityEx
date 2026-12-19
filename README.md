@@ -1,6 +1,6 @@
 # CommunityEx
 
-**Self-hosted PHP forum software · 0.3.8**
+**Self-hosted PHP forum software · 0.3.9**
 
 [Administrator manual](ADMINISTRATOR.md) · [Developer manual](DEVELOPER.md) · [Try the public demo](https://communityex.org/) · [Languages](#languages) · [Install](#install-communityex) · [Upgrade](UPGRADE.md) · [Import a forum](#import-a-forum) · [Security](SECURITY.md) · [Review and testing](#what-was-reviewed-and-what-worked)
 
@@ -110,7 +110,7 @@ Sign in to the forum with an administrator account and select **Administration**
 
 ## Upgrade an existing installation
 
-**Back up with the installed release before connecting newer code.** CommunityEx 0.3.8 keeps schema 20 on all four engines from 0.3.7. It also keeps SQLite schema 20 from 0.3.5 and 0.3.6. It upgrades 0.3.4 from schema 19 to 20. Direct upgrades also support 0.3.2 and 0.3.3 (schema 18), 0.3.1 (schema 17), 0.3.0 (schema 16) and 0.1.0 and 0.2.0 (schema 8). The first connection to an older database runs the migration, even during `php console.php check`. Changing `CX_DB_DRIVER` does not convert an installed database.
+**Back up with the installed release before connecting newer code.** CommunityEx 0.3.9 keeps schema 20 on all four engines from 0.3.7 and 0.3.8. It also keeps SQLite schema 20 from 0.3.5 and 0.3.6. It upgrades 0.3.4 from schema 19 to 20. Direct upgrades also support 0.3.2 and 0.3.3 (schema 18), 0.3.1 (schema 17), 0.3.0 (schema 16) and 0.1.0 and 0.2.0 (schema 8). The first connection to an older database runs the migration, even during `php console.php check`. Changing `CX_DB_DRIVER` does not convert an installed database.
 
 Pause traffic and jobs. For SQLite, run `php console.php backup /private/before.sqlite` with a new private filename. For a server database, use the [native backup and restore tools](UPGRADE.md#server-database-snapshot). Save external media, configuration, keys and the matching code separately. Rehearse a restore, then run `php console.php build` and `php console.php check` from the new release with the intended `CX_DATA`. Skip setup and core import during upgrades. See [Upgrade and rollback](UPGRADE.md) for the full sequence and recovery checks.
 
@@ -192,6 +192,9 @@ Imported members outside the optional sign-in migration need verified recovery a
 
 ## Operate your site
 
+- Configure [signup notices and terms](ADMINISTRATOR.md#set-signup-notices-and-approval), separate required responses and the account approval workflow.
+- Set [publishing approvals](ADMINISTRATOR.md#review-posts-and-downloads) for the site, groups and individual members. Topics, replies, edits and downloads publish immediately by default. Member file submissions are opt-in.
+
 - Choose the site default and available [interface languages](LANGUAGES.md). Members and guests can choose a language in the footer.
 - Review [PHP function warnings](PHP-SAFETY.md) in the administrator overview. Test any changes with the server operator.
 - Download [friendly URL configuration](URLS.md) for Apache or Nginx under **Administration → General settings → Friendly URLs**. Install the rules and test routing before enabling readable links.
@@ -221,7 +224,7 @@ A private migration rehearsal used an Invision Community 5.1.1 backup. Other sou
 
 The 0.3.2 suite included synthetic checks for forum search permissions, post validation, sign-in and publishing limits, administrator review queues, guest statistics caching and opt-in email delivery. Notification tests capture messages in memory. Earlier tests covered a schema 16 upgrade, UTC download history, reader-specific topic cards, site controls and local HTTP requests. Stripe Checkout and Stripe Tax tests used simulated provider responses and signed test events. No live charges were made. Provider configuration, real webhook delivery and tax treatment still require operator verification.
 
-### Database tests for 0.3.8
+### Database tests for 0.3.9
 
 Each of the four database options was installed through the browser, the interactive terminal and the unattended installer. SQLite is preselected. The [integration suite](MysqlTests.php) ran on fresh local installations with real database servers and HTTP sessions.
 
@@ -234,7 +237,7 @@ Each of the four database options was installed through the browser, the interac
 
 These runs covered import preview and commit, sign-in, administrator authentication, posting, search, moderation, permissions, attachments and manual orders. The [PostgreSQL tests](PgWritesTests.php) also checked transaction visibility across two connections, generated IDs, large binary values, constraints and rollback. The counts differ because each driver has specific tests. The 0.3.7 PostgreSQL 18.7 run also passed 12 loopback TLS checks, including certificate authority and hostname rejection. PostgreSQL 16 and 17 and connections to remote database hosts were outside this test run. See the [developer manual](DEVELOPER.md) to repeat the checks on your host.
 
-On PHP 8.5.14 for Windows with GD, 0.3.8 passed 15,412 assertions and 439 additional security checks. These included checks of the PHP capability warning with selected functions disabled, the administrator unlock requirement for downloads, and Apache and Nginx templates for root and subfolder installations. HTTP tests emulated routing with the PHP development server. Validate the actual configuration on your web server before enabling friendly URLs. Tests covered separate administration sign-in, timeouts, permission changes, session rotation and locking. Both manuals passed their version and local link checks. Registration tests covered cached IPv4 and IPv6 lists, exceptions, provider selection, hostname checks and rejection when verification fails. CAPTCHA tests used simulated provider responses. Verify your own production keys and hostnames before opening registration. The suite also covers sign-in policy, avatar and signature controls, homepage selection, HTML blocks, private commerce imports, donation campaigns and payment reconciliation. Stripe and PayPal tests use simulated responses and synthetic events. Verify credentials, webhook delivery, renewals, cancellations, refunds and taxes in your own sandbox before accepting real payments.
+On PHP 8.5.14 for Windows with GD, 0.3.9 passed over 16,200 assertions and 439 additional security checks. Extra tests exercised signup acknowledgements, administrator-only decisions, member and group rules, pending file privacy and publishing on all four database engines. The suite also checks notification delivery after delayed approval. These included checks of the PHP capability warning with selected functions disabled, the administrator unlock requirement for downloads, and Apache and Nginx templates for root and subfolder installations. HTTP tests emulated routing with the PHP development server. Validate the actual configuration on your web server before enabling friendly URLs. Tests covered separate administration sign-in, timeouts, permission changes, session rotation and locking. Both manuals passed their version and local link checks. Registration tests covered cached IPv4 and IPv6 lists, exceptions, provider selection, hostname checks and rejection when verification fails. CAPTCHA tests used simulated provider responses. Verify your own production keys and hostnames before opening registration. The suite also covers sign-in policy, avatar and signature controls, homepage selection, HTML blocks, private commerce imports, donation campaigns and payment reconciliation. Stripe and PayPal tests use simulated responses and synthetic events. Verify credentials, webhook delivery, renewals, cancellations, refunds and taxes in your own sandbox before accepting real payments.
 
 The [regulatory engineering review](REGULATORY-REVIEW.md) maps selected controls and gaps to FDA 21 CFR Part 11, EU GMP Annex 11, UK MHRA GxP guidance, US banking guidance, EU and UK GDPR and California CCPA/CPRA. It covers restricted access, selected audit records and privacy workflows. CommunityEx has no regulated electronic-signature workflow. The review provides no certification or assurance of compliance. No agency has validated the release as part of this work. Arrange independent security and deployment reviews before production use.
 

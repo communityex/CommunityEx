@@ -16,6 +16,8 @@ function adminNoticeQueues(): array {
           (SELECT count(*) FROM privacy_cases WHERE status IN ('open','review') AND kind='deletion') AS deletion,
           (SELECT count(*) FROM privacy_cases WHERE status IN ('open','review') AND kind<>'deletion') AS privacy,
           (SELECT count(*) FROM flags WHERE closed=0) AS reports,
+          (SELECT count(*) FROM posts WHERE hidden=2) AS heldposts,
+          (SELECT count(*) FROM downloads WHERE hidden=2 AND paid=0) AS heldfiles,
           (SELECT count(*) FROM moderation_cases WHERE state='open') AS moderation,
           (SELECT count(*) FROM registration_requests WHERE method='review' AND expires>?) AS applications,
           (SELECT count(*) FROM gallery_images WHERE state='pending') AS gallery,
@@ -48,6 +50,8 @@ function adminNoticeQueues(): array {
     foreach ($destinations as $key=>[$label,$route]) {
         $rows[$key]=['label'=>$label,'url'=>'?p='.$route,'count'=>(int)$counts[$key]];
     }
+    if ($counts['heldposts']) $rows['heldposts']=['label'=>'Posts awaiting approval','url'=>'?p=approvals#pending-posts','count'=>(int)$counts['heldposts']];
+    if ($counts['heldfiles']) $rows['heldfiles']=['label'=>'Downloads awaiting approval','url'=>'?p=approvals#pending-downloads','count'=>(int)$counts['heldfiles']];
     if (PHP_SAPI!=='cli') $cached=$rows;
     return $rows;
 }

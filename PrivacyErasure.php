@@ -146,6 +146,7 @@ final class PrivacyErasure {
                 [$alias,$uid,$case['version']])->rowCount()===1,'The account changed. Run a new preview.',409);
             // The account update also revokes the staged login via revoke_import_password.
             clearProfileIdentity($uid);
+            foreach (['topics','replies','edits','downloads'] as $kind) query('DELETE FROM settings WHERE name=?',["review_{$kind}_member_$uid"]);
             foreach (['activation_requests','recovery_codes','two_step','download_follows'] as $table)
                 query("DELETE FROM $table WHERE user=?",[$uid]);
             ensure(query("UPDATE privacy_cases SET updated=?,revision=revision+1 WHERE id=? AND user=? AND revision=?

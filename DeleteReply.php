@@ -21,6 +21,7 @@ function addForumRecord(string $table,array $fields): int {
 // is deliberately limited to a hidden, standalone opening post.
 function replyRetention(array $t,array $p,bool $whole): string {
     $id=$p['id'];$topic=$t['id'];
+    if ($t['hidden']===2 || $p['hidden']===2) return 'Decide on the pending submission before deleting it.';
     if (Assurance::restricted() || setting('sealed_log')==='1' || value('SELECT 1 FROM security_events LIMIT 1')
         || (string)getenv('CX_AUDIT_KEY')!==''
         || getenv('CX_POST_HISTORY')==='1' || !in_array(getenv('CX_ERASURE_HOLD'),[false,'','0'],true))
@@ -150,7 +151,7 @@ function deleteForumRecord(bool $whole,int $target): string {
     ensure(query('DELETE FROM posts WHERE id=? AND topic=?',[$id,$topic])->rowCount()===1,'The post changed.',409);
     if ($whole) {
         configure('retired_topics',(string)max($topic,(int)setting('retired_topics')));
-        ensure(query('DELETE FROM topics WHERE id=? AND hidden=1',[$topic])->rowCount()===1,'The topic changed.',409);
+        ensure(query('DELETE FROM topics WHERE id=? AND hidden IN (1,3)',[$topic])->rowCount()===1,'The topic changed.',409);
     } else updateTopic($topic);
     audit($me['id'],"Permanently deleted $kind #$target (topic #$topic, post #$id) · ".DELETION_REASONS[$code]);
     $_SESSION['notice']=ucfirst($kind).' permanently deleted.';

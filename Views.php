@@ -71,7 +71,7 @@ function personLink(array $row): string {
     return !visibleProfile((int)($row['author']??0))?$name:'<a href="?p=member&amp;id='.(int)$row['author'].'">'.$name.'</a>';
 }
 function form(string $action,int $id=0,string $class='stack'): string {
-    return '<form method="post" action="./" class="'.esc($class).'"'.(in_array($action,['create','reply','identity-avatar'],true)?' enctype="multipart/form-data"':'').'><input type="hidden" name="csrf" value="'.esc($_SESSION['csrf']).'"><input type="hidden" name="action" value="'.esc($action).'"><input type="hidden" name="id" value="'.$id.'">';
+    return '<form method="post" action="./" class="'.esc($class).'"'.(in_array($action,['create','reply','identity-avatar','submit-download'],true)?' enctype="multipart/form-data"':'').'><input type="hidden" name="csrf" value="'.esc($_SESSION['csrf']).'"><input type="hidden" name="action" value="'.esc($action).'"><input type="hidden" name="id" value="'.$id.'">';
 }
 function actionBtn(string $action,int $id,string $label,string $icon='',string $style='soft'): string {
     return form($action,$id,'inline').'<button class="'.esc($style).'">'.($icon?icon($icon,16):'').cxHtml($label).'</button></form>';
@@ -194,10 +194,10 @@ function render(string $route,int $id): void {
         'site-controls'=>'IP blocks & embeds','site-cache'=>'Caching','posting-controls'=>'Posting controls',
         'rss-import'=>'Import RSS','following-downloads'=>'Following downloads',
         'group-limits'=>'Group limits','group-access'=>'Group access',
-        'post-images'=>'Post images',
+        'post-images'=>'Post images','submit-download'=>'Submit a download',
         'page'=>($sitePage=pageRecord(param('slug')))['title'],'pages'=>'Pages','page-editor'=>'Edit page','menus'=>'Navigation menus',
         'homepage'=>$homepage['title'],'home'=>'Forums','board'=>board($id)['name'],'topic'=>topic($id)['title'],'new'=>'New topic',
-        'warnings'=>'My notices','moderation'=>'Moderation cases',
+        'warnings'=>'My notices','moderation'=>'Moderation cases','approvals'=>'Publishing approvals',
         'statuses'=>'Status updates','status'=>'Status','status-review'=>'Review updates',
         'security-review'=>'Security review','polls'=>'Polls','privacy'=>'Privacy & choices','privacy-admin'=>'Privacy management',
         'feedback-review'=>'Review comments','leaderboard'=>'Leaderboard','achievements'=>'Achievements','achievement-admin'=>'Manage achievements',
@@ -236,6 +236,7 @@ function render(string $route,int $id): void {
         case 'site-cache': siteCachePage();break;
         case 'posting-controls': postingControlsPage();break;
         case 'post-images': postImagesPage();break;
+        case 'approvals': ApprovalPolicy::render();break;
         case 'warnings': case 'moderation': moderationPage($route,$id);break;
         case 'status': case 'statuses': case 'status-review': statusPage($route,$id);break;
         case 'privacy': privacyCenter();break;
@@ -270,6 +271,7 @@ function render(string $route,int $id): void {
         case 'inbox': case 'compose': messagesPage($route,$id);break;
         case 'reports': case 'alerts': reviewPage($route);break;
         case 'admin': adminPage($id);break;
+        case 'submit-download': MemberPackages::page();break;
         case 'downloads': catalogPage($id);break;
         case 'migration': migrationPage();break;
         case 'imports': adminImportsPage();break;

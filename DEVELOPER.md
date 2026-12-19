@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.8** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.9** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 Use this guide to set up a disposable forum, trace a request, add a feature and test a release. Start with synthetic accounts and sample posts. Keep production backups, runtime directories, service keys and user uploads outside the checkout.
 
@@ -69,6 +69,14 @@ Edit asset sources at the repository root. Run `php console.php build` after cha
 Trace the [CAPTCHA policy](SECURITY.md#verification-challenges) through [SignupGuard.php](SignupGuard.php), [Forum.php](Forum.php) and [Pages.php](Pages.php). Use the same effective provider for the rendered widget, route-specific Content Security Policy and server verification. Resolve the configuration before constructing those headers. Keep provider credentials in the service environment and select verification endpoints from a fixed allowlist. A submitted field must never select the provider or destination.
 
 Keep [SignupGuardTests.php](SignupGuardTests.php) independent of live credentials. Use simulated verification responses to test each provider. Cover configuration precedence, incomplete key pairs, hostname mismatches, wrong Turnstile actions, rejected and expired tokens, malformed responses and provider outages. Test registration separately from optional member login and confirm that administrator unlock still requires its own password.
+
+## Registration notices and publishing rules
+
+[SignupPolicies.php](SignupPolicies.php) renders and validates privacy and terms independently. Save through the normal administrator-only write transaction. The form stamp tracks the notice text and configuration version. A stamp detects stale forms and never substitutes for the CSRF token. Optional legal text is escaped at the point of output. When a response is required, a pending application carries a versioned receipt in the existing digest field. The original confirmation hash is passed unchanged to the password verifier. No raw confirmation code or notice body is written to the receipt. Account creation and the associated audit entry commit together. Existing pending registrations remain usable.
+
+[ApprovalPolicy.php](ApprovalPolicy.php) resolves explicit member settings first, then all group memberships, then the site default. It validates administration access, target scope and the current revision before saving. A publication exception never grants access to the category or forum. [PostApprovals.php](PostApprovals.php) and [DownloadApprovals.php](DownloadApprovals.php) use the existing integer visibility columns. Zero means visible and one means ordinary hidden content. Two is pending review. Three marks a declined post. Never toggle a review state as a boolean. Recheck the audience and submission at decision time. Keep admin clients, web workers, notification workers and CLI code on the same release. Rehearse any rollback with the matching database snapshot.
+
+[MemberPackages.php](MemberPackages.php) accepts new files through the HTTP upload path only. It rechecks category access, content type, group limits, quota and approval inside the write transaction. The default installation disables submissions. Enable uploads only on a test installation when exercising this workflow. Run [signup](SignupPoliciesTests.php), [policy](ApprovalPolicyTests.php), [post](PostApprovalsTests.php) and [download](DownloadApprovalsTests.php) tests alongside the full suite.
 
 ## Registration IP lists
 

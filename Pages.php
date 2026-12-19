@@ -154,7 +154,7 @@ function topicsPage(string $route,int $id,string $title): void {
     foreach (array_slice($list,0,PAGE) as $t):
         ?><article class="row line"><?=avatar($t['username']??'Guest',$t['author']??0)?><div class="grow">
         <a class="subject" href="?p=topic&amp;id=<?=$t['id']?>"><?=$t['pinned']?icon('pin',16):''?><?=$t['locked']?icon('lock',15):''?><?=esc($t['title'])?></a>
-        <?php if($t['hidden']) echo '<span class="badge">'.cxHtml('Hidden').'</span>'; if ($t['answer'] && value('SELECT 1 FROM posts WHERE id=? AND hidden=0',[$t['answer']])) echo '<span class="badge">Solved</span>';?>
+        <?php if($t['hidden']) echo '<span class="badge">'.cxHtml(PostApprovals::label($t)).'</span>'; if ($t['answer'] && value('SELECT 1 FROM posts WHERE id=? AND hidden=0',[$t['answer']])) echo '<span class="badge">Solved</span>';?>
         <div class="muted"><?=personLink($t)?> · <a href="?p=board&amp;id=<?=$t['board']?>"><?=esc($boards[$t['board']]['name'])?></a>
         <?php if ($t['tags']) echo ' · '.esc($t['tags']);?></div></div>
         <span class="tiny"><?=icon('chat',15)?> <?=max(0,$t['n']-1)?></span><span class="muted time"><?=ago($t['updated'])?></span></article>
@@ -167,17 +167,23 @@ function editorPage(string $route,int $id): void {
     if ($route==='edit') {
         $p=post($id,true);
         ensure($staff || $p['author']===$uid,'Access denied.',403);
+        PostApprovals::requireOpen($p);
+        $review=PostApprovals::required('edits');
+        ensure(!$review || (!$p['hidden'] && !topic($p['topic'])['hidden']),'Restore hidden content before submitting an edit for review.',409);
         echo '<h1>'.cxHtml('Edit post').'</h1>'.form('edit',$id);
+        if ($review) echo '<p class="notice">Submitting an edit hides this post until an administrator approves it. A declined edit stays hidden.</p>';
         if (Assurance::restricted() || getenv('CX_POST_HISTORY')==='1')
             echo input('edit_reason','Reason for edit','','text',240,Assurance::restricted());
-        editor('Save changes',$p['body'],false);
+        editor($review?'Submit edit for approval':'Save changes',$p['body'],false);
     } else {
         $choices=boardChoices();
         ensure($choices,'There are no writable forums yet.');
         echo '<h1>'.cxHtml('Start a topic').'</h1>'.form('create').'<label>'.cxHtml('Forum').'<select name="board" required>'.options([''=>cxText('Select a forum')]+$choices,$id?:'').'</select></label>';
+        $review=PostApprovals::required('topics');
+        if ($review) echo '<p class="notice">An administrator must approve your topic before other members can see it.</p>';
         echo input('title','Topic title').input('tags','Tags, separated by commas','','text',150,false);
         pollEditor();
-        editor('Publish topic');
+        editor($review?'Submit topic for approval':'Publish topic');
     }
     echo '</div>';
 }
@@ -185,9 +191,10 @@ function discussion(int $id): void {
     global $me,$admin,$staff,$boards,$offset,$page;
     $t=topic($id);
     $b=$boards[$t['board']];
-    $write=$me && !$t['archived'] && ($staff || (!$t['locked'] && !$b['readonly']));
+    $managed=PostApprovals::managed($t);
+    $write=$me && !$managed && !$t['archived'] && ($staff || (!$t['locked'] && !$b['readonly']));
     $tools='';
-    if ($me) {
+    if ($me && !$managed) {
         foreach (['follow'=>['Follow','Following','bell'],'bookmark'=>['Save','Saved','save']] as $action=>[$off,$on,$glyph]) {
             $active=value("SELECT 1 FROM {$action}s WHERE user=? AND topic=?",[$me['id'],$id]);
             $tools.=actionBtn($action,$id,$active?$on:$off,$glyph);
@@ -195,12 +202,12 @@ function discussion(int $id): void {
     }
     titleBar($t['title'],$tools);
     ?><p class="muted"><a href="?p=board&amp;id=<?=$b['id']?>"><?=esc($b['name'])?></a> · <?=ago($t['created'])?> · <?=number_format($t['views'])?> views <?=esc($t['tags'])?></p>
-    <?php if ($staff):?><details class="mod"><summary><?=cxHtml('Moderator tools')?></summary><div class="tools">
+    <?php if ($staff && !$managed):?><details class="mod"><summary><?=cxHtml('Moderator tools')?></summary><div class="tools">
     <?php foreach (['locked'=>['Lock','Unlock'],'pinned'=>['Pin','Unpin'],'hidden'=>['Hide','Restore']] as $key=>$labels) echo actionBtn($key,$id,$labels[(int)(bool)$t[$key]]);
-    if ($admin) echo form('move',$id,'row').'<select name="board" aria-label="'.cxHtml('Destination').'">'.options(boardChoices(),$b['id']).'</select><button class="soft">'.cxHtml('Move').'</button></form>';?>
+    if ($admin && !value('SELECT 1 FROM posts WHERE topic=? AND hidden=2 LIMIT 1',[$id])) echo form('move',$id,'row').'<select name="board" aria-label="'.cxHtml('Destination').'">'.options(boardChoices(),$b['id']).'</select><button class="soft">'.cxHtml('Move').'</button></form>';?>
     </div></details><?php endif;
-    pollPanel($t,$write);
-    if ($t['hidden']) echo '<p class="notice">'.cxHtml('Hidden topic').'</p>';
+    if (!$managed) pollPanel($t,$write);
+    if ($t['hidden']) echo '<p class="notice">'.cxHtml($managed?PostApprovals::label($t):'Hidden topic').'</p>';
     if ($t['pinned']) echo '<span class="badge">'.cxHtml('Pinned').'</span>';
     $size=postsPerPage();
     $pages=pageCount(value('SELECT COUNT(*) FROM posts WHERE topic=?'.($staff?'':' AND hidden=0'),[$id]),$size);
@@ -218,7 +225,7 @@ function discussion(int $id): void {
         ?><article class="card pad post" id="post-<?=$pid?>"><div class="row">
         <?=avatar($p['username']??'Guest',$p['author']??0)?><div class="grow"><strong><?=personLink($p)?></strong>
         <?php if (isset($p['role']) && $p['role']!=='member') echo '<span class="badge">'.cxHtml($p['role']).'</span>';
-        if ($p['hidden']) echo '<span class="badge">'.cxHtml('Hidden').'</span>';
+        if ($p['hidden']) echo '<span class="badge">'.cxHtml(PostApprovals::label($p)).'</span>';
         if ($t['answer']===$pid) echo '<span class="badge">'.cxHtml('Solution').'</span>';?>
         <div class="muted"><?=ago($p['created'])?><?=$p['edited']?' · '.cxHtml('Edited'):''?></div></div>
         <a class="muted" href="?p=jump&amp;id=<?=$pid?>">#<?=$offset+$idx+1?></a></div>
@@ -227,7 +234,9 @@ function discussion(int $id): void {
         if ($signatures && !$p['hidden'] && $p['signature']!==null) echo profileSignatureHtml($p['signature']);?>
         <div class="tools postbar">
         <?php foreach ($likes as $like) echo '<span class="badge">'.esc($like['label']).' '.$like['n'].'</span>';
-        if ($me):
+        if ($admin && (int)$p['hidden']===PostApprovals::PENDING)
+            echo '<a href="?p=approvals#pending-posts">Review pending posts</a>';
+        if ($me && !$managed && !PostApprovals::managed($p)):
             echo actionBtn('like',$pid,value('SELECT 1 FROM reactions WHERE post=? AND user=?',[$pid,$me['id']])?'Undo reaction':'Like','heart','plain');
             if ($write) echo '<button class="plain" data-quote="'.$pid.'">'.cxHtml('Quote').'</button>';
             if ($write && ($staff || $p['author']===$me['id'])) echo '<a href="?p=edit&amp;id='.$pid.'">'.cxHtml('Edit').'</a>';
@@ -237,7 +246,9 @@ function discussion(int $id): void {
     pagination($pages);
     if ($write) {
         echo '<section class="card pad" id="reply">'.form('reply',$id);
-        editor('Post reply');echo '</section>';
+        $review=PostApprovals::required('replies');
+        if ($review) echo '<p class="notice">An administrator must approve your reply before other members can see it.</p>';
+        editor($review?'Submit reply for approval':'Post reply');echo '</section>';
     } elseif (!$me && !$t['locked'] && !$t['archived'] && !$b['readonly']) echo '<a class="btn primary" href="?p=login&amp;next=reply&amp;id='.$id.'&amp;page='.$page.'">'.cxHtml('Sign in to reply').'</a>';
     else echo '<p class="notice">'.cxHtml('This discussion is closed.').'</p>';
 }
@@ -257,8 +268,9 @@ function authPage(string $route): void {
         }
         echo '<p class="notice">Moved here from another forum? '.$advice.' '.$help.'</p>';
     }
-    echo privacyCollectionNotice();
+    if (!$new) echo privacyCollectionNotice();
     echo form($route);
+    if ($new) echo SignupPolicies::form();
     if ($new) echo input('name','Display name','','text',40);
     $mode=$new?'email':loginIdentityMode();
     if ($mode==='email') echo input('email','Email address','','email',254);

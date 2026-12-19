@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/GroupAccess.php';
+require_once __DIR__.'/DownloadApprovals.php';
 
 const DOWNLOAD_AUDIENCES=['admin'=>'Administrators only','members'=>'Signed-in members','public'=>'Everyone'];
 
@@ -74,6 +75,22 @@ final class ManagedPackage {
         } finally {fclose($fp);}
     }
 
+    // Approval hashes the already-linked package before the transaction, then
+    // compares the file identity again while the listing is locked for writing.
+    public static function reviewIdentity(array $file,bool $verify): array {
+        $relative=(string)$file['relative_path'];
+        ensure($relative!=='' && $file['state']==='verified' && $file['sha256']
+            && $file['expected']===$file['bytes'],'Verify the linked package before approval.',409);
+        if ($verify) {
+            self::prepare($relative);
+            [,$path,$identity,$digest]=self::$prepared;
+            self::$prepared=null;
+            ensure(hash_equals($file['sha256'],$digest),self::CHANGED,409);
+        } else [$path,$identity]=self::inspect($relative);
+        ensure($identity['size']===$file['bytes'],self::CHANGED,409);
+        return [$path,$identity];
+    }
+
     public static function attach(int $id,string $relative): void {
         global $db;
         if ($relative==='') return;
@@ -132,6 +149,10 @@ function downloadAudienceLabel(array $categories,array $rules,int $id): string {
 }
 function downloadEditKey(array $row,array $categories,array $rules): string {
     unset($row['hits']); // Normal downloads must not invalidate an open editor.
+    if (isset($row['collection'])) {
+        $row['_approval']=setting('download_review_'.$row['id']);
+        $row['_change']=value('SELECT revision FROM download_changes WHERE download=?',[$row['id']]);
+    }
     // Include every available destination, since the selected category may
     // change in the editor. A parent move or changed group rule matters even
     // when the listing itself has not been edited.
@@ -205,6 +226,7 @@ function manageDownload(string $action,int $id,int $uid): string {
             || groupGatePath($current['collection'])!==groupGatePath($collection)))
             ensure(isset($_POST['reviewed']),'Confirm the wider audience before moving this download.');
     }
+    if (!$hidden && DownloadApprovals::required($current)) $hidden=2;
     $now=time();
     if ($current) {
         query('UPDATE downloads SET collection=?,title=?,version=?,description=?,hidden=?,updated=? WHERE id=?',
@@ -214,13 +236,9 @@ function manageDownload(string $action,int $id,int $uid): string {
             'author'=>$uid,'created'=>$now,'updated'=>$now,'hidden'=>$hidden]);
     }
     ManagedPackage::attach($id,$path);
-    if ($current) {
-        recordDownloadEdit($id,(string)$current['version']!==$version,
-            $current['title']!==$title || $current['description']!==$description || $current['collection']!==$collection,
-            $path!=='');
-    }
+    DownloadApprovals::saved($id,$uid,$hidden,$current,$path!=='');
     audit($uid,"Saved download #$id in category #$collection ($visibility)".($path!==''?' with a verified package':''));
-    $_SESSION['notice']='Download saved.';
+    $_SESSION['notice']=$hidden===2?'Download is awaiting approval.':'Download saved.';
     return '?p=admin-downloads&id='.$id;
 }
 
@@ -267,8 +285,9 @@ function downloadAdminEditor(int $id,bool $category,array $categories): void {
         echo input('version','Version',$row['version']??'','text',100,false);
         echo '<label>'.cxHtml('Category').'<select name="collection" required>'.options([''=>cxText('Choose a category')]+$choices,$row['collection']??'').'</select></label>';
         if (!empty($row['paid'])) echo '<input type="hidden" name="visibility" value="hidden"><p class="notice">'.cxHtml('This paid listing remains restricted to administrators.').'</p>';
-        else echo '<label>'.cxHtml('Visibility').'<select name="visibility">'.options(array_map('cxText',['hidden'=>'Hidden from members and guests','listed'=>'Listed for the category audience']),
-            ($row['hidden']??1)?'hidden':'listed').'</select></label>';
+        else echo '<label>'.cxHtml('Visibility').'<select name="visibility">'.options(array_map('cxText',['hidden'=>'Hidden from members and guests','listed'=>DownloadApprovals::required($row)?'Submit for approval':'Listed for the category audience']),
+            ($row['hidden']??1)===1?'hidden':'listed').'</select></label>';
+        if (($row['hidden']??1)===2) echo '<p class="notice">Awaiting approval. <a href="?p=approvals#pending-downloads">Review downloads</a></p>';
     }
     echo '<label>'.cxHtml('Description').'<textarea name="description" maxlength="'.($category?3000:50000).'" rows="7">'.esc($row['description']??'').'</textarea></label>';
     if (!$category) {
@@ -315,6 +334,7 @@ function downloadAdminPage(int $id): void {
     $selected=(int)param('category','0');
     $actions=$category?'<a class="btn primary" href="?p=admin-downloads&amp;edit=category">'.cxHtml('Add category').'</a><a class="btn soft" href="?p=admin-downloads">'.cxHtml('Manage downloads').'</a>':
         '<a class="btn primary" href="?p=admin-downloads&amp;edit=listing">'.cxHtml('Add download').'</a><a class="btn soft" href="?p=admin-downloads&amp;filter=categories">'.cxHtml('Categories').'</a><a class="btn soft" href="?p=downloads">'.cxHtml('View downloads').'</a>';
+    $actions.='<a class="btn soft" href="?p=approvals#pending-downloads">'.cxHtml('Approvals').'</a>';
     titleBar(cxText($category?'Download categories':'Manage downloads'),$actions.'<a class="btn soft" href="?p=admin">'.cxHtml('Administration').'</a>');
     echo '<form class="tools filters" method="get"><input type="hidden" name="p" value="admin-downloads">';
     echo '<label class="grow">'.cxHtml('Search').'<input name="q" type="search" maxlength="250" value="'.esc($q).'"></label>';
@@ -326,7 +346,7 @@ function downloadAdminPage(int $id): void {
         $order='c.name COLLATE NOCASE,c.id';
     } else {
         ensure(!$selected || isset($categories[$selected]),'Unknown category.',404);
-        $filters=['all'=>'All listings','listed'=>'Listed','hidden'=>'Hidden','paid'=>'Paid','unlinked'=>'No package'];
+        $filters=['all'=>'All listings','listed'=>'Listed','pending'=>'Awaiting approval','hidden'=>'Hidden','paid'=>'Paid','unlinked'=>'No package'];
         ensure(isset($filters[$filter]),'Unknown download filter.',400);
         echo '<label>'.cxHtml('Category').'<select name="category">'.options([0=>cxText('All categories')]+$labels,$selected).'</select></label>';
         echo '<label>'.cxHtml('Visibility').'<select name="filter">'.options(array_map('cxText',$filters),$filter).'</select></label>';
@@ -335,7 +355,7 @@ function downloadAdminPage(int $id): void {
         if ($selected) {$sql.=' AND d.collection=?';$args[]=$selected;}
         $packages="(SELECT count(*) FROM files f LEFT JOIN media m ON m.file=f.id WHERE f.download=d.id AND (f.digest IS NOT NULL OR m.root='downloads'))";
         $sql.=match($filter) {
-            'listed'=>' AND d.hidden=0 AND d.paid=0','hidden'=>' AND d.hidden=1 AND d.paid=0',
+            'listed'=>' AND d.hidden=0 AND d.paid=0','pending'=>' AND d.hidden=2 AND d.paid=0','hidden'=>' AND d.hidden=1 AND d.paid=0',
             'paid'=>' AND d.paid=1','unlinked'=>' AND '.$packages.'=0',default=>''
         };
         $columns='d.id,d.collection,d.title,d.hidden,d.paid,d.hits,d.version,d.updated,'.$packages.' total';
@@ -352,7 +372,7 @@ function downloadAdminPage(int $id): void {
         $url='?p=admin-downloads&amp;id='.$row['id'].($category?'&amp;edit=category':'');
         $cat=$category?$row['id']:$row['collection'];
         $audience=downloadAudienceLabel($categories,$rules,$cat);
-        $status=$category?$audience:($row['paid']?'Paid · restricted':($row['hidden']?'Hidden':$audience));
+        $status=$category?$audience:($row['paid']?'Paid · restricted':match($row['hidden']) {2=>'Awaiting approval',1=>'Hidden',default=>$audience});
         $title=$category?$labels[$cat]:$row['title'];
         $meta=$category?cxText('{count} listings',['count'=>number_format($row['total'])]):$labels[$cat].' · '.cxText('{count} packages',['count'=>number_format($row['total'])]).' · '.cxText('{count} downloads',['count'=>number_format($row['hits'])]);
         echo '<a class="line row" href="'.$url.'"><div class="grow"><b>'.esc($title).'</b> '.esc($row['version']??'').' <span class="badge">'.cxHtml($status).'</span><div class="muted">'.esc($meta).'</div></div><span class="more">'.cxHtml('Edit').'</span></a>';

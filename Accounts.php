@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/PublishingLimits.php';
 require_once __DIR__.'/SignupGuard.php';
 require_once __DIR__.'/SignupNetworks.php';
+require_once __DIR__.'/SignupPolicies.php';
 require_once __DIR__.'/TwoStep.php';
 require_once __DIR__.'/AccountActivation.php';
 
@@ -39,12 +40,13 @@ function screenSignup(string $email,string $name): void {
 }
 function screenPost(string $action): void {
     global $me,$staff;
-    if ($staff || setting('spam','on')!=='on' || !in_array($action,['create','reply','send','edit','profile','gallery-upload','gallery-caption'],true)) return;
+    if ($staff || setting('spam','on')!=='on' || !in_array($action,['create','reply','send','edit','profile','gallery-upload','gallery-caption','submit-download'],true)) return;
     $uid=member();
     $area=$action==='send'?'Messaging':($action==='profile'?'Profile':'Posts');
     $gallery=str_starts_with($action,'gallery-');
     $body=$gallery?field('caption',1000,false):($action==='profile'?field('bio',1000,false):field('body',$action==='send'?30000:50000));
     $text=field('title',180,false).' '.field('tags',150,false).' '.$body;
+    if ($action==='submit-download') $text.=' '.field('version',100,false).' '.(is_string($_FILES['package']['name']??null)?$_FILES['package']['name']:'');
     if ($action==='create') $text.=' '.field('poll_question',180,false).' '.field('poll_choices',2500,false);
     $text=preg_replace('/[\x{200B}-\x{200D}\x{FEFF}]/u','',$text);
     preg_match_all('~\b(?:https?://|www\.)([a-z0-9.-]+)~i',$text,$links);
@@ -55,8 +57,9 @@ function screenPost(string $action): void {
     if ($new && count($links[0])>(int)setting('first_links','2')) spamRefusal($area,'New account link limit');
     if ($new && preg_match('/(.)\1{39,}/u',$text) && count($links[0])) spamRefusal($area,'Repeated characters with links');
     if ($gallery || $action==='edit' || $action==='profile' || mb_strlen($body)<24) return;
-    $table=$action==='send'?'messages':'posts';
-    $recent=rows("SELECT body FROM $table WHERE author=? AND created>? ORDER BY created DESC LIMIT 15",[$uid,time()-300]);
+    $table=match ($action) {'send'=>'messages','submit-download'=>'downloads',default=>'posts'};
+    $column=$action==='submit-download'?'description':'body';
+    $recent=rows("SELECT $column AS body FROM $table WHERE author=? AND created>? ORDER BY created DESC LIMIT 15",[$uid,time()-300]);
     $normalize=static fn(string $v)=>mb_strtolower(preg_replace('/\s+/u',' ',trim($v)));
     $key=$normalize($body);
     foreach ($recent as $row) if ($normalize($row['body'])===$key) spamRefusal($area,'Duplicate within five minutes');
@@ -83,10 +86,16 @@ function registerMember(string $email,#[SensitiveParameter] string $password,?ca
     $code=$method==='email'?(string)random_int(10000000,99999999):null;
     // SQLite may reuse a deleted integer ID. Bind each manual decision to this application.
     $digest=$code?password_hash($code,PASSWORD_ARGON2ID):($method==='review'?bin2hex(random_bytes(32)):null);
-    $id=atomic(function() use($method,$details,$digest) {
+    $id=atomic(function() use($method,$details,&$digest) {
         ensure(setting('registration')==='open' && activationMode()===$method,cxText('Registration settings changed. Try again.'),403);
         query('DELETE FROM registration_requests WHERE expires<=?',[time()]);
-        if ($method==='direct') return makeMember($details);
+        $receipt=SignupPolicies::validate();
+        if ($method==='direct') {
+            $uid=makeMember($details);
+            SignupPolicies::record($uid,$receipt);
+            return $uid;
+        }
+        $digest=SignupPolicies::wrap($digest,$receipt);
         ensure(!value('SELECT 1 FROM users WHERE name=? OR email=?',[$details['name'],$details['email']]),cxText('Name or email unavailable.'));
         if ($method==='review') ensure(!value("SELECT 1 FROM registration_requests WHERE method='review' AND (name=? COLLATE NOCASE OR email=? COLLATE NOCASE)",[$details['name'],$details['email']]),cxText('An application is already pending.'));
         return add('registration_requests',$details+['method'=>$method,'digest'=>$digest,'created'=>time(),'expires'=>time()+($method==='email'?900:604800)]);
@@ -114,11 +123,13 @@ function confirmSignup(): string {
     $id=atomic(function() use($pending,$code){
         $row=one("SELECT * FROM registration_requests WHERE id=? AND method='email' AND expires>? AND attempts<5",[$pending['id']??0,time()]);
         ensure($row && setting('registration')==='open' && activationMode()==='email' && hash_equals(hash('sha256',$row['digest']),$pending['binding']??''),cxText('Confirmation expired. Register again.'),403);
-        if (!password_verify($code,$row['digest'])) {
+        [$original,$receipt]=SignupPolicies::unwrap($row['digest']);
+        if (!password_verify($code,$original)) {
             query('UPDATE registration_requests SET attempts=attempts+1 WHERE id=?',[$row['id']]);
             return 0;
         }
         $id=makeMember($row);
+        SignupPolicies::record($id,$receipt);
         query('DELETE FROM registration_requests WHERE email=?',[$row['email']]);
         return $id;
     });
@@ -183,7 +194,8 @@ function registrationAdmin(string $action,int $id): string {
         ensure(hash_equals(signupDecisionKey($row),field('review_key',64,false)),'Application changed. Reload before deciding.',409);
         if ($action==='approve-signup') {
             ensure(setting('registration')==='open' && activationMode()==='review','Manual registration is closed.',403);
-            makeMember($row);
+            [, $receipt]=SignupPolicies::unwrap($row['digest']);
+            SignupPolicies::record(makeMember($row),$receipt);
         }
         query('DELETE FROM registration_requests WHERE id=?',[$id]);
         audit(member(),"$action #$id");
@@ -194,7 +206,7 @@ function guardPage(): void {
     global $admin;
     ensure($admin,'Administrator access required.',403);
     titleBar('Registration & spam','<a class="btn soft" href="?p=admin">Administration</a>');
-    echo '<div class="columns admin"><section class="card pad"><h2>New accounts</h2>';
+    echo '<div class="columns admin"><section class="card pad"><div class="tools"><h2>New accounts</h2>'.SignupPolicies::adminLink().'</div>';
     echo '<p>Registration is '.esc(setting('registration')).'. '.esc(challengeStatus()).'</p>';
     echo form('guard').'<label>Activation<select name="activation">'.options(ACTIVATION,activationMode()).'</select></label>';
     echo '<small>Check <a href="?p=email">email settings</a> before enabling confirmation. For manual approval verify each applicant’s identity separately.</small>';
@@ -207,7 +219,7 @@ function guardPage(): void {
     SignupNetworks::fields();
     publishingLimitFields();
     echo '<small>One domain per line, including its subdomains. Review these lists for your community.</small><button class="primary">Save safeguards</button></form></section>';
-    echo '<aside class="stack"><section class="card pad"><h2>Applications</h2>';
+    echo '<aside class="stack">'.SignupPolicies::admin().'<section class="card pad"><h2>Applications</h2>';
     $list=rows("SELECT id,name,email,created,digest FROM registration_requests WHERE method='review' AND expires>? ORDER BY created LIMIT 30",[time()]);
     if (!$list) echo '<p class="muted">No sign-ups awaiting approval.</p>';
     foreach ($list as $r) {
