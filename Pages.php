@@ -378,7 +378,7 @@ function reviewPage(string $route): void {
     $sql=$reports?'SELECT f.post,f.reason,t.title FROM flags f JOIN posts p ON p.id=f.post JOIN topics t ON t.id=p.topic WHERE f.closed=0':
         "SELECT a.post,a.seen,t.title FROM alerts a JOIN posts p ON p.id=a.post JOIN topics t ON t.id=p.topic WHERE a.user=? AND t.hidden=0 AND p.hidden=0";
     $sql.=" AND t.board IN ($scope)";
-    $pages=pageCount(value("SELECT COUNT(*) FROM ($sql)",$reports?[]:[$uid]));
+    $pages=pageCount(value("SELECT COUNT(*) FROM ($sql) AS visible_items",$reports?[]:[$uid]));
     pagination($pages,'Top');
     $list=rows($sql." ORDER BY p.id DESC LIMIT ".(PAGE+1)." OFFSET $offset",$reports?[]:[$uid]);
     echo '<section class="card list">';

@@ -27,13 +27,13 @@ function buildWeb(): void {
     chmod($web.'/index.php',0644);
     chmod($web,0755);
 }
-function install(string $email,string $name,string $title): void {
-    global $db;
+function install(string $email,string $name,string $title,#[SensitiveParameter] ?array $config=null): void {
     ensure(validName($name) && mb_strlen($title)>0 && mb_strlen($title)<=60,'Invalid administrator or site name.');
     $email=emailFor($email);
     $password = getenv('CX_PASSWORD') ?: bin2hex(random_bytes(16));
+    ensure(!DatabaseConfig::installed(dataDir()),'Database already exists. Use a new data directory.');
     buildWeb();
-    createDatabaseForSetup($email,$name,$title,$password);
+    createDatabaseForSetup($email,$name,$title,$password,$config);
     echo "Installed. Document root: ".__DIR__."/public\nRegistration starts closed.\n";
     if (!getenv('CX_PASSWORD')) echo "Store your generated administrator password now: $password\n";
 }
@@ -41,7 +41,7 @@ function command(array $args): void {
     global $db;
     $cmd=$args[1]??'help';
     ensure(PHP_VERSION_ID>=80500 && PHP_INT_SIZE===8,'Use PHP 8.5+ (64-bit).');
-    foreach (['pdo_sqlite','mbstring','dom'] as $ext) ensure(extension_loaded($ext),"Enable $ext.");
+    foreach (['pdo','mbstring','dom'] as $ext) ensure(extension_loaded($ext),"Enable $ext.");
     ensure(defined('PASSWORD_ARGON2ID'),'Install PHP with Argon2 support.');
     if ($cmd==='setup' || ($cmd==='install' && !isset($args[2]))) {
         require_once __DIR__.'/Installer.php';
@@ -49,12 +49,14 @@ function command(array $args): void {
         return;
     }
     if ($cmd==='setup-web') {
+        ensure(!DatabaseConfig::installed(dataDir()),'Database already exists. Use a new data directory.');
         buildWeb();
         $key=issueSetupKey();
         echo "Open ?p=setup and enter this single-use setup key within 30 minutes.\n$key\n";
         return;
     }
     if ($cmd==='install') {
+        ensure(count($args)<=5,'Use install EMAIL [NAME] [SITE]. Set database credentials in the environment only.');
         install($args[2]??'', $args[3]??'Administrator', $args[4]??'CommunityEx');
         return;
     }
@@ -79,6 +81,13 @@ CommunityEx • PHP forum software
   setup                           Start the interactive installation wizard
   setup-web                       Issue a private, single-use browser setup key
   install EMAIL [NAME] [SITE]     Install and create the administrator
+      CX_DB_DRIVER                sqlite (default), mysql, mariadb or pgsql
+      CX_DB_HOST, CX_DB_PORT      Server hostname and port (PostgreSQL uses 5432)
+      CX_DB_NAME, CX_DB_USER      Empty database and dedicated database user
+      CX_DB_PASSWORD              Database password from the environment
+      CX_DB_CA                    Trusted CA file for remote database TLS
+      CX_DATA                     Private local directory for settings and sessions
+      CX_PASSWORD                 Optional administrator password during installation
   build                           Refresh public web files after an update
   demo                            Populate a blank installation with sample data
   capture 4|5 API_URL DIR [--messages]    Capture official REST data with CX_API_KEY
@@ -107,6 +116,7 @@ CommunityEx • PHP forum software
   gallery-import 4|5 FILE MEDIA_DIR [PREFIX] [--apply]  Private album import
   media [--hash]                  Check configured local upload roots
   import DIR [--apply]            Validate by default, or apply an offline snapshot
+  abuse-refresh                   Update enabled registration network lists
   check                           Run database consistency checks
   backup FILE                     Create a new SQLite snapshot
   activation-mail                 Process imported account activation requests
@@ -124,6 +134,11 @@ TXT;
     }
     $db=connect();
     switch ($cmd) {
+        case 'abuse-refresh':
+            ensure(count($args)===2,'Use abuse-refresh without arguments.');
+            require_once __DIR__.'/SignupNetworks.php';
+            echo json_encode(SignupNetworks::refresh(),JSON_THROW_ON_ERROR).PHP_EOL;
+            break;
         case 'import-passwords':
             require_once __DIR__.'/PasswordImport.php';
             ensure(count($args)===5 || (count($args)===6 && $args[5]==='--apply'),
@@ -256,6 +271,7 @@ TXT;
             ensure($file!=='' && !file_exists($file),'Specify a new backup path outside the web root.');
             $dir=realpath(dirname($file));
             ensure($dir && !str_starts_with(strtolower($dir.DIRECTORY_SEPARATOR),strtolower(__DIR__.'/public'.DIRECTORY_SEPARATOR)),'Invalid backup directory.');
+            ensure(!isServerDb($db),'Use the backup tool for your configured database server. See UPGRADE.md.');
             query('VACUUM INTO ?',[$file]);
             echo "Backup created.\n"; break;
         case 'accounts':

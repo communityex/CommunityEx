@@ -37,6 +37,7 @@ function applyFloodRule(string $name,string $subject): void {
     throttle($name.':'.$subject,$max,$period);
 }
 function throttle(string $key,int $max,int $period): void {
+    global $db;
     $name=explode(':',$key,2)[0];
     if (isset(FLOOD_RULES[$name])) {
         // Apply the same policy to other module writers, including import jobs.
@@ -46,10 +47,12 @@ function throttle(string $key,int $max,int $period): void {
         if ($period!==FLOOD_RULES[$name][2]) $key.=':window:'.$period;
     }
     $now=time();
-    $hit=one('INSERT INTO limits(bucket,hits,expires) VALUES(?,1,?)
-        ON CONFLICT(bucket) DO UPDATE SET hits=CASE WHEN expires<=? THEN 1 ELSE hits+1 END,
-        expires=CASE WHEN expires<=? THEN excluded.expires ELSE expires END RETURNING hits,expires',
-        [hash('sha256',$key),$now+$period,$now,$now]);
+    $bucket=hash('sha256',$key);
+    $hit=isMysql($db)?MysqlWrites::countLimit($bucket,$now,$now+$period):
+        one('INSERT INTO limits(bucket,hits,expires) VALUES(?,1,?)
+            ON CONFLICT(bucket) DO UPDATE SET hits=CASE WHEN expires<=? THEN 1 ELSE hits+1 END,
+            expires=CASE WHEN expires<=? THEN excluded.expires ELSE expires END RETURNING hits,expires',
+            [$bucket,$now+$period,$now,$now]);
     if (random_int(1,100)===1) query('DELETE FROM limits WHERE expires<?',[$now]);
     if ($hit['hits']>$max) {
         $wait=max(1,(int)$hit['expires']-$now);

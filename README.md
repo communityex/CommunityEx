@@ -1,10 +1,10 @@
 # CommunityEx
 
-**Self-hosted PHP forum software · 0.3.6**
+**Self-hosted PHP forum software · 0.3.7**
 
 [Administrator manual](ADMINISTRATOR.md) · [Developer manual](DEVELOPER.md) · [Try the public demo](https://communityex.org/) · [Languages](#languages) · [Install](#install-communityex) · [Upgrade](UPGRADE.md) · [Import a forum](#import-a-forum) · [Security](SECURITY.md) · [Review and testing](#what-was-reviewed-and-what-worked)
 
-CommunityEx brings discussions, private messages, events, downloads and publishing together on a site you host. It runs on PHP and SQLite, so you can rehearse a migration on a local PC with a MySQL backup and a copy of your uploads.
+CommunityEx brings discussions, private messages, events, downloads and publishing together on a site you host. **SQLite is the default**, so you can run a forum without installing a database server. MySQL, MariaDB and PostgreSQL are also available.
 
 This is an early release of an independent project inspired by Invision Community. CommunityEx was built from scratch and never reverse engineered. It has no affiliation with Invision Community.
 
@@ -32,31 +32,58 @@ In **Administration → Configuration → Languages**, choose which languages to
 
 ## Install CommunityEx
 
-Use **64-bit PHP 8.5 or later** with current security updates, Argon2id, PDO SQLite with JSON functions and `RETURNING` support, mbstring, DOM, fileinfo, filter, session and zlib. No Composer or Node build is required. MySQL and MariaDB are optional even when importing a MySQL dump.
+Use **64-bit PHP 8.5 or later** with current security updates, Argon2id, PDO, mbstring, DOM, fileinfo, filter, session and zlib. No Composer or Node build is required. Enable the PDO driver for your choice in both web and command-line PHP.
+
+| Database | Setup choice | PHP driver | Preparation |
+| --- | --- | --- | --- |
+| **SQLite** | `sqlite` (default) | `pdo_sqlite` | Local storage and SQLite with JSON functions and `RETURNING` support |
+| MySQL 8.0.30+ (8.4 recommended) | `mysql` | `pdo_mysql` | Empty database with InnoDB and `utf8mb4` |
+| MariaDB 11.4+ | `mariadb` | `pdo_mysql` | Empty database with InnoDB and `utf8mb4` |
+| PostgreSQL 16+ | `pgsql` | `pdo_pgsql` | Empty UTF8 database with a private `public` schema |
+
+For SQLite, accept the default choice in either wizard. If you prefer a database server, [prepare a dedicated account](ADMINISTRATOR.md#prepare-the-database) with permission to create the schema and triggers. Remote connections require verified TLS. SQL imports also need `pdo_sqlite` to stage source data locally, regardless of the destination.
 
 | Optional PHP support | Used for |
 | --- | --- |
-| cURL | REST capture, CAPTCHA checks, Stripe and PayPal, scheduled feed retrieval and HTTP tests |
+| cURL | REST capture, CAPTCHA checks, Stripe and PayPal, scheduled feed retrieval, registration IP list updates and HTTP tests |
 | GD with JPEG and PNG | Avatar uploads, gallery processing, sample artwork, post image previews and local logo conversion |
 | Zip and XMLReader | ZIP and XML design imports. Zip also enables inspected ZIP attachments |
 | Sodium or OpenSSL | Two-step enrollment and [optional password migration](PASSWORD-IMPORT.md) |
-| PDO MySQL | Reading a separately restored local Invision database |
+| PDO MySQL | Reading a separately restored local Invision database when using a different destination engine |
 
-Extract a release or clone this repository. Open a terminal in the directory containing `console.php`. Run `php -v` and `php -m` to check your PHP installation. Choose one setup method for a **new installation**. Both create one administrator and start with registration closed.
+Extract a release or clone this repository. Open a terminal in the directory containing `console.php`. Run `php -v` and `php -m` to check your PHP installation. Choose one setup method for a **new installation**. Each creates one administrator and starts with registration closed.
 
 ### Guided terminal setup
+
+For a server database, supply `CX_DB_PASSWORD` in the process environment before starting. For a remote host, also set `CX_DB_CA` to the absolute path of the trusted CA certificate on the application host. Skip both for SQLite.
 
 ```sh
 php console.php setup
 ```
 
-Enter the site title, owner name, sign-in email and private data directory. For a migration, choose an owner email distinct from imported addresses. Confirm with `yes` and save the generated password privately. Follow the printed instructions to set `CX_DATA` in your shell. Start a local preview in the same shell.
+Enter the site title, owner name, sign-in email and private data directory. Choose the database engine and confirm any connection details. For a migration, choose an owner email distinct from imported addresses. Confirm with `yes` and save the generated administrator password privately. Follow the printed instructions to clear temporary secrets and set `CX_DATA` in your shell. Start a local preview in the same shell.
 
 ```sh
 php -S 127.0.0.1:8080 -t public router.php
 ```
 
-Open [your local installation](http://127.0.0.1:8080/) and sign in. For unattended installation, use `php console.php install EMAIL NAME SITE` in place of the wizard. Supply any preset password through a temporary `CX_PASSWORD` environment variable and clear it immediately.
+Open [your local installation](http://127.0.0.1:8080/) and sign in.
+
+### Unattended terminal setup
+
+Run `php console.php install EMAIL [NAME] [SITE]` with your own values, omitting the brackets. Quote names containing spaces. Supply passwords through your deployment system's secret store and clear them from the environment after setup. Keep them out of shell arguments and build logs.
+
+| Environment variable | Purpose or default |
+| --- | --- |
+| `CX_DATA` | Private absolute directory used by PHP, the console and jobs. Defaults to `data/` beside the source |
+| `CX_DB_DRIVER` | `sqlite` (default), `mysql`, `mariadb` or `pgsql` |
+| `CX_DB_HOST` and `CX_DB_PORT` | `127.0.0.1` and `3306`, or `5432` for PostgreSQL |
+| `CX_DB_NAME` and `CX_DB_USER` | Both default to `communityex` |
+| `CX_DB_PASSWORD` | Required for a server database |
+| `CX_DB_CA` | Trusted CA file for database TLS, required for remote hosts |
+| `CX_PASSWORD` | Optional administrator password. If omitted, the command prints a generated password once |
+
+For SQLite, omit all `CX_DB_*` variables. For MySQL, set `export CX_DB_DRIVER=mysql` in a POSIX shell or `$env:CX_DB_DRIVER = 'mysql'` in PowerShell and supply the server connection settings above. Substitute `mariadb` or `pgsql` for the other engines.
 
 ### Browser setup
 
@@ -67,7 +94,7 @@ php console.php setup-web
 php -S 127.0.0.1:8080 -t public router.php
 ```
 
-Open [the local installer](http://127.0.0.1:8080/?p=setup). Enter the single-use key from the terminal within 30 minutes. Keep it out of URLs and logs. Finish the owner form within 15 minutes in the same browser. Choose a unique password of at least 15 characters.
+Open [the local installer](http://127.0.0.1:8080/?p=setup) or use `?p=setup` on your HTTPS site. Enter the single-use key from the terminal within 30 minutes. Keep it out of URLs and logs. Complete the form within 15 minutes in the same browser. Choose the engine and enter the database credentials for a server installation. The form does not read `CX_DB_PASSWORD`. Set `CX_DB_CA` in the web service environment before connecting to a remote database. Choose a separate, unique administrator password of at least 15 characters.
 
 ### Choose your next step
 
@@ -83,9 +110,9 @@ Sign in to the forum with an administrator account and select **Administration**
 
 ## Upgrade an existing installation
 
-**Back up with the installed release before connecting newer code.** CommunityEx 0.3.6 uses schema 20, the same as 0.3.5. It upgrades 0.3.4 from schema 19 to 20. Direct upgrades also support 0.3.2 and 0.3.3 (schema 18), 0.3.1 (schema 17), 0.3.0 (schema 16) and 0.1.0 and 0.2.0 (schema 8). The first connection to an older database runs the migration, even during `php console.php check`.
+**Back up with the installed release before connecting newer code.** CommunityEx 0.3.7 keeps SQLite schema 20 from 0.3.5 and 0.3.6. It upgrades 0.3.4 from schema 19 to 20. Direct upgrades also support 0.3.2 and 0.3.3 (schema 18), 0.3.1 (schema 17), 0.3.0 (schema 16) and 0.1.0 and 0.2.0 (schema 8). The first connection to an older database runs the migration, even during `php console.php check`. Changing `CX_DB_DRIVER` does not convert an installed database.
 
-Pause traffic and jobs. Run `php console.php backup /private/before.sqlite` with a new private filename. Save external media, configuration, keys and the matching code separately. Rehearse a restore, then run `php console.php build` and `php console.php check` from the new release with the intended `CX_DATA`. Skip setup and core import during upgrades. See [Upgrade and rollback](UPGRADE.md) for the full sequence and recovery checks.
+Pause traffic and jobs. For SQLite, run `php console.php backup /private/before.sqlite` with a new private filename. For a server database, use the [native backup and restore tools](UPGRADE.md#server-database-snapshot). Save external media, configuration, keys and the matching code separately. Rehearse a restore, then run `php console.php build` and `php console.php check` from the new release with the intended `CX_DATA`. Skip setup and core import during upgrades. See [Upgrade and rollback](UPGRADE.md) for the full sequence and recovery checks.
 
 ## Import a forum
 
@@ -174,8 +201,9 @@ Imported members outside the optional sign-in migration need verified recovery a
 - Use [Caching](CACHING.md) to set how often guests see refreshed member totals. The default is off.
 - Configure [site controls](SITE-CONTROLS.md) and [sidebar blocks](BLOCKS.md). Set a public HTTPS address to publish a sitemap and RSS feeds. Use **Administration → Import RSS** for [feed uploads](RssImport.md). For trusted sources, configure [automatic refresh](RSS-SCHEDULES.md) and schedule `php console.php rss-refresh`.
 - The [store](COMMERCE.md) starts closed. Choose manual orders, Stripe Checkout or [PayPal](PAYPAL.md) for eligible purchases. Configure [recurring plans](COMMERCE.md#recurring-subscriptions) and a [Donate page](DONATIONS.md) separately. Rehearse provider payments and webhook delivery with sandbox credentials.
-- Configure [email delivery](MAIL.md), registration approval, CAPTCHA, spam controls and two-step sign-in before admitting members.
-- Select permitted formats and [upload allowances](STORAGE-BUDGETS.md) under **File storage**. New attachments use SQLite by default. To use a separate writable folder, run `php console.php native-storage posts PATH` and select the alias in Administration.
+- Configure [email delivery](MAIL.md), registration approval, spam controls and two-step sign-in before admitting members. Choose [Cloudflare Turnstile, Google reCAPTCHA v2 Checkbox or hCaptcha](SECURITY.md#verification-challenges) for registration and optionally for sign-in.
+- Optionally screen new registrations against a [private IP list or a public feed](ABUSE-LISTS.md). Both start off. Checks run locally, with no applicant address sent to the list provider.
+- Select permitted formats and [upload allowances](STORAGE-BUDGETS.md) under **File storage**. New attachments use the configured database by default. To use a separate writable folder, run `php console.php native-storage posts PATH` and select the alias in Administration.
 - Use [Group limits](GROUP-LIMITS.md) to restrict uploads, distinct download listings and publishing per member per UTC day. Leave fields blank to inherit existing limits.
 - Publish a [privacy notice](PRIVACY.md) and define who reviews requests. [Private exports](PRIVACY-EXPORT.md) need review before delivery. [Account anonymization](PRIVACY-ERASURE.md) retains historical content.
 
@@ -191,7 +219,20 @@ A private migration rehearsal used an Invision Community 5.1.1 backup. Other sou
 
 The 0.3.2 suite included synthetic checks for forum search permissions, post validation, sign-in and publishing limits, administrator review queues, guest statistics caching and opt-in email delivery. Notification tests capture messages in memory. Earlier tests covered a schema 16 upgrade, UTC download history, reader-specific topic cards, site controls and local HTTP requests. Stripe Checkout and Stripe Tax tests used simulated provider responses and signed test events. No live charges were made. Provider configuration, real webhook delivery and tax treatment still require operator verification.
 
-On PHP 8.5.14 for Windows with GD, 0.3.6 passed 14,863 assertions and 439 additional security checks. Tests covered separate administration sign-in, timeouts, permission changes, session rotation and locking. Both manuals passed their version and local link checks. The suite also covers sign-in policy, avatar and signature controls, homepage selection, HTML blocks, private commerce imports, donation campaigns and payment reconciliation. Stripe and PayPal tests use simulated responses and synthetic events. Verify credentials, webhook delivery, renewals, cancellations, refunds and taxes in your own sandbox before accepting real payments.
+### Database tests for 0.3.7
+
+Each of the four database options was installed through the browser, the interactive terminal and the unattended installer. SQLite is preselected. The [integration suite](MysqlTests.php) ran on fresh local installations with real database servers and HTTP sessions.
+
+| Engine tested | Checks passed |
+| --- | ---: |
+| SQLite via PHP 8.5.14 | 355 |
+| MySQL 8.4.13 | 377 |
+| MariaDB 11.4.14 | 377 |
+| PostgreSQL 18.7 | 385 |
+
+These runs covered import preview and commit, sign-in, administrator authentication, posting, search, moderation, permissions, attachments and manual orders. The [PostgreSQL tests](PgWritesTests.php) also checked transaction visibility across two connections, generated IDs, large binary values, constraints and rollback. The counts differ because each driver has specific tests. PostgreSQL 18.7 also passed 12 loopback TLS checks, including certificate authority and hostname rejection. PostgreSQL 16 and 17 and connections to remote database hosts were outside this test run. See the [developer manual](DEVELOPER.md) to repeat the checks on your host.
+
+On PHP 8.5.14 for Windows with GD, 0.3.7 passed 15,127 assertions and 439 additional security checks. Tests covered separate administration sign-in, timeouts, permission changes, session rotation and locking. Both manuals passed their version and local link checks. Registration tests covered cached IPv4 and IPv6 lists, exceptions, provider selection, hostname checks and rejection when verification fails. CAPTCHA tests used simulated provider responses. Verify your own production keys and hostnames before opening registration. The suite also covers sign-in policy, avatar and signature controls, homepage selection, HTML blocks, private commerce imports, donation campaigns and payment reconciliation. Stripe and PayPal tests use simulated responses and synthetic events. Verify credentials, webhook delivery, renewals, cancellations, refunds and taxes in your own sandbox before accepting real payments.
 
 The [regulatory engineering review](REGULATORY-REVIEW.md) maps selected controls and gaps to FDA 21 CFR Part 11, EU GMP Annex 11, UK MHRA GxP guidance, US banking guidance, EU and UK GDPR and California CCPA/CPRA. It covers restricted access, selected audit records and privacy workflows. CommunityEx has no regulated electronic-signature workflow. The review provides no certification or assurance of compliance. No agency has validated the release as part of this work. Arrange independent security and deployment reviews before production use.
 

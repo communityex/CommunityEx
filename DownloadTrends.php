@@ -49,7 +49,7 @@ function topDownloadItems(array $collections,string $period,int $today): array {
     // file and its audience without making the homepage probe a media share.
     $states=allowDifferentSizes()?"'present','verified','image variant','size mismatch'":"'present','verified','image variant'";
     $available="m.state IN ($states) AND (m.state<>'verified' OR length(m.sha256)=64)";
-    return rows("SELECT d.id,d.title,d.version,$hits AS hits,
+    $items=rows("SELECT d.id,d.title,d.version,$hits AS hits,
         (SELECT f.id FROM files f JOIN media m ON m.file=f.id WHERE f.download=d.id AND m.root='screenshots'
             AND $available AND f.bytes BETWEEN 1 AND 12582912 ORDER BY f.id LIMIT 1) preview
         FROM downloads d $join
@@ -58,6 +58,9 @@ function topDownloadItems(array $collections,string $period,int $today): array {
             WHERE f.download=d.id AND f.bytes>0 AND ((m.root='downloads' AND $available)
                 OR (m.file IS NULL AND f.digest IS NOT NULL)))
         ORDER BY $hits DESC,d.id LIMIT 5",$params);
+    // Preserve database ranking precision before formatting counts in the panel.
+    foreach ($items as $key=>$item) $items[$key]['hits']=(int)$item['hits'];
+    return $items;
 }
 
 function downloadPeriodLinks(string $period,string $title): void {

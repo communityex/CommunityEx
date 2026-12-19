@@ -35,6 +35,7 @@ final class CommunitySetup {
 
     private static function fresh(string $root,bool $cli): void {
         clearstatcache(true);
+        ensure(!DatabaseConfig::installed($root),$cli?'Database already exists. Use a new data directory.':self::OFF,404);
         foreach (['','-wal','-shm','-journal'] as $suffix) {
             $path=$root.'/community.sqlite'.$suffix;
             ensure(!file_exists($path) && !is_link($path),$cli?'Database already exists. Use a new data directory.':self::OFF,404);
@@ -64,7 +65,7 @@ final class CommunitySetup {
                 && $entry['dev']===$opened['dev'] && $entry['ino']===$opened['ino'],self::OFF,404);
             if ($cli && $opened['size']>0) self::read($file);
             $result=$operation($root,$file);
-            if (is_file($root.'/community.sqlite')) {
+            if (DatabaseConfig::installed($root)) {
                 // A published database independently disables the endpoint.
                 // Erase the marker before closing it, then remove it on Windows too.
                 @ftruncate($file,0);
@@ -102,29 +103,25 @@ final class CommunitySetup {
         });
     }
 
-    // On hosts that deny hard links, exclusively reserve the destination while
-    // holding the installation lock. Only replace our own empty reservation.
-    private static function publishFile(string $temporary,string $target): void {
-        if (function_exists('link') && @link($temporary,$target)) return;
-        $handle=@fopen($target,'xb');
-        ensure($handle,'Could not reserve the new database. Check the private data folder.',409);
-        $reserved=fstat($handle);
-        fclose($handle);
-        $ours=static function() use($target,$reserved): bool {
-            clearstatcache(true,$target);
-            $entry=@lstat($target);
-            return $entry && $reserved && ($entry['mode']&0170000)===0100000 && $entry['nlink']===1
-                && $entry['size']===0 && $entry['dev']===$reserved['dev'] && $entry['ino']===$reserved['ino'];
-        };
-        try {
-            ensure($ours() && @rename($temporary,$target),'Could not publish the new database. Check the private data folder.',503);
-        } finally {
-            if ($ours()) @unlink($target);
-        }
+    // A browser-supplied server must never receive the operator's environment
+    // password. The operator alone selects the CA file on the host.
+    private static function browserDatabase(): array {
+        $driver=field('db_driver',7);
+        ensure(in_array($driver,['mysql','mariadb','pgsql','sqlite'],true),'Choose MySQL, MariaDB, PostgreSQL or SQLite.');
+        if ($driver==='sqlite') return ['driver'=>'sqlite'];
+        $port=field('db_port',5,false);
+        $password=$_POST['db_password']??null;
+        ensure(is_string($password) && $password!=='' && strlen($password)<=1024 && !str_contains($password,"\0"),
+            'Enter the database password for the selected server.');
+        return [
+            'driver'=>$driver,'host'=>field('db_host',253),'port'=>$port===''?($driver==='pgsql'?'5432':'3306'):$port,
+            'name'=>field('db_name',64),'user'=>field('db_user',32),'password'=>$password,
+            'ca'=>(string)getenv('CX_DB_CA')
+        ];
     }
 
-    // Build and check a separate SQLite file before publishing it in one step.
-    private static function publish(string $root,string $email,string $name,string $title,#[SensitiveParameter] string $password): array {
+    private static function publish(string $email,string $name,string $title,#[SensitiveParameter] string $password,
+        #[SensitiveParameter] array $config): array {
         global $db;
         ensure(!isset($db),'Setup requires a new database connection.',409);
         $title=trim($title);
@@ -134,35 +131,31 @@ final class CommunitySetup {
         ensure($title!=='' && mb_check_encoding($title,'UTF-8') && mb_strlen($title)<=60 && !preg_match('/[\x00-\x1f\x7f]/',$title),
             'Use 1 to 60 characters for the site name.');
         $hash=passwordFor($password);
-        $temporary=$root.'/.setup-'.bin2hex(random_bytes(16)).'.sqlite';
-        try {
-            $db=connect(true,$temporary);
-            $owner=atomic(static function() use($title,$name,$email,$hash) {
+        $owner=null;
+        DatabaseConfig::install($config,static function(PDO $connection) use($title,$name,$email,$hash,&$owner): void {
+            global $db;
+            // The database publisher controls the transaction. Release our
+            // reference before the publisher closes and moves a SQLite file.
+            $db=$connection;
+            try {
                 configure('title',$title);
                 configure('intro','Ask questions, share ideas and meet other members.');
                 configure('registration','closed');
                 $id=add('users',['name'=>$name,'email'=>$email,'password'=>$hash,'role'=>'admin','joined'=>time()]);
                 verifyDatabase();
-                return one('SELECT id,version FROM users WHERE id=?',[$id]);
-            });
-            ensure(value('PRAGMA wal_checkpoint(TRUNCATE)')===0,'Could not finish the new database.',503);
-            $db=null;
-            clearstatcache(true);
-            ensure(!is_file($temporary.'-wal') || filesize($temporary.'-wal')===0,'Database checkpoint incomplete.',503);
-            self::fresh($root,PHP_SAPI==='cli');
-            self::publishFile($temporary,$root.'/community.sqlite');
-            return $owner;
-        } finally {
-            $db=null;
-            foreach (['','-wal','-shm','-journal'] as $suffix) {
-                if (is_file($temporary.$suffix)) @unlink($temporary.$suffix);
+                $owner=one('SELECT id,version FROM users WHERE id=?',[$id]);
+                ensure($owner,'Unable to verify the new administrator.',503);
+            } finally {
+                $db=null;
             }
-        }
+        });
+        return $owner;
     }
 
-    public static function cli(string $email,string $name,string $title,#[SensitiveParameter] string $password): void {
+    public static function cli(string $email,string $name,string $title,#[SensitiveParameter] string $password,
+        #[SensitiveParameter] ?array $config=null): void {
         ensure(PHP_SAPI==='cli',self::OFF,404);
-        self::locked(true,static fn($root,$file)=>self::publish($root,$email,$name,$title,$password));
+        self::locked(true,static fn($root,$file)=>self::publish($email,$name,$title,$password,$config??DatabaseConfig::defaults()));
     }
 
     // An accepted key is consumed immediately. The owner form belongs only to
@@ -196,7 +189,7 @@ final class CommunitySetup {
         try {
             $password=secretField('password');
             ensure(hash_equals($password,secretField('confirm')),'The passwords do not match.');
-            $owner=self::publish($root,field('email',254),field('name',40),field('title',60),$password);
+            $owner=self::publish(field('email',254),field('name',40),field('title',60),$password,self::browserDatabase());
         } catch (Problem $e) {
             if ($e->getCode()!==422) throw $e;
             http_response_code(422);
@@ -218,7 +211,7 @@ final class CommunitySetup {
             ensure(is_string($_POST['csrf']??null) && isset($_SESSION['csrf']) && hash_equals($_SESSION['csrf'],$_POST['csrf']),
                 'Form expired. Reload and try again.',403);
         }
-        if ($method==='GET' && !empty($_SESSION['uid']) && ($_SESSION['setup_done']??0)>time() && is_file(dataDir().'/community.sqlite')) {
+        if ($method==='GET' && !empty($_SESSION['uid']) && ($_SESSION['setup_done']??0)>time() && DatabaseConfig::installed(dataDir())) {
             unset($_SESSION['setup_done']);
             self::render(3,'');
             exit;
@@ -231,10 +224,13 @@ final class CommunitySetup {
 
     private static function render(int $step,string $error): void {
         $heading=[1=>'Connect your server',2=>'Create your community',3=>'Your community is ready'][$step];
+        $driver=$step===2?($_POST['db_driver']??DatabaseConfig::driver()):null;
+        if (!in_array($driver,['sqlite','mysql','mariadb','pgsql'],true)) $driver=DatabaseConfig::DEFAULT_DRIVER;
         ?><!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?=esc($heading)?> · CommunityEx</title>
-<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=6"></head>
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=6">
+<?php if ($step===2): ?><script src="app.js?v=7" defer></script><?php endif;?></head>
 <body><header><div class="wrap narrow row mast"><div class="brand"><img src="mark.svg" width="35" height="35" alt="">Community<span>Ex</span></div></div></header>
 <main class="wrap narrow stack">
 <section class="hero"><div><h1><?=esc($heading)?></h1><p>Installation · Step <?=$step?> of 3</p></div></section>
@@ -257,6 +253,25 @@ final class CommunitySetup {
 <?php else:?>
 <input type="hidden" name="action" value="setup-owner">
 <small>Finish within 15 minutes in this browser. Registration starts closed.</small>
+<h2>Database</h2>
+<label>Database engine<select name="db_driver" data-destination required>
+<?php foreach (['sqlite'=>'SQLite','mysql'=>'MySQL','mariadb'=>'MariaDB','pgsql'=>'PostgreSQL'] as $value=>$name):?>
+<option value="<?=$value?>"<?=$value===$driver?' selected':''?>><?=$name?></option>
+<?php endforeach;?></select></label>
+<small data-for="sqlite">SQLite stores this forum in a private file on your server. No database server or credentials are needed.</small>
+<div class="stack" data-for="mysql mariadb pgsql">
+<small>Prepare a dedicated empty database and a user with access to it. For remote servers, configure the trusted CA file in <code>CX_DB_CA</code> on the web host.</small>
+<div class="tools">
+<label class="grow">Host<input name="db_host" value="127.0.0.1" maxlength="253" autocomplete="off" spellcheck="false"></label>
+<label>Port (optional)<input name="db_port" placeholder="Default" maxlength="5" inputmode="numeric" autocomplete="off"></label>
+</div>
+<small>The default port is 3306 for MySQL and MariaDB or 5432 for PostgreSQL.</small>
+<label>Database name<input name="db_name" maxlength="64" autocomplete="off" spellcheck="false"></label>
+<label>Database user<input name="db_user" maxlength="32" autocomplete="off" spellcheck="false"></label>
+<label>Database password<input type="password" name="db_password" maxlength="1024" autocomplete="off"></label>
+<small>Keep the database connection settings in the private data directory outside the web root.</small>
+</div>
+<h2>Community owner</h2>
 <?=input('title','Site name','','text',60)?>
 <?=input('name','Owner display name','','text',40)?>
 <label>Owner email<input name="email" type="email" maxlength="254" autocomplete="username" required></label>
@@ -273,8 +288,9 @@ final class CommunitySetup {
 function issueSetupKey(): string {
     return CommunitySetup::issue();
 }
-function createDatabaseForSetup(string $email,string $name,string $title,#[SensitiveParameter] string $password): void {
-    CommunitySetup::cli($email,$name,$title,$password);
+function createDatabaseForSetup(string $email,string $name,string $title,#[SensitiveParameter] string $password,
+    #[SensitiveParameter] ?array $config=null): void {
+    CommunitySetup::cli($email,$name,$title,$password,$config);
 }
 function setupWeb(): never {
     CommunitySetup::web();

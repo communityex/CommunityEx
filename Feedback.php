@@ -221,7 +221,7 @@ function feedbackPanel(string $type,int $id): void {
     if (!$download && $target['record']['recurrence']!=='none') echo '<small>'.cxHtml('Comments apply to all occurrences of this event.').'</small>';
     $where="$type=? AND state='published'";
     $stats=one("SELECT count(*) total,count(rating) ratings,avg(rating) average FROM feedback WHERE $where",[$id]);
-    if ($stats['ratings']) echo '<strong>'.number_format($stats['average'],1).' out of 5 based on '.number_format($stats['ratings']).
+    if ($stats['ratings']) echo '<strong>'.number_format((float)$stats['average'],1).' out of 5 based on '.number_format($stats['ratings']).
         ($stats['ratings']===1?' rating':' ratings').'</strong>';
     $pages=pageCount($stats['total']);
     pagination($pages,'Top');

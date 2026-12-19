@@ -1,0 +1,188 @@
+<?php
+declare(strict_types=1);
+
+/** The private data directory identifies the installation, even on a server DB. */
+final class DatabaseConfig {
+    public const FILE='database.json';
+    public const DEFAULT_DRIVER='sqlite';
+
+    public static function installed(string $root): bool {
+        foreach ([self::FILE,'community.sqlite'] as $name) {
+            if (file_exists($root.'/'.$name) || is_link($root.'/'.$name)) return true;
+        }
+        return false;
+    }
+
+    public static function driver(): string {
+        $root=dataDir();
+        if (file_exists($root.'/'.self::FILE) || is_link($root.'/'.self::FILE)) return self::read($root)['driver'];
+        if (is_file($root.'/community.sqlite')) return 'sqlite';
+        return strtolower(getenv('CX_DB_DRIVER')?:self::DEFAULT_DRIVER);
+    }
+
+    public static function defaults(): array {
+        $driver=self::driver();
+        return ['driver'=>$driver,'host'=>getenv('CX_DB_HOST')?:'127.0.0.1',
+            'port'=>(string)(getenv('CX_DB_PORT')?:($driver==='pgsql'?5432:3306)),
+            'name'=>getenv('CX_DB_NAME')?:'communityex','user'=>getenv('CX_DB_USER')?:'communityex',
+            'password'=>(string)getenv('CX_DB_PASSWORD'),'ca'=>(string)getenv('CX_DB_CA')];
+    }
+
+    public static function read(string $root): array {
+        $path=$root.'/'.self::FILE;
+        $error='Check the private database configuration.';
+        ensure(is_file($path) && !is_link($path) && filesize($path)<=8192,$error,503);
+        ensure(!file_exists($root.'/community.sqlite'),'Two database configurations are present. Select a single data directory.',503);
+        $data=json_decode((string)@file_get_contents($path),true,6);
+        ensure(is_array($data) && preg_match('/^[a-f0-9]{32}$/D',$data['site']??''),$error,503);
+        return self::validate($data)+['site'=>$data['site']];
+    }
+
+    public static function validate(#[SensitiveParameter] array $config): array {
+        $c=array_intersect_key($config,array_flip(['driver','host','port','name','user','password','ca']));
+        ensure(in_array($c['driver']??null,['mysql','mariadb','pgsql'],true),'Choose a database engine.');
+        foreach (['host','port','name','user','password','ca'] as $item) {
+            ensure(is_string($c[$item]??null) || ($item==='port' && is_int($c[$item]??null)),'Missing database connection field.');
+            ensure(mb_check_encoding((string)$c[$item],'UTF-8') && !preg_match('/[\x00\r\n]/',(string)$c[$item]),'Invalid database connection field.');
+        }
+        ensure((filter_var($c['host'],FILTER_VALIDATE_DOMAIN,FILTER_FLAG_HOSTNAME) || filter_var($c['host'],FILTER_VALIDATE_IP))
+            && strlen($c['host'])<=253 && !str_contains($c['host'],';'),'Enter a database hostname or IP address.');
+        ensure(ctype_digit((string)$c['port']) && $c['port']>=1 && $c['port']<=65535,'Invalid database port.');
+        $c['port']=(int)$c['port'];
+        ensure(preg_match('/^[a-zA-Z0-9_]{1,64}$/D',$c['name']) && ($c['driver']!=='pgsql'||strlen($c['name'])<=63),'Use letters, numbers and underscores for the database name.');
+        ensure(preg_match('/^[a-zA-Z0-9_.-]{1,32}$/D',$c['user']) && $c['password']!=='' && strlen($c['password'])<=1024,
+            'Supply a dedicated database account and password.');
+        if (!in_array(strtolower($c['host']),['127.0.0.1','::1','localhost'],true))
+            ensure($c['ca']!=='','A verified TLS connection is required for remote databases. Set CX_DB_CA on the server.');
+        if ($c['ca']!=='') {
+            ensure(!str_contains($c['ca'],';') && preg_match('~^(?:/|[A-Za-z]:[\\\\/])~',$c['ca']) && is_file($c['ca']),
+                'Supply an absolute path to a readable database CA certificate.');
+            // Test actual access under the service identity, including Windows ACLs.
+            $handle=@fopen($c['ca'],'rb');
+            ensure(is_resource($handle),'Cannot open the database CA certificate.');
+            fclose($handle);
+        }
+        return $c;
+    }
+
+    public static function server(#[SensitiveParameter] array $c): PDO {
+        if ($c['driver']==='pgsql') {
+            ensure(extension_loaded('pdo_pgsql'),'Enable pdo_pgsql.',503);
+            require_once __DIR__.'/PgConnection.php';
+            return new PgConnection($c);
+        }
+        ensure(extension_loaded('pdo_mysql'),'Enable pdo_mysql.',503);
+        require_once __DIR__.'/MysqlConnection.php';
+        return new MysqlConnection($c);
+    }
+
+    public static function matches(string $root): bool {
+        $private=self::read($root);
+        return hash_equals($private['site'],(string)value('SELECT site FROM cx_install WHERE id=1'));
+    }
+
+    public static function open(string $root): PDO {
+        $c=self::read($root);
+        try {
+            $db=self::server($c);
+            $row=$db->query('SELECT site,schema_version FROM cx_install WHERE id=1')->fetch();
+            ensure($row && hash_equals($c['site'],$row['site']) && (int)$row['schema_version']===DATABASE_SCHEMA_VERSION,
+                'Check the selected database and application version.',503);
+            return $db;
+        } catch (PDOException) {
+            throw new Problem('The configured database is unavailable. Check the service and private credentials.',503);
+        }
+    }
+
+    /** Avoid falling back to an empty SQLite forum after a server outage. */
+    public static function install(#[SensitiveParameter] array $config,callable $seed): void {
+        $root=realpath(dataDir());
+        ensure($root && is_dir($root) && !is_link(dataDir()) && !self::installed($root),'Database already exists. Use a new data directory.',409);
+        $web=realpath(__DIR__.'/public')?:__DIR__.'/public';
+        ensure(!str_starts_with(nativePathKey($root),nativePathKey($web)) && !str_starts_with(nativePathKey($web),nativePathKey($root)),
+            'Keep private data outside the web root.');
+        $mask=umask(0077);
+        $temp=$root.'/.install-'.bin2hex(random_bytes(16));
+        $lockPath=$root.'/.database-install';
+        $lock=null;
+        $db=null;
+        try {
+            $lock=@fopen($lockPath,'xb');
+            ensure($lock && !self::installed($root),'Another installation is present or in progress.',409);
+            $sqlite=($config['driver']??'')==='sqlite';
+            if ($sqlite) {
+                ensure(extension_loaded('pdo_sqlite'),'Enable pdo_sqlite.');
+                $db=connect(true,$temp);
+                $db->exec('BEGIN IMMEDIATE');
+            } else {
+                $config=self::validate($config);
+                $db=self::server($config);
+                $config['site']=bin2hex(random_bytes(16));
+                self::initialize($db,$config['site']);
+                $db->beginTransaction();
+            }
+            try {
+                $seed($db);
+                if ($sqlite) $db->exec('COMMIT'); else $db->commit();
+            } catch (Throwable $e) {
+                if ($db->inTransaction()) $db->exec('ROLLBACK');
+                throw $e;
+            }
+            if ($sqlite) {
+                ensure((int)$db->query('PRAGMA wal_checkpoint(TRUNCATE)')->fetchColumn()===0,'Could not checkpoint the new database.',503);
+                $db=null;
+                clearstatcache(true);
+                ensure(!is_file($temp.'-wal')||filesize($temp.'-wal')===0,'Incomplete checkpoint.',503);
+            } else {
+                $bytes=json_encode($config,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+                ensure(file_put_contents($temp,$bytes,LOCK_EX)===strlen($bytes),'Cannot write private database settings.',503);
+            }
+            self::publish($root,$temp,$sqlite?'community.sqlite':self::FILE);
+        } catch (PDOException $e) {
+            // Never echo the DSN, submitted password, or a driver stack trace.
+            error_log('CommunityEx database setup failed, driver code '.(int)($e->errorInfo[1]??0));
+            throw new Problem('Database setup failed. Check server access, schema privileges and the empty destination. Keep any partial schema for review.',503);
+        } finally {
+            $db=null;
+            if (is_resource($lock)) {fclose($lock); @unlink($lockPath);}
+            foreach (['','-wal','-shm','-journal'] as $suffix) if (is_file($temp.$suffix)) @unlink($temp.$suffix);
+            umask($mask);
+        }
+    }
+
+    private static function publish(string $root,string $temp,string $name): void {
+        $target=$root.'/'.$name;
+        clearstatcache(true);
+        ensure(!self::installed($root),'Database already exists.',409);
+        if (function_exists('link') && @link($temp,$target)) return;
+        // Some Windows and removable filesystems do not support hard links.
+        $handle=@fopen($target,'xb');
+        ensure($handle,'Cannot reserve the private database file.',503);
+        $stat=fstat($handle);
+        fclose($handle);
+        $current=@lstat($target);
+        ensure($current && !is_link($target) && $current['size']===0 && $current['dev']===$stat['dev'] &&
+            $current['ino']===$stat['ino'] && @rename($temp,$target),'Could not publish the new database.',503);
+    }
+
+    public static function initialize(PDO $db,string $site): void {
+        $pg=isPgsql($db);
+        $count=$pg?"SELECT count(*) FROM information_schema.tables WHERE table_schema='public'":
+            'SELECT count(*) FROM information_schema.tables WHERE table_schema=database()';
+        ensure((int)$db->query($count)->fetchColumn()===0,'Select a new, empty database. Existing tables were left untouched.',409);
+        // MySQL DDL commits implicitly. Only provision an empty target, and
+        // publish the private connection file after the owner transaction commits.
+        $schema=file_get_contents(__DIR__.($pg?'/PgSchema.sql':'/MysqlSchema.sql'));
+        ensure($schema!==false && strlen($schema)>10000,'Database schema is missing.',503);
+        if ($pg) $db->beginTransaction();
+        try {
+            foreach(preg_split('/^-- cx-statement\s*$/m',$schema) as $sql)if(trim($sql)!=='')$db->exec($sql);
+            $db->exec('CREATE TABLE cx_install (id INTEGER PRIMARY KEY, site VARCHAR(32) NOT NULL, schema_version INTEGER NOT NULL)'.($pg?'':' ENGINE=InnoDB'));
+            $db->prepare('INSERT INTO cx_install(id,site,schema_version) VALUES(1,?,?)')->execute([$site,DATABASE_SCHEMA_VERSION]);
+            if ($pg) $db->commit();
+        } catch (Throwable $e) {
+            if ($pg && $db->inTransaction()) $db->rollBack();
+            throw $e;
+        }
+    }
+}

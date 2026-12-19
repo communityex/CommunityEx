@@ -141,9 +141,10 @@ function queueActivation(string $email): string {
     return $next;
 }
 
-// Run from the CLI scheduler. Claim each item before leaving SQLite, so two
+// Run from the CLI scheduler. Claim each item in the database, so two
 // overlapping workers cannot email the same request. Never hold a lock during mail.
 function processActivationMail(?callable $deliver=null,int $limit=50): int {
+    global $db;
     ensure(PHP_SAPI==='cli' && importedActivationEnabled(),'Imported account activation is disabled or mail is unavailable.',503);
     $deliver??=static function(string $to,#[SensitiveParameter] string $code): bool {
         return deliverCommunityEmail($to,'Activate your community account',
@@ -153,7 +154,13 @@ function processActivationMail(?callable $deliver=null,int $limit=50): int {
     $sent=0;
     $failed=false;
     for ($i=0;$i<$limit;$i++) {
-        $job=one('UPDATE activation_requests SET queued=0 WHERE ticket=(
+        $job=isMysql($db)?atomic(static function(): ?array {
+            $row=one('SELECT * FROM activation_requests WHERE queued=1 ORDER BY expires,ticket LIMIT 1 FOR UPDATE');
+            if (!$row) return null;
+            query('UPDATE activation_requests SET queued=0 WHERE ticket=?',[$row['ticket']]);
+            $row['queued']=0;
+            return $row;
+        }):one('UPDATE activation_requests SET queued=0 WHERE ticket=(
             SELECT ticket FROM activation_requests WHERE queued=1 ORDER BY expires,rowid LIMIT 1
         ) RETURNING *');
         if (!$job) break;
@@ -180,11 +187,16 @@ function processActivationMail(?callable $deliver=null,int $limit=50): int {
 }
 
 function confirmImportedActivation(#[SensitiveParameter] string $code,#[SensitiveParameter] string $password): string {
+    global $db;
     $error=cxText('Invalid or expired code. Check the code or request a new one.');
     $key=hash('sha256',$_SESSION['import_activation']??'');
     // Count failed guesses even though the final password change uses a transaction.
-    $job=one('UPDATE activation_requests SET attempts=attempts+1 WHERE ticket=? AND expires>?
-        AND attempts<5 AND digest IS NOT NULL RETURNING *',[$key,time()]);
+    $attempt='UPDATE activation_requests SET attempts=attempts+1 WHERE ticket=? AND expires>?
+        AND attempts<5 AND digest IS NOT NULL';
+    $job=isMysql($db)?atomic(static function() use($attempt,$key): ?array {
+        if (!query($attempt,[$key,time()])->rowCount()) return null;
+        return one('SELECT * FROM activation_requests WHERE ticket=? FOR UPDATE',[$key]);
+    }):one($attempt.' RETURNING *',[$key,time()]);
     if (!$job) {
         password_hash('unavailable',PASSWORD_ARGON2ID);
         throw new Problem($error,403);

@@ -33,9 +33,10 @@ final class PrivacyErasure {
     private static function root(): string {
         $root=realpath(dataDir());
         $web=realpath(__DIR__.'/public');
-        $path=one('PRAGMA database_list')['file']??'';
-        ensure($root && $path!=='' && !is_link($root.'/community.sqlite') &&
-            realpath($path)===realpath($root.'/community.sqlite') && is_file($root.'/community.sqlite') &&
+        $server=isServerDb($GLOBALS['db']);
+        $path=$server?'':(one('PRAGMA database_list')['file']??'');
+        ensure($root && ($server?DatabaseConfig::matches($root):($path!=='' && !is_link($root.'/community.sqlite') &&
+            realpath($path)===realpath($root.'/community.sqlite') && is_file($root.'/community.sqlite'))) &&
             (!$web || !str_starts_with(strtolower($root.DIRECTORY_SEPARATOR),strtolower($web.DIRECTORY_SEPARATOR))),
             'Use the configured private database outside the web root.',503);
         return $root;

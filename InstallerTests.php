@@ -12,15 +12,20 @@ function installerTests(string $dir): void {
         'Events.php','Source.php','ContentImport.php','DumpReader.php','schema.sql','Accounts.sql','Activation.sql',
         'Content.sql','Events.sql','Themes.sql','NativeStorage.sql','MediaSizes.sql','Gallery.sql','Clubs.sql','Blogs.sql','Courses.sql','ClubImport.php','Feedback.sql','Commerce.sql','Achievements.sql','Participation.sql','Participation.php','Privacy.sql','Statuses.sql','Assurance.sql','Moderation.sql','DownloadTrends.php','DownloadsDaily.sql','Payments.sql','TimedBans.sql','SiteControls.sql','PostImages.sql','RssImport.sql','RssSchedules.sql','DownloadFollows.sql','GroupAccess.sql','GroupLimits.sql','NotificationMail.sql','PasswordImport.sql','Billing.sql','ProfileIdentity.sql','PayPal.sql','CommerceImport.sql','Donations.sql','Gallery.php','ProfileIdentity.php','GroupLimits.php','Assurance.php','Feedback.php','PublishingLimits.php','theme.css','app.js','editor.js',
         'editor.css','panels.css','theme-studio.css','theme-studio.js','admin.css','gallery.css','gallery.js','landscape.svg','mark.svg'];
-    foreach ($files as $name) {
+    foreach (['Database*.php','Mysql*.php','Pg*.php','*Schema.sql'] as $pattern) {
+        foreach (glob(__DIR__.'/'.$pattern) as $file) {
+            if (!str_ends_with($file,'Tests.php')) $files[]=basename($file);
+        }
+    }
+    foreach (array_unique($files) as $name) {
         ensure(copy(__DIR__.'/'.$name,$root.'/'.$name),'Cannot prepare installer fixture.');
     }
-    $run=static function(string $cmd,string $input,string $password='') use ($root): array {
-        $env=['CX_DATA'=>$root.'/private','CX_PASSWORD'=>$password];
+    $run=static function(string|array $cmd,string $input,string $password='',array $options=[]) use ($root): array {
+        $env=$options+['CX_DATA'=>$root.'/private','CX_PASSWORD'=>$password];
         foreach (['PATH','SystemRoot','TEMP','TMP','TMPDIR','PHPRC','PHP_INI_SCAN_DIR'] as $key) {
             if (getenv($key)!==false) $env[$key]=getenv($key);
         }
-        $process=proc_open([PHP_BINARY,$root.'/console.php',$cmd],
+        $process=proc_open([PHP_BINARY,$root.'/console.php',...(array)$cmd],
             [0=>['pipe','r'],1=>['pipe','w'],2=>['redirect',1]],$pipes,$root,$env,['bypass_shell'=>true]);
         ensure(is_resource($process),'Cannot launch installer fixture.');
         fwrite($pipes[0],$input);
@@ -32,17 +37,40 @@ function installerTests(string $dir): void {
         return [$exit,$out];
     };
 
-    $defaults="\n\nowner@example.test\n\n";
+    $ownerFields="\n\nowner@example.test\n\n";
+    $defaults=$ownerFields."\n";
     [$exit,$out]=$run('setup',$defaults."\n");
-    check($exit===0 && str_contains($out,'Setup cancelled') && !file_exists($root.'/private') && !file_exists($root.'/public'),
+    check($exit===0 && str_contains($out,'[sqlite]') && str_contains($out,'SQLite · Private local file')
+        && str_contains($out,'Setup cancelled') && !file_exists($root.'/private') && !file_exists($root.'/public'),
         'setup defaults to cancellation without creating directories');
     [$exit,$out]=$run('setup',$defaults);
     check($exit!==0 && str_contains($out,'Input ended') && !file_exists($root.'/private'),'EOF cannot confirm installation');
 
     $password=bin2hex(random_bytes(20));
+    $dbSecret=bin2hex(random_bytes(20));
+    foreach (['mysql'=>'MySQL','mariadb'=>'MariaDB','pgsql'=>'PostgreSQL'] as $engine=>$label) {
+        if (!extension_loaded($engine==='pgsql'?'pdo_pgsql':'pdo_mysql')) continue;
+        $review=$ownerFields."other\n$engine\n127.0.0.1\n65536\n\nbad/name\ncx_setup_wizard\nforum_user\nno\n";
+        [$exit,$out]=$run('setup',$review,$password,['CX_DB_PASSWORD'=>$dbSecret]);
+        check($exit===0 && str_contains($out,'Choose sqlite, mysql, mariadb or pgsql') && str_contains($out,'65535')
+            && str_contains($out,'letters, numbers or underscores') && str_contains($out,"$label · cx_setup_wizard")
+            && str_contains($out,$engine==='pgsql'?'port 5432':'port 3306')
+            && str_contains($out,'Setup cancelled') && !str_contains($out,$dbSecret) && !str_contains($out,$password)
+            && !is_dir($root.'/private') && !is_dir($root.'/public'),'review database choices without connecting or disclosing secrets');
+    }
+    $headless=['install','owner@example.test','Local Owner','Fresh forum'];
+    [$exit,$out]=$run($headless,'',$password,['CX_DATA'=>$root.'/scripted']);
+    check($exit===0 && is_file($root.'/scripted/community.sqlite') && !is_file($root.'/scripted/database.json')
+        && !str_contains($out,$password),'scripted install defaults to SQLite without a server');
+    $server=$root.'/configured';
+    mkdir($server,0700);
+    file_put_contents($server.'/database.json','existing server config');
+    [$exit,$out]=$run($headless,'',$password,['CX_DB_DRIVER'=>'sqlite','CX_DATA'=>$server]);
+    check($exit!==0 && str_contains($out,'already exists') && file_get_contents($server.'/database.json')==='existing server config'
+        && !is_file($server.'/community.sqlite'),'server installation blocks a scripted SQLite install');
     $selected=$root."/Owner's data/site";
     $input=str_repeat('x',61)."\nTest site\n!\nTest Owner\ninvalid\nOWNER@example.test\n".
-        "relative\n$root/public/nested\n$root/../other\n$selected\nyes\n";
+        "relative\n$root/public/nested\n$root/../other\n$selected\nsqlite\nyes\n";
     [$exit,$out]=$run('setup',$input,$password);
     check($exit===0 && str_contains($out,'absolute path') && str_contains($out,'separate from the public') &&
         str_contains($out,'without dot segments') && str_contains($out,'valid email'),'setup re-prompts for invalid input');

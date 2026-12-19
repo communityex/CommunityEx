@@ -59,10 +59,15 @@ function importDownloadHistory(int $version,string $file,string $prefix='',bool 
         $lookup=$db->prepare("SELECT d.id FROM legacy l JOIN downloads d ON d.id=l.local_id
             WHERE l.kind='downloads' AND l.source_id=? AND d.id>0 AND NOT EXISTS
             (SELECT 1 FROM legacy x WHERE x.kind='downloads' AND x.local_id=l.local_id AND x.source_id<>l.source_id)");
-        $save=$db->prepare("INSERT INTO download_daily(download,day,hits) VALUES(?,?,?)
-            ON CONFLICT(download,day) DO UPDATE SET hits=download_daily.hits+excluded.hits
-            WHERE typeof(download_daily.hits)='integer' AND download_daily.hits>=0
-              AND download_daily.hits<=9223372036854775807-excluded.hits");
+        $mysql=isMysql($db);
+        $sql='INSERT INTO download_daily(download,day,hits) VALUES(?,?,?)
+            ON CONFLICT(download,day) DO UPDATE SET hits=download_daily.hits+excluded.hits';
+        $save=$db->prepare($sql.($mysql?'':" WHERE typeof(download_daily.hits)='integer' AND download_daily.hits>=0
+              AND download_daily.hits<=9223372036854775807-excluded.hits"));
+        // InnoDB enforces the integer column type and positive count check.
+        // Check headroom under the same lock and retain the rollback message.
+        $existing=$mysql?$db->prepare('SELECT hits FROM download_daily WHERE download=? AND day=? FOR UPDATE'):null;
+        $invalid='An existing daily count is invalid or too large. No history was imported.';
         $last=$local=0;
         foreach ($stage->query('SELECT source,day,hits FROM daily ORDER BY source,day') as $row) {
             $source=$row['source'];
@@ -80,8 +85,14 @@ function importDownloadHistory(int $version,string $file,string $prefix='',bool 
             $stats['daily_totals']++;
             $stats['mapped_hits']+=$hits;
             if ($prior!=='') continue;
+            if ($existing) {
+                $existing->execute([$local,$day]);
+                $before=$existing->fetchColumn();
+                $existing->closeCursor();
+                ensure($before===false || ($before>=0 && $before<=PHP_INT_MAX-$hits),$invalid);
+            }
             $save->execute([$local,$day,$hits]);
-            ensure($save->rowCount()===1,'An existing daily count is invalid or too large. No history was imported.');
+            ensure($save->rowCount()===1 || ($mysql && $save->rowCount()===2),$invalid);
             $stats['hits_to_add']+=$hits;
         }
         // A single historical baseline is additive to native activity. A

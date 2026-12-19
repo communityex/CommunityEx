@@ -8,7 +8,8 @@ require_once __DIR__.'/SetupWeb.php';
 function setupWebTests(string $dir): void {
     global $db;
     $environment=[];
-    foreach (['CX_DATA','CX_HTTPS','CX_LOCAL_ONLY','CX_CAPTCHA_MODE','CX_CHALLENGE_LOGIN'] as $name) {
+    foreach (['CX_DATA','CX_HTTPS','CX_LOCAL_ONLY','CX_CAPTCHA_MODE','CX_CHALLENGE_LOGIN',
+        'CX_DB_DRIVER','CX_DB_HOST','CX_DB_PORT','CX_DB_NAME','CX_DB_USER','CX_DB_PASSWORD','CX_DB_CA'] as $name) {
         $environment[$name]=getenv($name);
         putenv($name);
     }
@@ -18,6 +19,8 @@ function setupWebTests(string $dir): void {
     $marker=$root.'/.communityex-setup';
     $database=$root.'/community.sqlite';
     $password=bin2hex(random_bytes(24));
+    $dbSecret=bin2hex(random_bytes(20));
+    putenv('CX_DB_PASSWORD='.$dbSecret);
     $issue=static function() use($marker): string {
         $key=issueSetupKey();
         $record=file_get_contents($marker);
@@ -42,7 +45,7 @@ function setupWebTests(string $dir): void {
         check(!is_dir(dataDir()),'refuse a public site before creating its directory');
         putenv('CX_DATA='.$root);
         ensure(mkdir($root,0700),'Cannot create test root.');
-        withServer($root,static function(string $base) use($root,$marker,$database,$issue,$expire,$post,$password) {
+        withServer($root,static function(string $base) use($root,$marker,$database,$issue,$expire,$post,$password,$dbSecret) {
             global $db;
             $user=new TestClient($base);
             $other=new TestClient($base);
@@ -51,7 +54,8 @@ function setupWebTests(string $dir): void {
             $key=$issue();
             $first=$user->request('?p=setup');
             $headers=strtolower($user->headers);
-            check(str_contains($first,'name="key"') && !str_contains($first,'name="password"') && !str_contains($first,$key),'first step only asks for a key');
+            check(str_contains($first,'name="key"') && !str_contains($first,'name="password"')
+                && !str_contains($first,'name="db_driver"') && !str_contains($first,$dbSecret) && !str_contains($first,$key),'first step only asks for a key');
             check(str_contains($headers,'private, no-store') && str_contains($headers,'no-referrer') && str_contains($headers,'httponly'),'private setup response and cookie policy');
             $other->request('?p=setup');
             $user->request('?p=setup&stage=owner',null,404);
@@ -79,7 +83,7 @@ function setupWebTests(string $dir): void {
             $post($user,'setup-key',['key'=>$next],429);
             check(!is_file($database),'key attempts bounded across sessions');
 
-            $claim=static function() use($user,$issue,$post,$marker): void {
+            $claim=static function() use($user,$issue,$post,$marker,$dbSecret): void {
                 $fresh=$issue();
                 $user->request('?p=setup');
                 $previous=clone $user;
@@ -87,6 +91,12 @@ function setupWebTests(string $dir): void {
                 check($user->location==='?p=setup' && !str_contains($user->headers,$fresh),'key is absent from redirects');
                 $owner=$user->request($user->location);
                 check(str_contains($owner,'name="confirm"') && !str_contains($owner,$fresh),'owner form after key confirmation');
+                check(str_contains($owner,'<option value="mysql">MySQL</option>')
+                    && str_contains($owner,'<option value="mariadb">MariaDB</option>')
+                    && str_contains($owner,'<option value="pgsql">PostgreSQL</option>')
+                    && str_contains($owner,'<option value="sqlite" selected>SQLite</option>')
+                    && str_contains($owner,'type="password" name="db_password"') && !str_contains($owner,$dbSecret),
+                    'SQLite is the default and all server engines are explicit options');
                 check($previous->cookie!==$user->cookie && $previous->csrf!==$user->csrf,'verified key rotates both credentials');
                 check(!str_contains(file_get_contents($marker),hash('sha256',$fresh)),'key consumed before owner form');
                 $post($previous,'setup-owner',[],403);
@@ -100,19 +110,33 @@ function setupWebTests(string $dir): void {
             $issue();
             $post($user,'setup-owner',[],403);
             $claim();
-            $fields=['email'=>'Owner@Example.test','name'=>'Workshop Owner','title'=>'Workshop & notes','password'=>$password,'confirm'=>$password];
+            $fields=['email'=>'Owner@Example.test','name'=>'Workshop Owner','title'=>'Workshop & notes','password'=>$password,
+                'confirm'=>$password,'db_driver'=>'sqlite'];
             $post($user,'setup-owner',['csrf'=>$other->csrf]+$fields,403);
-            foreach ([['title'=>' '],['name'=>'-'],['email'=>'invalid'],['confirm'=>'mismatch'],['password'=>'short','confirm'=>'short']] as $invalid) {
+            $post($user,'setup-owner',['db_driver[0]'=>'sqlite']+array_diff_key($fields,['db_driver'=>null]),422);
+            $missing=$post($user,'setup-owner',['db_driver'=>'mysql','db_password'=>'']+$fields,422);
+            check(str_contains($missing,'Enter the database password') && !str_contains($missing,$dbSecret),
+                'browser wizard never supplies the environment password for a submitted server');
+            $remote=$post($user,'setup-owner',['db_driver'=>'pgsql','db_host'=>'database.example.test','db_name'=>'cx_setup',
+                'db_user'=>'tester','db_password'=>$dbSecret,'db_ca'=>'unused']+$fields,422);
+            check(str_contains($remote,'CX_DB_CA') && !str_contains($remote,$dbSecret),
+                'remote databases require a server-configured trusted CA before connecting');
+            foreach ([['title'=>' '],['name'=>'-'],['email'=>'invalid'],['confirm'=>'mismatch'],['password'=>'short','confirm'=>'short'],
+                ['db_driver'=>'other'],
+                ['db_driver'=>'mariadb','db_password'=>$dbSecret,'db_host'=>'']] as $invalid) {
                 $result=$post($user,'setup-owner',$invalid+$fields,422);
-                check(str_contains($result,'role="alert"') && !str_contains($result,$password),'validation without password reflection');
-                check(!is_file($database) && !glob($root.'/.setup-*'),'invalid input leaves no database or staging files');
+                check(str_contains($result,'role="alert"') && !str_contains($result,$password)
+                    && !str_contains($result,$dbSecret),'validation without password reflection');
+                check(!is_file($database) && !is_file($root.'/database.json') && !glob($root.'/.install-*')
+                    && !is_file($root.'/.database-install'),'invalid input leaves no database or staging files');
             }
             $before=clone $user;
-            $post($user,'setup-owner',$fields);
+            $post($user,'setup-owner',$fields+['db_host'=>'invalid.host.test','db_password'=>$dbSecret]);
             check($user->location==='?p=setup' && $before->cookie!==$user->cookie,'owner sign-in rotates the verified session');
             $success=$user->request($user->location);
             check(str_contains($success,'Step 3 of 3') && str_contains($success,'?p=imports') && !str_contains($success,$password),'success and next steps');
-            check(!is_file($marker) && !glob($root.'/.setup-*'),'installer private state removed');
+            check(!is_file($marker) && !is_file($root.'/database.json') && !glob($root.'/.install-*')
+                && !is_file($root.'/.database-install'),'SQLite ignores server fields and removes installer state');
             check(str_contains($user->request('?p=imports'),'value="admin-unlock"'),'setup owner needs separate administrator sign-in');
             $user->unlockAdmin($password);
             check(str_contains($user->request('?p=imports'),'Import forums'),'setup owner can open import tool');
@@ -137,7 +161,7 @@ function setupWebTests(string $dir): void {
             $user->unlockAdmin($password);
         });
         $log=file_get_contents($root.'/server.log');
-        check(!str_contains($log,$password) && !preg_match('/\b[a-f0-9]{64}\b/',$log),'no passwords or setup keys logged');
+        check(!str_contains($log,$password) && !str_contains($log,$dbSecret) && !preg_match('/\b[a-f0-9]{64}\b/',$log),'no passwords or setup keys logged');
 
         // Check shared CLI publication against an expired browser setup, a
         // leftover SQLite journal and a pre-existing empty database file.
@@ -160,6 +184,10 @@ function setupWebTests(string $dir): void {
         rejects(fn()=>createDatabaseForSetup('owner@example.test','Owner','CLI',$password),'already exists');
         check(filesize($database)===0,'never overwrite an existing empty database');
         unlink($database);
+        file_put_contents($root.'/database.json','reserved');
+        rejects('issueSetupKey','already exists');
+        check(file_get_contents($root.'/database.json')==='reserved','a server database configuration blocks setup even when unreadable');
+        unlink($root.'/database.json');
         createDatabaseForSetup('owner@example.test','Owner','CLI',$password);
         $db=connect();
         verifyDatabase();

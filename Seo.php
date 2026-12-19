@@ -215,7 +215,7 @@ function serveSeoSitemap(): never {
             AND slug NOT LIKE '-%' AND slug NOT LIKE '%-' AND slug NOT LIKE '%--%'
         UNION ALL SELECT 3,t.id,'' FROM topics t WHERE $filter";
     if ($front) $sql.=" UNION ALL SELECT 4,0,''";
-    $parts=$part===''?(int)ceil(value("SELECT count(*) FROM ($sql)")/SEO_SITEMAP_SIZE):0;
+    $parts=$part===''?(int)ceil(value("SELECT count(*) FROM ($sql) AS visible_items")/SEO_SITEMAP_SIZE):0;
     ensure($parts<=50000,'Sitemap index is too large.',503);
     $index=$parts>1;
     if (!$index) {

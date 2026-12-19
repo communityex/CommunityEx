@@ -1,10 +1,11 @@
 # Security and deployment
 
-CommunityEx 0.3.6 is an early self-hosted release using schema 20. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
+CommunityEx 0.3.7 is an early self-hosted release using schema 20. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
 
 ## Deployment boundaries
 
-- Use a patched 64-bit PHP 8.5 or later runtime with Argon2id, PDO SQLite with JSON functions and `RETURNING` support, mbstring, DOM, fileinfo, filter, sessions and zlib. Check the [installation requirements](README.md) for optional modules. Keep PHP, its extensions, SQLite and the web server updated.
+- Use a patched 64-bit PHP 8.5 or later runtime with Argon2id, PDO with the driver for your chosen database, mbstring, DOM, fileinfo, filter, sessions and zlib. Check the [installation requirements](README.md) for optional modules. Keep PHP, its extensions, your database and the web server updated.
+- Choose SQLite, MySQL, MariaDB or PostgreSQL during setup. For server databases, use a dedicated database and credentials per site. Protect `database.json` like a password, exclude it from version control and use verified TLS for remote connections. Follow the [database preparation instructions](ADMINISTRATOR.md#prepare-the-database).
 - Serve only the generated **public** directory. Disable directory listings and restrict PHP execution to the application entry point. Keep source files, tests, logs, snapshots, SQL dumps, media libraries and application secrets outside the web root. Keep dynamic pages, file downloads and error responses out of shared caches. The optional [guest statistics cache](CACHING.md) stores only aggregate counts and refresh metadata in the private data directory.
 - Set `CX_DATA` to an absolute private directory on a local filesystem. The default is the data folder beside the source. Restrict permissions to the service identity and authorized operators. SQLite uses WAL. Keep the active database, session files, locking and traffic counters off network shares and synchronized drives.
 - For a local rehearsal, use the PHP development server bound to loopback and set `CX_LOCAL_ONLY=1`. This setting requires the CLI server, a loopback client and a loopback host. Use a production server with TLS for deployment. Keep PHP errors out of browser responses and protect server logs.
@@ -21,7 +22,7 @@ Review [IP blocks and trusted country hints](SITE-CONTROLS.md) after changing pr
 
 ### Traffic limits
 
-[Traffic.php](Traffic.php) checks requests reaching the forum entry point before opening a session or SQLite connection. It tracks fixed one-minute windows. One request counts toward the request limit and, where applicable, the POST and fresh-session limits.
+[Traffic.php](Traffic.php) checks requests reaching the forum entry point before opening a session or database connection. It tracks fixed one-minute windows. One request counts toward the request limit and, where applicable, the POST and fresh-session limits.
 
 | Budget | Per address bucket | Default per minute | Across this installation | Default per minute |
 |---|---|---:|---|---:|
@@ -102,11 +103,42 @@ In **Administration → General settings → Sign in with**, select **Email addr
 
 When usernames are enabled, a name that matches another account’s email is ambiguous and rejected. ASCII letters match without regard to case. Other characters require the stored spelling. Both identifiers share the account’s sign-in limit. The settings form checks that each active administrator with a password retains a usable sign-in method. In restricted mode it also checks administrator two-step enrollment. Verify administrator access in a separate session before signing out.
 
+### Verification challenges
+
+Use **Administration → Configuration → Registration & spam** to choose the CAPTCHA provider for registration. The optional sign-in setting also covers the ordinary forum login. Two-step sign-in and the separate administration password prompt retain their own policies.
+
+**Automatic** skips the challenge only for the built-in PHP server on loopback. On other hosts, registration stays unavailable until a provider is configured or challenges are explicitly switched off. **Off** leaves registration policy, rate limits and other spam checks in place. A missing key, unavailable verification service or failed check prevents the protected action.
+
+#### Prepare the provider
+
+Enable PHP cURL, use HTTPS, restrict each site key to the intended domain and supply the matching pair through the web service environment. Keep the secret out of browser forms, source files, command lines and logs. The site key is public. Restart or reload the relevant PHP workers after changing their environment.
+
+| Admin choice | `CX_CAPTCHA_MODE` | Site key and secret | Additional configuration |
+| --- | --- | --- | --- |
+| [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/get-started/widget-management/dashboard/) | `turnstile` | `CX_TURNSTILE_SITE_KEY` and `CX_TURNSTILE_SECRET` | Set `CX_CHALLENGE_HOSTNAME`. The verifier checks both hostname and action. |
+| [Google reCAPTCHA v2 Checkbox](https://docs.cloud.google.com/recaptcha/docs/create-key-website) | `recaptcha` | `CX_RECAPTCHA_SITE_KEY` and `CX_RECAPTCHA_SECRET` | Set `CX_CHALLENGE_HOSTNAME`. Select a website checkbox key and its matching legacy secret for [SiteVerify](https://docs.cloud.google.com/recaptcha/docs/verify). |
+| [hCaptcha](https://docs.hcaptcha.com/) | `hcaptcha` | `CX_HCAPTCHA_SITE_KEY` and `CX_HCAPTCHA_SECRET` | The verifier sends the expected site key with the token. |
+
+For Turnstile and Google, set `CX_CHALLENGE_HOSTNAME` to the exact public hostname, such as `forum.example.org`, without a scheme, port, path or wildcard. Use separate credentials for each provider and each environment. CommunityEx rejects known public test keys.
+
+#### Decide who controls the setting
+
+- Leave `CX_CAPTCHA_MODE` unset to let an administrator select a provider. A nonempty server value overrides this selection. Use one of the provider values above or `off`. Check the effective status after saving.
+- Leave `CX_CHALLENGE_LOGIN` unset to use the administration checkbox. Set it to `1` to require the configured challenge at member login or `0` to restrict it to registration.
+- Existing deployments can continue using `CX_CHALLENGE_SITE_KEY` and `CX_CHALLENGE_SECRET` when `CX_CAPTCHA_MODE` explicitly names the provider and both provider-specific variables are absent. Supply both values together. A partial provider-specific pair prevents verification.
+- By default the server omits the applicant’s address from its verification request. `CX_CHALLENGE_SEND_IP=1` adds it when available. Review [trusted proxy settings](#tls-and-reverse-proxies) first. The browser still connects to the selected widget provider. Account for third-party scripts and data transfers in the privacy notice.
+
+To transfer provider selection to Administration, keep a working administrator session open. Set the matching provider-specific pair and verify it with the server override still active. Pause registration during the change. Remove `CX_CAPTCHA_MODE`, reload PHP, then select the provider in Administration and choose **Save safeguards**. Check the displayed status and test sign-in before reopening registration. Keep the previous configuration available for rollback.
+
+#### Verify before opening registration
+
+Keep a working administrator session open. Test the challenge on an isolated HTTPS installation with a separate browser session. Confirm the correct widget loads and a missing or expired token fails. Submit a fresh challenge to complete a registration. [Turnstile](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/) tokens expire after five minutes and [reCAPTCHA](https://developers.google.com/recaptcha/docs/verify) tokens after two minutes. Both are single-use. Reload the form to start a fresh challenge.
+
+If the widget is missing, check the effective provider, PHP environment and any additional Content Security Policy sent by the proxy. Allow only the selected provider’s required origins. Check outbound HTTPS access and trusted certificates if verification is unavailable. Before enabling the optional login challenge, test an ordinary account and verify an administrator can still sign in.
+
 ### Registration and recovery
 
-Registration starts closed. Review the registration and spam controls before opening it. Outside local preview the default signup mode requires manual review. Immediate access skips mailbox verification. Email confirmation needs a verified sender and [working mail transport](MAIL.md). The server’s `CX_MAIL_FROM` overrides the administrator’s sender selection. Confirmation codes are tied to the requesting browser for 15 minutes with up to five attempts.
-
-In production, sign-up challenges fail closed unless a provider is ready or an operator explicitly selects `CX_CAPTCHA_MODE=off`. Loopback preview skips the default challenge. Use `turnstile` or `hcaptcha` with `CX_CHALLENGE_SITE_KEY` and `CX_CHALLENGE_SECRET`. Set `CX_CHALLENGE_HOSTNAME` for Turnstile to the expected hostname without a scheme or port. Restrict the key to your host. `CX_CHALLENGE_LOGIN=1` also covers sign-in. `CX_CHALLENGE_SEND_IP=1` opts into sending the client address to the provider. Account for third-party scripts and transfers in your privacy notice.
+Registration starts closed. Review the [verification challenge](#verification-challenges) and [optional registration IP lists](ABUSE-LISTS.md) before opening it. Outside local preview the default signup mode requires manual review. Immediate access skips mailbox verification. Email confirmation needs a verified sender and [working mail transport](MAIL.md). The server’s `CX_MAIL_FROM` overrides the administrator’s sender selection. Confirmation codes are tied to the requesting browser for 15 minutes with up to five attempts.
 
 Passwords use Argon2id. New passwords require at least 15 characters excluding leading and trailing whitespace and must fit within 512 UTF-8 bytes. They must pass basic repetition and common-password checks. Use the exact passphrase at sign-in, including any spaces. Use unique passphrases or a password manager. Members can enroll an authenticator under account settings. Keep the ten recovery codes private. Back up `CX_DATA/two-step.key` separately from the database and retain support for the same encryption provider after a server move.
 
@@ -149,7 +181,7 @@ Treat the optional [Commerce history](COMMERCE-IMPORT.md) and its backups as pri
 ## Operational checks
 
 1. Before upgrading, take a recovery copy with the installed version. The first connection from 0.3.5 migrates supported databases to schema 20. Follow the [upgrade guide](UPGRADE.md).
-2. Back up to a new protected file with `php console.php backup PATH`. Preserve linked libraries, native upload folders, path configuration, authenticator and audit keys, and applicable private operational keys separately. Test an isolated restore.
+2. For SQLite, back up to a new protected file with `php console.php backup PATH`. For server databases, use the engine’s native backup tools and preserve the matching private configuration. Preserve linked libraries, native upload folders, path configuration, authenticator and audit keys, and applicable private operational keys separately. Test an isolated restore.
 3. Run `php console.php check` and compare source totals. Run `php tests.php` in an isolated checkout. Check denied access through search, direct links, private messages, profiles, files and notifications using separate roles.
 4. Measure a representative workload on the intended host. SQLite serializes writers. Keep the original system available for rollback until cutover is accepted.
 

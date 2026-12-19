@@ -22,10 +22,11 @@ final class PrivacyExport {
         clearstatcache(true);
         $path=dataDir();
         $root=@realpath($path);
-        $main=one("SELECT file FROM pragma_database_list WHERE name='main'");
+        $server=isServerDb($GLOBALS['db']);
+        $main=$server?null:one("SELECT file FROM pragma_database_list WHERE name='main'");
         ensure($root && is_dir($root) && dirname($root)!==$root && !is_link($path) &&
             nativePathKey($path)===nativePathKey($root) && !str_starts_with(nativePathKey($root),nativePathKey(__DIR__.'/public')) &&
-            !is_link($root.'/community.sqlite') && $main && nativePathKey($main['file'])===nativePathKey($root.'/community.sqlite'),
+            ($server?DatabaseConfig::matches($root):(!is_link($root.'/community.sqlite') && $main && nativePathKey($main['file'])===nativePathKey($root.'/community.sqlite'))),
             'Use the private installation database and an absolute data directory.');
         $folder=$root.DIRECTORY_SEPARATOR.'exports';
         if (!is_dir($folder)) ensure(@mkdir($folder,0700),'Cannot create the private export directory.');
@@ -52,7 +53,7 @@ final class PrivacyExport {
         $downloads=implode(',',array_map('intval',array_keys($collections)))?:'0';
         $topics="t.hidden=0 AND t.board IN ($boards)";
         $posts="p.author=:uid AND p.hidden=0 AND $topics";
-        $edits=(bool)value("SELECT 1 FROM sqlite_master WHERE type='table' AND name='post_revisions'");
+        $edits=isServerDb($GLOBALS['db']) || (bool)value("SELECT 1 FROM sqlite_master WHERE type='table' AND name='post_revisions'");
         $ownBody=$edits?' AND NOT EXISTS (SELECT 1 FROM post_revisions e WHERE e.post=p.id AND e.editor<>:uid)':'';
         $queries=[
             'profile'=>'SELECT id,name,email,joined,seen,bio,listed,public_stats FROM users WHERE id=:uid',

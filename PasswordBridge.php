@@ -135,12 +135,13 @@ final class PasswordBridge {
         if ((str_starts_with($hash,'$2y$') && strlen($prefix)+strlen($password)>=72)
             || !password_verify($prefix.$password,$hash)) return null;
 
-        // Do both costly password operations outside the SQLite writer lock.
+        // Do both costly password operations outside the write transaction.
         // A password below current policy leaves verified recovery available.
         try {$native=passwordFor($password);}
         catch (Problem) {return null;}
         $email=strtolower($email);
         return atomic(static function() use($id,$version,$email,$expires,$sealed,$native): ?array {
+            global $db;
             if (!self::enabled() || $expires<=time()) return null;
             // Reuse the same duplicate, staff, group and source-state checks
             // as email activation. The ticket exists only for this comparison.
@@ -148,11 +149,16 @@ final class PasswordBridge {
             $eligible=activationRecipient(['user'=>$id,'version'=>$version,'expires'=>$expires,
                 'ticket'=>$ticket,'address_hash'=>hash_hmac('sha256',$email,$ticket)]);
             if ($eligible!==$email) return null;
+            // Lock and recheck exactly the grant we verified. MySQL forbids
+            // reading it in the UPDATE whose trigger consumes it. SQLite's
+            // BEGIN IMMEDIATE already holds the writer lock.
+            $current=one('SELECT sealed,expires FROM import_credentials WHERE user=? AND version=?'.
+                (isServerDb($db)?' FOR UPDATE':''),[$id,$version]);
+            if (!$current || $current['expires']!==$expires || $expires<=time()
+                || !hash_equals($sealed,$current['sealed'])) return null;
             $changed=query("UPDATE users SET password=?,version=version+1
-                WHERE id=? AND version=? AND role='member' AND blocked=0 AND password IS NULL
-                    AND EXISTS(SELECT 1 FROM import_credentials c WHERE c.user=users.id
-                        AND c.version=users.version AND c.expires=? AND c.expires>? AND c.sealed=?)",
-                [$native,$id,$version,$expires,time(),$sealed]);
+                WHERE id=? AND version=? AND role='member' AND blocked=0 AND password IS NULL",
+                [$native,$id,$version]);
             if ($changed->rowCount()!==1) return null;
             // The users update trigger consumes the staged credential.
             query('DELETE FROM activation_requests WHERE user=?',[$id]);

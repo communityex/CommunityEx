@@ -61,7 +61,13 @@ function forumSearch(string $scope): array {
     $sort=match($order) {'newest'=>'created DESC,id DESC','oldest'=>'created,id',default=>'updated DESC,id DESC'};
     // Evaluate the potentially expensive post text match once. Retain only
     // the identifiers and sort keys in SQLite while computing the last page.
-    $hits=rows('WITH matching AS MATERIALIZED (SELECT t.id,t.created,t.updated FROM topics t WHERE '.$where.'),
+    if (isServerDb($GLOBALS['db'])) {
+        // Window ranks let a request beyond the end resolve to the last page.
+        $hits=rows('WITH matching AS (SELECT t.id,t.created,t.updated FROM topics t WHERE '.$where.'),
+            numbered AS (SELECT id,count(*) OVER () found,row_number() OVER (ORDER BY '.$sort.') rn FROM matching),
+            paged AS (SELECT id,found,rn,LEAST('.(int)$offset.',FLOOR((found-1)/'.PAGE.')*'.PAGE.') start_at FROM numbered)
+            SELECT id,found FROM paged WHERE rn>start_at AND rn<=start_at+'.PAGE.' ORDER BY rn',$params);
+    } else $hits=rows('WITH matching AS MATERIALIZED (SELECT t.id,t.created,t.updated FROM topics t WHERE '.$where.'),
         totals AS (SELECT count(*) AS found FROM matching)
         SELECT id,found FROM matching CROSS JOIN totals ORDER BY '.$sort.' LIMIT '.PAGE.'
         OFFSET (SELECT min('.(int)$offset.',max(0,(found-1)/'.PAGE.')*'.PAGE.') FROM totals)',$params);

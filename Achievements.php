@@ -28,11 +28,13 @@ function achievementSources(int $member=0,int $since=0): string {
 
 function achievementScores(string $sources): string {
     $weights=achievementWeights();
+    // Server engines can return SUM as decimal text. Keep the integer counts
+    // shared by profile badges, progress and the leaderboard numeric.
     return "WITH activity AS (
         SELECT p.author AS id,u.name,count(*) AS posts,
-        sum(CASE WHEN t.answer=p.id THEN 1 ELSE 0 END) AS answers,
-        sum((SELECT count(*) FROM reactions r JOIN users viewer ON viewer.id=r.user
-            WHERE r.post=p.id AND r.user<>p.author AND viewer.blocked=0 AND viewer.listed=1 AND viewer.public_stats=1)) AS likes
+        CAST(sum(CASE WHEN t.answer=p.id THEN 1 ELSE 0 END) AS INTEGER) AS answers,
+        CAST(sum((SELECT count(*) FROM reactions r JOIN users viewer ON viewer.id=r.user
+            WHERE r.post=p.id AND r.user<>p.author AND viewer.blocked=0 AND viewer.listed=1 AND viewer.public_stats=1)) AS INTEGER) AS likes
         $sources GROUP BY p.author,u.name
     ), scores AS (
         SELECT *,posts*{$weights['posts']}+answers*{$weights['answers']}+likes*{$weights['likes']} AS points FROM activity

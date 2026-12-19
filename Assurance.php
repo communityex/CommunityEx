@@ -161,7 +161,7 @@ final class Assurance {
             'Data outside public directory'=>(bool)$outside,
             'Backup-based browser imports unavailable'=>self::restricted(),
             'Browser file uploads unavailable'=>self::restricted(),
-            'SQLite foreign key checks enabled'=>(bool)value('PRAGMA foreign_keys'),
+            'Database foreign key checks enabled'=>isServerDb($GLOBALS['db'])?(!isMysql($GLOBALS['db']) || (bool)value('SELECT @@SESSION.foreign_key_checks')):(bool)value('PRAGMA foreign_keys'),
         ];
     }
 }

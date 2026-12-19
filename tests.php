@@ -473,6 +473,7 @@ function clearTestDir(string $dir): void {
     rmdir($dir);
 }
 if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
+    putenv('CX_DB_DRIVER=sqlite');
     $dir=sys_get_temp_dir().DIRECTORY_SEPARATOR.'cx-tests-'.bin2hex(random_bytes(10));
     ensure(mkdir($dir,0700),'Cannot create test directory.');
     try {
@@ -504,6 +505,8 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         siteContentTests($dir);
         require_once __DIR__.'/SignupGuardTests.php';
         signupGuardTests();
+        require_once __DIR__.'/SignupNetworksTests.php';
+        signupNetworksTests($dir);
         require_once __DIR__.'/TwoStepTests.php';
         twoStepTests($dir);
         require_once __DIR__.'/EditorTests.php';

@@ -1,18 +1,20 @@
-# Upgrading CommunityEx to 0.3.6
+# Upgrading CommunityEx to 0.3.7
 
 **Take the recovery snapshot with the currently installed release.** The first database connection from newer code can upgrade the database, even during `check`, `backup` or an import preview. Keep traffic and jobs stopped until a single operator has completed the upgrade.
 
 ## Compatibility
 
+**SQLite remains the default.** Version 0.3.7 keeps schema 20. MySQL, MariaDB and PostgreSQL are available for [new installations](README.md#install-communityex). Changing `CX_DB_DRIVER` or pointing setup at another directory does not convert an installed database. Preserve the original `CX_DATA` path during an upgrade.
+
 | Starting point | SQLite `user_version` | Upgrade path |
 | --- | --- | --- |
-| 0.1.0 or 0.2.0 | 8 | Upgrade directly to 0.3.6 using the existing database. |
+| 0.1.0 or 0.2.0 | 8 | Upgrade directly to 0.3.7 using the existing database. |
 | Earlier development database | 1–7 or 9–15 | The migrator recognizes these numbers. Rehearse against a copy and check for divergent development schemas. |
-| 0.3.0 | 16 | Upgrade directly to schema 20 with 0.3.6. Existing manual orders remain manual. |
-| 0.3.1 | 17 | Upgrade directly to schema 20 with 0.3.6. Existing follows stay in place. |
-| 0.3.2 or 0.3.3 | 18 | Upgrade directly to schema 20 with 0.3.6. |
-| 0.3.4 | 19 | Upgrade directly to schema 20 with 0.3.6. Preserve existing keys and sign-in settings. |
-| 0.3.5 | 20 | Keep the database. Deploy all application files and rebuild public assets. Confirm the administrator password again on entering Administration. |
+| 0.3.0 | 16 | Upgrade directly to schema 20 with 0.3.7. Existing manual orders remain manual. |
+| 0.3.1 | 17 | Upgrade directly to schema 20 with 0.3.7. Existing follows stay in place. |
+| 0.3.2 or 0.3.3 | 18 | Upgrade directly to schema 20 with 0.3.7. |
+| 0.3.4 | 19 | Upgrade directly to schema 20 with 0.3.7. Preserve existing keys and sign-in settings. |
+| 0.3.5 or 0.3.6 | 20 | Keep the database. Deploy all application files and rebuild public assets. Confirm the administrator password again on entering Administration. |
 | Unknown, zero or newer than 20 | Outside this build's range | Stop. Identify the originating release and check the supported range in its `Database.php`. |
 
 The schema number is independent of the application version. Schemas 9–10 add the gallery and upload accounting. Schemas 11–12 add clubs, blogs, courses, feedback, commerce, achievements and participation. Schemas 13–16 add privacy cases, profile updates, assurance records and moderation cases respectively. An upgrade creates structures. Transferring optional legacy content is a separate decision.
@@ -25,7 +27,7 @@ The schema number is independent of the application version. Schemas 9–10 add 
 
 **Schema 20** adds member profile settings, Stripe subscription records, PayPal order processing, a private Commerce archive and donation campaigns. The migration keeps existing orders and sign-in credentials intact. It does not import purchases, enroll subscribers, initiate payments or publish signatures.
 
-## Review 0.3.6 defaults
+## Review 0.3.7 defaults
 
 [Password migration](PASSWORD-IMPORT.md) starts disabled. Replace all application files and rebuild the public assets together. Include the four language catalogs. Existing forum and topic IDs stay the same.
 
@@ -40,21 +42,24 @@ The schema number is independent of the application version. Schemas 9–10 add 
 ## Schedule the maintenance window
 
 - Name an operator and a rollback decision maker. Agree on maximum downtime, acceptable data loss and the latest safe time to start recovery. Allow for copying external files, verification and a complete restore.
-- Use patched 64-bit PHP 8.5 or later with Argon2id, PDO SQLite, mbstring, DOM, fileinfo, session and zlib. Compare the CLI and web configurations. Preserve the crypto provider used for two-step sign-in. Enable GD for avatar uploads, gallery processing and logo conversion. Payment integrations need cURL.
+- Use patched 64-bit PHP 8.5 or later with the [required extensions](README.md#install-communityex). Check the selected PDO driver in both CLI and web configurations. Keep `pdo_sqlite` for SQLite sites and SQL import staging. Preserve the crypto provider used for two-step sign-in. Enable GD for avatar uploads, gallery processing and logo conversion. Payment integrations need cURL.
 - Stage the full release in a fresh directory. Keep the old release intact. Record the web root, rewrite rules, job definitions, environment and filesystem permissions. Only `public/` should be web accessible.
-- Set `CX_DATA` explicitly for both PHP environments. Confirm the absolute path contains the intended `community.sqlite`, especially if the old installation used its source-relative `data/` folder. Keep active SQLite and session files on private, unsynchronized local storage. Allow free space for the snapshot, a restored copy, temporary files and WAL growth.
+- Set `CX_DATA` explicitly for both PHP environments. Confirm the directory contains the intended `community.sqlite` or the matching server configuration `database.json`. Check this especially if the old installation used its source-relative `data/` folder. Keep active data and session files on private, unsynchronized local storage. Allow free space for snapshots, a restored copy, temporary files and database logs.
 - Announce the outage. For each consistent snapshot, serve a maintenance page at the web server, drain running PHP requests, stop schedulers including `activation-mail`, `notification-mail` and `rss-refresh` where configured and stop writes to associated media. The forum's maintenance setting still permits some requests. On installations already using Stripe, resolve outstanding hosted sessions and reconcile webhook delivery before taking the snapshot.
 
 ## Create a recovery set
 
-Use the **old release directory** with the original environment. Choose an existing, access-controlled backup directory outside all web roots and a new filename for every run. Substitute local paths in these examples.
+Use the **old release directory** with the original environment. Run `php console.php check` and save its counts privately. Choose an existing, access-controlled backup directory outside all web roots and a new filename for every run. Substitute local paths in these examples. Follow the section for your engine and then [complete the recovery set](#complete-the-recovery-set).
+
+### SQLite snapshot
+
+The console backup command supports SQLite only.
 
 ~~~sh
-php console.php check
 php console.php backup /private/recovery/before.sqlite
 ~~~
 
-Save the check counts privately. The backup uses SQLite `VACUUM INTO` and captures committed database contents, including committed changes in the write-ahead log (WAL). A copy of a live `community.sqlite` alone can lose committed data. Never detach, discard or mix its `-wal` and `-shm` files. Discard an interrupted snapshot and retry with a new filename.
+The backup uses SQLite `VACUUM INTO` and captures committed database contents, including committed changes in the write-ahead log (WAL). A copy of a live `community.sqlite` alone can lose committed data. Never detach, discard or mix its `-wal` and `-shm` files. Discard an interrupted snapshot and retry with a new filename.
 
 If the SQLite CLI is available, check the standalone snapshot without opening it in the new application.
 
@@ -62,17 +67,46 @@ If the SQLite CLI is available, check the standalone snapshot without opening it
 sqlite3 -readonly /private/recovery/before.sqlite "PRAGMA user_version; PRAGMA integrity_check; PRAGMA foreign_key_check;"
 ~~~
 
-Expect the original schema number, `ok` and no foreign-key rows. Stop on any discrepancy. Complete the recovery set with the following items.
+Expect the original schema number, `ok` and no foreign-key rows. Stop on any discrepancy.
 
-- Preserve the matching release and configuration, `storage.json`, `native-storage.json` and any environment-defined storage paths. The snapshot includes media stored in SQLite. Separately copy linked uploads, screenshots, downloads and every native attachment folder, including retired locations still serving files.
+### Server database snapshot
+
+Use the engine's own tools with a dedicated backup account. Run the matching command below on the database host with protected client credentials and the correct connection settings. The examples assume the database is named `communityex`. For remote clients configure verified TLS separately. Keep passwords out of command arguments. Stop on any error, including warnings about missing privileges or omitted objects.
+
+For [MySQL](https://dev.mysql.com/doc/refman/8.4/en/mysqldump.html) or [MariaDB](https://mariadb.com/docs/server/clients-and-utilities/backup-restore-and-import-clients/mariadb-dump), preserve the InnoDB data, binary content and triggers. Use one of these commands for an application-level snapshot. Follow your database administrator's separate recovery plan for replication and server-wide state.
+
+~~~sh
+mysqldump --single-transaction --triggers --hex-blob --no-tablespaces --set-gtid-purged=OFF --skip-add-drop-table --result-file=/private/recovery/mysql.sql communityex
+mariadb-dump --single-transaction --triggers --hex-blob --skip-add-drop-table --result-file=/private/recovery/mariadb.sql communityex
+~~~
+
+For [PostgreSQL](https://www.postgresql.org/docs/16/app-pgdump.html), create a custom archive including functions, sequences and triggers. Record required roles and grants separately.
+
+~~~sh
+pg_dump --format=custom --file=/private/recovery/postgresql.dump communityex
+~~~
+
+For rehearsal, prepare a new empty database called `cx_restore` on an isolated server running the same engine. Check the destination hostname and database first. Have the administrator provision suitable roles, including trigger definers and function owners. Use only the matching restore command in a POSIX shell. [PostgreSQL restore](https://www.postgresql.org/docs/16/app-pgrestore.html) stops on the first error.
+
+~~~sh
+mysql cx_restore < /private/recovery/mysql.sql
+mariadb cx_restore < /private/recovery/mariadb.sql
+pg_restore --exit-on-error --dbname=cx_restore /private/recovery/postgresql.dump
+~~~
+
+Verify the exit status, restored objects and runtime permissions. In a separate private `CX_DATA` directory, restore a copy of `database.json` and update only the connection details to use the isolated database. Preserve the engine and `site` value paired with the restored `cx_install` row. Confirm the rehearsal environment cannot contact production before running any application code.
+
+### Complete the recovery set
+
+- Preserve the matching release and configuration, `storage.json`, `native-storage.json` and any environment-defined storage paths. Include the private `database.json` and trusted CA file for a server database. Protect the configuration as a password. The snapshot includes media stored in the database. Separately copy linked uploads, screenshots, downloads and every native attachment folder, including retired locations still serving files.
 - Protect `two-step.key`, `privacy-confirmation.key` when present and any externally managed secrets such as `CX_AUDIT_KEY`. Keep key recovery material under separate access controls. For existing sealed history, record the result of `php console.php audit-verify` independently of the database.
 - Encrypt backups, keep a second protected copy and verify a SHA-256 manifest after transfer. Record the cutoff time, release, schema, retention deadline and any holds. Restrict access to backups as strictly as the running site.
 
 ## Rehearse before cutover
 
-1. Restore a **copy** of the verified snapshot as `community.sqlite` in a new private directory without old sidecars. Restore matching keys and configuration. Use a separate session store. Block outbound mail, external services and public access. Keep jobs stopped. Map every alias and environment path to isolated copies before any storage operation.
+1. For SQLite, restore a **copy** of the verified snapshot as `community.sqlite` in a new private directory without old sidecars. For a server database, use the isolated restore and private directory prepared above. Restore matching keys and configuration, preserving the rehearsal connection details. Use a separate session store. Block outbound mail, external services and public access. Keep jobs stopped. Map every alias and environment path to isolated copies before any storage operation.
 2. Point `CX_DATA` at that directory and run `php console.php check` from the old release. Compare counts and test administrator recovery. Preserve the original snapshot unchanged.
-3. In the new release directory, verify `CX_DATA` again and run the commands below. The first `check` applies all missing migrations inside one transaction and then runs consistency checks. A failed check can occur **after** migration commits. Keep the site offline on error and investigate using a copy.
+3. In the new release directory, verify `CX_DATA` again and run the commands below. On older SQLite installations, the first `check` applies missing migrations inside one transaction and then runs consistency checks. A failed check can occur **after** migration commits. Keep the site offline on error and investigate using a copy.
 
 ~~~sh
 php console.php build

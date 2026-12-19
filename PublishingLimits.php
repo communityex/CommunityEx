@@ -90,9 +90,10 @@ function enforcePublishingLimits(string $action,int $target): void {
         // Sessions and devices share one counter. The outer transaction rolls
         // back every increment if a second limit or the actual write fails.
         $key=hash('sha256','daily-publish:'.$uid.':'.$kind);
-        $hits=query('INSERT INTO limits(bucket,hits,expires) VALUES(?,1,?)
-            ON CONFLICT(bucket) DO UPDATE SET hits=CASE WHEN expires<=? THEN 1 ELSE hits+1 END,
-            expires=excluded.expires RETURNING hits',[$key,$midnight,$now])->fetchColumn();
+        $hits=isMysql($db)?MysqlWrites::countLimit($key,$now,$midnight,true)['hits']:
+            query('INSERT INTO limits(bucket,hits,expires) VALUES(?,1,?)
+                ON CONFLICT(bucket) DO UPDATE SET hits=CASE WHEN expires<=? THEN 1 ELSE hits+1 END,
+                expires=excluded.expires RETURNING hits',[$key,$midnight,$now])->fetchColumn();
         ensure($hits<=$limit,'Daily limit reached for '.strtolower(PUBLISHING_LIMITS[$kind][0]).'. Try again after midnight UTC.',429);
     }
 }

@@ -97,6 +97,9 @@ function manageMember(string $action,int $id,int $uid): string {
     ensure(query("UPDATE users SET $fields,version=version+1
         WHERE id=? AND version=? AND role IN ('member','moderator') AND id<>1 AND id<>?",
         [$blocked??$role,$id,$u['version'],$uid])->rowCount(),'Account changed. Reload before continuing.',409);
+    // Server triggers only see value changes. An explicit re-ban also
+    // replaces a timer when the blocked flag was already set.
+    if ($blocked!==null) query('DELETE FROM timed_bans WHERE user=?',[$id]);
     if ($action==='manage-member-ban') add('timed_bans',['user'=>$id,'issued'=>$issued,'expires'=>$expires]);
     query('DELETE FROM activation_requests WHERE user=?',[$id]);
     audit($uid,$event);

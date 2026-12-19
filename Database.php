@@ -7,7 +7,9 @@ require_once __DIR__.'/Languages.php';
 require_once __DIR__.'/Online.php';
 require_once __DIR__.'/Assurance.php';
 
-const VERSION = '0.3.6';
+require_once __DIR__.'/DatabaseConfig.php';
+
+const VERSION = '0.3.7';
 const ICONS = ['chat','announce','help','code','rocket','layers','coffee','globe','heart','tool','book'];
 const PAGE = 20;
 const DATABASE_SCHEMA_VERSION = 20;
@@ -20,12 +22,21 @@ function ensure(mixed $ok, string $message, int $status = 422): void {
 function dataDir(): string {
     return getenv('CX_DATA') ?: __DIR__.'/data';
 }
+function isMysql(PDO $db): bool {return $db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';}
+function isPgsql(PDO $db): bool {return $db->getAttribute(PDO::ATTR_DRIVER_NAME)==='pgsql';}
+function isServerDb(PDO $db): bool {return $db->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite';}
+
 function databaseSchemaVersion(PDO $connection): int {
+    if (isServerDb($connection)) return (int)$connection->query('SELECT schema_version FROM cx_install WHERE id=1')->fetchColumn();
     $version=(int)$connection->query('PRAGMA user_version')->fetchColumn();
     ensure($version>=1 && $version<=DATABASE_SCHEMA_VERSION,'Unsupported schema version.',503);
     return $version;
 }
 function connect(bool $new = false, ?string $path = null): PDO {
+    if (!$new && $path===null && DatabaseConfig::driver()!=='sqlite') {
+        ensure(DatabaseConfig::installed(dataDir()),'Run the installer first.',503);
+        return DatabaseConfig::open(dataDir());
+    }
     $file = $path ?? dataDir().'/community.sqlite';
     if ($new) {
         ensure(!file_exists($file), 'Database already exists. Use a new data directory.');
@@ -94,6 +105,25 @@ function connect(bool $new = false, ?string $path = null): PDO {
 }
 function query(string $sql, array $args = []): PDOStatement {
     global $db;
+    if (isServerDb($db)) {
+        // SQLite NOCASE folds ASCII only. Use the same fold for the indexed
+        // server keys, so similarly spelled international names stay distinct.
+        if (stripos($sql,'FROM users WHERE ')!==false) {
+            if (preg_match('/FROM users WHERE (?:name|email)=\?/i',$sql,$m,PREG_OFFSET_CAPTURE)) {
+                $n=substr_count(substr($sql,0,$m[0][1]),'?');
+                $sql=preg_replace_callback('~(FROM users WHERE )((?:name|email)=\?(?: OR email=\?)?)(?: COLLATE NOCASE)?~i',
+                    static function(array $m)use(&$args,$n) {
+                        $args[$n]=strtolower((string)$args[$n]);
+                        if (substr_count($m[2],'?')===2) $args[$n+1]=strtolower((string)$args[$n+1]);
+                        return $m[1].str_replace(['name=?','email=?'],['cx_name=?','cx_email=?'],$m[2]);
+                    },$sql,1);
+            }
+        }
+        if (isset($args['uid']) && str_contains($sql,':uid')) {
+            $args=array_fill(0,substr_count($sql,':uid'),$args['uid']);
+            $sql=str_replace(':uid','?',$sql);
+        }
+    }
     $st = $db->prepare($sql);
     $st->execute($args);
     return $st;
@@ -116,12 +146,18 @@ function add(string $table, array $fields): int {
 }
 function atomic(callable $fn, bool $preview = false): mixed {
     global $db;
-    $db->exec('BEGIN IMMEDIATE');
+    $server=isServerDb($db);
+    if ($server) $db->beginTransaction(); else $db->exec('BEGIN IMMEDIATE');
     try {
+        // Use one row per installation to serialize decisions such as the
+        // final inventory check, while ordinary reads remain concurrent.
+        if ($server) ensure($db->query('SELECT id FROM cx_install WHERE id=1 FOR UPDATE')->fetchColumn(),'Missing installation lock.',503);
         $result = $fn();
-        $db->exec($preview ? 'ROLLBACK' : 'COMMIT');
+        if (!$server) $db->exec($preview ? 'ROLLBACK' : 'COMMIT');
+        elseif ($preview) $db->rollBack(); else $db->commit();
     } catch (Throwable $e) {
-        $db->exec('ROLLBACK');
+        if (!$server) $db->exec('ROLLBACK');
+        elseif ($db->inTransaction()) $db->rollBack();
         nativeStorageFinish(false);
         throw $e;
     }
@@ -260,7 +296,11 @@ function audit(int $actor, string $event): void {
     Assurance::event('admin-record',$actor,$id,'ok',Assurance::recordDigest('audit',$id));
 }
 function verifyDatabase(): void {
-    ensure(value('PRAGMA integrity_check')==='ok' && !one('PRAGMA foreign_key_check'),'Database integrity check failed.');
+    global $db;
+    if (isServerDb($db)) {
+        ensure(databaseSchemaVersion($db)===DATABASE_SCHEMA_VERSION && (!isMysql($db) || value('SELECT @@SESSION.foreign_key_checks')==1),
+            'Server schema or constraint checks failed.',503);
+    } else ensure(value('PRAGMA integrity_check')==='ok' && !one('PRAGMA foreign_key_check'),'Database integrity check failed.');
     ensure(count(accessible(['role'=>'admin','id'=>0])) === count(boardTree()),'Forum hierarchy has a cycle or missing parent.');
     ensure(!one('SELECT t.id FROM topics t WHERE NOT EXISTS(SELECT 1 FROM posts p WHERE p.topic=t.id) LIMIT 1'),'A topic has no posts. Check the source export.');
 }

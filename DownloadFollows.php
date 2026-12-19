@@ -83,7 +83,7 @@ function downloadFollowsPage(): void {
     $scope=downloadFollowScope($collections);
     $from=" FROM download_follows f JOIN downloads d ON d.id=f.download
         LEFT JOIN download_changes c ON c.download=f.download WHERE f.user=? AND $scope";
-    $counts=one("SELECT COUNT(*) total,COALESCE(SUM(c.revision>f.seen),0) updates".$from,[$uid]);
+    $counts=one("SELECT COUNT(*) total,CAST(COALESCE(SUM(c.revision>f.seen),0) AS INTEGER) updates".$from,[$uid]);
     $pages=pageCount($counts[$filter==='updated'?'updates':'total']);
     if ($filter==='updated') $from.=' AND c.revision>f.seen';
     $items=rows('SELECT d.id,d.title,d.collection,d.version,d.updated,f.seen,c.version_edit,c.package_edit,c.details_edit,

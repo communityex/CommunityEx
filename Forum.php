@@ -42,8 +42,10 @@ require_once __DIR__.'/Ads.php';
 header_remove('X-Powered-By');
 header('X-CommunityEx: ready');
 header('X-CommunityEx-Version: '.VERSION);
-$challenge=challengeCsp(is_string($_GET['p']??null)?$_GET['p']:'');
-header("Content-Security-Policy: default-src 'self'; script-src 'self'$challenge; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+function forumBaseCsp(string $challenge=''): void {
+    header("Content-Security-Policy: default-src 'self'; script-src 'self'$challenge; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+}
+forumBaseCsp();
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: same-origin');
 header('Permissions-Policy: camera=(), microphone=(), geolocation=()');
@@ -197,6 +199,9 @@ try {
     refreshViewer();
     if ($requestPath==='forums/' && !$friendly && $admin) $_SESSION['notice']??='Friendly URL check passed.';
     $route=param('p','home');
+    // Provider selection is available only after connecting and routing.
+    // Retain the local-only policy for setup, unrelated pages and errors.
+    if (in_array($route,['login','register'],true)) forumBaseCsp(challengeCsp($route));
     if ($_SERVER['REQUEST_METHOD']!=='POST') {
         Assurance::gate($route,false);
         if (in_array($_SERVER['REQUEST_METHOD'],['GET','HEAD'],true) && AdminSession::promptFor($route)) AdminSession::prompt();

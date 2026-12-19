@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.6** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.7** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 Use this guide to set up a disposable forum, trace a request, add a feature and test a release. Start with synthetic accounts and sample posts. Keep production backups, runtime directories, service keys and user uploads outside the checkout.
 
@@ -9,6 +9,8 @@ Use this guide to set up a disposable forum, trace a request, add a feature and 
 Use a current patched 64-bit PHP 8.5 build. Check the [extension list](README.md#install-communityex) and run `php -m` with the same binary you use for the CLI. The tests also need cURL, local loopback access and `proc_open`. Install GD to cover image processing. No package build step is required.
 
 In a clean checkout, set `CX_DATA` to a new, private, writable directory. Use `export CX_DATA=/absolute/path/to/scratch` in a POSIX shell or `$env:CX_DATA = 'C:\dev\scratch'` in PowerShell. Pick a directory that is empty and is outside the web root. Unset any production service configuration in the test shell.
+
+For a local development copy, enable `pdo_sqlite` and accept the default SQLite option. For a server installation, [prepare an empty database](ADMINISTRATOR.md#prepare-the-database) and load the [connection variables](README.md#unattended-terminal-setup) from a private test environment. Choose `mysql`, `mariadb` or `pgsql`. Keep credentials out of source files, command arguments and test output.
 
 ```sh
 php console.php setup
@@ -26,7 +28,9 @@ The setup wizard creates the administrator. The optional demo command seeds a bl
 | [console.php](console.php) and [router.php](router.php) | Build the public entry point and assets, run commands and route local requests. |
 | [Forum.php](Forum.php) | Start the session, apply traffic and access policy, dispatch reads and writes, handle responses and failures. |
 | [FriendlyUrls.php](FriendlyUrls.php) | Map readable routes and generate local redirects. Preserve query-string routes for sites without rewriting. |
-| [Database.php](Database.php) | Open SQLite, migrate schemas, evaluate permissions and provide parameterized query and transaction helpers. |
+| [Database.php](Database.php) | Open the installed database, migrate older SQLite schemas, evaluate permissions and provide parameterized query and transaction helpers. |
+| [DatabaseConfig.php](DatabaseConfig.php) | Validate connection settings, provision an empty destination, publish private state and check the database identity. |
+| [MysqlConnection.php](MysqlConnection.php), [MysqlWrites.php](MysqlWrites.php) and [PgConnection.php](PgConnection.php) | Adapt application queries for MySQL, MariaDB and PostgreSQL while keeping values bound to parameters. |
 | [Views.php](Views.php) and [Administration.php](Administration.php) | Resolve titles, render screens, build forms and map administration navigation. |
 | [Actions.php](Actions.php) and [AdminSession.php](AdminSession.php) | Authenticate, renew sessions, verify administrative access and dispatch changes. |
 | [Assurance.php](Assurance.php) | Apply restricted-mode controls and record configured security events. |
@@ -54,23 +58,55 @@ Edit asset sources at the repository root. Run `php console.php build` after cha
 - Successful unlock and explicit lock both rotate the session ID and form token. Expect stale forms to fail. Test password changes, role removal, other sessions, timeouts and blocked accounts. See [AdminSessionTests.php](AdminSessionTests.php).
 - Follow [file budgets](STORAGE-BUDGETS.md), [group limits](GROUP-LIMITS.md) and [publishing controls](PUBLISHING.md). Use private storage and permission-checked file handlers. Keep secrets out of public assets, error pages, query strings and audit payloads.
 
+## Verification challenges
+
+Trace the [CAPTCHA policy](SECURITY.md#verification-challenges) through [SignupGuard.php](SignupGuard.php), [Forum.php](Forum.php) and [Pages.php](Pages.php). Use the same effective provider for the rendered widget, route-specific Content Security Policy and server verification. Resolve the configuration before constructing those headers. Keep provider credentials in the service environment and select verification endpoints from a fixed allowlist. A submitted field must never select the provider or destination.
+
+Keep [SignupGuardTests.php](SignupGuardTests.php) independent of live credentials. Use simulated verification responses to test each provider. Cover configuration precedence, incomplete key pairs, hostname mismatches, wrong Turnstile actions, rejected and expired tokens, malformed responses and provider outages. Test registration separately from optional member login and confirm that administrator unlock still requires its own password.
+
+## Registration IP lists
+
+Trace the [optional registration IP lists](ABUSE-LISTS.md) from `?p=guard` through `guardPage()` and `registrationAdmin()` in [Accounts.php](Accounts.php). The registration path calls `SignupNetworks::reason()` in [SignupNetworks.php](SignupNetworks.php) before the general spam switch. Both sources default to off. Keep address matching local to registration. An exception skips the two list checks only. Preserve site-wide blocks, ordinary registration safeguards and separate member and administrator authentication.
+
+Keep network access in `php console.php abuse-refresh`. Fetch only the fixed Spamhaus Project DROP IPv4 and IPv6 JSON feeds when enabled. Keep attribution and publication dates with cached data. Registration must work without a provider connection. The administration screen should report a missing or expired cache while other safeguards continue. Use the existing `guard_events` reason counts without recording applicant IPs or emails.
+
+Use synthetic addresses and fixture feeds in tests. Cover exact IPv4 and IPv6 matches, CIDR boundaries, exceptions, disabled sources, missing cache, expiry after 72 hours and independent spam checks. Confirm a listed client cannot create an account but an existing member on that network can still sign in. Keep production lists and real applicant data out of fixtures.
+
 ## Change the database or an importer
 
-The current schema is **20**. Inspect `connect()` in Database.php before editing schemas. The first connection to an older database may migrate it. Back up with matching old code first.
+The current schema is **20**. Inspect `connect()` in Database.php before editing schemas. The first connection to an older SQLite database may migrate it. Back up with matching old code first. Use `php console.php backup FILE` only for SQLite. Follow [server recovery instructions](UPGRADE.md#server-database-snapshot) for other engines.
 
-For a structural change, add an ordered migration, update the schema version and test fresh setup plus upgrades from supported snapshots. Exercise an interrupted or rejected change and a repeat connection. Verify foreign keys, hierarchy and post ownership with `php console.php check` and focused assertions. Follow [upgrade and rollback](UPGRADE.md) for a restore rehearsal.
+The engine choice applies to a new `CX_DATA` directory. An existing `community.sqlite` selects SQLite. A server installation saves `database.json` and matches its private site identifier and the application schema version against `cx_install` on every connection. Fail closed on a mismatch or a missing server. Avoid fallback databases. Treat the entire JSON file as a secret.
+
+[Installer.php](Installer.php), [SetupWeb.php](SetupWeb.php) and the headless `install` command use the same installation logic. Keep the owner and initial settings in the seed transaction. MySQL schema creation can commit independently, so recovery from a failed setup must preserve any partially provisioned database for inspection.
+
+For a structural change, update the SQLite initializer and migrations, [MysqlSchema.sql](MysqlSchema.sql) and [PgSchema.sql](PgSchema.sql) together. Preserve `-- cx-statement` boundaries between server statements, including complete trigger definitions. Add ordered migrations for supported installations and update the schema version. Test fresh setup, upgrades from supported snapshots, an interrupted or rejected change and a repeat connection. Verify foreign keys, hierarchy and post ownership with `php console.php check` and focused assertions. Follow [upgrade and rollback](UPGRADE.md) for a restore rehearsal.
+
+Test query changes on each engine. Pay particular attention to generated IDs, Unicode comparisons, binary attachments, writes that touch unique keys, nested transactions and permission checks after a rollback. Only adapt application-owned SQL. SQL backup readers use local SQLite staging, so keep `pdo_sqlite` available even when testing a server destination. Run the importer against synthetic data with private temporary storage.
 
 Review [migration mapping](MIGRATION.md) and [password transfer](PASSWORD-IMPORT.md) before touching adapters. Use tiny synthetic fixtures for prefixed tables, special characters, deleted members, hidden content and unsupported records. Compare preview and apply counts. Reconcile rejected rows without publishing private identifiers. Verify historical commerce records remain separate from active orders, payment secrets and provider billing agreements. See [commerce imports](COMMERCE-IMPORT.md).
 
+## Planned administrator updater
+
+This is a design proposal for a future release. CommunityEx currently provides [manual upgrades](UPGRADE.md) only. No automatic application upgrades run.
+
+1. Let an authenticated administrator select a published GitHub release. Stage the download outside the web root and verify its integrity and origin. Check PHP requirements, disk space, current data integrity and the migration path for SQLite, MySQL, MariaDB and PostgreSQL.
+2. Show the installed and target versions, migration steps and a prominent backup warning. Require a verified recovery set and explicit confirmation before changing code or data. Pause traffic and workers during cutover.
+3. Record each completed migration step in a durable journal. On MySQL and MariaDB, schema changes can commit independently. After interruption, check the actual schema against the journal and resume only at a verified boundary.
+4. Check database integrity, site identity, key record counts and administrator access before reopening. On failure, keep writes paused and restore matching code, configuration, database and media from the same recovery point. Verify the restored site before resuming traffic.
+
 ## Test and release
 
-Run these commands in a separate clean checkout. The automated suites use disposable databases, sample records and loopback HTTP services.
+Run these commands in a separate clean checkout. Leave `CX_DATA` unset. Enable `pdo_sqlite` and explicitly select `CX_DB_DRIVER=sqlite` for local tests and SQLite CI jobs. The automated suites use disposable databases, sample records and loopback HTTP services.
 
 ```sh
 php tests.php
 php SecurityFlowTests.php
+php MysqlTests.php --sqlite
 php ManualChecks.php
 ```
+
+Repeat `php MysqlTests.php` in a separate test environment for each server engine. Set `CX_DB_DRIVER` to `mysql`, `mariadb` or `pgsql`. Set `CX_DB_HOST` explicitly to `127.0.0.1`, `::1` or `localhost`. Use a fresh, dedicated `CX_DB_NAME` starting with `cx_` followed by 1–52 ASCII letters, digits or underscores. Supply the test port and account through the [installer variables](README.md#unattended-terminal-setup). Leave `CX_DATA` unset. The suite cleans its own temporary files and leaves the test database on the server. Have the operator retire each disposable database after review.
 
 Use `php -l File.php` for each changed PHP file. Run the tests with and without optional extensions when relevant. Keep real email delivery and live payment credentials off. Test integrations separately in the provider's sandbox, including duplicate callbacks, failed payments and verification errors. See [commerce](COMMERCE.md), [PayPal](PAYPAL.md) and [mail](MAIL.md).
 

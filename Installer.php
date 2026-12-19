@@ -31,6 +31,7 @@ function installerDirectory(string $path): string {
     $data=mb_strtolower(nativePathKey($full));
     $public=mb_strtolower(nativePathKey(__DIR__.'/public'));
     ensure(!str_starts_with($data,$public) && !str_starts_with($public,$data),'Keep data separate from the public directory.');
+    ensure(!DatabaseConfig::installed($full),'An installation already exists there. Choose another directory.');
     foreach (['','-wal','-shm','-journal'] as $tail) {
         $file=$full.'/community.sqlite'.$tail;
         ensure(!file_exists($file) && !is_link($file),'An installation or SQLite files already exist there. Choose another directory.');
@@ -53,14 +54,55 @@ function installerPrompt(string $label, string $default, callable $validate): st
     }
 }
 
+function installerDatabase(): array {
+    $config=DatabaseConfig::defaults();
+    $config['driver']=installerPrompt('Database engine (sqlite, mysql, mariadb or pgsql)',$config['driver'],static function(string $v): string {
+        $engine=strtolower($v);
+        ensure(in_array($engine,['sqlite','mysql','mariadb','pgsql'],true),'Choose sqlite, mysql, mariadb or pgsql.');
+        return $engine;
+    });
+    if ($config['driver']==='sqlite') {
+        ensure(extension_loaded('pdo_sqlite'),'Enable pdo_sqlite for SQLite.');
+        return ['driver'=>'sqlite'];
+    }
+
+    $pg=$config['driver']==='pgsql';
+    $extension=$pg?'pdo_pgsql':'pdo_mysql';
+    ensure(extension_loaded($extension),"Enable $extension for the chosen database.");
+    echo "Use an empty database dedicated to CommunityEx. Set CX_DB_CA for a remote TLS connection.\n";
+    $config['host']=installerPrompt('Database host',$config['host'],static function(string $v): string {
+        ensure(filter_var($v,FILTER_VALIDATE_IP) || filter_var($v,FILTER_VALIDATE_DOMAIN,FILTER_FLAG_HOSTNAME),
+            'Enter a hostname or IP address.');
+        return $v;
+    });
+    $port=getenv('CX_DB_PORT')?:($pg?'5432':'3306');
+    $config['port']=installerPrompt('Database port',$port,static function(string $v): string {
+        ensure(preg_match('/^[1-9][0-9]{0,4}$/D',$v) && (int)$v<=65535,'Enter a port from 1 to 65535.');
+        return $v;
+    });
+    $config['name']=installerPrompt('Database name',$config['name']?:'communityex',static function(string $v) use($pg): string {
+        $max=$pg?63:64;
+        ensure(preg_match('/^[A-Za-z0-9_]+$/D',$v) && strlen($v)<=$max,"Use 1 to $max letters, numbers or underscores.");
+        return $v;
+    });
+    $config['user']=installerPrompt('Database user',$config['user']?:'communityex',static function(string $v): string {
+        ensure(preg_match('/^[A-Za-z0-9_.-]{1,32}$/D',$v),'Use 1 to 32 letters, numbers, dots, underscores or hyphens.');
+        return $v;
+    });
+    // Never echo the database password or accept it on a command line.
+    ensure($config['password']!=='','Set CX_DB_PASSWORD in your terminal environment and restart setup.');
+    return $config;
+}
+
 function installerWizard(): void {
     ensure(PHP_SAPI==='cli','Use the command line for setup.');
-    foreach (['pdo_sqlite','mbstring','dom','fileinfo','zlib','session','filter'] as $ext) {
+    foreach (['mbstring','dom','fileinfo','zlib','session','filter'] as $ext) {
         ensure(extension_loaded($ext),"Enable the PHP $ext extension before setup.");
     }
     ensure(defined('PASSWORD_ARGON2ID'),'Install PHP with Argon2id support.');
     ensure(!is_link(__DIR__.'/public') && (!file_exists(__DIR__.'/public') || is_dir(__DIR__.'/public')),'Invalid public directory.');
     echo "CommunityEx setup\nPress Enter to accept a value in brackets. No files change before confirmation.\n";
+    echo "SQLite is the default and needs no database server. For MySQL, MariaDB or PostgreSQL (pgsql), set CX_DB_PASSWORD in the environment first.\n";
     if (!extension_loaded('gd')) echo "Optional GD is unavailable. Image previews may be limited.\n";
     if (!extension_loaded('curl')) echo "Enable cURL before using the REST importer or CAPTCHA.\n";
     $title=installerPrompt('Site title','CommunityEx',static function(string $s): string {
@@ -72,15 +114,22 @@ function installerWizard(): void {
         return $s;
     });
     $email=installerPrompt('Owner sign-in email','','emailFor');
-    echo "Store SQLite and sessions on a local disk outside public and any shared or synchronized folders.\n";
+    echo "Keep database settings, sessions and any SQLite files on a local disk outside public and any shared or synchronized folders.\n";
     $default=dataDir();
     ensure(mb_check_encoding($default,'UTF-8') && !preg_match('/\p{Cc}/u',$default),'Invalid CX_DATA value.');
     $dir=installerPrompt('Private data directory',$default,'installerDirectory');
+    // Resolve defaults against the new site even when the shell was originally
+    // configured for an existing installation using a different engine.
+    ensure(putenv('CX_DATA='.$dir),'Cannot select the private data directory.');
+    $config=installerDatabase();
+    $engine=['mysql'=>'MySQL','mariadb'=>'MariaDB','pgsql'=>'PostgreSQL','sqlite'=>'SQLite'][$config['driver']];
+    $summary=$config['driver']==='sqlite'?'Private local file':$config['name'].' on '.$config['host'].' port '.$config['port'].' as '.$config['user'];
     $password=getenv('CX_PASSWORD')?'Use CX_PASSWORD from the environment':'Generate a password and display it once';
     echo "\nReview your installation\n",
         "  Site           $title\n  Administrator  $owner <$email>\n  Password       $password\n",
         "  Registration   Closed\n  Private data   $dir\n  Web root       ".__DIR__."/public\n",
-        "Setup will create a new database and refresh the public web files.\n";
+        "  Database       $engine · $summary\n",
+        "Setup will create the forum tables and refresh the public web files.\n";
     $answer=installerPrompt('Install now? Enter yes to continue','no',static fn(string $v): string=>strtolower($v));
     if ($answer!=='yes') {
         echo "Setup cancelled. No files changed.\n";
@@ -89,18 +138,17 @@ function installerWizard(): void {
 
     // Recheck after the pause and use the same installer as scripted installs.
     ensure(installerDirectory($dir)===$dir,'The selected directory changed. Run setup again.');
-    ensure(putenv('CX_DATA='.$dir),'Cannot select the private data directory.');
-    install($email,$owner,$title);
+    install($email,$owner,$title,$config);
 
     echo "\nKeep CX_DATA set for the web server and future console commands. Serve only the public folder.\n",
         "For local testing, run these commands from the CommunityEx source directory.\n";
     if (PHP_OS_FAMILY==='Windows') {
         echo "Windows PowerShell\n",
-            "Remove-Item Env:CX_PASSWORD -ErrorAction SilentlyContinue\n",
+            "Remove-Item Env:CX_PASSWORD,Env:CX_DB_PASSWORD -ErrorAction SilentlyContinue\n",
             "\$env:CX_DATA = '".str_replace("'","''",$dir)."'\n",
             "\$env:CX_LOCAL_ONLY = '1'\n";
     } else {
-        echo "Linux or macOS shell\nunset CX_PASSWORD\nexport CX_DATA='".str_replace("'","'\\''",$dir)."'\nexport CX_LOCAL_ONLY=1\n";
+        echo "Linux or macOS shell\nunset CX_PASSWORD CX_DB_PASSWORD\nexport CX_DATA='".str_replace("'","'\\''",$dir)."'\nexport CX_LOCAL_ONLY=1\n";
     }
     echo "php -S 127.0.0.1:8080 -t public router.php\n",
         "Open http://127.0.0.1:8080/ and sign in with the owner email and password.\n",

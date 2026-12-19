@@ -1,4 +1,4 @@
-# CommunityEx 0.3.6 administrator guide
+# CommunityEx 0.3.7 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
@@ -13,20 +13,44 @@ The administrator controls community settings in the browser. The server operato
 
 ## Choose your starting point
 
-**New site.** Check the [PHP requirements and installer instructions](README.md#install-communityex). Use 64-bit PHP 8.5 or later. Keep data and sessions on private, unsynchronized local storage and expose only `public/` over HTTPS.
+**New site.** Check the [PHP requirements and installer instructions](README.md#install-communityex). Use 64-bit PHP 8.5 or later. [Prepare the database](#prepare-the-database) before starting. Keep data and sessions on private, unsynchronized local storage and expose only `public/` over HTTPS.
 
-- Run `php console.php setup` for guided setup. Save the generated administrator password privately.
-- For browser setup, run `php console.php setup-web` instead. Open `?p=setup`, enter the single-use key within 30 minutes and finish the owner form within 15 minutes. Keep the key out of URLs and logs.
+- Run `php console.php setup` for guided setup. For server databases, set `CX_DB_PASSWORD` in the terminal environment first. Choose an engine and confirm the connection details. Save the generated administrator password privately. See [unattended installation](README.md#unattended-terminal-setup) for automated provisioning.
+- For browser setup, run `php console.php setup-web` instead. Open `?p=setup`, enter the single-use key within 30 minutes and finish the database and owner form within 15 minutes. Supply the database password in that form. Keep the key and passwords out of URLs and logs.
 - For a migration, use an owner email distinct from imported addresses and leave the installation empty.
 
-**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Version 0.3.6 uses schema 20, shared with 0.3.5. The first connection to an older database can migrate it, including a connection made by `check`. Drain traffic and stop workers. With the installed release, run `php console.php backup FILE` using a new private filename. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php build` and `php console.php check`. Skip setup and import.
+**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Version 0.3.7 keeps SQLite schema 20 from 0.3.5 and 0.3.6. The first connection to an older database can migrate it, including a connection made by `check`. Drain traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php build` and `php console.php check`. Skip setup and import.
 
-**Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled.
+**Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only.
 
 1. Put a trusted UTF-8 `.sql` or `.sql.gz` copy directly under `CX_DATA/import-inbox/`. Give PHP read access. Keep the originals and matching media separate.
 2. In **Configuration → Import forums**, select the source, file and exact table prefix. **Run preview** and compare counts, skipped records and checksums. Use the console workflow for large imports.
 3. After backing up, choose **Apply private import** within 15 minutes in the same session. Open **Migration review** and run `php console.php check`. Imported forums start private. Review optional modules separately before publishing.
 4. Verify mailbox ownership, bans and group access before activating accounts. Ordinary imports omit passwords and staff roles. Use [verified recovery](MIGRATION.md#6-verify-accounts-and-rehearse-release) for Invision accounts. [Optional password migration](PASSWORD-IMPORT.md) covers selected compatible formats for seven days from import. Keep keys in the service environment and never request a member’s plaintext password.
+
+## Prepare the database
+
+SQLite is the default for new sites. Choose MySQL, MariaDB or PostgreSQL explicitly if preferred. Keep a dedicated private `CX_DATA` directory for every site, including those using a database server.
+
+**SQLite.** Enable `pdo_sqlite` with JSON functions and `RETURNING`. Accept the default engine at setup. PHP needs write access in `CX_DATA` for `community.sqlite` and its journal files. Existing installations continue to use that file when upgraded.
+
+**Server databases.** Have the database administrator create a dedicated empty database and an account scoped to this installation. Use ASCII letters, digits and underscores in the database name, up to 64 characters or 63 for PostgreSQL. Use a database username of 1–32 ASCII letters, digits, underscores, periods or hyphens. Give it a unique password. Never supply a global administrator account to setup.
+
+| Engine | Before setup | After setup |
+| --- | --- | --- |
+| MySQL 8.0.30+ (8.4 recommended) or MariaDB 11.4+ | Enable `pdo_mysql`. Select the matching engine. Use InnoDB with `utf8mb4`. Provide table read/write privileges plus `CREATE`, `INDEX`, `REFERENCES` and `TRIGGER` on this database. | Restrict the application account to `SELECT`, `INSERT`, `UPDATE` and `DELETE` on this database. The trigger definer must retain `TRIGGER` and the table privileges used by the triggers. By default that definer is the setup account. |
+| PostgreSQL 16+ | Enable `pdo_pgsql`. Use UTF8. An owner role needs `CONNECT`, `USAGE` and `CREATE` on the appropriate database and `public` schema, with permission to create tables, indexes, PL/pgSQL functions and triggers. Restrict schema creation rights to trusted roles. | Use a separate runtime role with `CONNECT` on the database, schema `USAGE`, table read/write privileges, sequence `USAGE` and execution rights for the required functions. Keep ownership with the schema owner. |
+
+If the server blocks trigger creation, ask the database administrator to review its binary logging and privilege policies. Keep global server settings intact. See the [MySQL trigger rules](https://dev.mysql.com/doc/refman/8.4/en/create-trigger.html), [MariaDB trigger rules](https://mariadb.com/docs/server/server-usage/triggers-events/triggers/create-trigger) and [PostgreSQL privileges](https://www.postgresql.org/docs/16/ddl-priv.html).
+
+### Connect and verify
+
+1. For remote connections, set `CX_DB_CA` in the installing PHP process to an absolute path to a trusted CA file. Use the hostname on the certificate and keep the file readable by web, CLI and worker processes. Only `127.0.0.1`, `::1` and `localhost` allow setup without a CA file.
+2. Run one installer. A failed server setup can leave tables behind. Preserve the destination for inspection and retry with a fresh empty database after correcting the cause.
+3. Protect `CX_DATA/database.json` with filesystem permissions. It contains the server credentials and the site identifier paired with the database. Limit access to the operator and necessary service accounts. Clear installation secrets from the process environment. If switching to a runtime account, update only `user` and `password` in the private file while the site and jobs are stopped. Preserve the site identifier.
+4. Run `php console.php check` with the runtime credentials. Verify sign-in, administration unlock and a test write in an isolated rehearsal before opening access. Back up the database and matching private configuration together.
+
+Each installation uses one of `database.json` and `community.sqlite`. Keep them in separate directories. Changing `CX_DB_DRIVER` does not move data. If the database is unavailable, check the selected directory, server, credentials and certificate before trying again. Never rerun setup to repair a connection.
 
 ## Configure sign-in and registration
 
@@ -35,6 +59,17 @@ To **require email for every sign-in**, open **Configuration → General setting
 Mailbox confirmation is a separate decision. Configure **Email settings** and send a test to your administrator mailbox. Check receipt. In **Registration & spam → Activation**, choose **Confirm email with a code**, **Administrator approval** or **Immediate access**. Review spam filters and [daily publishing limits](PUBLISHING.md). Configure the production signup challenge and verify it on your host before enabling **Allow new accounts** in **Overview**.
 
 Enroll administrators in two-step sign-in and protect recovery codes. Review **Security review**, **Search & flood control** and **Activity log**. Follow the [security guide](SECURITY.md) before switching profiles or changing network controls.
+
+### Choose a verification challenge
+
+1. Ask the server operator to [configure keys and the expected hostname](SECURITY.md#verification-challenges) for the intended provider. Credentials stay in the server environment.
+2. Open **Configuration → Registration & spam → Verification challenge**. Choose Cloudflare Turnstile, Google reCAPTCHA v2 Checkbox or hCaptcha. **Automatic** allows a challenge-free preview on the built-in loopback server. On a hosted site, select a configured provider or explicitly choose **Off**.
+3. Leave **Also require a challenge at sign-in** unchecked for registration-only screening. Select **Save safeguards** and check the effective status. A server override locks the corresponding control. A provider marked **needs server configuration** requires attention from the operator.
+4. Try a signup with a separate browser session on a test site. Verify that an incomplete challenge prevents submission. If you also enable a sign-in challenge, confirm both member and administrator accounts can log in before closing your current session.
+
+### Screen registrations by IP address
+
+Under **Configuration → Registration & spam**, optionally enable the [registration IP lists](ABUSE-LISTS.md). Both start off. The operator can provide `CX_DATA/signup-deny.txt` or schedule Spamhaus DROP updates. Verify the client address behind any proxy, save your choices and review the list status and refusal counts. Exceptions apply only to the two lists. Sign-in, site-wide IP blocks and the general spam filter retain their own settings.
 
 ## Set audiences and publish
 
@@ -64,6 +99,7 @@ Configure [mail](MAIL.md) for both PHP environments. Run each enabled command on
 | `php console.php activation-mail` | Imported account activation with `CX_IMPORT_ACTIVATION=1` | Start with a one-minute schedule so codes arrive before expiry. |
 | `php console.php notification-mail` | [Opt-in digests](NOTIFICATIONS.md) with `CX_NOTIFICATION_MAIL=1` | Try every five minutes. Review failures and confirm a verified subscriber receives the digest. |
 | `php console.php rss-refresh` | [Scheduled feeds](RSS-SCHEDULES.md) after operator approval and forum selection | Check **Import RSS** for results. The first run can publish existing entries under the approving administrator’s name. |
+| `php console.php abuse-refresh` | [Spamhaus DROP](ABUSE-LISTS.md#use-spamhaus-drop) enabled for new registrations | Run daily, at most once an hour. Review **Registration & spam** for status. CommunityEx skips this source if the cache is missing or older than 72 hours. |
 
 ## Recover safely
 

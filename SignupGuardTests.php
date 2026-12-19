@@ -2,10 +2,15 @@
 declare(strict_types=1);
 require_once __DIR__.'/SignupGuard.php';
 
-// Exercise policy and both verification protocols with a fake transport.
+// Exercise policy and the provider protocols with a fake transport.
 // Do not connect to a provider or reuse the operator's credentials.
 function signupGuardTests(): void {
-    $vars=['CX_CAPTCHA_MODE','CX_CHALLENGE_SITE_KEY','CX_CHALLENGE_SECRET','CX_CHALLENGE_HOSTNAME','CX_CHALLENGE_LOGIN','CX_CHALLENGE_SEND_IP'];
+    global $db;
+    $saved=$db??null;
+    $db=null;
+    $vars=['CX_CAPTCHA_MODE','CX_CHALLENGE_SITE_KEY','CX_CHALLENGE_SECRET','CX_CHALLENGE_HOSTNAME','CX_CHALLENGE_LOGIN','CX_CHALLENGE_SEND_IP',
+        'CX_TURNSTILE_SITE_KEY','CX_TURNSTILE_SECRET','CX_RECAPTCHA_SITE_KEY','CX_RECAPTCHA_SECRET',
+        'CX_HCAPTCHA_SITE_KEY','CX_HCAPTCHA_SECRET','CX_DATA','CX_DB_DRIVER','CX_HTTPS','CX_SECURITY_PROFILE','CX_AUDIT_KEY'];
     $prior=[];
     foreach ($vars as $key) {
         $prior[$key]=getenv($key);
@@ -104,10 +109,137 @@ function signupGuardTests(): void {
         check(str_ends_with($request['body'],'&remoteip=192.0.2.1') && !str_contains($request['body'],'198.51.100.1'),'optional IP uses the actual peer');
         putenv('CX_CHALLENGE_SECRET=0x'.str_repeat('0',40));
         rejects(fn()=>SignupGuard::verify('register',$form,$session),'unavailable');
+        putenv('CX_CHALLENGE_SECRET=legacy-secret');
+        putenv('CX_CHALLENGE_SEND_IP');
+        putenv('CX_CHALLENGE_LOGIN');
+        putenv('CX_CAPTCHA_MODE=recaptcha');
+        putenv('CX_RECAPTCHA_SITE_KEY=google-public');
+        putenv('CX_RECAPTCHA_SECRET=google-private');
+        rejects(fn()=>SignupGuard::verify('register',$form,$session),'unavailable');
+        putenv('CX_CHALLENGE_HOSTNAME=forum.example.test');
+        $markup=challengeMarkup('register');
+        $csp=challengeCsp('register');
+        check(str_contains($markup,'class="g-recaptcha" data-sitekey="google-public"')
+            && str_contains($markup,'https://www.google.com/recaptcha/api.js') && !str_contains($markup,'google-private'),
+            'Google checkbox uses only its own public key');
+        check(str_contains($csp,'https://www.gstatic.com/recaptcha/') && str_contains($csp,'https://recaptcha.google.com/recaptcha/')
+            && str_contains($csp,'connect-src') && !str_contains($csp,'unsafe-') && !str_contains($csp,'cloudflare'),
+            'Google script, frame and connection policy');
+        rejects(fn()=>SignupGuard::verify('register',$form,$session),'Complete');
+        foreach (['',[],str_repeat('x',65537),"line\nbreak"] as $badToken)
+            rejects(fn()=>SignupGuard::verify('register',['g-recaptcha-response'=>$badToken],$session),'Complete');
+        $form['g-recaptcha-response']='test+&=';
+        SignupGuard::verify('register',$form,$respond);
+        check($request===['url'=>'https://www.google.com/recaptcha/api/siteverify','body'=>'secret=google-private&response=test%2B%26%3D'],
+            'Google receives only its own credentials and checkbox token');
+        foreach ([['success'=>true],['hostname'=>'example.test']+$success,['hostname'=>'forum.example.test.']+$success,
+            ['hostname'=>'forum.example.test.other']+$success,['hostname'=>null]+$success,['score'=>0.99]+$success,
+            ['error-codes'=>['timeout-or-duplicate']]+$success,['error-codes'=>'']+$success] as $bad) {
+            rejects(fn()=>SignupGuard::verify('register',$form,fn()=>[200,json_encode($bad)]),'failed');
+        }
+        SignupGuard::verify('register',$form,fn()=>[200,'{"success":true,"hostname":"FORUM.EXAMPLE.TEST"}']);
+        foreach ([[200,'{"success":1}'],[502,'{}'],[200,'invalid']] as $response)
+            rejects(fn()=>SignupGuard::verify('register',$form,fn()=>$response),'unavailable');
+        putenv('CX_RECAPTCHA_SECRET');
+        rejects(fn()=>SignupGuard::verify('register',$form,$session),'unavailable');
+        putenv('CX_RECAPTCHA_SECRET=google-private');
+        foreach (['6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI','1x'.str_repeat('0',20).'AA','10000000-ffff-ffff-ffff-000000000001'] as $testKey) {
+            putenv('CX_RECAPTCHA_SITE_KEY='.$testKey);
+            rejects(fn()=>SignupGuard::verify('register',$form,$session),'unavailable');
+        }
         check(!$sent,'no accidental network verification');
+        putenv('CX_RECAPTCHA_SITE_KEY=google-public');
+        putenv('CX_CAPTCHA_MODE');
+        signupGuardHttpTests();
         echo "Signup verification checks passed.\n";
     } finally {
+        $db=$saved;
         $_SERVER=$server;
         foreach ($prior as $key=>$value) putenv($value===false?$key:$key.'='.$value);
+    }
+}
+
+function signupGuardHttpTests(): void {
+    global $db;
+    $dir=sys_get_temp_dir().DIRECTORY_SEPARATOR.'cx-guard-'.bin2hex(random_bytes(12));
+    ensure(mkdir($dir,0700),'Cannot create signup guard test directory.');
+    try {
+        putenv('CX_DATA='.$dir);
+        putenv('CX_DB_DRIVER=sqlite');
+        putenv('CX_TURNSTILE_SITE_KEY=cloud-public');
+        putenv('CX_TURNSTILE_SECRET=cloud-private');
+        if (!is_file(__DIR__.'/public/index.php')) child(['build']);
+        $db=connect(true);
+        $login=['email'=>'owner@example.test','password'=>bin2hex(random_bytes(18))];
+        add('users',['name'=>'Owner','email'=>$login['email'],'password'=>passwordFor($login['password']),'role'=>'admin','joined'=>1]);
+        configure('registration','open');
+        $guard=['activation'=>'direct','first_links'=>2,'spam'=>'on'];
+        $select=$guard+['challenge_settings'=>'1','captcha_mode'=>'recaptcha'];
+        withServer($dir,static function(string $base) use($login,$guard,$select): void {
+            $owner=new TestClient($base);
+            $guest=new TestClient($base);
+            $owner->request('?p=login');
+            $owner->action('login',$login);
+            $panel=$owner->request('?p=guard');
+            check(str_contains($panel,'name="captcha_mode"') && str_contains($panel,'name="challenge_login"')
+                && !str_contains($panel,'google-private') && !str_contains($panel,'legacy-secret'),'admin panel contains controls without credentials');
+            $owner->action('guard',['captcha_mode'=>'unknown']+$select,422);
+            $owner->action('guard',['captcha_mode'=>'hcaptcha']+$select,422);
+            $owner->action('guard',['captcha_mode'=>'off','challenge_login'=>1]+$select,422);
+            $owner->action('guard',$select);
+            $owner->action('guard',$guard);
+            check(setting('captcha_mode')==='recaptcha' && setting('challenge_login')==='0','partial forms preserve the saved provider');
+            $registration=$guest->request('?p=register');
+            check(str_contains($registration,'google-public') && str_contains($guest->headers,'https://www.gstatic.com/recaptcha/'),
+                'database-selected Google checkbox and CSP');
+            $guest->action('register',['email'=>'blocked@example.test','name'=>'Needs checkbox','password'=>bin2hex(random_bytes(18)),
+                'captcha_mode'=>'off'],422);
+            check(value('SELECT COUNT(*) FROM users')===1,'missing checkbox cannot create an account');
+            check(!str_contains($guest->request('?p=login'),'google-public') && !str_contains($guest->headers,'google.com'),
+                'sign-in remains independent by default');
+            $owner->action('guard',['captcha_mode'=>'turnstile','challenge_login'=>1]+$select);
+            check(str_contains($guest->request('?p=login'),'data-action="login"')
+                && str_contains($guest->headers,'challenges.cloudflare.com'),'optional sign-in uses the newly selected provider');
+            $guest->action('login',$login,422);
+            $guest->request('?p=admin',null,403);
+            check(!str_contains($guest->request(),'cloud-public') && !str_contains($guest->headers,'challenges.cloudflare.com'),
+                'unrelated pages have no provider script or CSP');
+            $owner->action('guard',$select);
+            check(!str_contains(json_encode(rows('SELECT * FROM settings')),'private'),'no verification secrets stored in settings');
+        });
+        // A server override applies on every request, including a forged admin
+        // POST that tries to replace disabled fields. Leave saved choices intact.
+        putenv('CX_CAPTCHA_MODE=off');
+        putenv('CX_CHALLENGE_LOGIN=0');
+        withServer($dir,static function(string $base) use($login,$select): void {
+            $owner=new TestClient($base);
+            $owner->request('?p=login');
+            $owner->action('login',$login);
+            $panel=$owner->request('?p=guard');
+            check(str_contains($panel,'name="captcha_mode" disabled') && str_contains($panel,'CX_CHALLENGE_LOGIN'),
+                'administrator sees operator overrides');
+            $owner->action('guard',['captcha_mode'=>'turnstile','challenge_login'=>1]+$select);
+            check(setting('captcha_mode')==='recaptcha' && setting('challenge_login')==='0','server locks cannot be overridden by form fields');
+        });
+        putenv('CX_CAPTCHA_MODE');
+        putenv('CX_CHALLENGE_LOGIN');
+        putenv('CX_RECAPTCHA_SECRET');
+        putenv('CX_RECAPTCHA_SITE_KEY');
+        check(SignupGuard::mode('register')==='unavailable','an admin-selected provider cannot borrow a shared secret');
+        withServer($dir,static function(string $base) use($login,$select): void {
+            $owner=new TestClient($base);
+            $owner->request('?p=login');
+            $owner->action('login',$login);
+            $owner->action('guard',['first_links'=>1]+$select);
+            check(setting('first_links')==='1','other safeguards remain editable after credential loss');
+            $owner->action('guard',['challenge_login'=>1]+$select,422);
+            $guest=new TestClient($base);
+            check(str_contains($guest->request('?p=register'),'Verification is unavailable'),'missing provider credentials are explained');
+            $guest->action('register',['name'=>'No key','email'=>'no-key@example.test','password'=>bin2hex(random_bytes(18))],503);
+            check(value('SELECT count(*) FROM users')===1,'losing credentials closes registration');
+        });
+    } finally {
+        $db=null;
+        clearTestDir($dir);
     }
 }

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/PublishingLimits.php';
 require_once __DIR__.'/SignupGuard.php';
+require_once __DIR__.'/SignupNetworks.php';
 require_once __DIR__.'/TwoStep.php';
 require_once __DIR__.'/AccountActivation.php';
 
@@ -22,10 +23,14 @@ function blockedDomain(string $host,string $list): bool {
 function spamRefusal(string $area,string $why): never {
     // Store the rule and time, not rejected text, email addresses or message contents.
     add('guard_events',['created'=>time(),'area'=>$area,'reason'=>$why]);
-    query('DELETE FROM guard_events WHERE created<? OR id<=(SELECT MAX(id)-2000 FROM guard_events)',[time()-2592000]);
+    // Read the cutoff separately because MySQL cannot select from the DELETE target.
+    $cutoff=(int)value('SELECT MAX(id) FROM guard_events')-2000;
+    query('DELETE FROM guard_events WHERE created<? OR id<=?',[time()-2592000,$cutoff]);
     throw new Problem($area==='Registration'?cxText('Registration declined by the site’s sign-up rules.'):cxText('This submission was declined. Check for repeated text or too many links.'),422);
 }
 function screenSignup(string $email,string $name): void {
+    $refusal=SignupNetworks::reason($_SERVER['REMOTE_ADDR']??'');
+    if ($refusal!==null) spamRefusal('Registration',$refusal);
     if (setting('spam','on')!=='on') return;
     if (!empty($_POST['contact_site'])) spamRefusal('Registration','Automated form submission');
     $domain=substr($email,strrpos($email,'@')+1);
@@ -45,7 +50,7 @@ function screenPost(string $action): void {
     preg_match_all('~\b(?:https?://|www\.)([a-z0-9.-]+)~i',$text,$links);
     $deny=setting('blocked_links');
     foreach ($links[1] as $host) if (blockedDomain($host,$deny)) spamRefusal($area,'Blocked destination');
-    $count=(int)value('SELECT COUNT(*) FROM (SELECT 1 FROM posts WHERE author=? AND hidden=0 LIMIT 5)',[$uid]);
+    $count=(int)value('SELECT COUNT(*) FROM (SELECT 1 FROM posts WHERE author=? AND hidden=0 LIMIT 5) AS recent_posts',[$uid]);
     $new=$count<5 && $me['joined']>time()-604800;
     if ($new && count($links[0])>(int)setting('first_links','2')) spamRefusal($area,'New account link limit');
     if ($new && preg_match('/(.)\1{39,}/u',$text) && count($links[0])) spamRefusal($area,'Repeated characters with links');
@@ -152,6 +157,8 @@ function registrationAdmin(string $action,int $id): string {
     ensure($admin,'Administrator access required.',403);
     if ($action==='guard') {
         savePublishingLimits();
+        SignupGuard::adminSave();
+        SignupNetworks::save();
         $method=field('activation');
         ensure(isset(ACTIVATION[$method]),'Choose an activation method.');
         if ($method==='email') siteSender();
@@ -196,6 +203,8 @@ function guardPage(): void {
     echo '<small>Applies during the first week until a member has five visible posts. Duplicate submissions are refused for five minutes.</small>';
     foreach (['blocked_domains'=>'Refuse these email domains','blocked_links'=>'Refuse links to these domains'] as $key=>$label)
         echo '<label>'.$label.'<textarea name="'.$key.'" rows="5" maxlength="20000">'.esc(setting($key,$key==='blocked_domains'?DEFAULT_BLOCKS:'')).'</textarea></label>';
+    SignupGuard::adminFields();
+    SignupNetworks::fields();
     publishingLimitFields();
     echo '<small>One domain per line, including its subdomains. Review these lists for your community.</small><button class="primary">Save safeguards</button></form></section>';
     echo '<aside class="stack"><section class="card pad"><h2>Applications</h2>';

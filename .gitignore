@@ -22,6 +22,8 @@
 !/PayPal.sql
 !/ProfileIdentity.sql
 !/Content.sql
+!/MysqlSchema.sql
+!/PgSchema.sql
 !/Events.sql
 !/Gallery.sql
 !/MediaSizes.sql
@@ -49,6 +51,10 @@
 *.csv
 *.htpasswd
 storage.json
+database.json
+signup-drop.json
+signup-drop.lock
+signup-deny.txt
 native-storage.json
 /uploads/
 /downloads/
