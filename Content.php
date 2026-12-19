@@ -301,6 +301,12 @@ function siteNavigation(string $route,?array $homepage=null): void {
         if ($me && function_exists('chatEnabled') && chatEnabled()) $extras[]='<a href="?p=chat">'.cxHtml('Chat').'</a>';
         if (function_exists('addonNavigation')) foreach (addonNavigation() as $slug=>$label)
             $extras[]='<a href="?p=addon&amp;slug='.rawurlencode($slug).'">'.esc($label).'</a>';
+        // Only consider destinations actually rendered for this visitor.
+        // A private menu containing Blogs must not suppress a public directory.
+        if ($links && $extras) {
+            preg_match_all('~<a href="[^"]+"~',implode('',$links),$visible);
+            $extras=array_filter($extras,static fn($a)=>!in_array(strtok($a,'>'),$visible[0],true));
+        }
         if ($extras && $moreSlot!==null) {
             $closing='</div></details>';
             $links[$moreSlot]=substr($links[$moreSlot],0,-strlen($closing)).implode('',$extras).$closing;

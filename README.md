@@ -1,6 +1,6 @@
 # CommunityEx
 
-**Self-hosted PHP forum software · 0.3.19**
+**Self-hosted PHP forum software · 0.3.20**
 
 [Administrator manual](ADMINISTRATOR.md) · [Developer manual](DEVELOPER.md) · [Try the public demo](https://communityex.org/) · [Languages](#languages) · [Install](#install-communityex) · [Upgrade](UPGRADE.md) · [Import a forum](#import-a-forum) · [Security](SECURITY.md) · [Review and testing](#what-was-reviewed-and-what-worked)
 
@@ -160,7 +160,7 @@ Sign in to the forum with an administrator account and select **Administration**
 
 **Moving from 0.3.18 or earlier?** Start with the [one-time upgrade procedure](UPGRADE.md#first-upgrade-from-older-releases). For subsequent releases, see [Update from GitHub or a ZIP](UPGRADE.md#update-from-github-or-a-zip).
 
-**Back up with the installed release before connecting newer code.** CommunityEx 0.3.19 keeps schema 20 on all four engines from 0.3.7 through 0.3.18. It also keeps SQLite schema 20 from 0.3.5 and 0.3.6. It upgrades 0.3.4 from schema 19 to 20. Direct upgrades also support 0.3.2 and 0.3.3 (schema 18), 0.3.1 (schema 17), 0.3.0 (schema 16) and 0.1.0 and 0.2.0 (schema 8). The first connection to an older database runs the migration, even during `php console.php check`. Changing `CX_DB_DRIVER` does not convert an installed database.
+**Back up with the installed release before connecting newer code.** CommunityEx 0.3.20 keeps schema 20 on all four engines from 0.3.7 through 0.3.19. It also keeps SQLite schema 20 from 0.3.5 and 0.3.6. It upgrades 0.3.4 from schema 19 to 20. Direct upgrades also support 0.3.2 and 0.3.3 (schema 18), 0.3.1 (schema 17), 0.3.0 (schema 16) and 0.1.0 and 0.2.0 (schema 8). The first connection to an older database runs the migration, even during `php console.php check`. Changing `CX_DB_DRIVER` does not convert an installed database.
 
 Pause traffic and jobs. For SQLite, run `php console.php backup /private/before.sqlite` with a new private filename. For a server database, use the [native backup and restore tools](UPGRADE.md#server-database-snapshot). Save external media, configuration, keys and the matching code separately. Rehearse a restore. With `CX_DATA` set to the intended installation, run `php console.php chat-setup` from the new release to prepare chat storage, then `php console.php build` and `php console.php check`. Skip the fresh installer and core import during upgrades. See [Upgrade and rollback](UPGRADE.md) for the full sequence and recovery checks.
 
@@ -175,7 +175,7 @@ Start with one empty installation, a trusted UTF-8 `.sql` or `.sql.gz` backup an
 | Simple Machines Forum 2.x | Experimental core import, categories, subscriptions and supported post attachments |
 | MyBB 1.8 | Experimental core import, subscriptions, reputation and supported post attachments |
 | phpBB 3.x | Experimental core import, bookmarks, global announcements and supported post attachments |
-| XenForo 2.x | Experimental core import, node hierarchy and secondary groups. Move attachments separately. |
+| XenForo 2.x | Experimental core import, node hierarchy and secondary groups. Supported post attachments from standard storage layouts. |
 
 The experimental adapters cover members, groups, boards, topics, posts, moderation flags and topic subscriptions. They exclude private messages, plug-ins and custom permissions. All ordinary imports leave accounts without usable passwords and never grant staff privileges.
 
@@ -204,6 +204,12 @@ php console.php check
 ```
 
 Use `mysql 4` for Invision 4, `mysql 5 "@mysql"` for a restored version 5 database, `capture` for REST or `other` with `smf`, `mybb`, `phpbb` or `xenforo`. See `php console.php help` for the argument order. Core SQL imports have no fixed dump-size or record-count ceiling. Disk space, memory, timeouts, supported layouts and individual field limits still matter.
+
+### Bring over your files
+
+A SQL backup usually contains file references. Keep a matching copy of the original files. [The media guide](MEDIA-IMPORT.md) explains which folders to keep, how to connect a private share and how to copy referenced files from local storage, SFTP over SSH, explicit or implicit FTPS, or an isolated FTP source. Preview the copy before writing any files. Review missing or mismatched files before publishing.
+
+For files that should stay on another server, administrators can add an [external HTTPS download](ADMINISTRATOR.md#external-downloads). The listing identifies the other host. The forum checks access and records each click. The other server controls the file.
 
 ### Additional Invision tools
 
@@ -280,6 +286,10 @@ Under **Administration → Publishing → Blocks**, use [Safe HTML](BLOCKS.md#sa
 A private migration rehearsal used an Invision Community 5.1.1 backup. Other source adapters were exercised with synthetic fixtures. Windows testing with PHP 8.5 covered installation, imports, rollback, member and administrator workflows, private conversations, file permissions and moderation. Earlier layout checks used Chromium at widths from 320 to 1440 pixels and included editor testing in Brave. Browser coverage varies by feature.
 
 The 0.3.2 suite included synthetic checks for forum search permissions, post validation, sign-in and publishing limits, administrator review queues, guest statistics caching and opt-in email delivery. Notification tests capture messages in memory. Earlier tests covered a schema 16 upgrade, UTC download history, reader-specific topic cards, site controls and local HTTP requests. Stripe Checkout and Stripe Tax tests used simulated provider responses and signed test events. No live charges were made. Provider configuration, real webhook delivery and tax treatment still require operator verification.
+
+### Release checks for 0.3.20
+
+Synthetic imports covered Invision 4 and 5, Simple Machines, MyBB, phpBB and XenForo. Local file servers exercised SFTP passwords and keys, both FTPS modes and explicit FTP opt-in. The checks included incorrect host fingerprints, untrusted certificates, missing and changed files, repeated copies and preservation of existing destinations. Separate HTTP tests covered external download permissions and transfer limits. These checks do not certify custom storage layouts or third-party hosts.
 
 ### Release checks for 0.3.19
 

@@ -29,7 +29,7 @@ function upgradeAdminTests(string $dir): void {
             $user->action('login',['email'=>$name.'@example.test','password'=>$secret]);
             return $user;
         };
-        $version='0.3.20';
+        $version='0.90.1';
         $notice="CommunityEx $version is available";
         $release=static fn(string $v)=>configure('update_release',json_encode(['checked'=>time(),'version'=>$v],JSON_THROW_ON_ERROR));
         $bytes="This is not a valid archive.\n";
@@ -70,7 +70,7 @@ function upgradeAdminTests(string $dir): void {
             check(setting('update_checks')==='0' && $owner->location==='?p=updates','daily checks paused');
             $owner->action('update-settings',['checks'=>'on']);
             check(setting('update_checks')==='1','daily checks restored');
-            $owner->action('update-hide',['version'=>'0.3.21'],409);
+            $owner->action('update-hide',['version'=>'0.90.2'],409);
             check(str_contains($owner->request('?p=admin'),$notice),'stale dismissal rejected');
             $owner->action('update-hide',['version'=>$version]);
             check(!str_contains($owner->request('?p=admin'),$notice) && str_contains($other->request('?p=admin'),$notice),'dismissal scoped to current administrator');
@@ -78,8 +78,8 @@ function upgradeAdminTests(string $dir): void {
             $owner->action('update-show');
             check(str_contains($owner->request('?p=admin'),$notice),'restore notice');
             $owner->action('update-hide',['version'=>$version]);
-            $release('0.3.21');
-            check(str_contains($owner->request('?p=admin'),'CommunityEx 0.3.21 is available'),'a later release resurfaces');
+            $release('0.90.2');
+            check(str_contains($owner->request('?p=admin'),'CommunityEx 0.90.2 is available'),'a later release resurfaces');
             foreach ([VERSION,'0.2.0','bad-version'] as $v) {
                 $release($v);
                 check(!str_contains($owner->request('?p=admin'),'value="update-hide"'),'only a valid newer version is offered');

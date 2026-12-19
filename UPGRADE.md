@@ -1,4 +1,4 @@
-# Upgrading CommunityEx to 0.3.19
+# Upgrading CommunityEx to 0.3.20
 
 **Take the recovery snapshot with the currently installed release.** The first database connection from newer code can upgrade the database, even during `check`, `backup` or an import preview. Keep traffic and jobs stopped until a single operator has completed the upgrade.
 
@@ -7,7 +7,7 @@
 Releases through 0.3.18 predate the update screen. Use a verified release asset for the first upgrade. This procedure also works when PHP has read-only access to the installed source.
 
 1. Read the compatibility table below. Pause traffic and all jobs. Use the installed release to back up the database, private data, third-party packages, media, configuration and current source. Verify a restore before continuing.
-2. Download `CommunityEx-0.3.19.zip` and its `.zip.sha256` file from the [release page](https://github.com/communityex/CommunityEx/releases/tag/v0.3.19). Compare the digest with the release information. Extract the package to a fresh directory outside the old tree. Keep the original tree intact.
+2. Download `CommunityEx-0.3.20.zip` and its `.zip.sha256` file from the [release page](https://github.com/communityex/CommunityEx/releases/tag/v0.3.20). Compare the digest with the release information. Extract the package to a fresh directory outside the old tree. Keep the original tree intact.
 3. Set `CX_DATA` to the existing private directory. Check the selected database, configuration and worker permissions. Run these commands from the new source directory.
 
 ```sh
@@ -35,23 +35,32 @@ php console.php upgrade-github X.Y.Z --backup-confirmed
 php console.php upgrade X.Y.Z "/private/CommunityEx-X.Y.Z.zip" --backup-confirmed
 ```
 
+**Windows CLI.** PHP for Windows can lock its main script while it runs. When updating from 0.3.19, load the console with `-r` so the updater can replace `console.php`. From the installed directory in PowerShell, after the same backup and verification steps, choose one command.
+
+```powershell
+php -r "require 'console.php';" -- upgrade-github 0.3.20 --backup-confirmed
+php -r "require 'console.php';" -- upgrade 0.3.20 "C:\private\CommunityEx-0.3.20.zip" --backup-confirmed
+```
+
+If an earlier attempt reported a file lock, check the recovery instructions below and confirm the original installation is intact before retrying.
+
 **Trust and offline updates.** Online checks use HTTPS and the SHA-256 digest of the asset on the official CommunityEx GitHub repository. GitHub downloads also verify the published checksum file. A manual ZIP can use the release digest on GitHub or a trusted operator pin. For offline use, verify the digest independently, then set `CX_UPDATE_OFFLINE=1` and `CX_UPGRADE_PIN=X.Y.Z:` followed immediately by the 64 lowercase hexadecimal digest characters. Set these in the installing PHP process. Remove the pin after use. The web form cannot supply its own trusted hash. The updater does not verify an independent code signature.
 
 **Failure and recovery.** Updates check the current and incoming `ReleaseFiles.json`, reject local modifications to managed files and leave custom files and external media in place. Site requests and console jobs participate in an installation lock. Staging uses `CX_DATA/upgrades`. Keep `recovery-…/source`, `plan.json` and the optional SQLite `before.sqlite` private. The updater attempts file rollback and SQLite restoration after an error. A failed database migration on a server engine, failed recovery or interrupted run may leave `CX_DATA/.cx-maintenance` in place. Keep traffic stopped. Verify or restore a consistent database, settings, media and code using the recovery instructions below. Clear the marker only after restoring the matching installation and stopping any installer process. Check integrity, refresh caches and test access before reopening. Retain a verified recovery copy according to site policy.
 
 ## Compatibility
 
-**SQLite remains the default.** Version 0.3.19 keeps schema 20. MySQL, MariaDB and PostgreSQL are available for [new installations](README.md#install-communityex). Changing `CX_DB_DRIVER` or pointing setup at another directory does not convert an installed database. Preserve the original `CX_DATA` path during an upgrade.
+**SQLite remains the default.** Version 0.3.20 keeps schema 20. MySQL, MariaDB and PostgreSQL are available for [new installations](README.md#install-communityex). Changing `CX_DB_DRIVER` or pointing setup at another directory does not convert an installed database. Preserve the original `CX_DATA` path during an upgrade.
 
 | Starting point | SQLite `user_version` | Upgrade path |
 | --- | --- | --- |
-| 0.1.0 or 0.2.0 | 8 | Upgrade directly to 0.3.19 using the existing database. |
+| 0.1.0 or 0.2.0 | 8 | Upgrade directly to 0.3.20 using the existing database. |
 | Earlier development database | 1–7 or 9–15 | The migrator recognizes these numbers. Rehearse against a copy and check for divergent development schemas. |
-| 0.3.0 | 16 | Upgrade directly to schema 20 with 0.3.19. Existing manual orders remain manual. |
-| 0.3.1 | 17 | Upgrade directly to schema 20 with 0.3.19. Existing follows stay in place. |
-| 0.3.2 or 0.3.3 | 18 | Upgrade directly to schema 20 with 0.3.19. |
-| 0.3.4 | 19 | Upgrade directly to schema 20 with 0.3.19. Preserve existing keys and sign-in settings. |
-| 0.3.7 through 0.3.18 | 20 | Keep the existing database and private configuration on SQLite, MySQL, MariaDB or PostgreSQL. Deploy the full release, prepare chat storage and rebuild assets. |
+| 0.3.0 | 16 | Upgrade directly to schema 20 with 0.3.20. Existing manual orders remain manual. |
+| 0.3.1 | 17 | Upgrade directly to schema 20 with 0.3.20. Existing follows stay in place. |
+| 0.3.2 or 0.3.3 | 18 | Upgrade directly to schema 20 with 0.3.20. |
+| 0.3.4 | 19 | Upgrade directly to schema 20 with 0.3.20. Preserve existing keys and sign-in settings. |
+| 0.3.7 through 0.3.19 | 20 | Keep the existing database and private configuration on SQLite, MySQL, MariaDB or PostgreSQL. Deploy the full release, prepare chat storage and rebuild assets. |
 | 0.3.5 or 0.3.6 | 20 | Keep the database. Deploy all application files and rebuild public assets. Confirm the administrator password again on entering Administration. |
 | Unknown, zero or newer than 20 | Outside this build's range | Stop. Identify the originating release and check the supported range in its `Database.php`. |
 
@@ -65,7 +74,7 @@ The schema number is independent of the application version. Schemas 9–10 add 
 
 **Schema 20** adds member profile settings, Stripe subscription records, PayPal order processing, a private Commerce archive and donation campaigns. The migration keeps existing orders and sign-in credentials intact. It does not import purchases, enroll subscribers, initiate payments or publish signatures.
 
-## Review 0.3.19 defaults
+## Review 0.3.20 defaults
 
 Existing post attachment settings remain unchanged. Preserve `CX_DATA/attachments` and every custom folder. If using protected web storage, copy `public/attachments` including guard files to the new release and verify direct requests remain denied before switching. A release ZIP contains no uploaded files. [Storage instructions](ADMINISTRATOR.md#choose-where-post-attachments-go).
 

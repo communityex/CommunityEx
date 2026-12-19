@@ -192,6 +192,14 @@ function editorPage(string $route,int $id): void {
     }
     echo '</div>';
 }
+function forumBodyHtml(string $body,?array $layout): string {
+    if (!$layout) return bodyHtml($body,true);
+    $html=bodyHtml($layout['text'],true);
+    if (isset($layout['target'])) $html.="\n\n".'<a href="?p=topic&amp;id='.$layout['target'].'">'.esc($layout['label']).'</a>';
+    // Keep lists, quotes, code, headings and embeds as standalone blocks.
+    if (preg_match('~<(?:pre|blockquote|[ou]l|h[1-6]|div|figure|iframe|section|aside)\b~i',$html)) return $html;
+    return '<p class="post-prose">'.str_replace("\n\n",'</p><p class="post-prose">',$html).'</p>';
+}
 function discussion(int $id): void {
     global $me,$admin,$staff,$boards,$offset,$page;
     $t=topic($id);
@@ -232,6 +240,8 @@ function discussion(int $id): void {
     }
     // Only fetch metadata for visible posts, excluding the pagination lookahead.
     $files=attachmentGroups('post',$ids);
+    require_once __DIR__.'/Import.php';
+    $layouts=importedLayouts($visible,$boards);
     $reactions=$reacted=[];
     if ($ids) {
         $slots=implode(',',array_fill(0,count($ids),'?'));
@@ -251,7 +261,7 @@ function discussion(int $id): void {
         if ($t['answer']===$pid) echo '<span class="badge">'.cxHtml('Solution').'</span>';?>
         <div class="muted"><?=ago($p['created'])?><?=$p['edited']?' · '.cxHtml('Edited'):''?></div></div>
         <a class="muted" href="?p=jump&amp;id=<?=$pid?>">#<?=$offset+$idx+1?></a></div>
-        <div class="body"><?=bodyHtml($p['body'],true)?></div>
+        <div class="body"><?=forumBodyHtml($p['body'],$layouts[$pid]??null)?></div>
         <?php renderAttachmentList('post',$files[$pid]??[]);
         echo addonRender('post.footer',['post'=>$p]);
         if ($signatures && !$p['hidden'] && $p['signature']!==null) echo profileSignatureHtml($p['signature']);?>

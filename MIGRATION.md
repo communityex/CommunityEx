@@ -1,6 +1,6 @@
 # Migrating a self-hosted forum to CommunityEx
 
-For CommunityEx 0.3.19, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in your selected database. SQLite is the installer default. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
+For CommunityEx 0.3.20, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in your selected database. SQLite is the installer default. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
 
 **Check quotas before opening the forum.** SQL import previews list recognized group limits and rules needing review. Compare units, time windows and memberships in [Group limits](GROUP-LIMITS.md#import-group-quotas). For a previous import, [regenerate the snapshot and preview only the quotas](GROUP-LIMITS.md#existing-imports).
 
@@ -140,10 +140,10 @@ All four map members, groups, nested forums, topics, posts, moderation flags and
 
 | Source | Additional coverage | What to check |
 |---|---|---|
-| Simple Machines Forum 2.x | Categories, opening-message subjects, additional groups, board subscriptions and approved post attachments | Category IDs in the snapshot start above the largest board ID. Group zero has no separate membership. Use an uploads folder containing files named `<id_attach>_<file_hash>` with a 40-character hexadecimal hash. If the site used several folders, consolidate copies privately and check for collisions. The snapshot retains the source folder number. Older filename formats are skipped. |
+| Simple Machines Forum 2.x | Categories, opening-message subjects, additional groups, board subscriptions and approved post attachments | Category IDs in the snapshot start above the largest board ID. Group zero has no separate membership. Use an uploads folder containing files named `<id_attach>_<file_hash>` with a 40-character hexadecimal hash. For multiple storage folders, preserve each numbered folder under the uploads root. The snapshot retains the source folder number. Older filename formats are skipped. |
 | MyBB 1.8 | Additional groups, reputation, forum subscriptions and approved post attachments | Use the original uploads tree so relative `attachname` paths resolve. Private drafts and moved-thread stubs are omitted. Unapproved and soft-deleted content stays hidden. |
 | phpBB 3.x | Bookmarks, global announcements and non-orphaned post attachments | Point the uploads root at the folder containing the physical filenames. Verify guest attribution and the read-only global announcements forum. |
-| XenForo 2.x | Node hierarchy and secondary groups | Review non-forum nodes converted to categories. Attachment storage needs separate migration. |
+| XenForo 2.x | Node hierarchy and secondary groups | Review non-forum nodes converted to categories. Use a private copy of the standard attachment tree, including numeric subfolders. Check custom paths manually. |
 
 For SMF and MyBB, check unactivated accounts, custom groups and bans. Account-specific ban records can keep a member blocked after the source ban has expired.
 
@@ -164,7 +164,15 @@ php console.php check
 
 The loader verifies file hashes and counts, relationships, forum and download hierarchies, and topic and post consistency. A failed transaction rolls back. Repeating an applied manifest returns `already imported`. A different manifest requires a fresh installation. Keep the snapshot, reports and original backup private.
 
+### Review imported posts and community directories
+
+For imported HTML posts, check paragraph spacing, code blocks and links against the original. Original markup remains private. A matching, unedited post can recover its trailing internal article link if the destination is mapped and readable. Missing mappings stay as plain text. Earlier imports keep their saved text.
+
+Imported [clubs](CLUBS.md) start archived. Check the directory as an administrator, review memberships and reopen individual clubs with the intended audience. Under **Manage achievements**, the [historical leaderboard](ACHIEVEMENTS.md) lists imported totals privately. Public rankings recalculate from eligible public activity. The local preview option does not publish member profiles.
+
 ## 4. Connect uploads and downloads
+
+Start with [Media import](MEDIA-IMPORT.md) for platform-specific layouts, private read-only mounts, local copies, remote transfer profiles and a file-by-file report. Older imports retain their existing links. Rehearse a fresh import to compare mappings before replacing anything.
 
 SQL imports link to files in place. Give the PHP process read access to dedicated media folders on a local disk or mounted NAS. Keep the relative directory layout. Never use a share root containing unrelated files, application code, keys or backups. The web server should expose only `public`.
 
@@ -211,7 +219,7 @@ php console.php native-storage posts "/mnt/community/new-posts"
 
 Use an alias of up to 32 characters, starting with a lowercase letter and continuing with lowercase letters, digits, hyphens or underscores. The names `database`, `protected-web` and `local` are reserved. You can also set `CX_ATTACHMENT_DIR` in both environments to approve a directory under the alias `local`.
 
-In **Administration → File storage → New post attachments**, choose the approved alias and save. Approval alone leaves the default unchanged. Switching storage only affects future uploads. Keep previous aliases and folders available. An unavailable selected folder prevents new uploads until access is restored or a different destination is selected. Explicitly embedded snapshot attachments always use SQLite.
+In **Administration → File storage → New post attachments**, choose the approved alias and save. Approval alone leaves the default unchanged. Switching storage only affects future uploads. Keep previous aliases and folders available. An unavailable selected folder prevents new uploads until access is restored or a different destination is selected. Explicitly embedded snapshot attachments stay in the destination database.
 
 Files in the new folder use random storage names. Each upload, download and preview checks its SHA-256 digest. The `media` command also verifies these files and reports them under `attachments`. The local size exception applies only to imported media. Back up the writable folders and `native-storage.json` under `CX_DATA` separately from the database.
 

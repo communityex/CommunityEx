@@ -88,5 +88,8 @@ function storagePage(): void {
     foreach (rows('SELECT root,state,COUNT(*) n FROM media GROUP BY root,state') as $row) {
         echo '<div class="row stat"><span>'.esc(ucfirst($row['root']).' · '.$row['state']).'</span><b>'.number_format($row['n']).'</b></div>';
     }
-    echo '</section><section class="card pad"><h2>Add another path</h2><p>On the server, run <code>php console.php storage downloads "PATH"</code>. Use <code>screenshots</code> or <code>uploads</code> for the other libraries.</p><p>Run <code>php console.php media</code> to recheck linked files.</p></section></aside></div>';
+    echo '</section><section class="card pad"><h2>Add another path</h2><p>On the server, run <code>php console.php storage downloads "PATH"</code>. Use <code>screenshots</code> or <code>uploads</code> for the other libraries.</p><p>Run <code>php console.php media</code> to recheck linked files.</p></section>';
+    echo '<section class="card pad"><h2>Move imported files</h2><p>Use an empty, private destination folder. Preview a copy from the current library with <code>php console.php media-copy uploads DEST</code>. Append a profile name for SFTP over SSH, FTPS or FTP.</p>
+        <p>After reviewing the plan, append <code>--apply</code>. Review any exceptions before selecting a new path. See <code>MEDIA-IMPORT.md</code> for setup.</p>
+        <p><code>php console.php media-report</code> lists problems from the last scan. Keep this output private.</p></section></aside></div>';
 }

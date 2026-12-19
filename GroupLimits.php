@@ -39,22 +39,11 @@ function reserveGroupDownload(array $file,?int $bytes=null): void {
         atomic(static function() use($file,$uid,$me,$bytes) {
             ensure(value('SELECT 1 FROM users WHERE id=? AND version=? AND blocked=0',[$uid,$me['version']]),
                 'Sign in again before downloading.',403);
-            $limit=memberGroupLimits($uid)['downloads'];
-            $rules=groupQuotasFor($uid);
-            if ($limit===null && !$rules) return;
             $listing=$file['download'];
             // Screenshots share the listing ID. Count packages only.
             if (!value("SELECT 1 FROM files f LEFT JOIN media m ON m.file=f.id WHERE f.id=? AND f.download=?
                 AND (m.root='downloads' OR (m.file IS NULL AND f.digest IS NOT NULL))",[$file['id'],$listing])) return;
-            if ($minimum=$rules['download_min_posts']??0) {
-                ensure(value('SELECT count(*) FROM posts p JOIN topics t ON t.id=p.topic
-                    WHERE p.author=? AND p.hidden=0 AND t.hidden=0',[$uid])>=$minimum,
-                    "You need $minimum published posts before downloading.",403);
-            }
-            $starts=quotaPeriodStarts(time());
-            reserveListingSlots($uid,$listing,$limit,$rules,$starts);
-            if (isset($rules['download_day_kib']) || isset($rules['download_week_kib']) || isset($rules['download_month_kib']))
-                reserveTransferBytes($uid,$bytes??$file['bytes'],$rules,$starts);
+            reserveListingUsage($uid,$listing,$bytes??$file['bytes']);
         });
     } catch (Throwable $error) {
         // downloadRange has already described a binary response. A denial
@@ -64,6 +53,25 @@ function reserveGroupDownload(array $file,?int $bytes=null): void {
             header('Content-Type: text/html; charset=utf-8');
         }
         throw $error;
+    }
+}
+
+// Both delivery paths call this inside the transaction that authorized the
+// package. A redirect without a declared size cannot satisfy a byte cap.
+function reserveListingUsage(int $uid,int $listing,?int $bytes): void {
+    $limit=memberGroupLimits($uid)['downloads'];
+    $rules=groupQuotasFor($uid);
+    if ($limit===null && !$rules) return;
+    if ($minimum=$rules['download_min_posts']??0) {
+        ensure(value('SELECT count(*) FROM posts p JOIN topics t ON t.id=p.topic
+            WHERE p.author=? AND p.hidden=0 AND t.hidden=0',[$uid])>=$minimum,
+            "You need $minimum published posts before downloading.",403);
+    }
+    $starts=quotaPeriodStarts(time());
+    reserveListingSlots($uid,$listing,$limit,$rules,$starts);
+    if (isset($rules['download_day_kib']) || isset($rules['download_week_kib']) || isset($rules['download_month_kib'])) {
+        ensure($bytes!==null,'An administrator must specify the external file size before your group can download it.',403);
+        reserveTransferBytes($uid,$bytes,$rules,$starts);
     }
 }
 

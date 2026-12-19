@@ -133,4 +133,119 @@ SQL
     rejects(fn()=>(new OtherForums('smf'))->convert("$dir/missing-board.sql","$dir/bad-board"),'Missing SMF board');
     file_put_contents("$dir/missing-body.sql",str_replace('dateline,message,edittime','dateline,unknown,edittime',$samples['mybb']));
     rejects(fn()=>(new OtherForums('mybb'))->convert("$dir/missing-body.sql","$dir/bad-mybb"),'Missing fields');
+    adapterMediaTests($dir,$samples);
+}
+
+// Use actual files and the same scanner and handle checks used by downloads.
+// Two identical display names refer to different bytes in each source.
+function adapterMediaTests(string $dir,array $samples): void {
+    global $db;
+    $old=getenv('CX_UPLOADS');
+    $smfHash='0123456789abcdef0123456789abcdef01234567';
+    $key='AZaz0123456789abcdef0123456789_x';
+    $hash='0123456789abcdef0123456789abcdef';
+    $xf=<<<'SQL'
+INSERT INTO xf_user_group (user_group_id,title) VALUES (3,'Members');
+INSERT INTO xf_user (user_id,username,email,user_group_id,register_date,user_state) VALUES (19,'Reader','reader@example.test',3,101,'valid');
+INSERT INTO xf_node (node_id,parent_node_id,title,node_type_id) VALUES (4,0,'Main','Forum');
+INSERT INTO xf_thread (thread_id,node_id,title,user_id,post_date,discussion_open,discussion_state,discussion_type) VALUES
+ (6,4,'Test',19,106,1,'visible','discussion'),(10,4,'Redirect',19,111,0,'visible','redirect');
+INSERT INTO xf_post (post_id,thread_id,user_id,post_date,message,message_state) VALUES
+ (8,6,19,106,'Text','visible'),(9,6,19,107,'Archived','deleted'),(12,10,19,111,'redirect-marker','visible');
+INSERT INTO xf_attachment (attachment_id,data_id,content_type,content_id,unassociated,temp_hash) VALUES
+ (55,999,'post',8,0,''),(60,1000,'post',9,0,''),(61,999,'conversation_message',8,0,''),
+ (62,999,'post',8,1,'secret-marker'),(63,999,'post',12,0,''),(64,999,'post',777,0,''),
+ (65,1001,'post',8,0,''),(66,1002,'post',8,0,''),(67,1003,'post',8,0,''),(68,1004,'post',8,0,'');
+SQL;
+    $bb=<<<'SQL'
+INSERT INTO phpbb_groups (group_id,group_name) VALUES (3,'Members');
+INSERT INTO phpbb_users (user_id,username,user_email,user_regdate,user_type,group_id) VALUES (19,'Reader','reader@example.test',101,0,3);
+INSERT INTO phpbb_forums (forum_id,parent_id,forum_name,forum_type,forum_status) VALUES (4,0,'Main',1,0);
+INSERT INTO phpbb_topics (topic_id,forum_id,topic_title,topic_poster,topic_time,topic_status,topic_visibility,topic_moved_id) VALUES
+ (6,4,'Test',19,106,0,1,0),(10,4,'Redirect',19,111,0,1,6);
+INSERT INTO phpbb_posts (post_id,topic_id,poster_id,post_time,post_text,post_visibility) VALUES
+ (8,6,19,106,'Text',1),(9,6,19,107,'Archived',0),(12,10,19,111,'redirect-marker',1);
+INSERT INTO phpbb_attachments (attach_id,post_msg_id,in_message,is_orphan,physical_filename,real_filename,filesize) VALUES
+ (55,8,0,0,'19_a487f31','sample.png',65),(60,9,0,0,'19_b879c54','sample.png',65),
+ (61,8,1,0,'private-marker','private.png',65),(62,8,0,1,'secret-marker','orphan.png',65),
+ (63,12,0,0,'redirect-marker','redirect.png',65),(64,8,0,0,'../private','path.png',65),
+ (65,8,0,0,'NUL.txt','device.txt',65),(66,8,0,0,'.htaccess','dotfile',65);
+SQL;
+    $cases=[
+        'smf'=>[$samples['smf'].<<<SQL
+
+INSERT INTO smf_attachments (id_attach,id_msg,id_folder,attachment_type,filename,file_hash,size,approved) VALUES
+ (60,9,5,0,'sample.png','$smfHash',65,1),(61,8,'../6',0,'unsafe.png','$smfHash',65,1),
+ (62,8,5,0,'private-marker','$smfHash',65,1),(62,9,5,0,'private-marker','$smfHash',65,0);
+SQL,["2/55_$smfHash","5/60_$smfHash"]],
+        'mybb'=>[$samples['mybb'].<<<'SQL'
+
+INSERT INTO mybb_attachments (aid,pid,filename,attachname,filesize,visible) VALUES
+ (60,9,'sample.png','202502/post_19_1469075441_27f90b1029ac23ef.attach',65,1),
+ (61,8,'invalid.png','https://example.invalid/secret-marker',65,1),(62,9,'invalid.png','AUX',65,1),
+ (63,8,'invalid.png','202502//secret-marker',65,1),(64,8,'invalid.png','invalid.attach',-1,1);
+SQL,['202501/post_file.attach','202502/post_19_1469075441_27f90b1029ac23ef.attach']],
+        'phpbb'=>[$bb,['19_a487f31','19_b879c54']],
+        'xenforo'=>[$xf.<<<SQL
+
+INSERT INTO xf_attachment_data (data_id,filename,file_size,file_key,file_hash,file_path) VALUES
+ (999,'sample.png',65,'$key','$hash',''),(1000,'sample.png',65,'$hash','$hash',''),
+ (1001,'unsafe.png',65,'../secret-marker','$hash',''),(1002,'external.png',65,'$hash','$hash','custom/secret-marker'),
+ (1003,'private-marker',65,'$hash','$hash',''),(1003,'private-marker',65,'$key','$hash','');
+SQL,["0/999-$key.data","1/1000-$hash.data"]]
+    ];
+    try {
+        foreach ($cases as $family=>[$sql,$paths]) {
+            $base="$dir/files-$family";
+            file_put_contents($base.'.sql',$sql);
+            $m=(new OtherForums($family))->convert($base.'.sql',$base);
+            $media=iterator_to_array(readLines("$base/media.jsonl"),false);
+            check(count($media)===2 && $m['files']['media']['rows']===2,"$family eligible attachments");
+            check(!preg_match('/(?:private|secret|redirect)-marker/',file_get_contents("$base/media.jsonl").file_get_contents("$base/posts.jsonl")),
+                "$family no private or ambiguous file names");
+            if ($family==='smf') check($m['skipped']['SMF upload folders to arrange by ID']===2 &&
+                $m['skipped']['invalid SMF attachment folders']===1,'SMF folder review');
+            if ($family==='xenforo') check($m['skipped']['custom XenForo attachment storage']===1 &&
+                $m['skipped']['invalid XenForo attachment keys']===1 && $m['skipped']['unlinked or excluded attachments']===6,
+                'XenForo custom and unmatched records reported');
+            $db=connect(true,$base.'.sqlite');
+            add('users',['name'=>'Owner','role'=>'admin','joined'=>1]);
+            (new Migrator())->run($base,false);
+            check(!accessible(null) && !accessible(['id'=>2,'role'=>'member']),"$family private board after file import");
+            $root=$base.'-uploads';
+            mkdir($root,0700);
+            putenv('CX_UPLOADS='.$root);
+            file_put_contents("$root/sample.png",str_repeat('x',65));
+            check((checkMedia()['uploads']['missing']??0)===2,"$family no display-name fallback");
+            foreach ($paths as $i=>$path) {
+                if (!is_dir(dirname("$root/$path"))) mkdir(dirname("$root/$path"),0700,true);
+                $bytes[$i]="\0".str_repeat((string)$i,64);
+                file_put_contents("$root/$path",$bytes[$i]);
+            }
+            check((checkMedia(true)['uploads']['verified']??0)===2,"$family scan copied files");
+            foreach ($paths as $i=>$path) {
+                $file=one("SELECT f.*,l.source_id FROM files f JOIN media m ON m.file=f.id
+                    JOIN legacy l ON l.kind='posts' AND l.local_id=f.post WHERE m.relative_path=?",[$path]);
+                check($file && $file['name']==='sample.png' && (int)$file['source_id']===(8+$i),"$family exact original post");
+                if ($family==='phpbb'||$family==='xenforo')
+                    check((int)value('SELECT hidden FROM posts WHERE id=?',[$file['post']])===$i,"$family post visibility preserved");
+                [$handle,$length]=openLinkedFile($file);
+                try {check($length===65 && stream_get_contents($handle)===$bytes[$i],"$family attachment bytes");}
+                finally {fclose($handle);}
+                file_put_contents("$root/$path",str_repeat('z',65));
+                check(openLinkedFile($file)===null,"$family reject replacement with same size");
+            }
+            $db=null;
+        }
+        $base="$dir/files-xf-old";
+        file_put_contents($base.'.sql',$xf."\nINSERT INTO xf_attachment_data (data_id,filename,file_size,file_hash)
+            VALUES (999,'sample.png',65,'$hash');");
+        (new OtherForums('xenforo'))->convert($base.'.sql',$base);
+        $rows=iterator_to_array(readLines("$base/media.jsonl"),false);
+        check(count($rows)===1 && $rows[0]['path']==="0/999-$hash.data",'XenForo older storage hash before file_key');
+    } finally {
+        $db=null;
+        putenv($old===false?'CX_UPLOADS':'CX_UPLOADS='.$old);
+    }
+    echo "Four forum attachment storage checks passed.\n";
 }

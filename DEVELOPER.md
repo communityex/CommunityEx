@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.19** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.20** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 When changing [interface translations](LANGUAGES.md), keep catalog columns aligned with `UiLanguage::NAMES` and preserve interpolation tokens. Run `php tests.php` to check each picker choice, regional matching, translated editor labels and the unchanged member content. The regional identifier `pt-BR` must survive both the cookie and the HTML language attribute.
 
@@ -129,6 +129,12 @@ For a structural change, update the SQLite initializer and migrations, [MysqlSch
 Test query changes on each engine. Pay particular attention to generated IDs, Unicode comparisons, binary attachments, writes that touch unique keys, nested transactions and permission checks after a rollback. Only adapt application-owned SQL. SQL backup readers use local SQLite staging, so keep `pdo_sqlite` available even when testing a server destination. Run the importer against synthetic data with private temporary storage.
 
 Review [migration mapping](MIGRATION.md) and [password transfer](PASSWORD-IMPORT.md) before touching adapters. Use tiny synthetic fixtures for prefixed tables, special characters, deleted members, hidden content and unsupported records. Compare preview and apply counts. Reconcile rejected rows without publishing private identifiers. Verify historical commerce records remain separate from active orders, payment secrets and provider billing agreements. See [commerce imports](COMMERCE-IMPORT.md).
+
+### Media and external downloads
+
+[MediaTransfer.php](MediaTransfer.php) is CLI-only. Keep host selection, secrets and staging paths out of snapshots and web actions. Run `php MediaTransferTests.php`, `php InvisionMediaTests.php` and `php ExternalPackageTests.php` with synthetic data. Follow [Media import](MEDIA-IMPORT.md) for operator profiles and recovery.
+
+[ExternalPackages.php](ExternalPackages.php) binds an outbound click to the listing, session, viewer, target and expiry. Access, review state and quotas are rechecked in the transaction before redirecting. Do not send the external URL through public listing queries, analytics or server-side probes.
 
 ## Administrator updater
 

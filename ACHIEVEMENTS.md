@@ -16,6 +16,10 @@ Editing a rank or badge checks its revision. Editing, awarding and revocation ar
 
 ## Import historical achievements
 
+After import, open **Manage achievements → Imported leaderboard** to review the top 25 positive point totals from unblocked accounts. This administrator-only list includes historical totals from the source. It is separate from public scores.
+
+On an installation with `CX_LOCAL_ONLY=1`, an administrator can turn on **Local preview only** to include unclaimed imported authors who already have public posts. Only display names and public contribution totals appear. Unlisted accounts have no profile links or photos here. Blocked accounts, hidden posts, private statistics and non-public forums remain excluded. This switch defaults off and has no effect outside local mode.
+
 Import the corresponding community first, then use a local SQL or gzip-compressed SQL export of that same database. Keep it outside the public directory. Start with a preview.
 
 ```sh

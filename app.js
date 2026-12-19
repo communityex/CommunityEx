@@ -276,3 +276,77 @@ const cxAttachmentThumbnail = (() => {
         });
     });
 })();
+
+// Measure the actual translated links, account controls and artwork together.
+// Reuse the server-rendered links so menu audiences and keyboard order agree.
+(() => {
+    const mast = document.querySelector('header .mast[data-menu-label]');
+    const nav = mast?.querySelector('nav.tabs');
+    if (!nav || !nav.children.length) return;
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'nav-toggle';
+    toggle.textContent = mast.dataset.menuLabel;
+    toggle.hidden = true;
+    nav.id = 'site-navigation';
+    toggle.setAttribute('aria-controls', nav.id);
+    nav.before(toggle);
+
+    const compact = () => mast.dataset.nav === 'compact';
+    const setOpen = open => {
+        toggle.setAttribute('aria-expanded', String(open));
+        if (!open) nav.querySelectorAll('details[open]').forEach(item => item.open = false);
+    };
+    const position = item => {
+        delete item.dataset.align;
+        if (compact() || !item.open) return;
+        const rect = item.querySelector('.card')?.getBoundingClientRect();
+        if (rect?.right > document.documentElement.clientWidth - 8) item.dataset.align = 'right';
+        else if (rect?.left < 8) item.dataset.align = 'left';
+    };
+    const fit = () => {
+        const wasCompact = compact();
+        const focused = document.activeElement;
+        const small = window.matchMedia('(max-width: 900px)').matches;
+        const crowded = () => nav.scrollWidth > nav.clientWidth + 1 ||
+            mast.scrollWidth > mast.clientWidth + 1;
+        if (!small) {
+            mast.dataset.nav = 'bar';
+            // Give longer menus their own row before hiding the links.
+            if (crowded()) mast.dataset.nav = 'rail';
+        }
+        const fold = small || crowded();
+        if (fold) mast.dataset.nav = 'compact';
+        toggle.hidden = !fold;
+        if (wasCompact !== fold || !toggle.hasAttribute('aria-expanded')) {
+            setOpen(fold && nav.contains(focused));
+            if (!fold && focused === toggle) nav.querySelector('a,summary')?.focus();
+        }
+        nav.querySelectorAll('details[open]').forEach(position);
+    };
+    toggle.addEventListener('click', () => setOpen(toggle.getAttribute('aria-expanded') !== 'true'));
+    nav.querySelectorAll('details').forEach(item => item.addEventListener('toggle', () => position(item)));
+    document.addEventListener('click', event => {
+        if (event.target !== toggle && (!nav.contains(event.target) || event.target.closest('a'))) setOpen(false);
+    });
+    document.addEventListener('focusin', event => {
+        if (event.target !== toggle && !nav.contains(event.target)) setOpen(false);
+    });
+    // Let the first Escape close an open submenu and the next close the list.
+    mast.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || !compact() || event.target.closest('details[open]')) return;
+        if (toggle.getAttribute('aria-expanded') === 'true') {
+            setOpen(false);
+            toggle.focus();
+        }
+    });
+    fit();
+    window.addEventListener('resize', fit);
+    document.fonts?.ready.then(fit);
+    if ('ResizeObserver' in window) {
+        const observer = new ResizeObserver(fit);
+        [mast, mast.querySelector('.brand'), mast.querySelector('.userbar')].forEach(el => {
+            if (el) observer.observe(el);
+        });
+    }
+})();

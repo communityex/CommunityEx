@@ -110,6 +110,21 @@ function achievementTests(string $dir): void {
                     !str_contains($profile,'imported points'),'Automatic public badges omit private imports');
             }
             check(str_contains($guest->request('?p=leaderboard&filter=7'),'8 points'),'Time filtering uses the public post date');
+            $adminPage=$owner->request($settings);
+            check(str_contains($adminPage,'Imported leaderboard') && str_contains($adminPage,'7,654,321 points'),'private historical top scores');
+            add('legacy',['kind'=>'members','source_id'=>'145','local_id'=>5,'original'=>'{}']);
+            configure('achievement_import_preview','1');
+            check(!str_contains($guest->request('?p=leaderboard'),'UnlistedPerson'),'claimed unlisted account remains private');
+            query('UPDATE users SET password=NULL WHERE id=5');
+            $localBoard=$guest->request('?p=leaderboard');
+            check(str_contains($localBoard,'UnlistedPerson') && !str_contains($localBoard,'?p=achievements&amp;id=5') &&
+                !str_contains($localBoard,'7,654,321') && !str_contains($localBoard,'RestrictedPerson'),'local preview shows only public bylines');
+            $guest->request('?p=achievements&id=5',null,404);
+            query('UPDATE users SET public_stats=0 WHERE id=5');
+            check(!str_contains($guest->request('?p=leaderboard'),'UnlistedPerson'),'local preview respects private statistics');
+            query('UPDATE users SET public_stats=1 WHERE id=5');
+            configure('achievement_import_preview','0');
+            check(!str_contains($guest->request('?p=leaderboard'),'UnlistedPerson'),'leaving the preview restores the ordinary leaderboard');
             query('UPDATE users SET public_stats=0 WHERE id=3');
             check(str_contains($guest->request($page),'7 points'),'Reactions from members with private statistics are excluded');
             query('UPDATE users SET public_stats=0 WHERE id=2');

@@ -81,6 +81,22 @@ function importTests(string $dir): void {
         check(value('SELECT SUM(blocked) FROM users')===1,'ban preserved');
         check(value('SELECT author FROM posts WHERE id=1')===2,'author mapping');
         check(value('SELECT body FROM posts WHERE id=1')==='Test','legacy HTML text safety');
+        $html="<p>\n\tFirst\n</p>\n\n<p>\n\tSecond<br>\n\tThird\n</p>".
+            '<p><a href="<___base_url___>/topic/54-title/">View the full article</a></p>';
+        $converted=importedPostText($html);
+        check($converted==="First\n\nSecond\nThird\n\nView the full article",'source indentation does not inflate paragraph spacing');
+        check(importedPostText("A\n\n\n\tB")==="A\n\n\n\tB",'plain text indentation retained');
+        check(importedPostText("<pre>code\n\n\n\tindent</pre>")==="code\n\n\n\tindent",'preformatted whitespace retained');
+        $oldPostJson=value("SELECT original FROM legacy WHERE kind='posts' AND local_id=1");
+        query("UPDATE legacy SET original=? WHERE kind='posts' AND local_id=1",[json_encode(['content'=>$html])]);
+        foreach ([plain($html),$converted] as $form) {
+            $batch=[['id'=>1,'body'=>$form]];
+            $layout=importedLayouts($batch,[1=>true]);
+            check($layout[1]===['text'=>"First\n\nSecond\nThird",'label'=>'View the full article','target'=>1],'internal topic link remapped for visible target');
+            check(importedLayouts($batch,[])[1]===['text'=>$converted],'private link withheld');
+            check(importedLayouts([['id'=>1,'body'=>'Edited '.$form]],[1=>true])===[],'edited text takes priority');
+        }
+        query("UPDATE legacy SET original=? WHERE kind='posts' AND local_id=1",[$oldPostJson]);
         check(value('SELECT locked+pinned FROM topics')===2 && value('SELECT answer FROM topics')===2,'topic flags and answer');
         check(value('SELECT hidden FROM posts WHERE id=2')===1,'moderation state');
         check(value('SELECT COUNT(*) FROM reactions')===1 && value('SELECT COUNT(*) FROM follows')===1,'reactions and follows');
@@ -491,6 +507,8 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         adapterLimitTests($dir);
         require_once __DIR__.'/InvisionGroupLimitsTests.php';
         invisionGroupLimitsTests($dir);
+        require_once __DIR__.'/InvisionMediaTests.php';
+        invisionMediaTests($dir);
         httpTests($dir);
         require_once __DIR__.'/ManualChecks.php';
         check(checkCommunityManuals()>0,'manual version and local links');
@@ -504,6 +522,8 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         workflowTests($dir);
         require_once __DIR__.'/MediaTests.php';
         mediaTests($dir);
+        require_once __DIR__.'/MediaTransferTests.php';
+        mediaTransferTests($dir);
         require_once __DIR__.'/SafetyTests.php';
         safetyTests($dir);
         require_once __DIR__.'/SiteContentTests.php';
@@ -564,6 +584,8 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         adminMembersTests($dir);
         require_once __DIR__.'/AdminDownloadsTests.php';
         adminDownloadsTests($dir);
+        require_once __DIR__.'/ExternalPackageTests.php';
+        externalPackageTests($dir);
         require_once __DIR__.'/DownloadApprovalsTests.php';
         downloadApprovalsTests($dir);
         require_once __DIR__.'/ThemeLibraryTests.php';

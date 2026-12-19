@@ -1,4 +1,4 @@
-# CommunityEx 0.3.19 administrator guide
+# CommunityEx 0.3.20 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
@@ -28,7 +28,7 @@ The administrator controls community settings in the browser. The server operato
 
 **Software updates.** Under **Configuration → Software updates**, review the current stable release or choose **Check GitHub now**. Clear the daily check option to pause automatic checks. **Hide this release** suppresses just that version for your account. Visit Software updates to bring it back. Before installing from GitHub or a named ZIP, stop other jobs, verify a full backup and confirm the administrator password. Read [setup, offline verification and recovery](UPGRADE.md#update-from-github-or-a-zip) first. Updates can migrate your database. The notice alone never starts installation.
 
-**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Version 0.3.19 keeps schema 20 for all four database engines in 0.3.7 through 0.3.18. SQLite sites on 0.3.5 and 0.3.6 also use schema 20. The first connection to an older database can migrate it, including a connection made by `check`. Drain traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php chat-setup` to prepare chat storage, then `php console.php build` and `php console.php check`. Keep the existing installation and skip the fresh installer and core import.
+**Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Version 0.3.20 keeps schema 20 for all four database engines in 0.3.7 through 0.3.19. SQLite sites on 0.3.5 and 0.3.6 also use schema 20. The first connection to an older database can migrate it, including a connection made by `check`. Drain traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy. From the new release run `php console.php chat-setup` to prepare chat storage, then `php console.php build` and `php console.php check`. Keep the existing installation and skip the fresh installer and core import.
 
 **Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only. Invision add-ons cannot run here. The importer does not convert plugin code. Identify which functions you still need, find or commission a [native package](ADDONS.md) and arrange separate data mapping where necessary.
 
@@ -237,6 +237,18 @@ Use **Pause all add-ons** to suspend packages without changing their individual 
 | Manage media | **Configuration → File storage**, then **Community → Downloads** | Approve private storage roots, allowed formats and [budgets](STORAGE-BUDGETS.md). Run `php console.php media --hash` to check linked media. |
 
 **Test direct links.** Use separate sessions for a guest, an ordinary member and a member of the selected group. Open a restricted board, topic, page and download directly. Confirm only the intended accounts can read or download them. Remove the test membership, sign in again and repeat. Test posting and moderation separately.
+
+### Navigation
+
+Use **Navigation menus** to choose standard links, custom links or both. Custom-only navigation replaces the standard links as soon as a visitor can see any custom item. Check the audience of each dropdown and each child as a guest. **More** skips destinations already present in visible custom links. Long menus move to a dedicated row under the header. On phones and narrow screens, select **Menu** and expand each group. Escape closes a group first, then the menu.
+
+### External downloads
+
+In **Manage downloads**, edit a listing and enter a stable **External file URL (HTTPS)**. Enter the file size in bytes for members with transfer limits. Save and check the displayed host as a member. Clear both fields to remove the link. A listing can offer one external URL alongside local files.
+
+Use a public DNS name and standard HTTPS port. Omit credentials, fragments, signed secrets and private hostnames. The forum checks the listing and audience again on each click. Only published, free listings qualify. Each click counts toward downloads and applicable member limits, including the declared bytes even if the remote transfer fails. A member with a byte limit cannot proceed without a declared size. Readers can copy and share the final URL. The other server controls access and file contents. CommunityEx does not fetch, scan or verify that file.
+
+For files that need forum access controls, see [Media import and recovery](MEDIA-IMPORT.md). The operator configures transfers outside the browser. Check the scan report and permissions before changing the active library.
 
 ## Run the community
 

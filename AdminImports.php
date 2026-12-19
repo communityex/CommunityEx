@@ -291,6 +291,10 @@ function adminImportsPage(): void {
     <section class="card pad"><h2><?=cxHtml('What transfers')?></h2>
     <p><?=cxHtml('Simple Machines Forum, MyBB, XenForo and phpBB support experimental core imports of members, groups, forums, topics and posts. Their private messages, themes and permissions require separate migration.')?></p>
     <p><?=cxHtml('Invision 4 and 5 backups can also include private messages, downloads and other supported content. Review the migration guide before selecting a backup. Media files stay in their original storage.')?></p></section>
+    <section class="card pad"><h2>Attachments and original files</h2>
+    <p>Keep the matching uploads backup. SQL supplies the links. Copy each original folder tree separately or mount it read-only, then choose its library in <a class="more" href="?p=storage">File storage</a>.</p>
+    <p>For a private server transfer, the operator can preview <code>php console.php media-copy uploads DEST PROFILE</code>. Use a dedicated SFTP, FTPS or FTP account. Keep credentials outside this form.</p>
+    <p>See <code>MEDIA-IMPORT.md</code> for each platform’s folder layout, gallery import and files needing manual review. Check private messages with a participant and an unrelated account before opening access.</p></section>
     </div><aside class="stack"><section class="card pad"><h2><?=cxHtml('Private inbox')?></h2>
     <p>Create <code>import-inbox</code> inside the private <code>CX_DATA</code> folder, outside the web root. Limit write access to the server operator. Copy a trusted UTF-8 MySQL backup there and remove it after migration.</p>
     <p>Use plain SQL such as <code>forum.sql</code> or gzip such as <code>forum.sql.gz</code>. All six importers process the entire backup for their supported content.</p></section>

@@ -19,10 +19,19 @@ function achievementWeights(): array {
 
 // Even administrators see the same public score. Using the guest board tree
 // excludes members-only ancestors as well as directly restricted forums.
-function achievementSources(int $member=0,int $since=0): string {
+function achievementLocalPreview(): bool {
+    // A restored database cannot opt a hosted site into a local rehearsal.
+    return getenv('CX_LOCAL_ONLY')==='1' && setting('achievement_import_preview')==='1';
+}
+function achievementSources(int $member=0,int $since=0,bool $preview=false): string {
     $boards=implode(',',array_map('intval',array_keys(accessible(null))))?:'0';
+    $audience='u.listed=1';
+    if ($preview && !$member && achievementLocalPreview()) {
+        $audience="(u.listed=1 OR (u.password IS NULL AND EXISTS
+            (SELECT 1 FROM legacy l WHERE l.kind='members' AND l.local_id=u.id)))";
+    }
     return " FROM posts p JOIN topics t ON t.id=p.topic JOIN users u ON u.id=p.author
-        WHERE u.listed=1 AND u.blocked=0 AND u.public_stats=1 AND t.board IN ($boards) AND t.hidden=0 AND t.archived=0
+        WHERE $audience AND u.blocked=0 AND u.public_stats=1 AND t.board IN ($boards) AND t.hidden=0 AND t.archived=0
         AND p.hidden=0 AND p.created>=$since".($member?' AND p.author='.$member:'');
 }
 
@@ -31,7 +40,7 @@ function achievementScores(string $sources): string {
     // Server engines can return SUM as decimal text. Keep the integer counts
     // shared by profile badges, progress and the leaderboard numeric.
     return "WITH activity AS (
-        SELECT p.author AS id,u.name,count(*) AS posts,
+        SELECT p.author AS id,u.name,MAX(u.listed) AS listed,count(*) AS posts,
         CAST(sum(CASE WHEN t.answer=p.id THEN 1 ELSE 0 END) AS INTEGER) AS answers,
         CAST(sum((SELECT count(*) FROM reactions r JOIN users viewer ON viewer.id=r.user
             WHERE r.post=p.id AND r.user<>p.author AND viewer.blocked=0 AND viewer.listed=1 AND viewer.public_stats=1)) AS INTEGER) AS likes
@@ -97,6 +106,7 @@ function achievementAction(string $action,int $id): string {
         foreach (ACHIEVEMENT_WEIGHTS as $key=>$default) configure('achievement_'.$key,(string)achievementInt($key,0,100));
         configure('achievement_enabled',(string)$enabled);
         configure('achievement_history',empty($_POST['history'])?'0':'1');
+        if (getenv('CX_LOCAL_ONLY')==='1') configure('achievement_import_preview',empty($_POST['import_preview'])?'0':'1');
         configure('achievement_revision',(string)((int)setting('achievement_revision','1')+1));
         $target='';
     } elseif (in_array($action,['achievement-rank','achievement-badge','achievement-award','achievement-revoke'],true)) {
@@ -214,7 +224,9 @@ function achievementLeaderboard(): void {
     $actions=$me?'<a class="btn soft" href="?p=achievements">'.cxHtml('My achievements').'</a>':'';
     if ($admin) $actions.='<a class="btn primary" href="?p=achievement-admin">Manage achievements</a>';
     titleBar(cxText('Leaderboard'),$actions);
-    $sources=achievementSources(0,$period==='all'?0:time()-(int)$period*86400);
+    $preview=achievementLocalPreview();
+    if ($preview) echo '<p class="notice">Local preview includes imported display names from public posts. Private profiles and historical points stay hidden.</p>';
+    $sources=achievementSources(0,$period==='all'?0:time()-(int)$period*86400,$preview);
     $total=(int)value('SELECT count(DISTINCT p.author)'.$sources);
     $pages=pageCount($total,25);
     $leaders=rows(achievementScores($sources).' SELECT *,rank() OVER (ORDER BY points DESC) place
@@ -232,8 +244,9 @@ function achievementLeaderboard(): void {
     if (!$leaders) echo '<p class="line">'.cxHtml('No public contributions in this period.').'</p>';
     foreach ($leaders as $user) {
         $id=(int)$user['id'];
-        echo '<div class="line tools"><strong>#'.number_format($user['place']).'</strong>'.avatar($user['name'],$id);
-        echo '<div class="grow"><a class="subject" href="?p=achievements&amp;id='.$id.'">'.esc($user['name']).'</a>';
+        echo '<div class="line tools"><strong>#'.number_format($user['place']).'</strong>';
+        if ($user['listed']) echo avatar($user['name'],$id).'<div class="grow"><a class="subject" href="?p=achievements&amp;id='.$id.'">'.esc($user['name']).'</a>';
+        else echo '<div class="grow"><strong>'.esc($user['name']).'</strong>';
         if ($period==='all') echo '<span class="badge">'.esc(achievementLevel($ranks,$user['points'])[0]).'</span>';
         echo '<div class="muted">'.number_format($user['posts']).' posts · '.number_format($user['answers']).' answers · '.
             number_format($user['likes']).' reactions</div></div><strong>'.number_format($user['points']).' '.cxHtml('points').'</strong></div>';
@@ -250,6 +263,14 @@ function achievementAdminPage(): void {
     ensure((!$rankId || $rank) && (!$badgeId || $badge),'Achievement unavailable.',404);
     $weights=achievementWeights();
     titleBar('Manage achievements','<a class="btn soft" href="?p=leaderboard">Leaderboard</a>');
+    if (value('SELECT 1 FROM achievement_legacy_points LIMIT 1')) {
+        echo '<details class="card pad"><summary>Imported leaderboard · administrators only</summary>';
+        echo '<p>Top 25 imported point totals, including historical activity. These scores are separate from the current leaderboard.</p><ol>';
+        foreach (rows('SELECT u.name,h.points FROM achievement_legacy_points h JOIN users u ON u.id=h.recipient
+            WHERE h.points>0 AND u.blocked=0 ORDER BY h.points DESC,h.recipient LIMIT 25') as $row)
+            echo '<li>'.esc($row['name']).' · '.number_format($row['points']).' points</li>';
+        echo '</ol></details>';
+    }
     ?>
     <div class="stack">
         <section class="card pad">
@@ -258,6 +279,7 @@ function achievementAdminPage(): void {
             <input type="hidden" name="revision" value="<?=(int)setting('achievement_revision','1')?>">
             <?=box('enabled','Show achievements and leaderboard',setting('achievement_enabled','1')==='1')?>
             <?=box('history','Let each member view their own imported points and approved badge history',setting('achievement_history','0')==='1')?>
+              <?php if (getenv('CX_LOCAL_ONLY')==='1') echo box('import_preview','Local preview only · include unclaimed imported names from public posts without linking profiles',achievementLocalPreview());?>
             <div class="tools">
                 <?php foreach ($weights as $key=>$weight):?>
                     <label class="grow"><?=ACHIEVEMENT_METRICS[$key]?> · points each<input type="number" min="0" max="100" name="<?=$key?>" required value="<?=$weight?>"></label>

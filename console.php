@@ -159,6 +159,10 @@ CommunityEx • PHP forum software
   clubs-import [--apply]                              Stage clubs from history
   gallery-import 4|5 FILE MEDIA_DIR [PREFIX] [--apply]  Private album import
   media [--hash]                  Check configured local upload roots
+  media-report [--all]            Stream private scan results as JSON lines (default: exceptions)
+  media-copy KIND DEST [PROFILE] [--apply]
+                                  Plan or copy referenced files from local storage or a private
+                                  SFTP/FTPS/FTP profile. See MEDIA-IMPORT.md before switching roots.
   import DIR [--apply]            Validate by default, or apply an offline snapshot
   group-limits-import DIR [--apply]  Preview or tighten quotas from a regenerated snapshot
   abuse-refresh                   Update enabled registration network lists
@@ -336,6 +340,27 @@ TXT;
         case 'storage':
             addStorage($args[2]??'',$args[3]??'');
             echo "Media path configured. Run media to check linked files.\n"; break;
+        case 'media-copy':
+            require_once __DIR__.'/MediaTransfer.php';
+            $apply=end($args)==='--apply';
+            if ($apply) array_pop($args);
+            ensure(in_array(count($args),[4,5],true),'Use media-copy KIND DEST [PROFILE] [--apply].');
+            $result=MediaTransfer::run($args[2],$args[3],$args[4]??null,$apply);
+            echo json_encode($result,JSON_THROW_ON_ERROR|JSON_PRETTY_PRINT).PHP_EOL;
+            if ($apply && $result['unresolved']) throw new Problem('Some files were not copied. Keep the current source and review the reported file IDs.');
+            echo $apply?"Copy checked. No library was switched. Review before running storage and media --hash.\n":"Plan only. No files read or copied from the source. No remote connection.\n";
+            break;
+        case 'media-report':
+            ensure(count($args)===2 || (count($args)===3 && $args[2]==='--all'),'Use media-report [--all].');
+            $where=count($args)===3?'':" WHERE m.state NOT IN ('present','verified')";
+            $stream=query('SELECT m.file,m.root,m.relative_path,m.state,m.expected,s.actual,m.sha256,
+                f.post,f.message,f.avatar,f.download FROM media m JOIN files f ON f.id=m.file
+                LEFT JOIN media_sizes s ON s.file=m.file'.$where.' ORDER BY m.file');
+            foreach ($stream as $entry) {
+                if ($entry['state']!=='size mismatch') unset($entry['actual']);
+                echo json_encode($entry,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE).PHP_EOL;
+            }
+            break;
         case 'media':
             echo json_encode(checkMedia(in_array('--hash',$args,true))+checkNativeFiles(),JSON_THROW_ON_ERROR|JSON_PRETTY_PRINT)."\n"; break;
         case 'check':

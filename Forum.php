@@ -366,6 +366,7 @@ try {
     }
     if ($route==='preview') postImageOrPreview($id);
     if ($route==='file') download($id);
+    if ($route==='downloads' && array_key_exists('external',$_GET)) ExternalPackages::redirect($id,param('external'));
     if ($route==='jump') redirectTo(postUrl($id));
     header('Content-Language: '.cxLocale());
     touchOnlineGuest();

@@ -66,7 +66,7 @@ final class DownloadApprovals {
     }
 
     private static function item(int $id): array {
-        ensure(!$_FILES && !array_intersect(['relative_path','path','url','destination','file','package','paid','visibility'],array_keys($_POST)),
+        ensure(!$_FILES && !array_intersect(['relative_path','path','url','external_url','external_bytes','destination','file','package','paid','visibility'],array_keys($_POST)),
             'Only an approval decision can be submitted.',403);
         $row=downloadCurrent('downloads',$id);
         ensure($row['hidden']===2,self::STALE,409);
@@ -106,6 +106,11 @@ final class DownloadApprovals {
                 'The submitter no longer has access to this category.',403);
         }
         $packages=[];
+        if (ExternalPackages::raw($id)!=='') {
+            $external=ExternalPackages::read($id);
+            ensure($external,'Review the external package before approving.',409);
+            $packages[]=$external;
+        }
         foreach ($files as $file) {
             if ($file['root']==='screenshots') continue;
             ensure($file['bytes']>0,self::INVALID,409);
@@ -171,8 +176,10 @@ final class DownloadApprovals {
             catch (Problem) {$audience='Invalid category';}
             echo '<article class="stack"><h3>'.esc($row['title']).' '.esc((string)$row['version']).'</h3>'.
                 '<p class="muted">'.esc($categories[$collection]['name']??'Unknown category').' · '.cxHtml($audience).' · #'.$id.'</p>'.
-                '<p>'.esc(mb_strimwidth((string)$row['description'],0,400,'…')).'</p>'.
-                '<div class="tools"><a class="btn soft" href="?p=admin-downloads&amp;id='.$id.'">'.cxHtml('Inspect listing and files').'</a>';
+                '<p>'.esc(mb_strimwidth((string)$row['description'],0,400,'…')).'</p>';
+            if ($external=ExternalPackages::read($id)) echo '<p>'.cxHtml('External download').' · '.esc($external['host']).
+                ' · '.cxHtml('Inspect the URL and size before approval.').'</p>';
+            echo '<div class="tools"><a class="btn soft" href="?p=admin-downloads&amp;id='.$id.'">'.cxHtml('Inspect listing and files').'</a>';
             foreach (['approve-download'=>'Approve','decline-download'=>'Decline'] as $action=>$label)
                 echo form($action,$id,'inline').'<input type="hidden" name="revision" value="'.$revision.'"><button class="'.
                     ($action==='approve-download'?'primary':'soft').'">'.cxHtml($label).'</button></form>';

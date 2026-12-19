@@ -1,6 +1,6 @@
 # Security and deployment
 
-CommunityEx 0.3.19 is an early self-hosted release using schema 20. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
+CommunityEx 0.3.20 is an early self-hosted release using schema 20. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
 
 ## Deployment boundaries
 
@@ -198,7 +198,7 @@ Treat the optional [Commerce history](COMMERCE-IMPORT.md) and its backups as pri
 
 ## Operational checks
 
-1. Before upgrading, take a recovery copy with the installed version. Version 0.3.19 keeps core schema 20. A first connection can upgrade an older SQLite schema. Run `php console.php chat-setup` in the rehearsal environment before rebuilding assets. Follow the [upgrade guide](UPGRADE.md).
+1. Before upgrading, take a recovery copy with the installed version. Version 0.3.20 keeps core schema 20. A first connection can upgrade an older SQLite schema. Run `php console.php chat-setup` in the rehearsal environment before rebuilding assets. Follow the [upgrade guide](UPGRADE.md).
 2. For SQLite, back up to a new protected file with `php console.php backup PATH`. For server databases, use the engine’s native backup tools and preserve the matching private configuration. Preserve linked libraries, native upload folders, path configuration, authenticator and audit keys, and applicable private operational keys separately. Test an isolated restore.
 3. Run `php console.php check` and compare source totals. Run `php tests.php` in an isolated checkout. Check denied access through search, direct links, private messages, profiles, files and notifications using separate roles.
 4. Measure a representative workload on the intended host. SQLite serializes writers. Keep the original system available for rollback until cutover is accepted.
@@ -214,3 +214,7 @@ Please keep vulnerability reports and reproduction details private. Use the repo
 ## Software update access
 
 A verified release executes PHP and can migrate the site database. Keep the application tree read-only for web workers when deployment is operator-managed. Use a separate system identity for deployment. Restrict access to the private upgrade and recovery directories. Review the [release trust model and backup procedure](UPGRADE.md#update-from-github-or-a-zip). Audit GitHub account and publishing access separately. HTTPS asset digests cannot detect compromise of the publishing account itself.
+
+## File migration and external links
+
+Use dedicated read-only sources and a private, offline staging folder. Verify the SFTP host fingerprint separately. Require trusted TLS certificates for FTPS. Plain FTP exposes the login and file contents. Keep profiles, keys and [media reports](MEDIA-IMPORT.md) outside web and source directories. Never use reusable secrets in [outbound download links](ADMINISTRATOR.md#external-downloads). Anyone following a link can retain it.

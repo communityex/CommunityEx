@@ -24,6 +24,8 @@ final class OtherForums {
         'node'=>'node_id parent_node_id node_type_id title description display_order',
         'thread'=>'thread_id node_id title user_id post_date discussion_open sticky discussion_state view_count discussion_type',
         'post'=>'post_id thread_id user_id username post_date message message_state last_edit_date',
+        'attachment'=>'attachment_id data_id content_type content_id unassociated',
+        'attachment_data'=>'data_id filename file_size file_hash file_key file_path',
         'thread_watch'=>'thread_id user_id'
     ];
     private const SMF=[
@@ -190,6 +192,16 @@ final class OtherForums {
             ensure(!$missing,"Missing fields in $table: ".implode(', ',$missing));
             $this->db->exec("CREATE UNIQUE INDEX pk_$table ON src_$table ($keys[0])");
         }
+        // Never resolve a duplicate source ID to the first file or post that happens to match.
+        $ids=match($this->family){
+            'xenforo'=>['attachment'=>'attachment_id','attachment_data'=>'data_id'],
+            'smf'=>['attachments'=>'id_attach'],'mybb'=>['attachments'=>'aid'],'phpbb'=>['attachments'=>'attach_id']
+        };
+        foreach ($ids as $table=>$key) {
+            $this->db->exec("CREATE INDEX owner_$table ON src_$table ($key)");
+            $this->db->exec("CREATE TEMP VIEW linked_$table AS SELECT s.* FROM src_$table s
+                WHERE NOT EXISTS (SELECT 1 FROM src_$table d WHERE d.$key=s.$key AND d.rowid<>s.rowid)");
+        }
         // Apply the same exclusions to topics, posts, subscriptions and files.
         // All views are in the temporary SQLite store. The dump stays read-only.
         if ($this->family==='smf') {
@@ -208,7 +220,97 @@ final class OtherForums {
             $this->skipped['draft topics']=(int)$this->scan("SELECT count(*) FROM src_threads WHERE visible='-2'")->fetchColumn();
             $this->skipped['draft posts']=(int)$this->scan("SELECT count(*) FROM src_posts WHERE visible='-2'")->fetchColumn();
             $this->skipped['unlinked posts']=(int)$this->scan("SELECT count(*) FROM src_posts p LEFT JOIN src_threads t ON p.tid=t.tid WHERE t.tid IS NULL AND COALESCE(p.visible,'0')<>'-2'")->fetchColumn();
+        } elseif ($this->family==='phpbb') {
+            $this->db->exec("CREATE TEMP VIEW transfer_posts AS SELECT p.* FROM src_posts p LEFT JOIN src_topics t ON t.topic_id=p.topic_id
+                WHERE COALESCE(t.topic_moved_id,'0')='0'");
+        } else {
+            $this->db->exec("CREATE TEMP VIEW transfer_posts AS SELECT p.* FROM src_post p LEFT JOIN src_thread t ON t.thread_id=p.thread_id
+                WHERE COALESCE(t.discussion_type,'')<>'redirect'");
         }
+    }
+    private function media(): Generator {
+        $query=match ($this->family) {
+            'smf'=>"SELECT a.id_attach id,a.id_msg parent,a.filename,a.size bytes,a.file_hash,a.id_folder
+                FROM linked_attachments a JOIN transfer_posts p ON p.id_msg=a.id_msg WHERE a.attachment_type='0' AND a.approved='1'",
+            'mybb'=>"SELECT a.aid id,a.pid parent,a.filename,a.filesize bytes,a.attachname path
+                FROM linked_attachments a JOIN transfer_posts p ON p.pid=a.pid WHERE a.visible='1'",
+            'phpbb'=>"SELECT a.attach_id id,a.post_msg_id parent,a.real_filename filename,a.filesize bytes,a.physical_filename path
+                FROM linked_attachments a JOIN transfer_posts p ON p.post_id=a.post_msg_id WHERE a.in_message='0' AND a.is_orphan='0'",
+            'xenforo'=>"SELECT a.attachment_id id,a.content_id parent,d.data_id,d.filename,d.file_size bytes,d.file_key,d.file_hash,d.file_path
+                FROM linked_attachment a JOIN linked_attachment_data d ON d.data_id=a.data_id
+                JOIN transfer_posts p ON p.post_id=a.content_id WHERE a.content_type='post' AND a.unassociated='0'"
+        };
+        $multi=false;
+        if ($this->family==='smf') {
+            // Preserve the flat layout on single-folder installations. A copy
+            // from multiple directories is staged beneath numeric folder IDs.
+            $folders=(int)$this->scan("SELECT count(DISTINCT id_folder) FROM ($query)
+                WHERE length(file_hash)=40 AND file_hash NOT GLOB '*[^0-9A-Fa-f]*'
+                AND id_folder<>'' AND id_folder NOT GLOB '*[^0-9]*'")->fetchColumn();
+            $multi=$folders>1;
+            if ($multi) $this->skipped['SMF upload folders to arrange by ID']=$folders;
+        }
+        $table=$this->family==='xenforo'?'src_attachment':'src_attachments';
+        $excluded=(int)$this->scan("SELECT count(*) FROM $table")->fetchColumn();
+        foreach ($this->scan($query) as $r) {
+            $excluded--;
+            if (!self::quantity($r['id']) || !self::quantity($r['parent']) ||
+                (int)$r['bytes']<1 || (string)(int)$r['bytes']!==$r['bytes']) {
+                $this->skipFile('invalid attachment IDs or sizes');
+                continue;
+            }
+            $path=$r['path']??'';
+            $extra=[];
+            if ($this->family==='smf') {
+                if (!preg_match('/^[a-f0-9]{40}$/iD',$r['file_hash']??'')) {
+                    $this->skipFile('legacy filenames');
+                    continue;
+                }
+                $folder=$r['id_folder'];
+                if (($multi || $folder!==null) && self::quantity($folder)===null) {
+                    $this->skipFile('invalid SMF attachment folders');
+                    continue;
+                }
+                $path=($multi?$folder.'/':'').$r['id'].'_'.$r['file_hash'];
+                $extra=['sourceFolder'=>$folder];
+            } elseif ($this->family==='xenforo') {
+                // Native originals live under internal_data/attachments.
+                // Never use an add-on's file_path or a thumbnail as the original.
+                if (($r['file_path']??'')!=='') {
+                    $this->skipFile('custom XenForo attachment storage');
+                    continue;
+                }
+                $dataId=self::quantity($r['data_id']);
+                $hasKey=in_array('file_key',$this->found['attachment_data']??[],true);
+                $key=$hasKey?$r['file_key']:$r['file_hash'];
+                if (!$dataId || !preg_match($hasKey?'/^[a-zA-Z0-9_-]{1,128}$/D':'/^[a-f0-9]{32}$/iD',$key??'')) {
+                    $this->skipFile('invalid XenForo attachment keys');
+                    continue;
+                }
+                $path=intdiv($dataId,1000).'/'.$dataId.'-'.$key.'.data';
+                $extra=['sourceDataId'=>$dataId];
+            } elseif ($this->family==='mybb') $extra=['sourceFolder'=>null];
+            // These adapters use generated physical names. The display name
+            // is never a fallback path, even when the backup omits a column.
+            if (!self::validPath($path)) {
+                $this->skipFile('invalid paths');
+                continue;
+            }
+            yield ['id'=>$r['id'],'kind'=>'post','parent'=>$r['parent'],'root'=>'uploads','path'=>$path,
+                'name'=>$r['filename']?:basename($path),'bytes'=>(int)$r['bytes']]+$extra;
+        }
+        $this->skipped['unlinked or excluded attachments']=$excluded;
+    }
+    private function skipFile(string $reason): void {
+        $this->skipped[$reason]=1+($this->skipped[$reason]??0);
+    }
+    private static function validPath(string $path): bool {
+        if (strlen($path)>4096) return false;
+        foreach (explode('/',$path) as $part) {
+            if (!preg_match('/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,254}$/D',$part) || str_ends_with($part,'.') ||
+                preg_match('/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iD',$part)) return false;
+        }
+        return true;
     }
     private function smfAndMybb(string $kind): Generator {
         $smf=$this->family==='smf';
@@ -308,28 +410,13 @@ final class OtherForums {
                     "SELECT DISTINCT w.id_member member,w.id_board forum FROM src_log_notify w JOIN src_members u ON w.id_member=u.id_member JOIN src_boards b ON w.id_board=b.id_board WHERE COALESCE(w.id_topic,'0')='0'":
                     'SELECT DISTINCT w.uid member,w.fid forum FROM src_forumsubscriptions w JOIN src_users u ON w.uid=u.uid JOIN src_forums f ON w.fid=f.fid');
                 return;
-            case 'media':
-                $q=$smf?
-                    "SELECT a.id_attach id,a.id_msg parent,a.filename,a.size bytes,a.file_hash,a.id_folder FROM src_attachments a
-                     JOIN transfer_posts p ON p.id_msg=a.id_msg WHERE a.attachment_type='0' AND a.approved='1'":
-                    "SELECT a.aid id,a.pid parent,a.filename,a.filesize bytes,a.attachname FROM src_attachments a
-                     JOIN transfer_posts p ON p.pid=a.pid WHERE a.visible='1'";
-                foreach ($this->scan($q) as $r) {
-                    if ($smf && !preg_match('/^[a-f0-9]{40}$/iD',$r['file_hash']??'')) {
-                        $this->skipped['legacy filenames']=1+($this->skipped['legacy filenames']??0);
-                        continue;
-                    }
-                    $path=$smf?$r['id'].'_'.$r['file_hash']:$r['attachname'];
-                    if (!$path || preg_match('~[\x00-\x1f:\\\\]|(^|/)\.{0,2}(/|$)~',$path)) {
-                        $this->skipped['invalid paths']=1+($this->skipped['invalid paths']??0);
-                        continue;
-                    }
-                    yield ['id'=>$r['id'],'kind'=>'post','parent'=>$r['parent'],'root'=>'uploads','path'=>$path,
-                        'name'=>$r['filename']?:basename($path),'bytes'=>(int)$r['bytes'],'sourceFolder'=>$r['id_folder']??null];
-                }
         }
     }
     private function records(string $kind): Generator {
+        if ($kind==='media') {
+            yield from $this->media();
+            return;
+        }
         if ($this->family==='smf' || $this->family==='mybb') {
             yield from $this->smfAndMybb($kind);
             return;
@@ -385,8 +472,8 @@ final class OtherForums {
                 }
                 return;
             case 'posts':
-                $q=$bb?'SELECT p.*,u.user_id uid FROM src_posts p LEFT JOIN src_users u ON u.user_id=p.poster_id':
-                    'SELECT p.*,u.user_id uid FROM src_post p LEFT JOIN src_user u ON u.user_id=p.user_id';
+                $q=$bb?'SELECT p.*,u.user_id uid FROM transfer_posts p LEFT JOIN src_users u ON u.user_id=p.poster_id':
+                    'SELECT p.*,u.user_id uid FROM transfer_posts p LEFT JOIN src_user u ON u.user_id=p.user_id';
                 foreach ($this->scan($q) as $r) {
                     $author=(int)$r['uid'];
                     yield ['id'=>$r['post_id'],'item_id'=>$bb?$r['topic_id']:$r['thread_id'],'date'=>(int)($bb?$r['post_time']:$r['post_date']),
@@ -402,12 +489,6 @@ final class OtherForums {
                     "SELECT w.user_id member,w.thread_id topic FROM src_thread_watch w JOIN src_user u ON u.user_id=w.user_id JOIN src_thread t ON w.thread_id=t.thread_id WHERE COALESCE(t.discussion_type,'')!='redirect'";
                 foreach ($this->scan($q) as $r) yield $r;
                 return;
-            case 'media':
-                if (!$bb) return;
-                foreach ($this->scan("SELECT a.* FROM src_attachments a JOIN src_posts p ON p.post_id=a.post_msg_id WHERE a.in_message='0' AND a.is_orphan='0'") as $a) {
-                    yield ['id'=>$a['attach_id'],'kind'=>'post','parent'=>$a['post_msg_id'],'root'=>'uploads',
-                        'path'=>$a['physical_filename'],'name'=>$a['real_filename'],'bytes'=>(int)$a['filesize']];
-                }
         }
     }
     public function convert(string $input,string $dest): array {
@@ -431,11 +512,6 @@ final class OtherForums {
                         AND COALESCE(additional_groups,'') IN ('','0')")->fetchColumn();
                 if ($count) $this->skipped['ungrouped members outside attachment limits']=$count;
             }
-        }
-        if (in_array($this->family,['smf','mybb'],true)) {
-            $all=(int)$this->scan('SELECT count(*) FROM src_attachments')->fetchColumn();
-            $this->skipped['unlinked or excluded attachments']=$all-$m['files']['media']['rows']
-                -($this->skipped['legacy filenames']??0)-($this->skipped['invalid paths']??0);
         }
         $m['skipped']=$this->skipped;
         $json=json_encode($m,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR);

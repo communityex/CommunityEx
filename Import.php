@@ -36,6 +36,55 @@ function plain(string $s): string {
     $s=preg_replace_callback('~<a\b[^>]*?\bhref=["\'](https?://[^"\']+)["\'][^>]*>(.*?)</a>~is',static fn($m)=>$m[2].' ('.$m[1].')',$s);
     return trim(html_entity_decode(strip_tags($s),ENT_QUOTES|ENT_HTML5,'UTF-8'));
 }
+
+// A source editor can pretty-print a single paragraph over many lines. Strip
+// indentation at markup boundaries only. Plain text and code keep their layout.
+function importedPostText(string $html): string {
+    if (!preg_match('~<p(?:\s|>)~i',$html) || preg_match('~<(?:pre|code|textarea)\b|```|‵‵‵~i',$html)) return plain($html);
+    $s=preg_replace('~</p\s*>\s*<p(?:\s[^>]*)?>~i',"</p>\n<p>",$html);
+    $s=preg_replace('~(<(?:p|br)\b[^>]*>)[ \t]*\R[ \t]*~i','$1',$s);
+    $s=preg_replace('~\R[ \t]*(?=</p\s*>)~i','',$s);
+    $s=preg_replace('~(?:<p\b[^>]*>(?:\s|&nbsp;|<br\s*/?>)*</p>\s*)+~i','',$s);
+    return plain($s);
+}
+
+// Reconcile only the visible posts on this page. Original HTML never reaches
+// the browser. Edits, removed text and posts without an exact match win.
+function importedLayouts(array $posts,array $boards): array {
+    $candidate=[];
+    foreach ($posts as $p) {
+        if (preg_match('~(?:\r?\n){3,}\t|\n\n\t|(?:^|\n)View the full article\s*$~',$p['body'])) $candidate[$p['id']]=$p['body'];
+    }
+    if (!$candidate) return [];
+    $slots=implode(',',array_fill(0,count($candidate),'?'));
+    $out=[];$targets=[];
+    foreach (rows("SELECT local_id,original FROM legacy WHERE kind='posts' AND local_id IN ($slots)",array_keys($candidate)) as $r) {
+        $id=(int)$r['local_id'];
+        $old=json_decode($r['original'],true);
+        $html=$old['content']??$old['body']??null;
+        if (!is_string($html) || !str_contains($html,'<') || strlen($html)>1000000) continue;
+        $text=importedPostText($html);
+        if ($candidate[$id]!==$text && $candidate[$id]!==plain($html)) continue;
+        $out[$id]=['text'=>$text];
+        // Resolve a trailing internal topic reference by its source ID. Never
+        // take a redirect URL from stored markup or expose a restricted title.
+        if (preg_match('~<a\s+href=["\']<___base_url___>/topic/([1-9][0-9]{0,17})(?:-[^/"\'<>?#]*)?/?["\'][^>]*>([^<>]{1,150})</a>\s*</p>\s*$~iD',$html,$m)) {
+            $label=plain($m[2]);
+            if ($label!=='' && str_ends_with($text,"\n".$label)) $targets[$m[1]][$id]=$label;
+        }
+    }
+    if ($targets) {
+        $slots=implode(',',array_fill(0,count($targets),'?'));
+        foreach (rows("SELECT l.source_id,t.id,t.board FROM legacy l JOIN topics t ON t.id=l.local_id
+            WHERE l.kind='topics' AND l.source_id IN ($slots) AND t.hidden=0",array_map('strval',array_keys($targets))) as $t) {
+            if (!isset($boards[$t['board']])) continue;
+            foreach ($targets[$t['source_id']] as $id=>$label) {
+                $out[$id]=['text'=>rtrim(substr($out[$id]['text'],0,-strlen($label))),'label'=>$label,'target'=>(int)$t['id']];
+            }
+        }
+    }
+    return $out;
+}
 function rejectSecrets(array $r): void {
     foreach ($r as $k=>$v) {
         ensure(!preg_match('/^(password|pass_?hash|members_pass_(hash|salt)|api_?key|access_?token|secret|salt|passwordHash)$/iD',(string)$k),'Remove secrets from the export before importing.');
@@ -136,7 +185,7 @@ final class Migrator {
                 ]);
                 break;
             case 'posts':
-                $body=plain($r['content']??$r['body']??throw new Problem('Missing post body.'));
+                $body=importedPostText($r['content']??$r['body']??throw new Problem('Missing post body.'));
                 $local=add('posts',$this->person($r['author']??null)+[
                     'topic'=>$this->mapped('topics',$r['item_id']??$r['topic']??$r['topic_id']??null),'body'=>$body,
                     'created'=>stamp($r['date']),'hidden'=>(int)!empty($r['hidden']),'edited'=>isset($r['edited'])?stamp($r['edited']):null
@@ -184,6 +233,10 @@ final class Migrator {
                 break;
             case 'media':
                 $key=$r['kind'];
+                ensure(in_array($r['root']??null,$key==='download'?['uploads','downloads','screenshots']:['uploads'],true),
+                    'Invalid imported media library.');
+                ensure(is_string($r['path']??null) && $r['path']!=='' &&
+                    !preg_match('~[\x00-\x1f:\\\\]|(^|/)\.{0,2}(/|$)~',$r['path']),'Invalid relative file path.');
                 $entity=match($key){'post'=>'posts','message'=>'messages','avatar'=>'members','download'=>'downloads',default=>throw new Problem('Unsupported association.')};
                 $size=max(0,(int)$r['bytes']);
                 $filename=trim(preg_replace('/[\x00-\x1f\x7f]/','',basename(str_replace('\\','/',$r['name']))))?:'download';

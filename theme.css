@@ -103,6 +103,8 @@ footer{height:88px}footer b{color:var(--ink)}
 .line{padding:18px 22px;gap:16px}.time{min-width:95px;text-align:right}.tiny{gap:6px}
 .mod,.post,.pager{margin-block:16px}.mod>div,.postbar{margin-top:14px}
 .body{white-space:pre-wrap;margin:21px 0;line-height:1.72;font-size:16px}
+.body .post-prose{margin:0;line-height:1.6}
+.body .post-prose+.post-prose{margin-top:1em}
 .body pre,blockquote{background:var(--shade);border:1px solid var(--line);padding:12px;overflow:auto;border-radius:8px;margin:5px 0}
 blockquote{border-left:3px solid var(--accent)}
 .postbar{border-top:1px solid var(--line);padding-top:14px;font-size:14px;color:var(--dim);gap:16px}
@@ -303,7 +305,7 @@ form.stack{gap:15px}form.stack>button{align-self:start}
 
 
 .trap{position:absolute!important;left:-9999px;width:1px;height:1px;overflow:hidden}
-.library{margin-bottom:20px}.library .theme-item{border-top:1px solid var(--line);padding:12px 0;flex-wrap:wrap;gap:9px}.theme-item .grow{min-width:130px}.library summary{color:var(--accent)}.library details form{padding:14px 0}.theme-picker{flex-wrap:wrap;max-width:100%}.theme-picker label{display:flex;align-items:center;gap:8px;min-width:0;max-width:100%}.theme-picker select{max-width:235px;min-width:0}.theme-picker select,.theme-picker button{font-size:13px;min-height:35px;padding:6px 12px}#customize{scroll-margin-top:24px}.notice.row{flex-wrap:wrap}
+.library{margin-bottom:20px}.library .theme-item{border-top:1px solid var(--line);padding:12px 0;flex-wrap:wrap;gap:9px}.theme-item .grow{min-width:130px}.library summary{color:var(--accent)}.library details form{padding:14px 0}.theme-picker{flex-wrap:wrap;max-width:100%}.theme-picker label{display:flex;align-items:center;gap:8px;min-width:0;max-width:100%;white-space:nowrap}.theme-picker label select{width:auto;flex:1 1 auto}.theme-picker select{max-width:235px;min-width:0}.theme-picker select,.theme-picker button{font-size:13px;min-height:35px;padding:6px 12px}#customize{scroll-margin-top:24px}.notice.row{flex-wrap:wrap}
 
 
 /* The unbranded dark layout uses a full-width illustrated header. */
@@ -363,7 +365,7 @@ body .menu .panel{max-height:75dvh;overflow-y:auto}
 
 
 
-/* Keep the standard wordmark together. Menus can wrap independently of the account controls. */
+/* Keep the standard wordmark together before navigation is measured. */
 header .mast .brand:has(>span){flex:none;max-width:none;white-space:nowrap;overflow-wrap:normal}
 header .mast .tabs>a,header .mast .tabs summary{overflow-wrap:normal}
 header .mast .search input{min-width:0}
@@ -434,3 +436,77 @@ html:not([lang=en]) .tools{flex-wrap:wrap}
 .upload-meter button{font-size:.83rem;padding:.42rem .68rem}
 .upload-error .upload-state{color:var(--ink);font-weight:600;border-inline-start:3px solid #d87538;padding-inline-start:.5rem}
 @media(max-width:460px){.upload-meter button,.upload-meter progress{grid-column:1/-1}.upload-meter button{justify-self:start}}
+
+/* One row when everything fits. Without JS the original links remain visible. */
+header .mast[data-nav]{position:relative}
+header .mast[data-nav] .nav-toggle[hidden],header .mast[data-nav]:not([data-nav=compact]) .nav-toggle{display:none}
+header .mast[data-nav=rail]{height:auto;flex-wrap:wrap;padding-block:11px 6px;row-gap:8px;column-gap:18px}
+header .mast[data-nav=rail] .userbar{margin-left:auto}
+header .mast[data-nav=rail] #site-navigation{
+    flex:1 0 100%;width:100%;max-width:100%;order:5;height:auto;overflow:visible;
+    flex-wrap:nowrap;justify-content:flex-start;gap:4px;white-space:nowrap;
+    padding-top:6px;border-top:1px solid color-mix(in srgb,currentColor 16%,transparent)
+}
+header .mast[data-nav=rail] #site-navigation>*{flex:none}
+header .mast[data-nav=rail] #site-navigation>a,
+header .mast[data-nav=rail] #site-navigation .drop summary{padding:10px clamp(7px,1vw,14px);min-height:42px}
+header .mast[data-nav=rail] #site-navigation>a>svg{display:none}
+header .mast[data-nav] .nav-toggle{
+    display:inline-flex;align-items:center;justify-content:center;gap:9px;flex:none;min-height:44px;
+    font:inherit;font-size:14px;font-weight:650;line-height:1.2;color:inherit;background:transparent;
+    border:1px solid color-mix(in srgb,currentColor 24%,transparent);border-radius:10px;padding:0 13px
+}
+header .mast[data-nav] .nav-toggle:before{
+    content:"";width:16px;height:2px;border-radius:1px;background:currentColor;
+    box-shadow:0 -5px currentColor,0 5px currentColor
+}
+header .mast[data-nav] .nav-toggle:is(:hover,[aria-expanded=true]){background:color-mix(in srgb,currentColor 10%,transparent)}
+header .mast[data-nav] .nav-toggle[aria-expanded=true]:before{box-shadow:none}
+header .mast[data-nav=bar]{flex-wrap:nowrap}
+header .mast[data-nav=bar] :is(.brand,.userbar,.search){flex-shrink:0}
+header .mast[data-nav=bar] #site-navigation{
+    flex:0 1 auto;flex-wrap:nowrap;width:max-content;white-space:nowrap;overflow:visible;min-width:0
+}
+header .mast[data-nav=bar] #site-navigation>*{flex:none}
+#site-navigation .drop[data-align=left]>.card{left:0;right:auto}
+#site-navigation .drop[data-align=right]>.card{right:0;left:auto}
+#site-navigation .drop>.card a{white-space:normal;overflow-wrap:anywhere}
+header .mast[data-nav=compact]{flex-wrap:wrap;gap:9px 16px;padding-block:10px;min-height:64px;height:auto}
+header .mast[data-nav=compact] .userbar{margin-left:auto;max-width:100%;gap:12px}
+header .mast[data-nav=compact] .search{flex:1 1 150px;max-width:340px}
+header .mast[data-nav=compact] #site-navigation{
+    display:none;position:absolute;z-index:20;top:calc(100% + 3px);left:0;right:auto;
+    width:min(100%,390px);height:auto;max-height:67vh;max-height:min(67dvh,640px);overflow-y:auto;
+    padding:8px;background:var(--paper);color:var(--ink);border:1px solid var(--line);
+    border-radius:14px;box-shadow:0 14px 36px #080f2440;text-align:start
+}
+header .mast[data-nav=compact] .nav-toggle[aria-expanded=true]+#site-navigation{display:block}
+header .mast[data-nav=compact] #site-navigation :is(a,summary){
+    color:var(--ink);padding:11px 14px;height:auto;min-height:44px;font-size:15px;
+    line-height:1.45;font-weight:600;border-radius:8px;white-space:normal;overflow-wrap:anywhere
+}
+header .mast[data-nav=compact] #site-navigation :is(a,summary):is(:hover,:focus-visible,[aria-current]),
+header .mast[data-nav=compact] #site-navigation .drop[open]>summary{background:var(--soft);color:var(--accent)}
+header .mast[data-nav=compact] #site-navigation [aria-current]:after{display:none}
+header .mast[data-nav=compact] #site-navigation summary{justify-content:space-between}
+header .mast[data-nav=compact] #site-navigation summary svg{display:block}
+header .mast[data-nav=compact] #site-navigation .drop[open] summary svg{transform:rotate(180deg)}
+header .mast[data-nav=compact] #site-navigation .drop>.card{
+    position:static;width:auto;max-height:none;overflow:visible;padding:2px 0 2px 9px;
+    margin:3px 0 5px 16px;border:0;border-left:2px solid var(--line);border-radius:0;box-shadow:none
+}
+header .mast[data-nav=compact] #site-navigation .drop>.card a{font-size:14px;font-weight:500}
+@media(max-width:900px){
+    header .mast[data-nav=compact] .search{flex:1 1 100%;order:3;max-width:none;width:100%;margin:0}
+}
+@media(max-width:620px){
+    header .mast[data-nav=compact]{gap:7px 10px}
+    header .mast[data-nav=compact] .nav-toggle{font-size:13px;padding-inline:10px}
+    header .mast[data-nav=compact] .userbar{gap:9px}
+    header .mast[data-nav=compact] #site-navigation{width:100%}
+}
+@media(max-width:460px){
+    header .mast[data-nav=compact] .nav-toggle{margin-left:auto}
+    header .mast[data-nav=compact] .userbar:has(.menu,.join){width:100%;justify-content:flex-end}
+    header .mast[data-nav=compact] .userbar .language-jump{margin-right:auto}
+}

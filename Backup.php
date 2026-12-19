@@ -50,8 +50,8 @@ final class Backup {
         }
         return $this->report;
     }
-    private function review(string $label): void {
-        $this->report['review'][$label]=($this->report['review'][$label]??0)+1;
+    private function review(string $label,int $count=1): void {
+        if ($count>0) $this->report['review'][$label]=($this->report['review'][$label]??0)+$count;
     }
     private function setup(): void {
         $lang=(int)(getenv('CX_LANGUAGE_ID')?:$this->s->all('SELECT lang_id FROM core_sys_lang_words GROUP BY lang_id ORDER BY count(*) DESC LIMIT 1')->fetchColumn());
@@ -209,10 +209,11 @@ final class Backup {
             $tid=(int)$p['archive_topic_id'];
             $anonymous=!empty($p['archive_is_anon']) || !empty($p['archive_post_is_anon']) || !empty($p['is_anon']) ||
                 $this->anonymousPost($tid,$pid,(int)$p['archive_author_id']);
+            if ($p['archive_queued']===null) $this->review('archived posts without a visibility flag');
             yield ['id'=>$pid,'item_id'=>$tid,
                 'date'=>(int)$p['archive_content_date'],'content'=>$p['archive_content']??'',
                 'author'=>$anonymous?['id'=>0,'name'=>'Anonymous']:['id'=>(int)$p['member_id'],'name'=>$p['archive_author_name']],
-                'hidden'=>!empty($p['archive_queued']),'archived'=>true];
+                'hidden'=>$p['archive_queued']!=='0','archived'=>true];
         }
     }
     private function reactions(): Generator {
@@ -273,35 +274,108 @@ final class Backup {
                 'version'=>$r['file_version'],'topic'=>(int)$r['tid'],'hits'=>(int)$r['file_downloads'],'hidden'=>$r['file_open']!=='1',
                 'paid'=>!empty($r['file_cost']) || (float)$r['file_purchasable']>0];
     }
+    // Keep exact storage keys, including case, spaces and literal '#' characters.
+    // Never fetch a URL or guess a parent from the original filename.
+    private function mediaLocation(?string $path): ?string {
+        if ($path===null || trim($path)==='' || preg_match('~[\x00-\x1f\x7f:]~',$path)) return null;
+        $path=str_replace('\\','/',$path);
+        if (preg_match('~(^|/)(?:\.|[ /]|$)|[. ](?:/|$)~',$path)) return null;
+        return $path;
+    }
+    private function mediaSize(?string $size): bool {
+        return $size===null || (ctype_digit($size) && (string)(int)$size===$size);
+    }
     private function media(): Generator {
         $seq=0;
-        $sql="SELECT a.*,m.location_key,m.id1,m.id2,p.topic_id,d.msg_topic_id,f.file_id FROM core_attachments_map m
-            JOIN core_attachments a ON a.attach_id=m.attachment_id
-            LEFT JOIN forums_posts p ON p.pid=m.id2
-            LEFT JOIN core_message_posts d ON d.msg_id=m.id2
-            LEFT JOIN downloads_files f ON f.file_id=m.id1";
+        $this->report['media']=['posts'=>0,'archived posts'=>0,'messages'=>0,'download descriptions'=>0,
+            'avatars'=>0,'download packages'=>0,'screenshots'=>0];
+        $this->review('attachments without a source mapping',(int)$this->s->all(
+            'SELECT COUNT(*) FROM core_attachments a WHERE NOT EXISTS
+             (SELECT 1 FROM core_attachments_map m WHERE m.attachment_id=a.attach_id)')->fetchColumn());
+        // Group only identical mappings. One original may legitimately be attached
+        // to more than one post. Each local copy must inherit its own parent's ACL.
+        $sql=<<<'SQL'
+            WITH links AS (
+                SELECT attachment_id, location_key, id1, id2, id3, MIN(rowid) seq, COUNT(*) n
+                FROM core_attachments_map GROUP BY attachment_id, location_key, id1, id2, id3
+            )
+            SELECT a.attach_id,a.attach_file,a.attach_location,a.attach_filesize,a.attach_moderation_status,
+                   m.location_key,m.id1,m.id2,m.id3,m.n,p.pid,d.msg_id,t.mt_id,t.mt_is_deleted,f.file_id,
+                   CASE WHEN m.location_key='forums_Forums' AND p.pid IS NULL THEN EXISTS(
+                       SELECT 1 FROM forums_archive_posts ap WHERE ap.archive_topic_id=m.id1
+                       AND CASE WHEN CAST(ap.archive_original_pid AS INTEGER)>0
+                                THEN ap.archive_original_pid ELSE ap.archive_id END=m.id2
+                   ) ELSE 0 END archived,
+                   CASE WHEN m.location_key='forums_Forums' THEN EXISTS(
+                       SELECT 1 FROM forums_archive_posts ap WHERE ap.archive_topic_id=m.id1
+                       AND ap.archive_id=m.id2 AND CAST(ap.archive_original_pid AS INTEGER)>0
+                       AND ap.archive_original_pid<>m.id2
+                   ) ELSE 0 END conflicting_archive_id
+            FROM links m
+            LEFT JOIN core_attachments a ON a.attach_id=m.attachment_id
+            LEFT JOIN forums_posts p ON p.pid=m.id2 AND p.topic_id=m.id1
+            LEFT JOIN core_message_posts d ON d.msg_id=m.id2 AND d.msg_topic_id=m.id1
+            LEFT JOIN core_message_topics t ON t.mt_id=d.msg_topic_id
+            LEFT JOIN downloads_files f ON f.file_id=m.id1
+            ORDER BY m.seq
+            SQL;
+        $moderated=$this->s->has('core_attachments','attach_moderation_status');
+        $hasDeleted=$this->s->has('core_message_topics','mt_is_deleted');
+        $hasSecondId=$this->s->has('core_attachments_map','id2');
         foreach ($this->s->all($sql) as $r) {
+            $this->review('duplicate attachment associations',(int)$r['n']-1);
+            if (!$r['attach_id']) {$this->review('missing attachment records');continue;}
+            if ($moderated && !in_array($r['attach_moderation_status'],['skipped','approved'],true)) {
+                $this->review('withheld or unknown attachment moderation');continue;
+            }
+            $empty=in_array($r['id3'],[null,'','0'],true);
+            // Comments, reviews and prior versions have their own visibility.
+            // Attaching their files directly to the download would bypass it.
             $link=match($r['location_key']) {
-                'forums_Forums'=>($r['id2'] && $r['topic_id']===$r['id1'])?['post',$r['id2']]:null,
-                'core_Messaging'=>($r['id2'] && $r['msg_topic_id']===$r['id1'])?['message',$r['id2']]:null,
-                'downloads_Downloads'=>$r['file_id']?['download',$r['file_id']]:null,
+                'forums_Forums'=>$empty && !$r['conflicting_archive_id'] && ($r['pid'] || $r['archived'])?
+                    ['post',$r['id2'],$r['archived']?'archived posts':'posts']:null,
+                'core_Messaging'=>$empty && $r['msg_id'] && $r['mt_id'] && (!$hasDeleted || $r['mt_is_deleted']==='0')
+                    ?['message',$r['msg_id'],'messages']:null,
+                'downloads_Downloads'=>$r['file_id'] && $hasSecondId && in_array($r['id2'],[null,'','0'],true)
+                    && ($empty || $r['id3']==='desc')?['download',$r['file_id'],'download descriptions']:null,
                 default=>null
             };
-            if (!$link || !$r['attach_location'] || !in_array($r['attach_moderation_status'],['skipped','approved',null],true)) {
-                $this->review('unmapped or withheld attachment associations');continue;
+            if (!$link) {
+                $this->review(match($r['location_key']) {
+                    'forums_Forums'=>'unmatched post attachments',
+                    'core_Messaging'=>'unmatched or deleted message attachments',
+                    'downloads_Downloads'=>'download attachments requiring separate visibility review',
+                    default=>'unsupported attachment locations'
+                });
+                continue;
             }
-            yield ['id'=>++$seq,'kind'=>$link[0],'parent'=>$link[1],'root'=>'uploads','path'=>$r['attach_location'],
-                'name'=>$r['attach_file']?:basename($r['attach_location']),'bytes'=>(int)$r['attach_filesize'],'source'=>$r['attach_id']];
+            $path=$this->mediaLocation($r['attach_location']);
+            if (!$path || !$this->mediaSize($r['attach_filesize'])) {$this->review('invalid attachment locations or sizes');continue;}
+            $this->report['media'][$link[2]]++;
+            yield ['id'=>++$seq,'kind'=>$link[0],'parent'=>$link[1],'root'=>'uploads','path'=>$path,
+                'name'=>$r['attach_file']?:basename($path),'bytes'=>(int)$r['attach_filesize'],'source'=>$r['attach_id']];
         }
-        foreach ($this->s->all("SELECT member_id,pp_main_photo FROM core_members WHERE pp_photo_type='custom' AND pp_main_photo IS NOT NULL AND pp_main_photo!=''") as $r) {
-            yield ['id'=>++$seq,'kind'=>'avatar','parent'=>$r['member_id'],'root'=>'uploads','path'=>$r['pp_main_photo'],'name'=>basename($r['pp_main_photo']),'bytes'=>0];
+        foreach ($this->s->all("SELECT member_id,pp_main_photo,pp_thumb_photo FROM core_members WHERE pp_photo_type='custom' ORDER BY rowid") as $r) {
+            $thumb=$r['pp_main_photo']===null || $r['pp_main_photo']==='';
+            $path=$this->mediaLocation($thumb?$r['pp_thumb_photo']:$r['pp_main_photo']);
+            if (!$path) {$this->review('custom avatars without a usable storage path');continue;}
+            if ($thumb) $this->review('custom avatars using only a thumbnail');
+            $this->report['media']['avatars']++;
+            yield ['id'=>++$seq,'kind'=>'avatar','parent'=>$r['member_id'],'root'=>'uploads','path'=>$path,'name'=>basename($path),'bytes'=>0];
         }
-        $sql="SELECT r.* FROM downloads_files_records r JOIN downloads_files f ON f.file_id=r.record_file_id WHERE COALESCE(r.record_backup,'0')='0' AND COALESCE(r.record_hidden,'0')='0'";
+        $sql="SELECT r.*,f.file_id FROM downloads_files_records r LEFT JOIN downloads_files f ON f.file_id=r.record_file_id ORDER BY r.rowid";
         foreach ($this->s->all($sql) as $r) {
+            if (!$r['file_id']) {$this->review('unmatched download records');continue;}
+            if ($r['record_backup']!=='0' || $r['record_hidden']!=='0') {
+                $this->review('hidden, historical or uncertain download records');continue;
+            }
             $root=match($r['record_type']) {'upload'=>'downloads','ssupload'=>'screenshots',default=>null};
-            if (!$root || !$r['record_location']) {$this->review('external download records');continue;}
-            yield ['id'=>++$seq,'kind'=>'download','parent'=>$r['record_file_id'],'root'=>$root,'path'=>$r['record_location'],
-                'name'=>$r['record_realname']?:basename($r['record_location']),'bytes'=>(int)$r['record_size'],'source'=>$r['record_id']];
+            if (!$root) {$this->review('external or unsupported download records');continue;}
+            $path=$this->mediaLocation($r['record_location']);
+            if (!$path || !$this->mediaSize($r['record_size'])) {$this->review('invalid download locations or sizes');continue;}
+            $this->report['media'][$root==='downloads'?'download packages':'screenshots']++;
+            yield ['id'=>++$seq,'kind'=>'download','parent'=>$r['record_file_id'],'root'=>$root,'path'=>$path,
+                'name'=>$r['record_realname']?:basename($path),'bytes'=>(int)$r['record_size'],'source'=>$r['record_id']];
         }
     }
     private function sitePages(): Generator {

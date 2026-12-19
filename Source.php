@@ -122,7 +122,11 @@ final class Source {
             $this->stage->exec("CREATE UNIQUE INDEX pk_$name ON $name($key)");
         foreach (['forums_posts'=>'topic_id','core_tags'=>'tag_meta_id','core_validating'=>'member_id','core_permission_index'=>'perm_type_id','core_attachments_map'=>'attachment_id','core_message_topic_user_map'=>'map_topic_id','core_message_posts'=>'msg_topic_id','downloads_files_records'=>'record_file_id'] as $name=>$key)
             $this->stage->exec("CREATE INDEX idx_$name ON $name($key)");
-        $this->stage->exec('CREATE INDEX idx_archive_topic ON forums_archive_posts(archive_topic_id)');
+        // The archive's internal ID is not necessarily the original forum post ID.
+        // Match the same key emitted by Backup::posts without scanning a whole thread for each file.
+        $this->stage->exec('CREATE INDEX idx_archive_topic ON forums_archive_posts(archive_topic_id,
+            CASE WHEN CAST(archive_original_pid AS INTEGER)>0 THEN archive_original_pid ELSE archive_id END)');
+        $this->stage->exec('CREATE INDEX idx_archive_internal ON forums_archive_posts(archive_topic_id,archive_id)');
         $this->stage->commit();
         $this->writers=[];
     }

@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/MemberPackages.php';
+require_once __DIR__.'/ExternalPackages.php';
 
 // Callers supply IDs from an already-authorized page. The download and preview
 // endpoints still recheck the requesting viewer's access to each file.
@@ -77,6 +78,7 @@ function catalogPage(int $id): void {
         if ($d['hidden'] || $d['paid']) echo '<p class="notice">'.cxHtml('Restricted listing. Review access before publishing.').'</p>';
         if ($d['version']) echo '<p class="badge">'.cxHtml('Version').' '.esc($d['version']).'</p>';
         attachments('download',$id);
+        ExternalPackages::render($d);
         echo '<div class="body">'.bodyHtml($d['description']).'</div>';
         if ($d['topic']) {
             $topic=one('SELECT board,hidden FROM topics WHERE id=?',[$d['topic']]);

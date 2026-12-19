@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 // Translation order follows UiLanguage::NAMES, excluding the English source key.
 return [
+    'Menu'=>['Menü','Menú','Menu','Menu','Menu','Menu','Menu','Menü','メニュー','Menu'],
     'Cancel upload'=>['Upload abbrechen','Cancelar subida','Annuler l’envoi','Annulla caricamento','Upload annuleren','Cancelar carregamento','Anuluj przesyłanie','Yüklemeyi iptal et','アップロードを中止','Cancelar envio'],
     'Retry upload'=>['Erneut hochladen','Volver a subir','Réessayer l’envoi','Riprova a caricare','Opnieuw uploaden','Tentar carregar de novo','Prześlij ponownie','Yeniden yükle','再アップロード','Tentar enviar novamente'],
     'Uploading'=>['Wird hochgeladen','Subiendo','Envoi en cours','Caricamento in corso','Bezig met uploaden','A carregar','Przesyłanie','Yükleniyor','アップロード中','Enviando arquivos'],

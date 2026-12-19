@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/ExternalPackages.php';
 
 function downloadPeriodLabels(): array {
     $choices=['all'=>cxText('All time'),'today'=>cxText('Today')];
@@ -24,9 +25,13 @@ function recordDownload(int $listing,int $file,int $day): void {
                 WHERE f.id=? AND f.download=downloads.id
                 AND ((m.file IS NULL AND f.digest IS NOT NULL) OR m.root='downloads'))",[$listing,$file]);
         if (!$changed->rowCount()) return;
-        query('INSERT INTO download_daily(download,day,hits) VALUES(?,?,1)
-            ON CONFLICT(download,day) DO UPDATE SET hits=hits+1',[$listing,$day]);
+        recordDownloadDay($listing,$day);
     });
+}
+
+function recordDownloadDay(int $listing,int $day): void {
+    query('INSERT INTO download_daily(download,day,hits) VALUES(?,?,1)
+        ON CONFLICT(download,day) DO UPDATE SET hits=hits+1',[$listing,$day]);
 }
 
 function topDownloadItems(array $collections,string $period,int $today): array {
@@ -49,14 +54,15 @@ function topDownloadItems(array $collections,string $period,int $today): array {
     // file and its audience without making the homepage probe a media share.
     $states=allowDifferentSizes()?"'present','verified','image variant','size mismatch'":"'present','verified','image variant'";
     $available="m.state IN ($states) AND (m.state<>'verified' OR length(m.sha256)=64)";
+    $external=ExternalPackages::countSql();
     $items=rows("SELECT d.id,d.title,d.version,$hits AS hits,
         (SELECT f.id FROM files f JOIN media m ON m.file=f.id WHERE f.download=d.id AND m.root='screenshots'
             AND $available AND f.bytes BETWEEN 1 AND 12582912 ORDER BY f.id LIMIT 1) preview
         FROM downloads d $join
         WHERE d.hidden=0 AND d.paid=0 AND d.collection IN ($scope)
-        AND EXISTS (SELECT 1 FROM files f LEFT JOIN media m ON m.file=f.id
+        AND ($external>0 OR EXISTS (SELECT 1 FROM files f LEFT JOIN media m ON m.file=f.id
             WHERE f.download=d.id AND f.bytes>0 AND ((m.root='downloads' AND $available)
-                OR (m.file IS NULL AND f.digest IS NOT NULL)))
+                OR (m.file IS NULL AND f.digest IS NOT NULL))))
         ORDER BY $hits DESC,d.id LIMIT 5",$params);
     // Preserve database ranking precision before formatting counts in the panel.
     foreach ($items as $key=>$item) $items[$key]['hits']=(int)$item['hits'];

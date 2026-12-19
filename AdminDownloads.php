@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/GroupAccess.php';
 require_once __DIR__.'/DownloadApprovals.php';
+require_once __DIR__.'/ExternalPackages.php';
 
 const DOWNLOAD_AUDIENCES=['admin'=>'Administrators only','members'=>'Signed-in members','public'=>'Everyone'];
 
@@ -151,6 +152,7 @@ function downloadEditKey(array $row,array $categories,array $rules): string {
     unset($row['hits']); // Normal downloads must not invalidate an open editor.
     if (isset($row['collection'])) {
         $row['_approval']=setting('download_review_'.$row['id']);
+        $row['_external']=ExternalPackages::raw($row['id']);
         $row['_change']=value('SELECT revision FROM download_changes WHERE download=?',[$row['id']]);
     }
     // Include every available destination, since the selected category may
@@ -218,8 +220,10 @@ function manageDownload(string $action,int $id,int $uid): string {
         'Paid downloads must remain restricted.');
     $hidden=(int)($visibility==='hidden');
     $path=field('relative_path',1024,false);
+    $external=ExternalPackages::edited($id);
+    ensure($external==='' || empty($current['paid']),'Paid listings cannot link to external files.');
     if (!$hidden) {
-        ensure($path!=='' || ($id && value("SELECT 1 FROM files f LEFT JOIN media m ON m.file=f.id
+        ensure($external!=='' || $path!=='' || ($id && value("SELECT 1 FROM files f LEFT JOIN media m ON m.file=f.id
             WHERE f.download=? AND (f.digest IS NOT NULL OR m.root='downloads') LIMIT 1",[$id])),
             'Link a package before listing this download.');
         if ($current && !$current['hidden'] && ($rank<downloadCategoryRank($categories,$current['collection'])
@@ -236,8 +240,10 @@ function manageDownload(string $action,int $id,int $uid): string {
             'author'=>$uid,'created'=>$now,'updated'=>$now,'hidden'=>$hidden]);
     }
     ManagedPackage::attach($id,$path);
-    DownloadApprovals::saved($id,$uid,$hidden,$current,$path!=='');
-    audit($uid,"Saved download #$id in category #$collection ($visibility)".($path!==''?' with a verified package':''));
+    $externalChanged=ExternalPackages::save($id,$external);
+    DownloadApprovals::saved($id,$uid,$hidden,$current,$path!=='' || $externalChanged);
+    audit($uid,"Saved download #$id in category #$collection ($visibility)".($path!==''?' with a verified package':'').
+        ($externalChanged?' · changed external package':''));
     $_SESSION['notice']=$hidden===2?'Download is awaiting approval.':'Download saved.';
     return '?p=admin-downloads&id='.$id;
 }
@@ -291,6 +297,7 @@ function downloadAdminEditor(int $id,bool $category,array $categories): void {
     }
     echo '<label>'.cxHtml('Description').'<textarea name="description" maxlength="'.($category?3000:50000).'" rows="7">'.esc($row['description']??'').'</textarea></label>';
     if (!$category) {
+        if (empty($row['paid'])) ExternalPackages::editor($id);
         if (chosenRoot('downloads')) {
             echo input('relative_path',$id?'Link another package':'Link a package','','text',1024,false);
             echo '<small>'.cxHtml('Enter a relative path such as').' <code>releases/notes.zip</code>. '.cxHtml('Leave blank to keep all linked files unchanged.').'</small>';
@@ -309,7 +316,9 @@ function downloadAdminEditor(int $id,bool $category,array $categories): void {
     } else {
         echo '<section class="card pad"><h2>'.cxHtml('Linked files').'</h2>';
         $files=$id?rows('SELECT f.name,f.bytes,m.state FROM files f LEFT JOIN media m ON m.file=f.id WHERE f.download=? ORDER BY f.id',[$id]):[];
-        if (!$files) echo '<p class="muted">'.cxHtml('No files linked. Save a hidden draft or link a package.').'</p>';
+        $external=ExternalPackages::read($id);
+        if ($external) echo '<p>'.cxHtml('External download').' · '.esc($external['host']).'</p>';
+        elseif (!$files) echo '<p class="muted">'.cxHtml('No files linked. Save a hidden draft or link a package.').'</p>';
         foreach ($files as $file) echo '<p>'.esc($file['name']).'<br><small>'.cxHtml('{count} bytes',['count'=>number_format($file['bytes'])]).' · '.esc($file['state']??cxText('Database')).'</small></p>';
         echo '</section><section class="card pad"><h2>'.cxHtml('Package checks').'</h2><p>'.cxHtml('Use ZIP, 7Z, PDF, TXT, PNG, JPEG, GIF, WebP or PSD files in the approved downloads folder.').'</p><p>'.cxHtml('Verify the contents before linking. CommunityEx reads each package to record its size and SHA-256 checksum. Files stay in place.').'</p></section>';
     }
@@ -353,7 +362,8 @@ function downloadAdminPage(int $id): void {
         $sql=" FROM downloads d WHERE instr(lower(d.title || ' ' || coalesce(d.version,'')),lower(?))>0";
         $args=[$q];
         if ($selected) {$sql.=' AND d.collection=?';$args[]=$selected;}
-        $packages="(SELECT count(*) FROM files f LEFT JOIN media m ON m.file=f.id WHERE f.download=d.id AND (f.digest IS NOT NULL OR m.root='downloads'))";
+        $external=ExternalPackages::countSql();
+        $packages="((SELECT count(*) FROM files f LEFT JOIN media m ON m.file=f.id WHERE f.download=d.id AND (f.digest IS NOT NULL OR m.root='downloads'))+$external)";
         $sql.=match($filter) {
             'listed'=>' AND d.hidden=0 AND d.paid=0','pending'=>' AND d.hidden=2 AND d.paid=0','hidden'=>' AND d.hidden=1 AND d.paid=0',
             'paid'=>' AND d.paid=1','unlinked'=>' AND '.$packages.'=0',default=>''
