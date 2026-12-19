@@ -155,7 +155,7 @@ function assuranceTests(string $dir): void {
             $visitor->request('?p=admin',null,403);
             $visitor->request('?p=second');
             $visitor->action('second',['code'=>TwoStep::code($seed,intdiv(time(),30))]);
-            $visitor->request('?p=admin');
+            $visitor->unlockAdmin($password);
             $visitor->request('?p=security-review');
             foreach (['two-step-disable','import-preview','theme-import','gallery-upload','test-email'] as $denied)
                 $visitor->action($denied,[],403);

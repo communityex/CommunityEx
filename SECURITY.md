@@ -1,6 +1,6 @@
 # Security and deployment
 
-CommunityEx 0.3.5 is an early self-hosted release using schema 20. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
+CommunityEx 0.3.6 is an early self-hosted release using schema 20. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
 
 ## Deployment boundaries
 
@@ -38,6 +38,8 @@ Set the variables in the PHP server environment. Each accepts `0` or a positive 
 Search URLs can contain phrases and display names. Review the retention of browser history, access logs, proxy logs and analytics. Limit access to logs and omit query strings where practical.
 
 ## Installation and administration
+
+Administration requires a separate password confirmation after normal sign-in, including any configured second factor. The 20-minute grant is tied to the account and its current sign-in version. Locking administration leaves the forum session open and replaces the session ID and form token. Use Sign out on shared devices. See the [administrator manual](ADMINISTRATOR.md).
 
 Run `php console.php setup` privately or use `php console.php setup-web` on a fresh private directory for browser installation. The browser key expires after 30 minutes. Keep it out of URLs, shared logs and chat. Restrict access to the setup page. Browser setup is unavailable under the restricted profile.
 
@@ -108,7 +110,7 @@ In production, sign-up challenges fail closed unless a provider is ready or an o
 
 Passwords use Argon2id. New passwords require at least 15 characters excluding leading and trailing whitespace and must fit within 512 UTF-8 bytes. They must pass basic repetition and common-password checks. Use the exact passphrase at sign-in, including any spaces. Use unique passphrases or a password manager. Members can enroll an authenticator under account settings. Keep the ten recovery codes private. Back up `CX_DATA/two-step.key` separately from the database and retain support for the same encryption provider after a server move.
 
-Standard imports exclude password hashes, sessions and staff roles. The [optional credential procedure](PASSWORD-IMPORT.md) requires a trusted operator, a matching original backup and an external key. It is available only on unrestricted self-hosted installations. Remove the key and revoke pending credentials before enabling a restricted profile. Review identity, mailbox ownership, bans, validation flags and privileged groups individually. Imported email activation is off by default. Keep it off during a rehearsal with real addresses and in restricted deployments. See [account activation and recovery](MIGRATION.md#activate-imported-accounts) for manual recovery and optional mail worker instructions.
+Standard imports exclude password hashes, sessions and staff roles. The [optional credential procedure](PASSWORD-IMPORT.md) requires a trusted operator, a matching original backup and an external key. It is available only on unrestricted self-hosted installations. Remove the key and revoke pending credentials before enabling a restricted profile. Review identity, mailbox ownership, bans, validation flags and privileged groups individually. Imported email activation is off by default. Keep it off during a rehearsal with real addresses and in restricted deployments. See [account activation and recovery](MIGRATION.md#6-verify-accounts-and-rehearse-release) for manual recovery and optional mail worker instructions.
 
 Run `php console.php groups` to find local group IDs. Use `php console.php new-group NAME`, `php console.php group USER_ID GROUP_ID` and `php console.php revoke USER_ID GROUP_ID` to manage membership. A group does not confer a staff role. Review every ancestor before changing a forum audience. Private conversations require participant access. Historical moderation cases remain [administrator-only](MODERATION.md).
 

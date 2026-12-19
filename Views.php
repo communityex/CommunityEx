@@ -165,7 +165,7 @@ $dm=value('SELECT COUNT(*) FROM participants WHERE user=? AND seen=0',[$me['id']
 <div class="panel card"><strong><?=esc($me['name'])?></strong><a href="?p=member&amp;id=<?=$me['id']?>"><?=cxHtml('Profile')?></a>
 <a href="?p=warnings"><?=cxHtml('My notices')?><?php if ($n=moderationNoticeCount()) echo ' ('.$n.')';?></a>
 <a href="?p=saved"><?=cxHtml('Saved topics')?></a><a href="?p=following"><?=cxHtml('Following')?></a><a href="?p=settings"><?=cxHtml('Account settings')?></a>
-<?php if($staff):?><a href="?p=reports"><?=cxHtml('Reports')?></a><a href="?p=post-images"><?=cxHtml('Post images')?></a><?php endif;if($admin):?><a href="?p=admin"><?=cxHtml('Administration')?></a><?php endif;?>
+<?php if($staff):?><a href="?p=reports"><?=cxHtml('Reports')?></a><a href="?p=post-images"><?=cxHtml('Post images')?></a><?php endif;if(AdminSession::eligible()):?><a href="?p=admin"><?=cxHtml('Administration')?></a><?php endif;?>
 <?=actionBtn('logout',0,'Sign out','','plain')?></div></details>
 <?php else:?><a class="signin" href="?p=login"><?=cxHtml('Sign in')?></a><?php if ($open):?><a class="btn primary join" href="?p=register"><?=cxHtml('Join now')?></a><?php endif;endif;?>
 </div></div></header>

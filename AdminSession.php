@@ -1,0 +1,78 @@
+<?php
+declare(strict_types=1);
+
+// An account role makes a user eligible to sign in to administration. Until
+// reauthentication succeeds, all permission checks see a normal member.
+final class AdminSession {
+    public const LIFETIME=1200;
+    private static bool $eligible=false;
+
+    public static function resolve(?array &$user): bool {
+        self::$eligible=($user['role']??'')==='admin';
+        $grant=$_SESSION['admin_grant']??null;
+        $now=time();
+        if (self::$eligible && is_array($grant) && ($grant['id']??null)===$user['id']
+            && ($grant['version']??null)===$user['version'] && is_int($grant['at']??null)
+            && $grant['at']<=$now && $grant['at']>$now-self::LIFETIME) return true;
+        unset($_SESSION['admin_grant']);
+        if (self::$eligible) $user['role']='member';
+        return false;
+    }
+
+    public static function eligible(): bool {
+        return self::$eligible;
+    }
+
+    // Shared destinations such as the events list remain ordinary public pages.
+    public static function promptFor(string $route): bool {
+        if (!self::$eligible || isset($_SESSION['admin_grant'])) return false;
+        if (maintenanceActive() || $route==='admin-login') return true;
+        return adminSection($route) && !in_array($route,['events','gallery','clubs','courses','polls','blog-editor','club-edit','club-members'],true);
+    }
+
+    public static function prompt(): never {
+        global $me;
+        header('X-Robots-Tag: noindex, nofollow');
+        header('Content-Language: '.cxLocale());
+        $title=cxHtml('Administrator sign-in');
+        echo '<!doctype html><html lang="'.cxLocale().'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'.
+            '<title>'.$title.'</title><link rel="stylesheet" href="theme.css"></head><body><main class="wrap narrow"><section class="card pad stack">'.
+            '<h1>'.$title.'</h1><p><strong>'.esc($me['name']).'</strong></p><p>'.cxHtml('Confirm your password to open administration for 20 minutes.').'</p>'.
+            form('admin-unlock').'<label>'.cxHtml('Password').'<input type="password" name="password" maxlength="512" required autocomplete="current-password" autofocus></label>'.
+            '<button class="primary">'.cxHtml('Open administration').'</button></form><a href="./">'.cxHtml('Back to forums').'</a>'.
+            actionBtn('logout',0,'Sign out').'</section></main></body></html>';
+        exit;
+    }
+
+    public static function change(string $action,string $address): never {
+        global $me;
+        $uid=member();
+        ensure(self::$eligible,'Administrator access required.',403);
+        if ($action==='admin-lock') {
+            unset($_SESSION['admin_grant']);
+            self::rotate();
+            Assurance::event('admin-lock',$uid);
+            redirectTo('');
+        }
+        ensure($action==='admin-unlock','Invalid action.',403);
+        throttle('admin-reauth-ip:'.$address,24,300);
+        throttle('admin-reauth-user:'.$uid,8,300);
+        $password=secretField('password');
+        $hash=$me['password']??null;
+        ensure(is_string($hash) && $hash!=='' && $password!=='' && !str_contains($password,"\0")
+            && password_verify($password,$hash),'Sign-in details were not accepted.',403);
+        // Avoid elevating a session that was reset, blocked or demoted while
+        // the password verifier was running. Each later request reloads it too.
+        ensure(value("SELECT 1 FROM users WHERE id=? AND version=? AND blocked=0 AND role='admin' AND password=?",
+            [$uid,$me['version'],$hash]),'Sign in again.',403);
+        self::rotate();
+        Assurance::event('admin-unlock',$uid);
+        $_SESSION['admin_grant']=['id'=>$uid,'version'=>$me['version'],'at'=>time()];
+        redirectTo('?p=admin');
+    }
+
+    private static function rotate(): void {
+        ensure(session_regenerate_id(true),'Unable to renew your session. Sign in again.',503);
+        $_SESSION['csrf']=bin2hex(random_bytes(32));
+    }
+}

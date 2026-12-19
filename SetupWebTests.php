@@ -113,6 +113,8 @@ function setupWebTests(string $dir): void {
             $success=$user->request($user->location);
             check(str_contains($success,'Step 3 of 3') && str_contains($success,'?p=imports') && !str_contains($success,$password),'success and next steps');
             check(!is_file($marker) && !glob($root.'/.setup-*'),'installer private state removed');
+            check(str_contains($user->request('?p=imports'),'value="admin-unlock"'),'setup owner needs separate administrator sign-in');
+            $user->unlockAdmin($password);
             check(str_contains($user->request('?p=imports'),'Import forums'),'setup owner can open import tool');
             $user->request('?p=admin');
             $before->request('?p=admin',null,403);
@@ -132,7 +134,7 @@ function setupWebTests(string $dir): void {
             $user->action('logout');
             $user->request('?p=login');
             $user->action('login',['email'=>'owner@example.test','password'=>$password]);
-            $user->request('?p=admin');
+            $user->unlockAdmin($password);
         });
         $log=file_get_contents($root.'/server.log');
         check(!str_contains($log,$password) && !preg_match('/\b[a-f0-9]{64}\b/',$log),'no passwords or setup keys logged');

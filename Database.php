@@ -7,7 +7,7 @@ require_once __DIR__.'/Languages.php';
 require_once __DIR__.'/Online.php';
 require_once __DIR__.'/Assurance.php';
 
-const VERSION = '0.3.5';
+const VERSION = '0.3.6';
 const ICONS = ['chat','announce','help','code','rocket','layers','coffee','globe','heart','tool','book'];
 const PAGE = 20;
 const DATABASE_SCHEMA_VERSION = 20;

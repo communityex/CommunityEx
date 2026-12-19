@@ -2,7 +2,7 @@
 
 This optional procedure is for the operator of a self-hosted CommunityEx installation. It is off by default. Ordinary [forum imports](MIGRATION.md) leave local passwords empty. A separate console command can preserve compatible sign-ins for **seven days from the original import**. It never asks for plaintext passwords. The hosted demos and restricted profile cannot enable it.
 
-Use a trusted, current backup after freezing changes on the old forum. An outdated export can reinstate a password, account or permission that has since been revoked. Rehearse using synthetic users before the final cutover. For a community imported before 0.3.4, a missing backup fingerprint, an incompatible format or any uncertainty about identity, use [verified activation or operator recovery](MIGRATION.md#activate-imported-accounts). Never edit the migration metadata to authorize an old import.
+Use a trusted, current backup after freezing changes on the old forum. An outdated export can reinstate a password, account or permission that has since been revoked. Rehearse using synthetic users before the final cutover. For a community imported before 0.3.4, a missing backup fingerprint, an incompatible format or any uncertainty about identity, use [verified activation or operator recovery](MIGRATION.md#6-verify-accounts-and-rehearse-release). Never edit the migration metadata to authorize an old import.
 
 ## Compatibility
 
@@ -12,7 +12,7 @@ Use a trusted, current backup after freezing changes on the old forum. An outdat
 | Simple Machines Forum 2.1 | PHP bcrypt with a printable ASCII login name of 1–56 bytes. The lowercased `member_name` prefixes the password for the original check. | Older formats, changed login names, unsupported character mappings or lengths |
 | MyBB | A direct compatible PHP hash in `password` with no extra salt, transformation or scheme marker. Confirm the original plug-in used direct PHP verification. | **Standard MyBB 1.8 passwords** and unverified plug-in formats |
 | XenForo | `XF:Core` or `XenForo_Authentication_Core` with a direct supported hash, a single hash field in a JSON object or the recognized single-string PHP array format | Other classes, custom verifiers and ambiguous data structures |
-| Invision and API snapshots | Use the existing [activation process](MIGRATION.md#activate-imported-accounts) | All passwords |
+| Invision and API snapshots | Use the existing [activation process](MIGRATION.md#6-verify-accounts-and-rehearse-release) | All passwords |
 
 Only PHP `$2y$` bcrypt with cost 10–13 or native Argon2id/i version 19 with bounded settings are accepted. Argon2 requires 19–128 MiB, 2–5 passes (at least 3 for Argon2i), 1–4 threads, a 16-byte salt and a 32-byte output. The combined bcrypt input must be shorter than 72 bytes. The submitted password must meet the current CommunityEx policy, including 15 characters excluding surrounding whitespace. A failed check leaves recovery available. Coverage has been tested with synthetic exports. Use an isolated rehearsal to confirm the actual build, encoding, storage format and authentication plug-ins.
 

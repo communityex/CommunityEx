@@ -270,8 +270,8 @@ final class TestClient {
     public string $cookie='';
     public string $headers='';
     public string $location='';
-    public function __construct(public string $origin) {}
-    public function request(string $path='',?array $data=null,int $status=200,?string $range=null): string {
+    public function __construct(public string $origin,private bool $unlockFixtureAdmin=true) {}
+    public function request(string $path='',#[SensitiveParameter] ?array $data=null,int $status=200,?string $range=null): string {
         $ch=curl_init($this->origin.'/'.$path);
         curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_HEADER=>true,CURLOPT_COOKIE=>$this->cookie,
             CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>35,CURLOPT_PROXY=>'',CURLOPT_FOLLOWLOCATION=>false,CURLINFO_HEADER_OUT=>true]);
@@ -292,8 +292,33 @@ final class TestClient {
         $this->location=preg_match('/Location: \.\/(.*)\r/i',$this->headers,$m)?trim($m[1]):'';
         return $body;
     }
-    public function action(string $action,array $data=[],int $status=303): string {
-        return $this->request('',['csrf'=>$this->csrf,'action'=>$action]+$data,$status);
+    public function action(string $action,#[SensitiveParameter] array $data=[],int $status=303): string {
+        global $db;
+        $body=$this->request('',['csrf'=>$this->csrf,'action'=>$action]+$data,$status);
+        // Most feature fixtures request an administrator who is ready to work.
+        // Exercise the real unlock form. Session tests opt out and two-step
+        // fixtures finish the second factor before explicitly unlocking.
+        if ($this->unlockFixtureAdmin && $action==='login' && $status===303 && $this->location!=='?p=second'
+            && isset($data['email'],$data['password']) && $db instanceof PDO &&
+            value("SELECT 1 FROM users WHERE role='admin' AND email=? COLLATE NOCASE",[trim($data['email'])])) {
+            $location=$this->location;
+            $headers=$this->headers;
+            $this->unlockAdmin($data['password']);
+            $this->location=$location;
+            $this->headers=$headers;
+        }
+        return $body;
+    }
+    public function unlockAdmin(#[SensitiveParameter] string $password): void {
+        $challenge=$this->request('?p=admin');
+        check(str_contains($challenge,'name="action" value="admin-unlock"'),'administrator receives a password prompt');
+        $cookie=$this->cookie;
+        $csrf=$this->csrf;
+        $this->action('admin-unlock',compact('password'));
+        check($this->location==='?p=admin' && $this->cookie!==$cookie,'unlock redirects and rotates the session');
+        $dashboard=$this->request('?p=admin');
+        check($this->csrf!==$csrf && str_contains($dashboard,'name="action" value="admin-lock"'),
+            'dashboard unlocked with a new form token');
     }
 }
 function withServer(string $dir,callable $callback,?string $router=null): void {
@@ -461,6 +486,10 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         require_once __DIR__.'/AdapterTests.php';
         adapterTests($dir);
         httpTests($dir);
+        require_once __DIR__.'/ManualChecks.php';
+        check(checkCommunityManuals()>0,'manual version and local links');
+        require_once __DIR__.'/AdminSessionTests.php';
+        adminSessionTests($dir);
         require_once __DIR__.'/SetupWebTests.php';
         setupWebTests($dir);
         require_once __DIR__.'/InstallerTests.php';

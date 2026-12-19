@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require __DIR__.'/Database.php';
+require_once __DIR__.'/AdminSession.php';
 require_once __DIR__.'/Traffic.php';
 require_once __DIR__.'/FriendlyUrls.php';
 require __DIR__.'/Actions.php';
@@ -73,7 +74,7 @@ function refreshViewer(): void {
     global $me,$boards,$admin,$staff,$scope,$site;
     $site=setting('title','CommunityEx');
     $me=isset($_SESSION['uid']) ? one('SELECT * FROM users WHERE id=? AND version=? AND blocked=0',[$_SESSION['uid'],$_SESSION['version']]) : null;
-    $admin=($me['role']??'')==='admin';
+    $admin=AdminSession::resolve($me);
     $staff=$admin || ($me['role']??'')==='moderator';
     $boards=accessible($me);
     $scope=implode(',',array_map('intval',array_keys($boards)))?:'0';
@@ -198,6 +199,7 @@ try {
     $route=param('p','home');
     if ($_SERVER['REQUEST_METHOD']!=='POST') {
         Assurance::gate($route,false);
+        if (in_array($_SERVER['REQUEST_METHOD'],['GET','HEAD'],true) && AdminSession::promptFor($route)) AdminSession::prompt();
         maintenanceGate($route);
     }
     $id=(int)param('id','0');
@@ -207,6 +209,7 @@ try {
         ensure(is_string($_POST['csrf']??null) && hash_equals($_SESSION['csrf'],$_POST['csrf']),'Form expired. Reload and try again.',403);
         $action=field('action',40);
         Assurance::gate($action,true);
+        if ($action==='admin-unlock' || $action==='admin-lock') AdminSession::change($action,Traffic::address($_SERVER['REMOTE_ADDR']));
         maintenanceGate($action,true);
         $target=(int)field('id',16,false);
         $remote=Traffic::address($_SERVER['REMOTE_ADDR']);
@@ -284,7 +287,7 @@ try {
     if ($status<400 || $status>599) $status=422;
     if ($status===500) error_log('CommunityEx: request failed in '.basename($e->getFile()).' at line '.$e->getLine());
     if (isset($db) && $db instanceof PDO && $_SERVER['REQUEST_METHOD']==='POST') {
-        $label=in_array($action??'',['login','second','register','activate','confirm','password'],true)?$action:'write';
+        $label=in_array($action??'',['login','second','register','activate','confirm','password','admin-unlock','admin-lock'],true)?$action:'write';
         try {Assurance::event($label,(int)($me['id']??0),0,$status>=500?'error':'denied');}
         catch (Throwable) {error_log('CommunityEx: unable to seal request outcome.');}
     }

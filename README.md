@@ -1,8 +1,8 @@
 # CommunityEx
 
-**Self-hosted PHP forum software · 0.3.5**
+**Self-hosted PHP forum software · 0.3.6**
 
-[Try the public demo](https://communityex.org/) · [Languages](#languages) · [Install](#install-communityex) · [Upgrade](UPGRADE.md) · [Import a forum](#import-a-forum) · [Security](SECURITY.md) · [Review and testing](#what-was-reviewed-and-what-worked)
+[Administrator manual](ADMINISTRATOR.md) · [Developer manual](DEVELOPER.md) · [Try the public demo](https://communityex.org/) · [Languages](#languages) · [Install](#install-communityex) · [Upgrade](UPGRADE.md) · [Import a forum](#import-a-forum) · [Security](SECURITY.md) · [Review and testing](#what-was-reviewed-and-what-worked)
 
 CommunityEx brings discussions, private messages, events, downloads and publishing together on a site you host. It runs on PHP and SQLite, so you can rehearse a migration on a local PC with a MySQL backup and a copy of your uploads.
 
@@ -77,9 +77,13 @@ Open [the local installer](http://127.0.0.1:8080/?p=setup). Enter the single-use
 
 Keep `CX_DATA` and sessions on private, unsynchronized local storage outside the web root. Use the same directory for web, CLI and scheduled jobs. Reserve the built-in PHP server for loopback testing. On a server, configure HTTPS and expose **only `public/`**. Follow the [deployment checklist](SECURITY.md) before opening access.
 
+### Open administration
+
+Sign in to the forum with an administrator account and select **Administration**. Confirm your current password to open an independent 20-minute administration session. Use **Lock administration** when you finish. You stay signed in as a forum member. You can require email addresses under **Administration → General settings → Sign in with → Email address**.
+
 ## Upgrade an existing installation
 
-**Back up with the installed release before connecting newer code.** CommunityEx 0.3.5 upgrades 0.3.4 from schema 19 to 20. Direct upgrades also support 0.3.2 and 0.3.3 (schema 18), 0.3.1 (schema 17), 0.3.0 (schema 16) and 0.1.0 and 0.2.0 (schema 8). The first connection to an older database runs the migration, even during `php console.php check`.
+**Back up with the installed release before connecting newer code.** CommunityEx 0.3.6 uses schema 20, the same as 0.3.5. It upgrades 0.3.4 from schema 19 to 20. Direct upgrades also support 0.3.2 and 0.3.3 (schema 18), 0.3.1 (schema 17), 0.3.0 (schema 16) and 0.1.0 and 0.2.0 (schema 8). The first connection to an older database runs the migration, even during `php console.php check`.
 
 Pause traffic and jobs. Run `php console.php backup /private/before.sqlite` with a new private filename. Save external media, configuration, keys and the matching code separately. Rehearse a restore, then run `php console.php build` and `php console.php check` from the new release with the intended `CX_DATA`. Skip setup and core import during upgrades. See [Upgrade and rollback](UPGRADE.md) for the full sequence and recovery checks.
 
@@ -187,7 +191,7 @@ A private migration rehearsal used an Invision Community 5.1.1 backup. Other sou
 
 The 0.3.2 suite included synthetic checks for forum search permissions, post validation, sign-in and publishing limits, administrator review queues, guest statistics caching and opt-in email delivery. Notification tests capture messages in memory. Earlier tests covered a schema 16 upgrade, UTC download history, reader-specific topic cards, site controls and local HTTP requests. Stripe Checkout and Stripe Tax tests used simulated provider responses and signed test events. No live charges were made. Provider configuration, real webhook delivery and tax treatment still require operator verification.
 
-On PHP 8.5.14 for Windows, the 0.3.5 application passed 14,056 assertions with GD and 14,015 without GD. Both configurations passed 430 additional HTTP security checks. The 0.3.5 suite includes sign-in policy, avatar and signature controls, homepage selection, HTML blocks, private commerce imports, donation campaigns and payment reconciliation. Stripe and PayPal tests use simulated responses and synthetic events. Verify credentials, webhook delivery, renewals, cancellations, refunds and taxes in your own sandbox before accepting real payments.
+On PHP 8.5.14 for Windows with GD, 0.3.6 passed 14,863 assertions and 439 additional security checks. Tests covered separate administration sign-in, timeouts, permission changes, session rotation and locking. Both manuals passed their version and local link checks. The suite also covers sign-in policy, avatar and signature controls, homepage selection, HTML blocks, private commerce imports, donation campaigns and payment reconciliation. Stripe and PayPal tests use simulated responses and synthetic events. Verify credentials, webhook delivery, renewals, cancellations, refunds and taxes in your own sandbox before accepting real payments.
 
 The [regulatory engineering review](REGULATORY-REVIEW.md) maps selected controls and gaps to FDA 21 CFR Part 11, EU GMP Annex 11, UK MHRA GxP guidance, US banking guidance, EU and UK GDPR and California CCPA/CPRA. It covers restricted access, selected audit records and privacy workflows. CommunityEx has no regulated electronic-signature workflow. The review provides no certification or assurance of compliance. No agency has validated the release as part of this work. Arrange independent security and deployment reviews before production use.
 
@@ -202,6 +206,7 @@ Run these commands in an isolated checkout with PHP cURL, `proc_open` and the ex
 ```sh
 php tests.php
 php SecurityFlowTests.php
+php ManualChecks.php
 ```
 
 Start with [Forum.php](Forum.php) for routing, [Actions.php](Actions.php) for writes and [Database.php](Database.php) for persistence and access checks. Include a small synthetic regression test with changes. Keep private data and credentials out of issues and pull requests. [Report security concerns privately](SECURITY.md#reporting).

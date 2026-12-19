@@ -5,6 +5,10 @@ declare(strict_types=1);
 return [
     // Administration and menus
     'Administration'=>['Verwaltung','Administración','Administration','Amministrazione','Beheer','Administração'],
+    'Administrator sign-in'=>['Admin-Anmeldung','Acceso de administrador','Connexion administrateur','Accesso amministratore','Aanmelden als beheerder','Acesso de administrador'],
+    'Confirm your password to open administration for 20 minutes.'=>['Bestätigen Sie Ihr Passwort, um die Verwaltung für 20 Minuten freizuschalten.','Confirme su contraseña para acceder al panel de administración durante 20 minutos.','Confirmez votre mot de passe pour accéder à l’administration pendant 20 minutes.','Conferma la password per accedere al pannello di amministrazione per 20 minuti.','Bevestig je wachtwoord om 20 minuten toegang te krijgen tot het beheer.','Confirme a sua palavra-passe para aceder ao painel de administração durante 20 minutos.'],
+    'Open administration'=>['Verwaltung öffnen','Abrir el panel','Ouvrir l’administration','Apri il pannello','Beheer openen','Abrir o painel'],
+    'Lock administration'=>['Verwaltung sperren','Bloquear el panel','Verrouiller l’administration','Blocca il pannello','Beheer vergrendelen','Bloquear o painel'],
     'Manage community'=>['Community verwalten','Gestionar la comunidad','Gérer la communauté','Gestisci la community','Community beheren','Gerenciar comunidade'],
     'Community'=>['Community','Comunidad','Communauté','Community','Community','Comunidade'],
     'Overview'=>['Übersicht','Resumen','Vue d’ensemble','Panoramica','Overzicht','Visão geral'],

@@ -180,6 +180,7 @@ function adminSettingsTests(string $dir): void {
             check($backup->location==='?p=second','second-factor challenge reachable during maintenance');
             $backup->request('?p=second');
             $backup->action('second',['code'=>TwoStep::code($seed,intdiv(time(),30))]);
+            $backup->unlockAdmin($password);
             $backup->request('?p=general');
             $backup->action('general-settings',['posts_per_page'=>'30','online_minutes'=>'30','announcement'=>'']+$values);
             check(setting('maintenance')==='0' && setting('announcement')==='' && setting('posts_per_page')==='30'

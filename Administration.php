@@ -27,6 +27,7 @@ function adminSection(string $route): bool {
 function adminNav(string $route): void {
     $current=['event-edit'=>'events','page-editor'=>'pages','club-edit'=>'clubs','club-members'=>'clubs','course-admin'=>'courses','blog-editor'=>'blog-settings'][$route]??$route;
     echo '<div class="admin-shell"><aside class="card admin-rail"><a class="admin-head" href="?p=admin">'.icon('tool').' '.cxHtml('Administration').'</a>';
+    echo actionBtn('admin-lock',0,'Lock administration');
     // A compact native disclosure keeps the mobile controls keyboard accessible.
     echo '<details><summary>'.cxHtml('Manage community').'</summary></details><nav aria-label="'.cxHtml('Administration').'">';
     foreach (ADMIN_NAV as $label=>$items) {
