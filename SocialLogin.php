@@ -79,12 +79,13 @@ final class SocialLogin {
         return implode(',',$selected);
     }
 
-    public static function choices(bool $new): void {
+    public static function choices(bool $new,int $download=0): void {
         global $me;
         if ($me || ($new && self::signupHint()!==null)) return;
         $available=self::available();
         if (!$available) return;
         if ($new) echo form('social-register');
+        if ($new && $download) echo '<input type="hidden" name="return_download" value="'.$download.'">';
         echo '<div class="stack"><small>'.($new?'Register with a provider':'Or use a connected account').'</small>';
         foreach ($available as $key=>$name) {
             echo '<button class="soft" formnovalidate name="'.($new?'provider':'identity_login').'" value="'.$key.'">'.
@@ -138,6 +139,7 @@ final class SocialLogin {
         if ($purpose==='register') ensure(setting('registration')==='open','Registration is closed.',403);
         unset($_SESSION['social_signup']);
         $_SESSION['oauth']=['provider'=>$key,'purpose'=>$purpose,'state'=>bin2hex(random_bytes(32)),
+            'download'=>returnDownloadId($_POST['return_download']??null),
             'verifier'=>bin2hex(random_bytes(32)),'redirect'=>self::address($key),'client'=>ProviderClient::clientKey($key),
             'uid'=>$me['id']??0,'version'=>$me['version']??0,'until'=>time()+600];
         return '?p=oauth-continue';
@@ -187,12 +189,13 @@ final class SocialLogin {
         ensure(is_string($account['subject']??null) && $account['subject']!=='' && strlen($account['subject'])<=255,self::DENIED,403);
         $hash=hash('sha256',$key."\0".$flow['client']."\0".$account['subject']);
         $proof=['provider'=>$key,'identity'=>$hash,'client'=>$flow['client']];
+        $download=(int)($flow['download']??0);
         if ($flow['purpose']==='register') {
             ensure(setting('registration')==='open' && !self::taken($hash),self::DENIED,403);
             $hint=$account['email']??'';
             sessionFor(null);
             $_SESSION['social_signup']=$proof+['until'=>time()+900,'email'=>is_string($hint)&&filter_var($hint,FILTER_VALIDATE_EMAIL)?$hint:''];
-            return '?p=register';
+            return '?p=register'.($download?'&next=download&id='.$download:'');
         }
         if ($flow['purpose']==='link') {
             return atomic(static function()use($flow,$proof,$key) {
@@ -208,7 +211,7 @@ final class SocialLogin {
         $user=one('SELECT u.* FROM users u JOIN social_accounts s ON u.id=s.owner_id WHERE s.identity_key=? AND s.provider=?',[$hash,$key]);
         ensure($user && !$user['blocked'] && $user['password'] && $user['email'],self::DENIED,403);
         applyFloodRule('login-email',strtolower($user['email']));
-        return completeCommunityLogin($user,'');
+        return completeCommunityLogin($user,$download?'?p=downloads&id='.$download:'');
     }
 
     private static function taken(string $hash): bool {

@@ -15,40 +15,12 @@ function socialPrep(bool $ok,string $step): void {
 }
 
 function socialFixture(string $dir): void {
-    // Copy only application sources and static assets, never installation data.
-    $files=<<<'FILES'
-AccountActivation.php Accounts.php Accounts.sql AchievementImport.php Achievements.php
-Achievements.sql Actions.php Activation.sql AdminDownloads.php AdminImports.php AdminMembers.php
-AdminNotices.php AdminSession.php Administration.php Ads.php Appearance.php ApprovalPolicy.php
-Assurance.php Assurance.sql Backup.php Billing.sql BlockHtml.php Blocks.php BlogImport.php Blogs.php
-Blogs.sql Capture.php Catalog.php ClubImport.php Clubs.php Clubs.sql CmsImport.php Commerce.php
-Commerce.sql CommerceHistory.php CommerceImport.php CommerceImport.sql CommerceLocation.php
-Content.php Content.sql ContentImport.php Courses.php Courses.sql Database.php DatabaseConfig.php
-DeleteReply.php Demo.php DemoArt.php Donations.php Donations.sql DownloadApprovals.php
-DownloadFollows.php DownloadFollows.sql DownloadHistory.php DownloadTrends.php DownloadsDaily.sql
-DumpReader.php Editor.php EmailSettings.php Embeds.php Events.php Events.sql Feedback.php
-Feedback.sql Flood.php Forum.php ForumSearch.php FriendlyUrls.php Gallery.php Gallery.sql
-GalleryImport.php GalleryViews.php GeneralSettings.php GroupAccess.php GroupAccess.sql
-GroupLimits.php GroupLimits.sql Import.php Installer.php LanguageAccount.php LanguageAdmin.php
-LanguageContent.php LanguageForum.php Languages.php LoginIdentity.php ManualChecks.php Media.php
-MediaSizes.sql MemberPackages.php Moderation.php Moderation.sql MysqlConnection.php MysqlSchema.sql
-MysqlWrites.php NativeStorage.php NativeStorage.sql NotificationMail.php NotificationMail.sql
-OfflineSource.php Online.php OtherForums.php Pages.php Participation.php Participation.sql
-PasswordBridge.php PasswordImport.php PasswordImport.sql PasswordSource.php PayPal.sql
-PayPalCheckout.php Payments.sql PgConnection.php PgSchema.sql PhpSafety.php PostApprovals.php
-PostImages.php PostImages.sql PostValidation.php Privacy.php Privacy.sql PrivacyErasure.php
-PrivacyExport.php ProfileIdentity.php ProfileIdentity.sql PublishingLimits.php ReadableUrls.php
-RoutingDownloads.php RssImport.php RssImport.sql RssSchedules.php RssSchedules.sql Seo.php
-SetupWeb.php SignupGuard.php SignupNetworks.php SignupPolicies.php SiteCache.php SiteControls.php
-SiteControls.sql SocialLogin.php Source.php StatusImport.php Statuses.php Statuses.sql Storage.php
-StorageBudgets.php StripeBilling.php StripeBillingEvents.php StripeCheckout.php Subscriptions.php
-ThemeBackup.php ThemeImport.php ThemePalette.php Themes.php Themes.sql TimedBans.sql Traffic.php
-TwoStep.php UploadTypes.php Views.php admin.css app.js console.php editor.css editor.js gallery.css
-gallery.js chat.js chat.css Chat.php ChatSchema.php ChatViews.php VoiceNotes.php TurnRelay.php VoiceCalls.php
-voice-notes.js turn-relay.js voice-calls.js Addons.php addons.css landscape.svg mark.svg panels.css schema.sql tests.php theme-studio.css theme-studio.js
-theme.css
-FILES;
-    foreach (preg_split('/\s+/',trim($files)) as $name) {
+    // Use the release inventory so the offline fixture follows new runtime
+    // dependencies without copying local installation data or provider code.
+    $files=json_decode(file_get_contents(__DIR__.'/ReleaseFiles.json'),true,4,JSON_THROW_ON_ERROR);
+    foreach (array_keys($files) as $name) {
+        if (!preg_match('/^[A-Za-z0-9_-]+\.(?:php|sql|css|js|svg)$/D',$name)
+            || str_ends_with($name,'Tests.php') || strcasecmp($name,'ProviderClient.php')===0) continue;
         $file=__DIR__.'/'.$name;
         socialPrep(is_file($file) && !is_link($file) && copy($file,$dir.'/'.$name),'copy fixture source '.$name);
     }
@@ -125,13 +97,18 @@ final class SocialBrowser {
         if ($code===303) check(str_contains($headers,'Location: ./'),'local redirect only');
         return $body;
     }
-    public function start(string $provider,string $purpose='login',#[SensitiveParameter] string $password=''): array {
-        if ($purpose==='login') {
-            $this->get('?p=login');
-            $this->post('login',['identity_login'=>$provider]);
-        } elseif ($purpose==='register') {
-            $this->get('?p=register');
-            $this->post('social-register',['provider'=>$provider]);
+    public function start(string $provider,string $purpose='login',#[SensitiveParameter] string $password='',string $download=''): array {
+        if ($purpose==='login' || $purpose==='register') {
+            $register=$purpose==='register';
+            $page=$this->get('?p='.$purpose.($download!==''?'&next=download&id='.rawurlencode($download):''));
+            $data=[$register?'provider':'identity_login'=>$provider];
+            if ($download!=='') {
+                // Registration has two forms. Either choice must preserve a valid listing.
+                $fields=substr_count($page,'name="return_download" value="'.$download.'"');
+                check($fields===(ctype_digit($download)?($register?2:1):0),'local listing on provider forms');
+                $data['return_download']=$download;
+            }
+            $this->post($register?'social-register':'login',$data);
         } else {
             $this->get('?p=settings');
             $this->post('social-link',['provider'=>$provider,'password'=>$password]);
@@ -146,6 +123,10 @@ final class SocialBrowser {
     public function finish(array $flow,int $subject,int $expect=303): void {
         $this->get('?'.http_build_query(['p'=>'oauth-return','provider'=>$flow['provider'],
             'state'=>$flow['state'],'code'=>$subject.'-'.$flow['ticket']]),$expect);
+    }
+    public function expectListing(): void {
+        check($this->next==='?p=downloads&id=73','return to the local listing after authentication');
+        check(str_contains($this->get($this->next),'Member handbook'),'signed-in member can read the listing');
     }
     public function localSession(callable $run): void {
         // This process owns its isolated test data. Open just this test client's
@@ -200,13 +181,16 @@ function socialRegistration(string $origin,string $pass): int {
     configure('activation','direct');
     configure('privacy_required','1');
     $new=new SocialBrowser($origin);
-    $flow=$new->start('google','register');
+    $new->get('?p=downloads&id=73',404);
+    $flow=$new->start('google','register',download:'73');
     $new->finish($flow,100);
-    check($new->next==='?p=register','complete registration through normal form');
+    check($new->next==='?p=register&next=download&id=73','complete registration through normal form');
     $html=$new->get($new->next);
+    check(str_contains($html,'name="return_download" value="73"'),'provider callback retains the listing on the completion form');
     check(str_contains($html,'name="social_finish"') && str_contains($html,'writer@example.test'),'provider email offered and proof required');
     check((bool)preg_match('/name="policy_stamp" value="([^"]+)"/',$html,$stamp),'notice revision');
-    $registration=['name'=>'Writer','email'=>'writer@example.test','password'=>$pass,'social_finish'=>'1','policy_stamp'=>$stamp[1]];
+    $registration=['name'=>'Writer','email'=>'writer@example.test','password'=>$pass,'social_finish'=>'1','policy_stamp'=>$stamp[1],
+        'return_download'=>'73'];
     $new->post('register',$registration,422);
     check(!value("SELECT 1 FROM users WHERE name='Writer'"),'notice acceptance is mandatory');
     $registration['accept_privacy']='1';
@@ -215,6 +199,7 @@ function socialRegistration(string $origin,string $pass): int {
     $before=$new->cookie;
     $new->post('register',$registration);
     check($new->cookie!==$before,'registration rotates the session');
+    $new->expectListing();
     $uid=(int)value("SELECT id FROM users WHERE name='Writer'");
     check($uid>0 && (int)value("SELECT owner_id FROM social_accounts WHERE provider='google'")===$uid,'provider bound to the new user');
     check(str_contains($new->get('?p=settings'),'Disconnect Google'),'new member controls its connection');
@@ -235,9 +220,10 @@ function socialSignIn(string $origin,string $pass,int $uid): void {
     query('UPDATE users SET blocked=1 WHERE id=?',[$uid]);
     $guest->finish($guest->start('google'),100,403);
     query('UPDATE users SET blocked=0 WHERE id=?',[$uid]);
-    $flow=$guest->start('google');
+    $flow=$guest->start('google',download:'73&extra=1');
     $before=$guest->cookie;
     $guest->finish($flow,100);
+    check($guest->next==='','ignore malformed return destinations even if submitted directly');
     check($guest->cookie!==$before,'provider sign-in rotates the session');
     $settings=$guest->get('?p=settings');
     check(str_contains($settings,'Connect GitHub'),'connection controls');
@@ -248,8 +234,10 @@ function socialSignIn(string $origin,string $pass,int $uid): void {
     check($guest->next==='?p=settings#connected','linked account redirect');
     check(str_contains($guest->get('?p=settings'),'Disconnect GitHub'),'link succeeds without provider email');
     $other=new SocialBrowser($origin);
-    $access=$other->start('github');
+    $access=$other->start('github',download:'74');
     $other->finish($access,100);
+    check($other->next==='?p=downloads&id=74','provider cannot select the destination');
+    $other->get($other->next,404);
     $other->get('?p=settings');
     $other->finish($access,100,403);
     $other->post('social-unlink',['provider'=>'github','password'=>'wrong'],403);
@@ -265,12 +253,13 @@ function socialSignIn(string $origin,string $pass,int $uid): void {
 
     $seed=random_bytes(20);
     add('two_step',['user'=>$uid,'secret'=>TwoStep::seal($uid,'seed',$seed,true)]);
-    $fresh->finish($fresh->start('google'),100);
+    $fresh->finish($fresh->start('google',download:'73'),100);
     check($fresh->next==='?p=second','provider sign-in preserves two-step verification');
     $fresh->get('?p=settings',403);
     $fresh->get('?p=second');
     $fresh->post('second',['code'=>'invalid'],403);
     $fresh->post('second',['code'=>TwoStep::code($seed,intdiv(time(),30))]);
+    $fresh->expectListing();
     $fresh->get('?p=settings');
 }
 
@@ -313,7 +302,8 @@ function socialReview(string $origin,string $pass): void {
         if (!$i) check(!value("SELECT 1 FROM social_accounts WHERE provider='facebook'"),'rejection releases the reserved identity');
     }
     $pending->finish($pending->start('facebook'),200,403);
-    $pending->finish($pending->start('facebook'),201);
+    $pending->finish($pending->start('facebook',download:'73'),201);
+    $pending->expectListing();
     check(str_contains($pending->get('?p=settings'),'Disconnect Facebook'),'only the approved profile grants access');
 }
 
@@ -325,11 +315,12 @@ function socialConfirmation(string $origin,string $pass): void {
     $_SERVER['HTTP_HOST']='forum.example.test';
     $_SERVER['REMOTE_ADDR']='127.0.0.1';
     $signup=new SocialBrowser($origin);
-    $signup->finish($signup->start('github','register'),300);
-    $signup->get('?p=register');
+    $signup->finish($signup->start('github','register',download:'73'),300);
+    check($signup->next==='?p=register&next=download&id=73','GitHub signup preserves the listing through the callback');
+    $signup->get($signup->next);
     $received='';
     $signup->localSession(static function()use($pass,&$received) {
-        $_POST=['name'=>'Reader','social_finish'=>'1'];
+        $_POST=['name'=>'Reader','social_finish'=>'1','return_download'=>'73'];
         $next=registerMember('reader@example.test',$pass,static function($address,$code)use(&$received) {
             $received=$code;
             return $address==='reader@example.test';
@@ -342,6 +333,7 @@ function socialConfirmation(string $origin,string $pass): void {
     $signup->get('?p=confirm');
     $signup->post('confirm',['code'=>'wrong'],403);
     $signup->post('confirm',['code'=>$received]);
+    $signup->expectListing();
     $reader->finish($reader->start('github'),300);
     check(str_contains($reader->get('?p=settings'),'Disconnect GitHub'),'confirmed member can use provider');
     $reader->finish($reader->start('google','link',$pass),100,403);
@@ -373,6 +365,10 @@ try {
     configure('registration','closed');
     $pass=bin2hex(random_bytes(20));
     add('users',['name'=>'Admin','role'=>'admin','email'=>'admin@example.test','password'=>passwordFor($pass),'joined'=>time()]);
+    $category=add('collections',['name'=>'Library','access'=>'members']);
+    foreach ([73=>'Member handbook',74=>'Hidden handbook'] as $id=>$title)
+        add('downloads',['id'=>$id,'title'=>$title,'collection'=>$category,'description'=>'Offline fixture',
+            'created'=>1,'updated'=>1,'hidden'=>(int)($id===74)]);
     withServer($root,static function(string $origin) use ($pass): void {
         socialBoundaries($origin);
         $uid=socialRegistration($origin,$pass);
@@ -383,6 +379,7 @@ try {
     putenv('CX_CAPTCHA_MODE=turnstile');
     putenv('CX_CHALLENGE_LOGIN=1');
     withServer($root,socialChallenge(...));
+    check((int)value('SELECT SUM(hits) FROM downloads')===0,'social sign-in does not start a transfer');
     check(!rows('PRAGMA foreign_key_check'),'no orphaned identities');
     check(value('PRAGMA integrity_check')==='ok','fixture integrity');
     echo "PASS $checks offline social sign-in checks.\n";

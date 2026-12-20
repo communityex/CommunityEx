@@ -151,6 +151,50 @@ function downloadTrendsTests(string $dir): void {
             check(value('SELECT SUM(hits) FROM download_daily')===3 &&
                 value('SELECT COUNT(DISTINCT download) FROM download_daily WHERE day BETWEEN ? AND ?',[$before,intdiv(time(),86400)])===2,
                 'daily statistics aggregate by listing');
+
+            // A visitor may browse a listing even though transfer needs a group grant.
+            $category=(int)value('SELECT collection FROM downloads WHERE id=?',[$a]);
+            $group=add('teams',['name'=>'File readers']);
+            add('membership',['user'=>$writer,'team'=>$group]);
+            $details='?p=downloads&id='.$a;
+            check(!str_contains($guest->request($details),'download-access'),'guest transfers need no prompt');
+            configure('imported_catalog_'.$category,'listings');
+            configure('source_packages_'.$category,'["invalid"]');
+            check(!str_contains($guest->request($details),'next=download'),'unconfirmed package grants stay closed');
+            configure('source_packages_'.$category,json_encode([$group]));
+            configure('registration','closed');
+            $html=$guest->request($details);
+            $suffix='&amp;next=download&amp;id='.$a;
+            check(str_contains($html,'?p=login'.$suffix) && !str_contains($html,'?p=register') &&
+                !str_contains($html,'map.txt') && !str_contains($html,'?p=file&amp;id='.$native),'sign-in only when registration closed');
+            $guest->request($url.$native,null,404);
+            foreach (['Screenshot only','Invalid package','Old package'] as $name) {
+                $item=value('SELECT id FROM downloads WHERE title=?',[$name]);
+                check(!str_contains($guest->request('?p=downloads&id='.$item),'download-access'),'no misleading download prompt for '.$name);
+            }
+            configure('registration','open');
+            configure('activation','direct');
+            check(str_contains($guest->request($details),'?p=register'.$suffix),'registration offered when open');
+            $hidden='name="return_download" value="'.$a.'"';
+            $login=$guest->request('?p=login&next=download&id='.$a);
+            check(str_contains($login,$hidden) && str_contains($login,'?p=register'.$suffix),'login preserves the listing');
+            $other=new TestClient($base);
+            $register=$other->request('?p=register&next=download&id='.$a);
+            check(str_contains($register,$hidden) && str_contains($register,'?p=login'.$suffix),'registration preserves the listing');
+            $other->action('register',['name'=>'File visitor','email'=>'file-visitor@example.test',
+                'password'=>bin2hex(random_bytes(18)),'return_download'=>(string)$a]);
+            check($other->location===$details,'new member returns to the listing');
+            $html=$other->request($details);
+            check(str_contains($html,'Downloads are restricted to eligible members.') &&
+                !str_contains($html,'next=download') && !str_contains($html,'map.txt'),'new account receives no extra access');
+            $other->request($url.$native,null,404);
+            $guest->action('login',['email'=>'maker@example.test','password'=>'Test-only password!','return_download'=>(string)$a]);
+            check($guest->location===$details,'sign-in returns to the listing without starting a transfer');
+            $html=$guest->request($details);
+            check(!str_contains($html,'download-access') && str_contains($html,'map.txt'),'authorized member sees the package');
+            check($guest->request($url.$linked)==='sample','group-granted member can still transfer files');
+            foreach (['//example.test','3&external=1','-1','0','3e2',['3']] as $bad)
+                check(returnDownloadId($bad)===0,'only a local numeric listing destination is accepted');
         });
         verifyDatabase();
         echo "Download period and transfer checks passed.\n";

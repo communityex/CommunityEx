@@ -56,7 +56,8 @@ function adminOwnerRightsTests(string $dir,bool $web): void {
     check($match([$candidate])===['id'=>12,'name'=>'Original Owner'],'case-insensitive match, no email in review');
 
     // Source group numbers intentionally differ from the resulting team IDs.
-    $sql=str_replace("Eli O\\'Brian",'Original Owner',sqlFixture(5,'')).<<<'SQL'
+    $sql=str_replace(["Eli O\\'Brian","(`g_id`,`g_name`) VALUES (7,'Readers')"],
+        ['Original Owner',"(g_id,g_name,g_view_board) VALUES (7,'Readers',1)"],sqlFixture(5,'')).<<<'SQL'
 INSERT INTO core_groups (g_id,g_name,g_view_board,g_post_new_topics,g_reply_own_topics,g_reply_other_topics) VALUES
 (2,'Visitors',1,0,0,0),(31,'Starters',1,1,1,1),(42,'Respondents',1,1,1,1),(53,'No board access',0,1,1,1);
 INSERT INTO core_members(member_id,name,email,member_group_id,joined) VALUES
@@ -78,6 +79,28 @@ INSERT INTO forums_topics(tid,forum_id,title,approved,topic_firstpost,starter_id
 (103,92,'Town hall',1,200,12,1600000000,'open');
 INSERT INTO forums_posts(pid,topic_id,author_id,post_date,post,queued) VALUES (200,103,12,1600000000,'Discussion opener',0);
 SQL;
+    // An exemption only waives a forum's password. View, read, write and
+    // ancestor rights still apply, even to a linked installer account.
+    $protected=static function(int $id,?string $override,array $fields=[],string $view='*',string $read='*') use(&$sql):void {
+        $fields+=['id'=>$id,'parent_id'=>91,'name'=>"'Protected discussion $id'",'sub_can_post'=>1,
+            'can_view_others'=>1,'hide_last_info'=>0,'redirect_on'=>0,'password'=>"'fixture-board-secret'",
+            'password_override'=>$override===null?'NULL':"'$override'",'club_id'=>'NULL'];
+        $sql.="\nINSERT INTO forums_forums(".implode(',',array_keys($fields)).') VALUES ('.implode(',',$fields).");\n";
+        $sql.="INSERT INTO core_permission_index(perm_type,app,perm_type_id,perm_view,perm_2,perm_3,perm_4)
+            VALUES ('forum','forums',$id,'$view','$read','31','42');\n";
+    };
+    $protected(101,'7,31,42,53');
+    $protected(102,',31,42,',read:'31');
+    $protected(103,'31,42',view:',42,');
+    $protected(104,'7,31,42',['parent_id'=>97]);
+    foreach ([null,'','*','31,unknown','31,,42','2','99999','0,31'] as $i=>$override) $protected(105+$i,$override);
+    $protected(113,'31',['club_id'=>5]);
+    $protected(114,'31',['can_view_others'=>0]);
+    $protected(115,'31',['redirect_on'=>1]);
+    $protected(116,'31',['hide_last_info'=>1]);
+    $protected(117,'31');
+    $sql.="INSERT INTO core_permission_index(perm_type,app,perm_type_id,perm_view,perm_2) VALUES ('forum','forums',117,'*','*');\n";
+    $protected(118,'31');
     file_put_contents($root.'/import-inbox/rights.sql',$sql);
     $first=static function():array {
         $_POST=['csrf'=>$_SESSION['csrf'],'platform'=>'auto','backup'=>'rights.sql','source_rights'=>'on'];
@@ -143,6 +166,23 @@ SQL;
         'unknown groups, clubs and private parents stay restricted');
     check($a[$open]['can_start'] && !$a[$open]['can_reply'] && !$b[$open]['can_start'] && $b[$open]['can_reply']
         && !$denied[$open]['can_reply'] && !$guest[$open]['can_start'],'separate public discussion write rights');
+    $protectedBoard=$forum(101);
+    check(isset($a[$protectedBoard],$b[$protectedBoard]) && !isset($denied[$protectedBoard]) && !isset($guest[$protectedBoard])
+        && $a[$protectedBoard]['access']==='groups','protected forum requires a mapped exception and global board access');
+    check($a[$protectedBoard]['can_start'] && !$a[$protectedBoard]['can_reply'] && !$b[$protectedBoard]['can_start']
+        && $b[$protectedBoard]['can_reply'],'protected forum topic and reply rights remain separate');
+    check(isset($a[$forum(102)],$b[$forum(103)],$a[$forum(104)]) &&
+        !isset($b[$forum(102)]) && !isset($a[$forum(103)]) && !isset($b[$forum(104)]),
+        'both override list formats intersect with read, view and ancestor restrictions');
+    check(isset($a[$forum(118)]) && !isset($b[$forum(118)]) && !$a[$forum(118)]['can_reply'],
+        'wildcard view and read permissions cannot widen a single group exemption');
+    foreach (range(105,117) as $source) {
+        $id=$forum($source);
+        check(value('SELECT access FROM boards WHERE id=?',[$id])==='admin' && !value('SELECT 1 FROM grants WHERE board=?',[$id]),
+            "unsafe protected forum $source has no implicit grants");
+    }
+    check(!value("SELECT 1 FROM legacy WHERE kind='forums' AND original LIKE '%fixture-board-secret%'"),
+        'the forum password is never retained in imported permissions');
 
     // Supply new local test passwords only after checking the imported accounts.
     $topic=$local('topics',103);
@@ -150,7 +190,7 @@ SQL;
     if (!$web) return;
     withServer($root,static function(string $base) use($secret,$open,$topic,$forum):void {
         $login=static function(string $address) use($base,$secret,$topic):TestClient {
-            $client=new TestClient($base);
+            $client=new TestClient($base,false);
             $client->request('?p=login');
             $client->action('login',['email'=>$address,'password'=>$secret]);
             $client->request('?p=topic&id='.$topic);
@@ -158,6 +198,15 @@ SQL;
         };
         $starter=$login('open@example.test');
         $responder=$login('reply@example.test');
+        $owner=$login('reader@example.test');
+        $directory=$owner->request();
+        check(str_contains($directory,'Protected discussion 101') && !str_contains($directory,'Protected discussion 118')
+            && !str_contains($directory,'Protected discussion 104'),'owner sees only granted forums on ordinary sign-in');
+        $owner->request('?p=board&id='.$forum(101));
+        $owner->request('?p=board&id='.$forum(118),null,404);
+        check(str_contains($owner->request('?p=admin'),'name="action" value="admin-unlock"'),
+            'reading the protected forum does not unlock administration');
+        (new TestClient($base))->request('?p=board&id='.$forum(101),null,404);
         $starter->request('?p=board&id='.$forum(93),null,404);
         $responder->request('?p=board&id='.$forum(99),null,404);
         $starter->action('reply',['id'=>$topic,'body'=>'Denied reply'],403);

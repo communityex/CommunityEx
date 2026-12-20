@@ -31,7 +31,7 @@ final class Source {
         'calendar_calendars'=>'cal_id cal_position cal_title_seo cal_color cal_club_id',
         'calendar_events'=>'event_id event_calendar_id event_member_id event_content event_title event_approved event_start_date event_end_date event_all_day event_timezone event_is_anon event_url event_recurring event_recurring_end_date event_cover_photo',
         'calendar_event_comments'=>'comment_id comment_eid comment_mid comment_date comment_approved comment_text comment_is_anon',
-        'forums_forums'=>'id parent_id position name description sub_can_post forum_type forums_bit_type can_view_others hide_last_info password name_seo redirect_url forum_redirect_url redirect_on password_protected club_id forums_bitoptions topics posts',
+        'forums_forums'=>'id parent_id position name description sub_can_post forum_type forums_bit_type can_view_others hide_last_info password password_override name_seo redirect_url forum_redirect_url redirect_on password_protected club_id forums_bitoptions topics posts',
         'forums_topics'=>'tid forum_id title starter_id starter_name start_date last_post last_poster_id pinned state approved views posts topic_firstpost topic_archive_status topic_answered_pid topic_answered topic_featured poll_state featured moved_to is_anon is_future_entry',
         'forums_posts'=>'pid topic_id author_id author_name post_date post queued edit_time edit_name post_htmlstate new_topic is_anon post_is_anon',
         'forums_archive_posts'=>'archive_id archive_topic_id archive_author_id archive_author_name archive_content_date archive_content archive_queued archive_edit_time archive_original_pid archive_is_anon archive_post_is_anon is_anon',
@@ -158,11 +158,20 @@ final class Source {
                     $v=in_array(strtolower(trim((string)$v)),['','0','[]','{}','null','false','a:0:{}'],true)?'0':'1';
                 // Even a one-character numeric password is a restriction.
                 if ($name==='forums_forums' && $field==='password') $v=($v===null || $v==='')?'0':'1';
+                if ($name==='forums_forums' && $field==='password_override') $v=self::overrideGroups($v);
                 if ($v!==null) ensure(mb_check_encoding((string)$v,'UTF-8'),"Invalid UTF-8 in $name.$field. Export as utf8mb4.");
                 $values[]=$v;
             }
             $stmt->execute($values);
         };
+    }
+    // Only an explicit list of source group IDs can exempt members from a
+    // forum password. Discard the whole value on ambiguous or invalid input.
+    public static function overrideGroups(mixed $value): ?string {
+        if (!is_string($value) && !is_int($value)) return null;
+        $value=(string)$value;
+        return strlen($value)<=8192 && preg_match('/^,?[1-9][0-9]{0,9}(?:,[1-9][0-9]{0,9})*,?$/D',$value)
+            ?trim($value,','):null;
     }
     private function finish(): void {
         foreach (self::REQUIRED as $name=>$keys) {
@@ -200,7 +209,8 @@ final class Source {
         ensure(preg_match('/^[A-Za-z0-9_-]+$/D',$name) && $user!=='' && $password!=='' && $port>0 && $port<=65535,'Set CX_MYSQL_DATABASE, CX_MYSQL_USER and CX_MYSQL_PASSWORD for a local read-only restored copy.');
         $pdo=new PDO("mysql:host=127.0.0.1;port=$port;dbname=$name;charset=utf8mb4",$user,$password,[
             PDO::ATTR_EMULATE_PREPARES=>false, PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,
-            Pdo\Mysql::ATTR_USE_BUFFERED_QUERY=>false, Pdo\Mysql::ATTR_MULTI_STATEMENTS=>false
+            (PHP_VERSION_ID>=80400?Pdo\Mysql::ATTR_USE_BUFFERED_QUERY:PDO::MYSQL_ATTR_USE_BUFFERED_QUERY)=>false,
+            (PHP_VERSION_ID>=80400?Pdo\Mysql::ATTR_MULTI_STATEMENTS:PDO::MYSQL_ATTR_MULTI_STATEMENTS)=>false
         ]);
         $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
         $pdo->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');

@@ -149,11 +149,16 @@ final class Backup {
                 && $f['perm_2']!==null && $f['perm_2']!=='';
             if (($label || $discussion) && $f['perm_view']!==null && $f['perm_view']!==''
                 && $id>0 && (string)$id===$f['id'] && preg_match('/^(?:-1|0|[1-9][0-9]*)$/D',$f['parent_id']??'')
-                && $f['redirect_on']==='0' && $f['hide_last_info']==='0' && $f['password']==='0'
-                && (!$protected || $f['password_protected']==='0') && in_array($f['club_id'],[null,'0'],true)
+                && $f['redirect_on']==='0' && $f['hide_last_info']==='0'
+                && (!$protected || in_array($f['password_protected'],['0','1'],true)) && in_array($f['club_id'],[null,'0'],true)
                 && (!$typed || in_array($f['forum_type'],['traditional','discussion','discussions','forum'],true))) {
-                $acl['safeBranch']=true;
-                if ($guests && $f['perm_view']==='*' && ($label || $f['perm_2']==='*')) $acl['guest']=true;
+                if ($f['password']==='0' && (!$protected || $f['password_protected']==='0')) {
+                    $acl['safeBranch']=true;
+                    if ($guests && $f['perm_view']==='*' && ($label || $f['perm_2']==='*')) $acl['guest']=true;
+                } elseif ($discussion && $f['password']==='1' && $f['password_override']!==null) {
+                    // Never mark a passworded forum public, even when both ACLs are wildcards.
+                    $acl['passwordGroups']=$f['password_override'];
+                }
             }
             yield ['id'=>$id,'name'=>$this->words["forums_forum_$id"]??$f['name']??$f['name_seo']??"Forum $id",
                 'description'=>$this->words["forums_forum_{$id}_desc"]??$f['description']??'','parentId'=>max(0,(int)$f['parent_id']),

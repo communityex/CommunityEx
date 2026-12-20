@@ -106,9 +106,10 @@ function registerMember(string $email,#[SensitiveParameter] string $password,?ca
         return $request;
     });
     unset($_SESSION['social_signup']);
+    $download=returnDownloadId($_POST['return_download']??null);
     if ($method==='direct') {
         sessionFor(one('SELECT * FROM users WHERE id=?',[$id]),true);
-        return '';
+        return $download?'?p=downloads&id='.$download:'';
     }
     if ($code) {
         try {
@@ -117,7 +118,7 @@ function registerMember(string $email,#[SensitiveParameter] string $password,?ca
             query('DELETE FROM registration_requests WHERE id=? AND digest=?',[$id,$digest]);
             throw $e;
         }
-        $_SESSION['activation']=['id'=>$id,'binding'=>hash('sha256',$digest)];
+        $_SESSION['activation']=['id'=>$id,'binding'=>hash('sha256',$digest),'download'=>$download];
         return '?p=confirm';
     }
     $_SESSION['notice']=cxText('Your application is pending administrator approval. You can sign in after approval.');
@@ -142,7 +143,8 @@ function confirmSignup(): string {
     });
     ensure($id,cxText('Code not accepted. Go back to try again.'),403);
     sessionFor(one('SELECT * FROM users WHERE id=?',[$id]),true);
-    return '';
+    $download=(int)($pending['download']??0);
+    return $download?'?p=downloads&id='.$download:'';
 }
 function secondLogin(): string {
     $task=$_SESSION['second']??[];

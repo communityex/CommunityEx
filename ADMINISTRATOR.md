@@ -1,4 +1,4 @@
-# CommunityEx 0.3.27 administrator guide
+# CommunityEx 0.3.28 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
@@ -30,7 +30,7 @@ The administrator controls community settings in the browser. The server operato
 
 **Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Pause traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy before upgrading the real site.
 
-For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.27 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command prepares schema 22, chat storage and web assets. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
+For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.28 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command prepares schema 22, chat storage and web assets. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
 
 **Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only. Invision add-ons cannot run here. The importer does not convert plugin code. Identify which functions you still need, find or commission a [native package](ADDONS.md) and arrange separate data mapping where necessary.
 
@@ -109,6 +109,8 @@ CommunityEx checks required responses when the form is submitted. Applicants who
 2. Check parent visibility first. Compare group assignments, posting restrictions and remaining allowances. An exhausted limit may explain a failure even when the member has permission to see the item.
 3. Review [group promotions](PROMOTIONS.md) before enabling any rules. Joining a secondary group may open private areas or add restrictions. Test on a staging copy first and keep an administrator in control of access decisions.
 4. In **Configuration → Search & flood control**, choose whether [similar topics](SIMILAR-TOPICS.md) appear under discussions and whether authors can check for matches before posting.
+
+For a [password-protected Invision board](MIGRATION.md#password-protected-invision-boards), compare the source group IDs exempt from the board password with the groups that could already read it. Test a group on both lists and a group on just one. CommunityEx leaves permissions from earlier imports in place until you review and change them.
 
 ### Review imported quotas
 
@@ -305,6 +307,10 @@ Members can open **Account settings** from the forum menu. A signed-in administr
 **Views** counts visits to the first detail page of a visible listing. **Downloads** counts the transfers and external link handoffs recorded by the downloads module. A handoff cannot confirm that a third-party server delivered a complete file. Neither figure counts distinct visitors.
 
 ## File pages and download history
+
+On an imported listing with an available file restricted to specific groups, guests can choose **Sign in** to check access. **Create an account** appears when registration is available. After sign-in, the member returns to the listing and can choose a file if eligible. Signing up alone grants no additional download rights. A member outside the permitted groups sees a restriction notice.
+
+If the prompt is missing, check whether the listing has a file as well as screenshots. Review the linked file status and the category’s imported group permissions. Listings with only screenshots, unavailable files or unconfirmed grants do not offer sign-in for that download.
 
 Use **Reply** below a review or comment to join that discussion. Replies wait in **Review feedback** with a link to the parent context. Approving a reply leaves the rating unchanged. Hiding a parent hides all replies below it. See [download feedback](FEEDBACK.md) for import rules.
 

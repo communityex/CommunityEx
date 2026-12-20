@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.27 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.28 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 When changing [interface translations](LANGUAGES.md), keep catalog columns aligned with `UiLanguage::NAMES` and preserve interpolation tokens. Run `php tests.php` to check each picker choice, regional matching, translated editor labels and the unchanged member content. The regional identifier `pt-BR` must survive both the cookie and the HTML language attribute.
 
@@ -57,6 +57,8 @@ Follow the [operator setup](MIGRATION.md#2-import-from-administration) with an i
 Include the [single-root cases](ForumRootTests.php) alongside [transfer](ImportUploadTests.php), [archive](ImportArchiveTests.php), [queue](ImportJobsTests.php) and [administration](AdminImportTests.php) tests.
 
 ### Verify import rendering
+
+For a password-protected Invision discussion board, use `Source::overrideGroups()` to validate `password_override`. Intersect explicit numeric group IDs with eligible source groups that already have view and read rights. Map surviving IDs to local groups. Preserve parent visibility and evaluate topic and reply grants separately. Test empty, malformed and wildcard exemptions, an unmapped group, an exempt group without read access and a reader without an exemption. Keep the board password out of snapshots. Upgrades leave previously imported permissions intact.
 
 Compare the download submitter ID to the original member ID through the two legacy mappings. Local IDs can differ after an owner merge. The catalogue resolves current display names in batches. Render author IDs with `profileName()` or `personLink()`. File cards use separate links for titles and authors. Never infer identity from a display name.
 
@@ -160,6 +162,8 @@ Full store projection runs in the same transaction as the private catalog import
 Review [migration mapping](MIGRATION.md) and [password transfer](PASSWORD-IMPORT.md) before touching adapters. Use tiny synthetic fixtures for prefixed tables, special characters, deleted members, hidden content and unsupported records. Compare preview and apply counts. Reconcile rejected rows without publishing private identifiers. Verify historical commerce records remain separate from active orders, payment secrets and provider billing agreements. See [commerce imports](COMMERCE-IMPORT.md).
 
 ### Media and external downloads
+
+In [Catalog.php](Catalog.php), `downloadAccessNotice()` checks the package and its category grants before showing the sign-in prompt. Keep file names, file IDs and paths out of the guest notice. `returnDownloadId()` accepts only a positive numeric listing ID. On successful sign-in, rebuild the listing route locally and check the new viewer’s access. Keep the file request separate. Run `php DownloadTrendsTests.php` for the guest, registration and member paths.
 
 [MediaTransfer.php](MediaTransfer.php) is CLI-only. Keep host selection, secrets and staging paths out of snapshots and web actions. Run `php MediaTransferTests.php`, `php InvisionMediaTests.php` and `php ExternalPackageTests.php` with synthetic data. Follow [Media import](MEDIA-IMPORT.md) for operator profiles and recovery.
 

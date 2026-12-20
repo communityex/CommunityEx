@@ -199,8 +199,8 @@ form.stack{gap:15px}form.stack>button{align-self:start}
 .ribbon{background:#1a2336;color:#f5f8ff;font-size:14px}
 .ribbon .wrap{min-height:46px;gap:9px;padding-block:5px;flex-wrap:wrap}
 .ribbon strong{margin-right:10px;font-weight:590}.ribbon strong span,.ribbon .product:last-child{color:#efb44f}
-.ribbon strong a{display:inline-block;padding-block:5px;text-decoration:underline;text-underline-offset:3px;text-decoration-color:#ffffff70}
-.ribbon strong a:is(:hover,:focus-visible){color:#fff;text-decoration-color:#efb44f}
+.ribbon strong a{display:inline-block;padding-block:5px}
+.ribbon strong a:is(:hover,:focus-visible){color:#fff;text-decoration:underline #efb44f;text-underline-offset:3px}
 .ribbon .product{font-size:14px;color:#acd9ff;margin-left:10px;font-weight:660}
 .ribbon .product:not(.product~.product){margin-left:auto}
 .ribbon .btn{padding:6px 14px;min-height:34px}
@@ -577,7 +577,6 @@ header .mast[data-nav=compact] #site-navigation .drop>.card a{font-size:14px;fon
 .member-tabs span{font-size:.82em;font-variant-numeric:tabular-nums}
 .member-entry{display:grid;grid-template-columns:auto minmax(0,1fr);gap:14px;padding:20px 24px;border-top:1px solid var(--line)}
 .member-entry h3{font-size:1.08rem;line-height:1.35;margin:5px 0}
-.member-entry h3 a:hover{text-decoration:underline}
 .member-entry p{color:var(--dim);line-height:1.5;font-size:.94rem}
 .member-context{flex-wrap:wrap;gap:5px 12px}
 .member-context strong{color:var(--accent)}
@@ -605,8 +604,13 @@ header .mast[data-nav=compact] #site-navigation .drop>.card a{font-size:14px;fon
 .download-row,.download-entry{position:relative;isolation:isolate}
 .file-title::after{content:"";position:absolute;inset:0;z-index:1}
 .download-byline a{position:relative;z-index:2}
-.download-byline a,.cx-meta a,.post strong>a,.member-entry a,.viewer-name a,.boardrow .muted a{ text-decoration:underline;text-decoration-color:currentColor;text-underline-offset:.18em }
-.download-byline a:hover,.viewer-name a:hover,.post strong>a:hover,.boardrow .muted a:hover{color:var(--accent)}
+.download-access{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;margin-block:1rem}
+.download-access>span{flex:1 1 15rem}
+.download-access>.btn{flex:0 0 auto;max-width:100%;overflow-wrap:normal}
+@media(max-width:480px){.download-access>span,.download-access>.btn{flex-basis:100%}}
+:is(.download-byline a,.cx-meta a,.post strong>a,.member-entry a,.viewer-name a,.boardrow .muted a):is(:hover,:focus-visible){
+  color:var(--accent);text-decoration:underline;text-underline-offset:.18em
+}
 .file-title:focus-visible::after,.download-byline a:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 
 .crumb,.trail .row{flex-wrap:wrap}

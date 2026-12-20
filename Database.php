@@ -9,7 +9,7 @@ require_once __DIR__.'/Assurance.php';
 
 require_once __DIR__.'/DatabaseConfig.php';
 
-const VERSION = '0.3.27';
+const VERSION = '0.3.28';
 function requireSupportedPhp(): void {
     ensure(PHP_VERSION_ID>=80300 && PHP_INT_SIZE===8,'Use a patched 64-bit PHP 8.3 or later runtime.',503);
 }
@@ -291,6 +291,17 @@ function collectionsFor(?array $user): array {
     }
     return $out;
 }
+// Only carry a numeric listing ID through authentication. The listing checks
+// the new viewer's permissions again and never starts a transfer on login.
+function returnDownloadId(mixed $value): int {
+    return is_string($value) && preg_match('/^[1-9][0-9]{0,15}$/D',$value)?(int)$value:0;
+}
+function sourcePackageGroups(int $category): array {
+    $allowed=json_decode(setting('source_packages_'.$category,'[]'),true);
+    if (!is_array($allowed) || !array_is_list($allowed)) return [];
+    foreach ($allowed as $group) if (!is_int($group) || $group<1) return [];
+    return $allowed;
+}
 // Restoring a catalogue listing is separate from releasing its packages.
 // Keep this check on both the detail page and direct file/preview endpoints.
 function listingOnly(int $download): bool {
@@ -298,9 +309,8 @@ function listingOnly(int $download): bool {
     global $me;
     if (!$category || setting('imported_catalog_'.$category)!=='listings') return false;
     if (!$me || !empty($me['blocked'])) return true;
-    $allowed=json_decode(setting('source_packages_'.$category,'[]'),true);
-    if (!is_array($allowed) || !$allowed || !array_is_list($allowed)) return true;
-    foreach ($allowed as $group) if (!is_int($group) || $group<1) return true;
+    $allowed=sourcePackageGroups((int)$category);
+    if (!$allowed) return true;
     $groups=array_column(rows('SELECT team FROM membership WHERE user=?',[$me['id']]),'team');
     return !array_intersect($groups,$allowed);
 }

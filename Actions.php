@@ -46,6 +46,7 @@ function authenticate(string $action): string {
     $reply=isset($_POST['reply'])?(int)field('reply',16):0;
     $page=isset($_POST['page'])?max(1,min(1000000,(int)field('page',7))):1;
     $next=$reply>0?'?p=topic&id='.$reply.'&page='.$page.'#reply':(isset($_POST['new'])?'?p=new&id='.(int)field('new',16):'');
+    if (!$next && ($download=returnDownloadId($_POST['return_download']??null))) $next='?p=downloads&id='.$download;
     $hash=$user['password']??null;
     if (!$hash) {
         $activated=null;

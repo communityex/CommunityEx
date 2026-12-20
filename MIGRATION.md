@@ -1,6 +1,6 @@
 # Migrating a self-hosted forum to CommunityEx
 
-For the CommunityEx 0.3.27 release, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in your selected database. SQLite is the installer default. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
+For the CommunityEx 0.3.28 release, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in your selected database. SQLite is the installer default. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
 
 **Check quotas before opening the forum.** SQL import previews list recognized group limits and rules needing review. Compare units, time windows and memberships in [Group limits](GROUP-LIMITS.md#import-group-quotas). For a previous import, [regenerate the snapshot and preview only the quotas](GROUP-LIMITS.md#existing-imports).
 
@@ -22,7 +22,7 @@ Each import targets **one empty installation**. There is no incremental merge or
 
 ## 1. Prepare a private installation
 
-For an existing CommunityEx site, follow the [upgrade procedure](UPGRADE.md). Back up with the installed release before opening the database with new code. Even a check can start an SQLite migration. CommunityEx 0.3.27 uses schema 22. A software upgrade keeps the existing forum and does not require a new import.
+For an existing CommunityEx site, follow the [upgrade procedure](UPGRADE.md). Back up with the installed release before opening the database with new code. Even a check can start an SQLite migration. CommunityEx 0.3.28 uses schema 22. A software upgrade keeps the existing forum and does not require a new import.
 
 Rehearse migrations in an isolated **standard** installation. Keep registration closed and outbound email disabled. The [restricted profile](SECURITY.md#standard-and-restricted-profiles) blocks browser setup and import routes and requires an enrolled second factor at sign-in. Prepare and verify the administrator’s access before selecting that profile.
 
@@ -298,7 +298,15 @@ If the local server is not already running, start it from the configured shell a
 php -S 127.0.0.1:8080 -t public router.php
 ```
 
-Sign in as the installer administrator. **Administration → Migration review** shows imported record counts, source group IDs, recorded forum access, download audiences and linked file status. Imported forum and download categories initially allow only administrators. Check each parent before opening a child.
+Sign in as the installer administrator. **Administration → Migration review** shows imported record counts, source group IDs, recorded forum access, download audiences and linked file status. Imported forum and download categories start with administrator access. Restoring supported permissions can open some areas immediately. Check each parent before opening a child.
+
+### Password-protected Invision boards
+
+On a new Invision 4 or 5 SQL import, **Restore supported forum permissions** can restore access to a password-protected discussion board for groups that Invision explicitly exempted from its password. CommunityEx maps numeric source group IDs to local groups. It never copies the board password.
+
+The same group must already have view and read permissions. For example, if groups 4 and 6 could read a board and groups 6 and 8 were exempt, only group 6 qualifies. Members also need access through every parent forum. A missing, malformed or wildcard exemption list grants no access. Guests stay excluded. Starting topics and replying each require their own permissions.
+
+Test the board with an exempt member, an ordinary member and a guest. Check direct topic links as well as the forum index. An upgrade leaves earlier imports unchanged. Review those permissions separately in **Administration → Community → Forums** against the original group IDs and rights.
 
 ### What Invision SQL imports make available
 

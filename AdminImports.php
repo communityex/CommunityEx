@@ -1,10 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// Translate the intersection of view and read permissions. A wildcard covers
-// only mapped groups here. Public access requires separate source evidence.
-function restoreImportedForumRights(): array {
-    $public=restorePublicImportedBoards();
+function importedForumTeams(): array {
     $groups=[];$starters=[];$responders=[];
     foreach (rows("SELECT source_id,local_id,original FROM legacy WHERE kind='groups'") as $row) {
         $g=json_decode($row['original'],true,32,JSON_THROW_ON_ERROR)['original']??[];
@@ -15,35 +12,55 @@ function restoreImportedForumRights(): array {
         // A split own/other reply rule cannot grant unrestricted replies.
         if (($g['g_reply_own_topics']??'1')==='1' && ($g['g_reply_other_topics']??'1')==='1') $responders[$key]=true;
     }
+    return [$groups,$starters,$responders];
+}
+
+// Translate source IDs before storing any local permission. A password
+// exemption narrows the normal view/read intersection and never replaces it.
+function importedForumRights(array $acl,string $kind,array $teams): ?array {
+    [$groups,$starters,$responders]=$teams;
     $resolve=static function(?string $field) use($groups): array {
         if ($field==='*') return $groups;
         if (!preg_match('/^,?[1-9][0-9]*(?:,[1-9][0-9]*)*,?$/D',$field??'')) return [];
         return array_intersect_key($groups,array_flip(explode(',',trim($field,','))));
     };
+    $allow=$resolve($acl['visible']??null);
+    if ($kind!=='category') $allow=array_intersect_key($allow,$resolve($acl['readable']??null));
+    if (array_key_exists('passwordGroups',$acl)) {
+        $explicit=Source::overrideGroups($acl['passwordGroups']);
+        if ($explicit===null || $kind!=='discussions' || ($acl['restricted']??0)!==1 || !empty($acl['guest'])) return null;
+        $allow=array_intersect_key($allow,$resolve($explicit));
+    } elseif (($acl['safeBranch']??false)!==true || ($kind!=='category' && !empty($acl['restricted']))) return null;
+    if (!$allow) return null;
+    return [
+        'read'=>array_values($allow),
+        'new'=>array_values(array_intersect_key($allow,$resolve($acl['topics']??null),$starters)),
+        'reply'=>array_values(array_intersect_key($allow,$resolve($acl['replies']??null),$responders))
+    ];
+}
+
+function restoreImportedForumRights(): array {
+    $public=restorePublicImportedBoards();
+    $teams=importedForumTeams();
     $grants=[];$writes=[];
     foreach (rows("SELECT b.id,b.access,b.kind,b.parent,l.original FROM boards b JOIN legacy l ON l.kind='forums' AND l.local_id=b.id") as $row) {
         $record=json_decode($row['original'],true,32,JSON_THROW_ON_ERROR);
         $acl=$record['acl']??[];
-        if (($acl['safeBranch']??false)!==true) continue;
-        $allow=$resolve($acl['visible']);
-        $label=$row['kind']==='category';
-        if (!$label) $allow=array_intersect_key($allow,$resolve($acl['readable']));
+        $rights=importedForumRights($acl,$row['kind'],$teams);
+        if (!$rights) continue;
         $id=(int)$row['id'];
-        if (!$allow) continue;
         if ($row['access']==='admin') {
             // A public branch that failed ancestry validation stays closed.
             if (!empty($acl['guest'])) continue;
-            $grants[$id]=$allow;
+            $grants[$id]=$rights['read'];
             query("UPDATE boards SET access='groups',readonly=1 WHERE id=?",[$id]);
-            foreach ($allow as $team) add('grants',['board'=>$id,'team'=>$team]);
+            foreach ($rights['read'] as $team) add('grants',['board'=>$id,'team'=>$team]);
             query("UPDATE topics SET hidden=1 WHERE board=? AND hidden=0 AND (archived=1 OR created<=0 OR created>? OR board IN (SELECT id FROM boards WHERE kind='category'))",[$id,time()]);
             query("UPDATE posts SET hidden=1 WHERE topic IN (SELECT id FROM topics WHERE board=?) AND hidden=0 AND (created<=0 OR created>?)",[$id,time()]);
         }
-        if ($label) continue;
-        $new=array_values(array_intersect_key($allow,$resolve($acl['topics']),$starters));
-        $reply=array_values(array_intersect_key($allow,$resolve($acl['replies']),$responders));
-        $writes[$id]=['new'=>$new,'reply'=>$reply];
-        if ($new || $reply) {
+        if ($row['kind']==='category') continue;
+        $writes[$id]=['new'=>$rights['new'],'reply'=>$rights['reply']];
+        if ($rights['new'] || $rights['reply']) {
             query('UPDATE boards SET readonly=0 WHERE id=?',[$id]);
         }
     }

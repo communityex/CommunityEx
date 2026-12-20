@@ -20,10 +20,36 @@ function attachmentGroups(string $kind,array $ids): array {
     }
     return $groups;
 }
+function attachmentDisplaySize(array $file): ?int {
+    return $file['digest']?$file['bytes']:($file['root']===null?nativeFileSize($file):linkedSize($file));
+}
+
+// A public listing can have private packages. Do not expose a filename, file
+// ID or storage path here, or suggest signing up for a screenshot-only listing.
+function downloadAccessNotice(int $id,array $files): void {
+    global $me;
+    foreach ($files as $file) {
+        if ($file['image_hidden'] || !in_array($file['root'],['downloads',null],true)
+            || attachmentDisplaySize($file)===null) continue;
+        if (!sourcePackageGroups((int)value('SELECT collection FROM downloads WHERE id=?',[$id]))) return;
+        echo '<div class="download-access notice">';
+        if ($me) echo cxHtml('Downloads are restricted to eligible members.');
+        else {
+            $next='&amp;next=download&amp;id='.$id;
+            echo '<span>'.cxHtml('Sign in to check your download access.').'</span>'.
+                '<a class="btn primary" href="?p=login'.$next.'">'.cxHtml('Sign in').'</a>';
+            if (!Assurance::restricted() && !maintenanceActive() && setting('registration')==='open')
+                echo '<a class="btn soft" href="?p=register'.$next.'">'.cxHtml('Create an account').'</a>';
+        }
+        echo '</div>';
+        return;
+    }
+}
 function attachments(string $kind,int $id): void {
     global $admin;
     $files=attachmentGroups($kind,[$id])[$id]??[];
     if ($kind==='download' && !$admin && listingOnly($id)) {
+        downloadAccessNotice($id,$files);
         foreach ($files as $file) {
             if ($file['root']!=='screenshots' || !postImageType($file['name'])) continue;
             $size=linkedSize($file);
@@ -46,7 +72,7 @@ function renderAttachmentList(string $kind,array $files): void {
             if ($staff) echo '<a class="btn soft" href="?p=post-images&amp;id='.$f['id'].'">'.cxHtml('Review hidden image').'</a>';
             continue;
         }
-        $size=$f['digest']?$f['bytes']:($f['root']===null?nativeFileSize($f):linkedSize($f));
+        $size=attachmentDisplaySize($f);
         $ok=$size!==null;
         $size??=0;
         $unit=match(true){$size>=1073741824=>3,$size>=1048576=>2,$size>=1024=>1,default=>0};

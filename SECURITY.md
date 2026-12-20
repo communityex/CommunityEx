@@ -1,6 +1,6 @@
 # Security and deployment
 
-CommunityEx 0.3.27 uses schema 22. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
+CommunityEx 0.3.28 uses schema 22. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
 
 ## Deployment boundaries
 
@@ -116,6 +116,10 @@ The first command reports restricted readiness and exits with code 2 if any read
 [Assurance.php](Assurance.php) chains selected events using HMAC-SHA-256 and verifies linked administrator records and post revisions. Supplying a valid audit key can start sealing in standard mode too. After initialization, keep the key available for subsequent writes. An independent checkpoint helps detect rollback of the recorded history. The chain cannot independently protect against loss of both the database and the verification key or prove that every server operation was captured. Keep separate server logs, monitoring and recovery controls. See the [deployment review guide](REGULATORY-REVIEW.md).
 
 ## Identity and access
+
+For [password-protected boards](MIGRATION.md#password-protected-invision-boards), a new Invision SQL import can restore access for explicitly exempt groups with existing read rights. The board password stays out of CommunityEx. Check existing installations separately before changing a group’s access.
+
+Signing in from a download returns the member to the listing. Each file request still checks permissions. The forum sign-in leaves the administration panel locked until the administrator confirms access separately.
 
 ### Sign-in identifiers
 

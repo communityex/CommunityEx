@@ -299,6 +299,8 @@ function discussion(int $id): void {
 
 function authPage(string $route): void {
     $new=$route==='register';
+    $download=param('next')==='download'?returnDownloadId(param('id')):0;
+    $back=$download?'&amp;next=download&amp;id='.$download:'';
     $open=!Assurance::restricted() && !maintenanceActive() && setting('registration')==='open';
     ensure(!$new || $open,'Registration is closed.',403);
     echo '<div class="card pad auth"><h1>'.(cxHtml($new?'Join the community':'Sign in')).'</h1>';
@@ -316,8 +318,9 @@ function authPage(string $route): void {
     }
     if (!$new) echo privacyCollectionNotice();
     $hint=$new?SocialLogin::signupHint():null;
-    if ($new) SocialLogin::choices(true);
+    if ($new) SocialLogin::choices(true,$download);
     echo form($route);
+    if ($download) echo '<input type="hidden" name="return_download" value="'.$download.'">';
     if ($hint) {
         echo '<input type="hidden" name="social_finish" value="1"><p class="notice">Connected to '.esc(ProviderClient::NAMES[$hint['provider']]).
             '. Complete registration with a community passphrase. If you already have an account, sign in and connect the provider in Account settings.</p>';
@@ -337,8 +340,8 @@ function authPage(string $route): void {
     if (!$new && param('next')==='reply') echo '<input type="hidden" name="reply" value="'.(int)param('id').'"><input type="hidden" name="page" value="'.max(1,(int)param('page')).'">';
     if (!$new && param('next')==='new') echo '<input type="hidden" name="new" value="'.(int)param('id').'">';
     ?><button class="primary"><?=cxHtml($new?'Create account':'Sign in')?></button><?php if (!$new) SocialLogin::choices(false);?></form>
-    <?php if ($new) echo '<p>'.cxHtml('Already registered?').' <a href="?p=login">'.cxHtml('Sign in').'</a></p>';
-    elseif ($open) echo '<p>'.cxHtml('New here?').' <a href="?p=register">'.cxHtml('Create an account').'</a></p>';
+    <?php if ($new) echo '<p>'.cxHtml('Already registered?').' <a href="?p=login'.$back.'">'.cxHtml('Sign in').'</a></p>';
+    elseif ($open) echo '<p>'.cxHtml('New here?').' <a href="?p=register'.$back.'">'.cxHtml('Create an account').'</a></p>';
     if ($direct && importedActivationEnabled()) echo '<p><a href="?p=activate">Activate your account</a></p>';
     echo '</div>';
 }
