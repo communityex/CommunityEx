@@ -1,6 +1,6 @@
 # CommunityEx
 
-**Self-hosted PHP forum software · 0.3.28**
+**Free, open-source PHP forum software · Self-hosted · 0.3.28**
 
 [Administrator manual](ADMINISTRATOR.md) · [Developer manual](DEVELOPER.md) · [Try the public demo](https://communityex.org/) · [Languages](#languages) · [Install](#install-communityex) · [Upgrade](UPGRADE.md) · [Import a forum](#import-a-forum) · [Security](SECURITY.md) · [Review and testing](#what-was-reviewed-and-what-worked)
 
@@ -11,6 +11,16 @@ CommunityEx is an independent project inspired by Invision Community. CommunityE
 **Vibe coded with Codex by an experienced developer. Any developer can play.**
 
 The public demo is a shared sandbox with sample content and limited features. Use a new nickname and a unique password. Keep personal information and real backups out of the demo. Each signed-in visitor can attach one JPEG, PNG or WebP image up to 2 MiB per reset. Visitor accounts, images, posts, replies and sessions reset every day at 00:00 UTC.
+
+## Help test forum imports
+
+Do you run **Invision Community 4**? We’re especially looking for administrators who can test an import from a real v4 forum. We also welcome testers using **Invision Community 5**, **phpBB 3.x**, **Simple Machines Forum 2.x (SMF)**, **MyBB 1.8** or **XenForo 2.x**.
+
+**CommunityEx charges no import fees.** Every importer is included for free, regardless of how many members you have.
+
+[Try an import](#import-a-forum) on a private, empty installation using a copy of your backup. Compare topic and post counts, open a few attachments and check which forums guests and members can see.
+
+[Share your results on GitHub Issues](https://github.com/communityex/CommunityEx/issues/new). Tell us your forum software and version, your CommunityEx version and what worked or went wrong. Successful imports are useful to hear about, too. **Never post database backups, member data, passwords or license keys.**
 
 ## Moving from Invision Community
 
