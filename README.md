@@ -1,10 +1,12 @@
 # CommunityEx
 
-**Free, open-source PHP forum software · Self-hosted · 0.3.28**
+**Free, open-source, self-hosted PHP forum software · 0.3.28**
 
 [Administrator manual](ADMINISTRATOR.md) · [Developer manual](DEVELOPER.md) · [Try the public demo](https://communityex.org/) · [Languages](#languages) · [Install](#install-communityex) · [Upgrade](UPGRADE.md) · [Import a forum](#import-a-forum) · [Security](SECURITY.md) · [Review and testing](#what-was-reviewed-and-what-worked)
 
 CommunityEx brings discussions, private messages, [member chat](CHAT.md), events, downloads and publishing together on a site you host. [Social registration and sign-in](SOCIAL-LOGIN.md) support Google, Facebook and GitHub as optional providers. **SQLite is the default**, so you can run a forum without installing a database server. MySQL, MariaDB and PostgreSQL are also available.
+
+**Built-in voice chat.** Members can record and preview a [voice note](VOICE-NOTES.md) before sending it, or start a [live one-to-one call](VOICE-CALLS.md) right inside a direct chat. Your forum can relay calls over HTTPS so callers don’t see each other’s IP addresses. Administrators can also choose a [TURN relay](TURN.md) or direct connections. Voice notes and calls are optional and start off.
 
 CommunityEx is an independent project inspired by Invision Community. CommunityEx was built from scratch and never reverse engineered. It has no affiliation with Invision Community.
 
@@ -46,7 +48,7 @@ Themes and add-ons use different APIs. Theme import transfers supported design d
 | --- | --- |
 | Forums | Discussion boards, expandable quick replies, [attachment previews and split transfers](ADMINISTRATOR.md#attach-files-and-preview-images), visual post editor, polls, accepted answers, [filtered forum search](SEARCH.md) and optional topic and YouTube cards |
 | Members | [Member profiles, avatars and signatures](PROFILE.md), private messaging, online member lists, forum and topic alerts, download subscriptions, [optional email digests](NOTIFICATIONS.md), [profile updates](STATUSES.md), [ranks and badges](ACHIEVEMENTS.md) |
-| [Chat](CHAT.md) | Member, group and staff rooms, optional direct chats, unread counts, replies, reactions, history search, pins, reports, mutes and retention controls |
+| [Chat](CHAT.md) | Member, group and staff rooms, optional direct chats, [voice notes](VOICE-NOTES.md), [one-to-one voice calls](VOICE-CALLS.md), unread counts, replies, reactions, history search, pins, reports, mutes and retention controls |
 | [Add-ons](ADDONS.md) | Install trusted native packages, choose audiences and display order, configure options and manage versions and dependencies |
 | Publishing | Pages, a [custom homepage](#choose-a-homepage), menus, [member blogs and searchable writer directory](BLOGS.md), [clubs](CLUBS.md), events with venue links and [free courses](COURSES.md) |
 | Discovery | [Readable topic URLs, canonical links, RSS feeds and XML sitemap](URLS.md), [feed uploads](RssImport.md) and [scheduled feed refresh](RSS-SCHEDULES.md) |
