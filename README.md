@@ -14,9 +14,9 @@ The public demo is a shared sandbox with sample content and limited features. Us
 
 ## Help test forum imports
 
-Do you run **Invision Community 4**? We’re especially looking for administrators who can test an import from a real v4 forum. We also welcome testers using **Invision Community 5**, **phpBB 3.x**, **Simple Machines Forum 2.x (SMF)**, **MyBB 1.8** or **XenForo 2.x**.
+A forum with ten years of activity is running very well on CommunityEx after a single import from Invision Community 5.
 
-**CommunityEx charges no import fees.** Every importer is included for free, regardless of how many members you have.
+Do you run **Invision Community 4**? We’re especially looking for administrators who can test an import from a real v4 forum. We also welcome testers using **Invision Community 5**, **phpBB 3.x**, **Simple Machines Forum 2.x (SMF)**, **MyBB 1.8** or **XenForo 2.x**.
 
 [Try an import](#import-a-forum) on a private, empty installation using a copy of your backup. Compare topic and post counts, open a few attachments and check which forums guests and members can see.
 
