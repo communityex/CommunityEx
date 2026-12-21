@@ -1,0 +1,29 @@
+{
+  "id": "formatting-kit",
+  "name": "Formatting kit",
+  "api": 1,
+  "version": "1.0.0",
+  "minimum": "0.3.33",
+  "summary": "Add BBCode shortcuts to full and quick replies. Choose the button order, include highlight and spoiler controls, and define a custom tag without writing HTML.",
+  "hooks": ["editor.formats"],
+  "settings": {
+    "order": {"type":"text","label":"Buttons in order · spoiler, mark, kbd, sup, sub, small, custom","max":100,"default":"spoiler, mark, kbd, sup, sub"},
+    "basic": {"type":"choice","label":"Recognize [b], [i], [u] and [s] in posts","items":{"on":"Yes","off":"No"},"default":"on"},
+    "alias": {"type":"text","label":"Custom tag · use 1–20 letters or digits, starting with a letter","max":20,"default":"hint"},
+    "caption": {"type":"text","label":"Custom button label","max":45,"default":"Hint"},
+    "style": {"type":"choice","label":"Custom formatting","items":{"disabled":"Off","mark":"Highlight","kbd":"Keyboard key","spoiler":"Reveal on demand","strong":"Bold","em":"Italic","small":"Small print","sup":"Superscript","sub":"Subscript"},"default":"disabled"}
+  },
+  "phrases": {
+    "en":{"spoiler":"Spoiler","mark":"Highlight","kbd":"Keyboard key","sup":"Superscript","sub":"Subscript","small":"Small print"},
+    "de":{"spoiler":"Spoiler","mark":"Hervorheben","kbd":"Taste","sup":"Hochgestellt","sub":"Tiefgestellt","small":"Kleingedrucktes"},
+    "es":{"spoiler":"Texto oculto","mark":"Resaltar","kbd":"Tecla","sup":"Superíndice","sub":"Subíndice","small":"Letra pequeña"},
+    "fr":{"spoiler":"Texte masqué","mark":"Surligner","kbd":"Touche","sup":"Exposant","sub":"Indice","small":"Petits caractères"},
+    "it":{"spoiler":"Testo nascosto","mark":"Evidenzia","kbd":"Tasto","sup":"Apice","sub":"Pedice","small":"Testo piccolo"},
+    "nl":{"spoiler":"Spoiler","mark":"Markeren","kbd":"Toets","sup":"Superscript","sub":"Subscript","small":"Kleine letters"},
+    "pt":{"spoiler":"Texto oculto","mark":"Realçar","kbd":"Tecla","sup":"Superior à linha","sub":"Inferior à linha","small":"Letra pequena"},
+    "pl":{"spoiler":"Ukryty tekst","mark":"Wyróżnienie","kbd":"Klawisz","sup":"Indeks górny","sub":"Indeks dolny","small":"Mały tekst"},
+    "tr":{"spoiler":"Gizli metin","mark":"Vurgula","kbd":"Tuş","sup":"Üst simge","sub":"Alt simge","small":"Küçük yazı"},
+    "ja":{"spoiler":"ネタバレ","mark":"強調表示","kbd":"キー","sup":"上付き文字","sub":"下付き文字","small":"小さな文字"},
+    "pt-BR":{"spoiler":"Texto oculto","mark":"Realçar","kbd":"Tecla","sup":"Sobrescrito","sub":"Subscrito","small":"Letras pequenas"}
+  }
+}
