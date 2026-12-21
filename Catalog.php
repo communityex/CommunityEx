@@ -111,6 +111,19 @@ function downloadTotals(array $item): string {
         ' · '.number_format($hits).' '.cxHtml($hits===1?'download':'downloads').'</span>';
 }
 
+// Sparse flags work on existing catalogues without rewriting imported rows.
+// The outer query (alias d) always applies category and visibility checks.
+function downloadFlagSql(string $flag): string {
+    global $db;
+    $prefix=match($flag) {'pin'=>'download_pin_','feature'=>'download_feature_'};
+    $key=isMysql($db)?"CONCAT('$prefix',d.id)":"('$prefix' || CAST(d.id AS TEXT))";
+    return "(SELECT COUNT(*) FROM settings df WHERE df.name=$key AND df.value='1')";
+}
+function downloadBadges(array $row): string {
+    return ($row['pinned']?' <span class="badge">'.cxHtml('Pinned').'</span>':'').
+        ($row['featured']?' <span class="badge">'.cxHtml('Featured').'</span>':'');
+}
+
 // Resolve the trail through the same category and listing checks as the page.
 // Never show the title of an inaccessible listing in a breadcrumb or error.
 function downloadTrail(int $id): string {
@@ -120,7 +133,7 @@ function downloadTrail(int $id): string {
     $file=null;
     if ($id) {
         $file=one('SELECT collection,title,hidden,paid FROM downloads WHERE id=?',[$id]);
-        if (!$file || (!$admin && ($file['hidden'] || $file['paid']))) return $path;
+        if (!$file || $file['hidden']===4 || (!$admin && ($file['hidden'] || $file['paid']))) return $path;
     }
     $parent=(int)($file['collection']??param('category','0'));
     $categories=[];
@@ -198,13 +211,15 @@ function catalogPage(int $id): void {
     $collections=collectionsFor($me);
     $scope=implode(',',array_map('intval',array_keys($collections)))?:'0';
     $cat=(int)param('category','0');
+    $pin=downloadFlagSql('pin');
+    $feature=downloadFlagSql('feature');
     if ($id) {
-        $d=one("SELECT d.*,f.seen,COALESCE(c.revision,0) revision,c.version_edit,c.package_edit,c.details_edit
+        $d=one("SELECT d.*,$pin pinned,$feature featured,f.seen,COALESCE(c.revision,0) revision,c.version_edit,c.package_edit,c.details_edit
             FROM downloads d
             LEFT JOIN download_follows f ON f.download=d.id AND f.user=?
             LEFT JOIN download_changes c ON c.download=d.id
             WHERE d.id=? AND collection IN ($scope)",[$me['id']??null,$id]);
-        ensure($d && ($admin || (!$d['hidden'] && !$d['paid'])),'Download not found.',404);
+        ensure($d && $d['hidden']!==4 && ($admin || (!$d['hidden'] && !$d['paid'])),'Download not found.',404);
         // Count a visible listing page, independently of package transfers.
         // Feedback paging, category searches, HEAD and staff previews do not count.
         if (!$d['hidden'] && !$d['paid'] && ($_SERVER['REQUEST_METHOD']??'')==='GET'
@@ -213,6 +228,7 @@ function catalogPage(int $id): void {
             if ($changed->rowCount()) $d['views']++;
         }
         $tools='<a class="btn soft" href="?p=downloads&amp;category='.$d['collection'].'">'.cxHtml('Back to category').'</a>';
+        if ($admin) $tools.='<a class="btn soft" href="?p=admin-downloads&amp;id='.$id.'">'.cxHtml('Manage listing').'</a>';
         if ($me && !$d['hidden'] && !$d['paid']) {
             $following=$d['seen']!==null;
             $tools.=actionBtn($following?'download-unfollow':'download-follow',$id,$following?'Unfollow download':'Follow download','bell');
@@ -225,6 +241,7 @@ function catalogPage(int $id): void {
             array_intersect_key($d,array_flip(['id','title','collection','author','updated','hits']))]);
         $byline=downloadBylines([$d])[$id]??'';
         echo '<div class="file-layout"><article class="card pad file-description">';
+        echo downloadBadges($d);
         if ($byline!=='') echo '<div class="muted">'.$byline.'</div>';
         if ($d['hidden'] || $d['paid']) echo '<p class="notice">'.cxHtml('Restricted listing. Review access before publishing.').'</p>';
         if (!$d['hidden'] && !$d['paid']) {
@@ -258,13 +275,24 @@ function catalogPage(int $id): void {
     // every title. A selected category has already passed the scope check.
     $cond=$cat?'collection=?':"collection IN ($scope)";
     $params=$cat?[$cat]:[];
-    if (!$admin) $cond.=' AND hidden=0 AND paid=0';
+    $cond.=$admin?' AND hidden<>4':' AND hidden=0 AND paid=0';
     if ($q!=='') {$cond.=' AND instr(lower(title),lower(?))';$params[]=$q;}
-    titleBar($collections[$cat]['name']??cxText('Downloads'),MemberPackages::link($collections).downloadFollowingLink($collections));
-    echo '<form class="row filters"><input type="hidden" name="p" value="downloads"><select aria-label="'.cxHtml('Category').'" name="category">'.options([0=>cxText('All categories')]+array_column($collections,'name','id'),$cat).'</select><input type="search" placeholder="'.cxHtml('Find a download').'" aria-label="'.cxHtml('Find a download').'" name="q" value="'.esc($q).'"><button class="primary">'.cxHtml('Filter').'</button></form>';
-    $pages=pageCount(value("SELECT COUNT(*) FROM downloads WHERE $cond",$params));
+    $featured=param('filter')==='featured';
+    if ($featured) $cond.=" AND $feature=1";
+    $toggle=['p'=>'downloads'];
+    if ($cat) $toggle['category']=$cat;
+    if ($q!=='') $toggle['q']=$q;
+    if (!$featured) $toggle['filter']='featured';
+    $switch='<a class="btn soft" href="?'.esc(http_build_query($toggle)).'">'.cxHtml($featured?'All downloads':'Featured').'</a>';
+    titleBar($collections[$cat]['name']??cxText('Downloads'),$switch.MemberPackages::link($collections).downloadFollowingLink($collections));
+    if ($featured) echo '<p class="notice">'.cxHtml('Showing featured downloads').'</p>';
+    echo '<form class="row filters"><input type="hidden" name="p" value="downloads">'.($featured?'<input type="hidden" name="filter" value="featured">':'').'<select aria-label="'.cxHtml('Category').'" name="category">'.options([0=>cxText('All categories')]+array_column($collections,'name','id'),$cat).'</select><input type="search" placeholder="'.cxHtml('Find a download').'" aria-label="'.cxHtml('Find a download').'" name="q" value="'.esc($q).'"><button class="primary">'.cxHtml('Filter').'</button></form>';
+    $pages=pageCount(value("SELECT COUNT(*) FROM downloads d WHERE $cond",$params));
     pagination($pages,'Top');
-    $list=rows("SELECT id,title,collection,version,updated,hits,views,hidden,paid FROM downloads WHERE $cond ORDER BY updated DESC,id DESC LIMIT ".PAGE." OFFSET $offset",$params);
+    // Keep the ordinary index-backed order when the site has no pins.
+    $order=value("SELECT 1 FROM settings WHERE name LIKE 'download_pin_%' AND value='1' LIMIT 1")?'pinned DESC,':'';
+    $list=rows("SELECT id,title,collection,version,updated,hits,views,hidden,paid,$pin pinned,$feature featured
+        FROM downloads d WHERE $cond ORDER BY {$order}updated DESC,id DESC LIMIT ".PAGE." OFFSET $offset",$params);
     $ratings=[];
     $visible=array_column(array_filter($list,static fn($d)=>!$d['hidden'] && !$d['paid']),'id');
     if ($visible) {
@@ -276,6 +304,7 @@ function catalogPage(int $id): void {
     $bylines=downloadBylines($list);
     foreach($list as $d) {
         echo '<div class="line row download-row"><span class="tile">'.icon('layers').'</span><div class="grow"><b><a class="file-title" href="?p=downloads&amp;id='.$d['id'].'">'.esc($d['title']).'</a></b> '.esc($d['version']);
+        echo downloadBadges($d);
         if (isset($ratings[$d['id']])) echo ' <span class="badge">★ '.number_format((float)$ratings[$d['id']],1).'/5</span>';
         if ($d['hidden'] || $d['paid']) echo '<span class="badge">'.cxHtml('Restricted').'</span>';
         $byline=$bylines[$d['id']]??'';
@@ -288,7 +317,12 @@ function migrationPage(): void {
     ensure($admin,'Administrator access required.',403);
     titleBar('Migration review','<a class="btn soft" href="?p=admin">Administration</a>');
     $import=one('SELECT version,completed FROM imports');
-    ensure($import,'No import recorded.',404);
+    if (!$import) {
+        echo '<section class="card pad"><h2>No imports yet</h2>'.
+            '<p>After an import, review forum access, download permissions and imported content here.</p>'.
+            '<a class="btn soft" href="?p=imports">'.cxHtml('Import forums').'</a></section>';
+        return;
+    }
     echo '<p>Imported '.gmdate('Y-m-d H:i',$import['completed']).' UTC. Review forum and download permissions before opening registration.</p>';
     echo '<div class="columns admin"><div class="stack"><section class="card pad"><h2>Forum access</h2>';
     foreach (rows('SELECT b.id,b.name,b.access,a.restricted,a.visible,a.readable,a.topics,a.replies FROM boards b LEFT JOIN source_acl a ON a.board=b.id ORDER BY b.position,b.id') as $b) {

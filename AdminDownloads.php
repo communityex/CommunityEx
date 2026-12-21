@@ -155,6 +155,10 @@ function downloadEditKey(array $row,array $categories,array $rules): string {
         $row['_approval']=setting('download_review_'.$row['id']);
         $row['_external']=ExternalPackages::raw($row['id']);
         $row['_change']=value('SELECT revision FROM download_changes WHERE download=?',[$row['id']]);
+        $row['_pin']=setting('download_pin_'.$row['id']);
+        $row['_feature']=setting('download_feature_'.$row['id']);
+        $row['_state']=setting('download_state_'.$row['id']);
+        $row['_import']=setting('imported_catalog_'.$row['collection']);
     }
     // Include every available destination, since the selected category may
     // change in the editor. A parent move or changed group rule matters even
@@ -178,10 +182,50 @@ function downloadSelection(string $key,bool $optional=false): int {
     return (int)$raw;
 }
 
+// This is a visibility change only. Never rewrite the listing, move a file,
+// change its audience, or mark a pending submission approved as a side effect.
+function changeDownloadState(array $current,int $uid): string {
+    $id=(int)$current['id'];
+    $operation=field('operation',16);
+    $events=['pin'=>'Pinned','unpin'=>'Unpinned','feature'=>'Featured','unfeature'=>'Unfeatured',
+        'hide'=>'Hid','delete'=>'Moved to trash','restore'=>'Restored as hidden'];
+    ensure(isset($events[$operation]),'Unknown download operation.',400);
+    ensure(($current['hidden']===4)===($operation==='restore'),'Reload the download and review its status.',409);
+    $reason='';
+    if ($operation==='delete' || $operation==='restore' || $operation==='hide') {
+        if ($operation==='delete') {
+            ensure(field('confirmed',8,false)==='on','Confirm moving the download to trash.');
+            $reason=' · '.preg_replace('/\s+/u',' ',field('reason',200));
+        }
+        if ($operation==='hide') ensure(!$current['hidden'] && !$current['paid'],'Only listed downloads can be hidden.',409);
+        $hidden=$operation==='delete'?4:1;
+        ensure(query('UPDATE downloads SET hidden=? WHERE id=? AND hidden=?',[$hidden,$id,$current['hidden']])->rowCount()===1,
+            'This download changed. Reload before continuing.',409);
+        // Retain the original review requirement, even across delete / restore.
+        if ($current['hidden']===2) DownloadApprovals::saved($id,$uid,$hidden,$current,false);
+    } else {
+        ensure(!$current['hidden'] && !$current['paid'],'Only listed downloads can be promoted.',409);
+        $key=(in_array($operation,['pin','unpin'],true)?'download_pin_':'download_feature_').$id;
+        $enable=!str_starts_with($operation,'un');
+        ensure((setting($key)==='1')!==$enable,'This download changed. Reload before continuing.',409);
+        if ($enable) configure($key,'1');
+        else query('DELETE FROM settings WHERE name=?',[$key]);
+    }
+    // A previous delete form must stay invalid after a restore and republish.
+    configure('download_state_'.$id,bin2hex(random_bytes(16)));
+    audit($uid,$events[$operation]." download #$id".$reason);
+    $_SESSION['notice']=match($operation) {
+        'delete'=>'Download moved to trash. Linked files were retained.',
+        'restore'=>'Download restored as hidden. Review its audience before publishing.',
+        'hide'=>'Download hidden.',default=>'Download placement updated.'
+    };
+    return $operation==='delete'?'?p=admin-downloads&filter=trash':'?p=admin-downloads&id='.$id;
+}
+
 function manageDownload(string $action,int $id,int $uid): string {
     global $admin,$me;
     ensure($admin && ($me['id']??null)===$uid,'Administrator access required.',403);
-    ensure(in_array($action,['manage-download-category','manage-download-listing'],true),'Unknown download operation.',400);
+    ensure(in_array($action,['manage-download-category','manage-download-listing','manage-download-state'],true),'Unknown download operation.',400);
     $category=$action==='manage-download-category';
     $current=$id?downloadCurrent($category?'collections':'downloads',$id):null;
     $categories=array_column(rows('SELECT * FROM collections'),null,'id');
@@ -215,6 +259,11 @@ function manageDownload(string $action,int $id,int $uid): string {
         return '?p=admin-downloads&filter=categories';
     }
 
+    if ($action==='manage-download-state') {
+        ensure($current,'Download record not found.',404);
+        return changeDownloadState($current,$uid);
+    }
+    ensure(($current['hidden']??0)!==4,'Restore this download before editing.',409);
     $collection=downloadSelection('collection');
     $rank=downloadCategoryRank($categories,$collection);
     $title=field('title',180);
@@ -228,6 +277,8 @@ function manageDownload(string $action,int $id,int $uid): string {
     $path=field('relative_path',1024,false);
     $external=ExternalPackages::edited($id);
     ensure($external==='' || empty($current['paid']),'Paid listings cannot link to external files.');
+    if ($current && $collection!==$current['collection'] && setting('imported_catalog_'.$current['collection'])==='listings')
+        ensure(isset($_POST['reviewed']),'Review imported package permissions before moving this listing.');
     if (!$hidden) {
         ensure($external!=='' || $path!=='' || ($id && value("SELECT 1 FROM files f LEFT JOIN media m ON m.file=f.id
             WHERE f.download=? AND (f.digest IS NOT NULL OR m.root='downloads') LIMIT 1",[$id])),
@@ -273,8 +324,18 @@ function downloadCategoryLabels(array $categories,int $exclude=0): array {
 
 function downloadAdminEditor(int $id,bool $category,array $categories): void {
     $row=$id?downloadCurrent($category?'collections':'downloads',$id):[];
-    $back='?p=admin-downloads'.($category?'&amp;filter=categories':'');
+    $trash=!$category && ($row['hidden']??0)===4;
+    $back='?p=admin-downloads'.($category?'&amp;filter=categories':($trash?'&amp;filter=trash':''));
     $actions='<a class="btn soft" href="'.$back.'">'.cxHtml($category?'Back to categories':'Back to downloads').'</a>';
+    if ($trash) {
+        titleBar(cxText('Restore download'),$actions);
+        echo '<section class="card pad stack"><h2>'.esc($row['title']).'</h2><p>'.
+            cxHtml('This listing is in the trash. Restoring it keeps it hidden with its original files and review requirements.').
+            '</p>'.form('manage-download-state',$id).'<input type="hidden" name="revision" value="'.
+            downloadEditKey($row,$categories,downloadGroupRules()).'"><button class="primary" name="operation" value="restore">'.
+            cxHtml('Restore as hidden').'</button></form></section>';
+        return;
+    }
     if (!$category && $id) $actions.='<a class="btn soft" href="?p=downloads&amp;id='.$id.'">'.cxHtml('View listing').'</a>';
     titleBar(cxText($category?($id?'Edit download category':'Add download category'):($id?'Edit download':'Add download')),$actions);
     if (!$category && !$categories) {
@@ -287,7 +348,8 @@ function downloadAdminEditor(int $id,bool $category,array $categories): void {
         $choices[$key]=$label.' · '.cxText(downloadAudienceLabel($categories,$rules,$key));
     echo '<div class="columns admin"><section class="card pad">';
     echo form($category?'manage-download-category':'manage-download-listing',$id);
-    echo '<input type="hidden" name="revision" value="'.downloadEditKey($row,$categories,$rules).'">';
+    $revision='<input type="hidden" name="revision" value="'.downloadEditKey($row,$categories,$rules).'">';
+    echo $revision;
     if ($category) {
         echo input('name','Category name',$row['name']??'','text',120);
         echo '<label>'.cxHtml('Parent category').'<select name="parent">'.options([0=>cxText('Top level')]+$choices,$row['parent']??0).'</select></label>';
@@ -315,6 +377,25 @@ function downloadAdminEditor(int $id,bool $category,array $categories): void {
     if ($id) echo box('reviewed',$category?'I reviewed affected listings and subcategories before widening access.':'I reviewed the new audience before moving this listing to a broader category.',false);
     echo '<button class="primary">'.cxHtml($category?'Save category':'Save download').'</button></form></section>';
     echo '<aside class="stack">';
+    if (!$category && $id) {
+        echo '<section class="card pad stack"><h2>'.cxHtml('Manage listing').'</h2>';
+        $pinned=setting('download_pin_'.$id)==='1';
+        $featured=setting('download_feature_'.$id)==='1';
+        if (!$row['hidden'] && !$row['paid']) {
+            echo '<small>'.cxHtml('Pins appear first in matching lists. Featured listings also appear in the Featured filter. These actions apply immediately to the saved listing.').'</small>';
+            echo form('manage-download-state',$id,'row tools').$revision.
+                '<button class="soft" name="operation" value="'.($pinned?'unpin':'pin').'">'.cxHtml($pinned?'Unpin':'Pin').'</button>'.
+                '<button class="soft" name="operation" value="'.($featured?'unfeature':'feature').'">'.cxHtml($featured?'Unfeature':'Feature').'</button>'.
+                '<button class="soft" name="operation" value="hide">'.cxHtml('Hide').'</button></form>';
+        } elseif ($pinned || $featured) {
+            echo '<p>'.cxHtml('Placement when published').' '.downloadBadges(['pinned'=>$pinned,'featured'=>$featured]).'</p>';
+        }
+        echo '<details><summary>'.cxHtml('Delete download').'</summary>'.form('manage-download-state',$id).$revision.
+            '<p>'.cxHtml('The listing moves to the trash. Files and feedback stay in place. Only an administrator can restore it.').'</p>'.
+            input('reason','Reason for deletion','','text',200).'<label class="check"><input type="checkbox" name="confirmed" required>'.
+            cxHtml('I want to move this download to the trash.').'</label>'.
+            '<button class="soft" name="operation" value="delete">'.cxHtml('Move to trash').'</button></form></details></section>';
+    }
     if ($id) {
         $key=$category?$id:$row['collection'];
         echo '<section class="card pad"><h2>'.cxHtml('Current category audience').'</h2><p>'.cxHtml(downloadAudienceLabel($categories,$rules,$key)).
@@ -360,24 +441,28 @@ function downloadAdminPage(int $id): void {
         echo '<input type="hidden" name="filter" value="categories">';
         $sql=' FROM collections c WHERE instr(lower(c.name),lower(?))>0';
         $args=[$q];
-        $columns='c.*,(SELECT count(*) FROM downloads d WHERE d.collection=c.id) total';
+        $columns='c.*,(SELECT count(*) FROM downloads d WHERE d.collection=c.id AND d.hidden<>4) total';
         $order='c.name COLLATE NOCASE,c.id';
     } else {
         ensure(!$selected || isset($categories[$selected]),'Unknown category.',404);
-        $filters=['all'=>'All listings','listed'=>'Listed','pending'=>'Awaiting approval','hidden'=>'Hidden','paid'=>'Paid','unlinked'=>'No package'];
+        $filters=['all'=>'All listings','listed'=>'Listed','pinned'=>'Pinned','featured'=>'Featured','pending'=>'Awaiting approval','hidden'=>'Hidden','paid'=>'Paid','unlinked'=>'No package','trash'=>'Trash'];
         ensure(isset($filters[$filter]),'Unknown download filter.',400);
         echo '<label>'.cxHtml('Category').'<select name="category">'.options([0=>cxText('All categories')]+$labels,$selected).'</select></label>';
         echo '<label>'.cxHtml('Visibility').'<select name="filter">'.options(array_map('cxText',$filters),$filter).'</select></label>';
         $sql=" FROM downloads d WHERE instr(lower(d.title || ' ' || coalesce(d.version,'')),lower(?))>0";
+        $sql.=$filter==='trash'?' AND d.hidden=4':' AND d.hidden<>4';
         $args=[$q];
         if ($selected) {$sql.=' AND d.collection=?';$args[]=$selected;}
         $external=ExternalPackages::countSql();
         $packages="((SELECT count(*) FROM files f LEFT JOIN media m ON m.file=f.id WHERE f.download=d.id AND (f.digest IS NOT NULL OR m.root='downloads'))+$external)";
+        $pin=downloadFlagSql('pin');
+        $feature=downloadFlagSql('feature');
         $sql.=match($filter) {
+            'pinned'=>" AND $pin=1",'featured'=>" AND $feature=1",
             'listed'=>' AND d.hidden=0 AND d.paid=0','pending'=>' AND d.hidden=2 AND d.paid=0','hidden'=>' AND d.hidden=1 AND d.paid=0',
             'paid'=>' AND d.paid=1','unlinked'=>' AND '.$packages.'=0',default=>''
         };
-        $columns='d.id,d.collection,d.title,d.hidden,d.paid,d.hits,d.views,d.version,d.updated,'.$packages.' total';
+        $columns="d.id,d.collection,d.title,d.hidden,d.paid,d.hits,d.views,d.version,d.updated,$pin pinned,$feature featured,$packages total";
         $order='d.updated DESC,d.id DESC';
     }
     echo '<button class="primary">'.cxHtml('Filter').'</button><a class="btn soft" href="?p=admin-downloads'.($category?'&amp;filter=categories':'').'">'.cxHtml('Clear').'</a></form>';
@@ -394,7 +479,8 @@ function downloadAdminPage(int $id): void {
         $status=$category?$audience:($row['paid']?'Paid · restricted':match($row['hidden']) {2=>'Awaiting approval',1=>'Hidden',default=>$audience});
         $title=$category?$labels[$cat]:$row['title'];
         $meta=$category?cxText('{count} listings',['count'=>number_format($row['total'])]):$labels[$cat].' · '.cxText('{count} packages',['count'=>number_format($row['total'])]).' · '.number_format($row['views']).' '.cxText((int)$row['views']===1?'view':'views').' · '.cxText('{count} downloads',['count'=>number_format($row['hits'])]);
-        echo '<a class="line row" href="'.$url.'"><div class="grow"><b>'.esc($title).'</b> '.esc($row['version']??'').' <span class="badge">'.cxHtml($status).'</span><div class="muted">'.esc($meta).'</div></div><span class="more">'.cxHtml('Edit').'</span></a>';
+        echo '<a class="line row" href="'.$url.'"><div class="grow"><b>'.esc($title).'</b> '.esc($row['version']??'').' <span class="badge">'.cxHtml($filter==='trash'?'Trash':$status).'</span>'.
+            ($category?'':downloadBadges($row)).'<div class="muted">'.esc($meta).'</div></div><span class="more">'.cxHtml($filter==='trash'?'Restore':'Edit').'</span></a>';
     }
     echo '</div>';
     pagination($pages);

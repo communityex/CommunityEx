@@ -13,7 +13,8 @@ final class OtherForums {
         'users'=>'user_id username user_email group_id user_regdate user_type user_lastvisit user_sig',
         'user_group'=>'group_id user_id user_pending',
         'forums'=>'forum_id parent_id forum_name forum_desc forum_type forum_status left_id',
-        'topics'=>'topic_id forum_id topic_title topic_poster topic_time topic_status topic_type topic_visibility topic_approved topic_views topic_moved_id',
+        'topics'=>'topic_id forum_id topic_title topic_poster topic_time topic_status topic_type topic_visibility topic_approved topic_views topic_moved_id poll_title poll_max_options poll_start',
+        'poll_options'=>'topic_id poll_option_id poll_option_text poll_option_total',
         'posts'=>'post_id topic_id poster_id post_username post_time post_text post_visibility post_approved post_edit_time',
         'attachments'=>'attach_id post_msg_id in_message is_orphan physical_filename real_filename filesize',
         'bots'=>'user_id',
@@ -51,11 +52,13 @@ final class OtherForums {
     private const MYBB=[
         'events'=>'eid uid name description visible private starttime endtime timezone usingtime repeats',
         'usergroups'=>'gid title isbannedgroup maxposts attachquota pmquota maxpmrecipients canpostattachments',
-        'users'=>'uid username email usergroup additionalgroups regdate lastactive reputation signature',
+        'users'=>'uid username email usergroup additionalgroups regdate lastactive reputation signature avatar avatartype',
         'banned'=>'uid',
         'awaitingactivation'=>'uid type',
-        'forums'=>'fid pid name description type disporder active open link',
-        'threads'=>'tid fid subject uid username dateline closed sticky views visible',
+        'forums'=>'fid pid name description type disporder active open link linkto',
+        'threads'=>'tid fid subject uid username dateline closed sticky views visible poll prefix',
+        'threadprefixes'=>'pid prefix',
+        'polls'=>'pid tid question options votes numoptions multiple maxoptions',
         'posts'=>'pid tid uid username dateline message edittime visible',
         'threadsubscriptions'=>'uid tid',
         'forumsubscriptions'=>'uid fid',
@@ -88,7 +91,7 @@ final class OtherForums {
     private ?bool $smf20=null;
     private string $prefix;
     public function __construct(private readonly string $family,?string $prefix=null,private readonly ?ImportMediaHints $hints=null,
-        private readonly ?SmfTheme $theme=null,private readonly array $smfModules=[],
+        private readonly ?ForumTheme $theme=null,private readonly array $smfModules=[],
         private readonly ?SmfBoardRights $smfRights=null) {
         $this->map=match ($family) {
             'phpbb'=>self::PHPBB,'xenforo'=>self::XF,'smf'=>self::SMF,'mybb'=>self::MYBB,
@@ -120,8 +123,8 @@ final class OtherForums {
         $name=substr($table,strlen($this->prefix));
         // Selected SMF modules own separate tables. Read them once alongside
         // the forum, without storing the add-ons' raw payloads in the snapshot.
+        if ($name!=='settings' && ($reader=$this->theme?->reader($table,$this->prefix))) return $reader;
         if ($this->family==='smf') {
-            if ($name==='themes') return $this->theme?->reader($table,$this->prefix);
             if ($name!=='settings') foreach ($this->smfModules as $module) {
                 if ($read=$module->reader($table,$this->prefix)) return $read;
             }
@@ -132,8 +135,8 @@ final class OtherForums {
             return function(array $r) use($key,$value,$allowed): void {
                 $option=$r[$key]??null;
                 if ($this->hints && is_string($option)) $this->hints->setting($this->family,$option,$r[$value]??null);
+                if (is_string($option)) $this->theme?->setting($option,$r[$value]??null);
                 if ($this->family==='smf' && is_string($option)) {
-                    $this->theme?->setting($option,$r[$value]??null);
                     foreach ($this->smfModules as $module)
                         if ($module instanceof SmfGallery || $module instanceof SmfPages) $module->setting($option,$r[$value]??null);
                 }
@@ -172,7 +175,7 @@ final class OtherForums {
 
     /** Old SMF add-ons stored either a video ID or a URL. Only the ID survives
      * validation. The reader's normal embed settings still govern playback. */
-    private static function smfVideo(string $source,bool $allowId=false): string {
+    private static function forumVideo(string $source,bool $allowId=false): string {
         $source=trim($source);
         if ($allowId && preg_match('/^[A-Za-z0-9_-]{11}$/D',$source)) $id=$source;
         else {
@@ -188,7 +191,7 @@ final class OtherForums {
     }
 
     /** Convert the source's text syntax, never run a source formatter or fetch media. */
-    private static function postText(string $raw,bool $phpbb=false,bool $smf=false): string {
+    private static function postText(string $raw,bool $phpbb=false,bool $smf=false,bool $mybb=false): string {
         $raw=str_replace(["\r\n","\r"],"\n",$raw);
         $s9e=$phpbb && preg_match('~^\s*<[rt]>~',$raw);
         // s9e stores the original opening/closing BBCode in <s>/<e> text.
@@ -202,28 +205,28 @@ final class OtherForums {
         if (str_contains($text,'[') && !($s9e && str_starts_with(ltrim($raw),'<t>'))) {
             // Older phpBB versions suffix tag names with a per-post UID.
             if ($phpbb) $text=preg_replace('~\[(/?(?:[bius*]|url|quote|list|code|img)(?:=[^\]\n]{1,2048})?):[a-z0-9]{5,12}\]~i','[$1]',$text)??$text;
-            if ($smf && stripos($text,'youtu')!==false && preg_match('~\x60{3}|‵‵‵~',$text)) {
+            if (($smf || $mybb) && stripos($text,'youtu')!==false && preg_match('~\x60{3}|‵‵‵~',$text)) {
                 // Leave literal fenced samples alone, including unclosed fences.
                 $parts=preg_split('~(^[ \t]*(?:\x60{3}|‵‵‵)[a-z0-9_+.-]{0,24}[ \t]*$)~im',$text,-1,PREG_SPLIT_DELIM_CAPTURE);
-                foreach ($parts as $i=>$part) if ($i%4===0) $parts[$i]=self::bbText($part,true);
+                foreach ($parts as $i=>$part) if ($i%4===0) $parts[$i]=self::bbText($part,$smf,$mybb);
                 $text=implode('',$parts);
-            } else $text=self::bbText($text,$smf);
+            } else $text=self::bbText($text,$smf,$mybb);
         }
         // Other remote URLs must stay links even when video cards are on.
         if (stripos($text,'http')!==false || ($smf && stripos($text,'youtu')!==false)) {
             $fenced=false;
             $blocks='~^[ \t]*(?:(?:\x60{3}|‵‵‵)[a-z0-9_+.-]{0,24}|((?:https?:)?//[^\s<>]{1,2048}))[ \t]*$~im';
-            $text=preg_replace_callback($blocks,static function(array $m) use (&$fenced,$smf):string {
+            $text=preg_replace_callback($blocks,static function(array $m) use (&$fenced,$smf,$mybb):string {
                 if (!isset($m[1])) $fenced=!$fenced;
                 if ($fenced || !isset($m[1])) return $m[0];
-                if ($smf && ($video=self::smfVideo($m[1]))!=='') return $video;
+                if (($smf || $mybb) && ($video=self::forumVideo($m[1]))!=='') return $video;
                 return str_starts_with($m[1],'//')?$m[0]:'Link: '.$m[1];
             },$text)??$text;
         }
         // Snapshot content is passed through importedPostText once more.
         return htmlspecialchars($text,ENT_QUOTES|ENT_SUBSTITUTE|ENT_HTML5,'UTF-8');
     }
-    private static function bbText(string $text,bool $smf=false): string {
+    private static function bbText(string $text,bool $smf=false,bool $mybb=false): string {
         $extra=$smf?'|iurl|move|glow|shadow|sup|sub|table|tr|td|hr|me':'';
         if ($smf && stripos($text,'youtu')!==false) $extra.='|php|nobbc';
         $pattern='~\[(/?)(b|i|u|s|strike|del|list|li|\*|quote|code|url|img|media|video|youtube|size|color|font|center'.$extra.')([ =][^\]\n]{0,2048})?\]~i';
@@ -244,9 +247,10 @@ final class OtherForums {
                 if ($stop===false) return $out.$literal.substr($text,$cursor);
                 $out.="\n".$fence."\n".substr($text,$cursor,$stop-$cursor)."\n".$fence."\n";
                 $cursor=$stop+strlen($close);
-            } elseif ($smf && !$end && in_array($tag,['youtube','media','video'],true)) {
+            } elseif (!$end && (($smf && in_array($tag,['youtube','media','video'],true))
+                    || ($mybb && $tag==='video' && strtolower($option)==='youtube'))) {
                 if (!preg_match('~\G([^\[\]]{1,2048})\[/'.$tag.'\]~i',$text,$clip,0,$cursor)) continue;
-                $video=self::smfVideo($clip[1],$tag==='youtube' || strtolower($option)==='youtube');
+                $video=self::forumVideo($clip[1],$tag==='youtube' || strtolower($option)==='youtube');
                 if ($video==='') continue;
                 $cursor+=strlen($clip[0]);
                 if (!$quoteDepth && $out!=='' && !str_ends_with($out,"\n")) $out.="\n";
@@ -256,8 +260,8 @@ final class OtherForums {
                 if (!preg_match('~\G([^\[\]\n]{1,2048})\[/'.$tag.'\]~i',$text,$url,0,$cursor)) continue;
                 $cursor+=strlen($url[0]);
                 $label=trim($url[1]);$href=$option?:$label;
-                if ($smf && ($video=self::smfVideo($href))!=='') {
-                    if ($label===$href || self::smfVideo($label)===$video) {
+                if ($smf && ($video=self::forumVideo($href))!=='') {
+                    if ($label===$href || self::forumVideo($label)===$video) {
                         $out.=$video;
                         continue;
                     }
@@ -391,6 +395,7 @@ final class OtherForums {
             $this->skipped['redirects']=(int)$this->scan("SELECT count(*) FROM src_topics WHERE id_redirect_topic<>'0'")->fetchColumn();
             $this->skipped['unlinked posts']=(int)$this->scan('SELECT count(*) FROM src_messages m LEFT JOIN src_topics t ON t.id_topic=m.id_topic WHERE t.id_topic IS NULL')->fetchColumn();
         } elseif ($this->family==='mybb') {
+            $this->db->exec('CREATE INDEX poll_thread ON src_polls(tid,pid)');
             $this->db->exec("CREATE TEMP VIEW transfer_topics AS SELECT * FROM src_threads
                 WHERE COALESCE(visible,'0')<>'-2' AND COALESCE(closed,'') NOT LIKE 'moved|%'");
             $this->db->exec("CREATE TEMP VIEW transfer_posts AS SELECT p.* FROM src_posts p JOIN transfer_topics t ON p.tid=t.tid WHERE COALESCE(p.visible,'0')<>'-2'");
@@ -399,6 +404,7 @@ final class OtherForums {
             $this->skipped['draft posts']=(int)$this->scan("SELECT count(*) FROM src_posts WHERE visible='-2'")->fetchColumn();
             $this->skipped['unlinked posts']=(int)$this->scan("SELECT count(*) FROM src_posts p LEFT JOIN src_threads t ON p.tid=t.tid WHERE t.tid IS NULL AND COALESCE(p.visible,'0')<>'-2'")->fetchColumn();
         } elseif ($this->family==='phpbb') {
+            $this->db->exec('CREATE INDEX poll_topic ON src_poll_options(topic_id)');
             // Exclude only known crawler accounts, never members whose name looks like a bot.
             $this->db->exec('CREATE INDEX bot_accounts ON src_bots(user_id)');
             $this->db->exec("CREATE TEMP VIEW transfer_users AS SELECT u.* FROM src_users u
@@ -502,6 +508,20 @@ final class OtherForums {
                 'name'=>$r['filename']?:basename($path),'bytes'=>(int)$r['bytes']]+$extra;
         }
         $this->skipped['unlinked or excluded attachments']=$excluded;
+        if ($this->family==='mybb') {
+            // Uploaded MyBB avatars belong under the same approved uploads root.
+            // Never fetch remote avatars or accept an arbitrary path from a profile.
+            $seq=(int)$this->scan('SELECT MAX(CAST(aid AS INTEGER)) FROM src_attachments')->fetchColumn();
+            foreach ($this->scan("SELECT uid,avatar FROM src_users WHERE avatartype='upload' AND avatar<>''") as $row) {
+                if (!preg_match('~^(?:\./)?uploads/(avatars/avatar_([1-9]\d{0,9})\.(?:png|jpe?g|gif|webp))(?:\?dateline=\d{1,12})?$~iD',$row['avatar'],$m)
+                    || $m[2]!==$row['uid'] || $seq>=PHP_INT_MAX) {
+                    $this->recordSkip('unsupported MyBB avatar paths');
+                    continue;
+                }
+                yield ['id'=>++$seq,'kind'=>'avatar','parent'=>$row['uid'],'root'=>'uploads',
+                    'path'=>$m[1],'name'=>basename($m[1]),'bytes'=>0];
+            }
+        }
     }
     private function recordSkip(string $reason): void {
         $this->skipped[$reason]=1+($this->skipped[$reason]??0);
@@ -583,7 +603,45 @@ final class OtherForums {
         return ['choices'=>[['question'=>$question,'multi'=>$max>1,
             'choice'=>array_values($labels),'votes'=>array_values($votes)]]];
     }
-    // SMF stores display labels as HTML entities. Decode exactly once here.
+    // Only retain aggregate poll totals. Match the thread as well as the poll
+    // ID so a damaged reference cannot borrow another discussion's results.
+    private function boardPoll(array $topic,bool $phpbb): ?array {
+        $labels=$votes=[];
+        if ($phpbb) {
+            $max=self::quantity($topic['poll_max_options']);
+            $question=$topic['poll_title'];
+            if (!$max || !self::quantity($topic['poll_start'])) return null;
+            $q=$this->db->prepare('SELECT * FROM src_poll_options WHERE topic_id=? ORDER BY CAST(poll_option_id AS INTEGER) LIMIT 501');
+            $q->execute([$topic['topic_id']]);
+            foreach ($q as $row) {
+                $key=self::quantity($row['poll_option_id']);
+                if ($key===null || array_key_exists($key,$labels)) return null;
+                $labels[$key]=$row['poll_option_text'];
+                $votes[$key]=self::quantity($row['poll_option_total']);
+            }
+            $multi=$max>1;
+        } else {
+            if (!self::quantity($topic['poll'])) return null;
+            $q=$this->db->prepare('SELECT * FROM src_polls WHERE tid=? AND pid=? LIMIT 2');
+            $q->execute([$topic['tid'],$topic['poll']]);
+            $p=$q->fetch();
+            if (!$p || $q->fetch() || !in_array($p['multiple'],['0','1'],true)) return null;
+            $question=$p['question'];
+            $multi=$p['multiple']==='1';
+            $max=$multi?self::quantity($p['maxoptions']):1;
+            $labels=explode('||~|~||',$p['options']??'',501);
+            $votes=array_map(self::quantity(...),explode('||~|~||',$p['votes']??'',501));
+            if (count($labels)!==self::quantity($p['numoptions']) || count($votes)!==count($labels) || $max===null) return null;
+        }
+        if (count($labels)<max(2,$max) || count($labels)>500 || !is_string($question)
+            || mb_strlen($question)>2000 || plain($question)==='') return null;
+        foreach ($labels as $key=>$label) {
+            if (!is_string($label) || mb_strlen($label)>3000 || plain($label)==='' ||
+                $votes[$key]===null || $votes[$key]>2147483647) return null;
+        }
+        return ['choices'=>[['question'=>$question,'multi'=>$multi,'choice'=>array_values($labels),'votes'=>array_values($votes)]]];
+    }
+    // SMF and phpBB store display labels as HTML entities. Decode exactly once here.
     // All renderers still escape these values as ordinary text.
     public static function smfTitle(string $name): string {
         return html_entity_decode($name,ENT_QUOTES|ENT_HTML5,'UTF-8');
@@ -627,7 +685,7 @@ final class OtherForums {
                         if ((int)$group!==$main) $extra[$group]=(int)$group;
                     }
                     // SMF group zero means ordinary members and has no membergroups row.
-                    yield ['id'=>$r['id'],'name'=>$r['name'],'email'=>$r['email'],'joined'=>(int)$r['joined'],'lastActivity'=>(int)$r['seen'],
+                    yield ['id'=>$r['id'],'name'=>$smf?self::smfTitle($r['name']):$r['name'],'email'=>$r['email'],'joined'=>(int)$r['joined'],'lastActivity'=>(int)$r['seen'],
                         'lastLogin'=>$smf?(int)$r['seen']:0,'profile'=>self::draftSignature($r['signature']??''),
                         'primaryGroup'=>$main>0 && isset($groups[$main])?$main:null,'secondaryGroups'=>array_values($extra),
                         'reputationPoints'=>(int)$r['reputation'],'banned'=>(bool)$r['blocked'] || ($main>0 && !isset($groups[$main]))];
@@ -650,7 +708,7 @@ final class OtherForums {
                     foreach ($this->scan('SELECT * FROM src_forums') as $r)
                         yield ['id'=>$r['fid'],'name'=>$r['name'],'description'=>$r['description'],'position'=>(int)$r['disporder'],
                             'type'=>$r['type']==='c'?'category':'discussions','parentId'=>$r['pid'],
-                            'readonly'=>$r['open']!=='1' || $r['active']!=='1' || !empty($r['link'])];
+                            'readonly'=>$r['open']!=='1' || $r['active']!=='1' || !empty($r['linkto']) || !empty($r['link'])];
                 }
                 return;
             case 'topics':
@@ -666,7 +724,7 @@ final class OtherForums {
                     foreach ($this->scan($q) as $r) {
                         ensure(isset($r['subject'],$r['poster_time']),'Missing SMF first message for topic '.$r['id_topic'].'.');
                         $topic=['id'=>$r['id_topic'],'forum'=>$r['id_board'],'title'=>plain($r['subject']),'date'=>(int)$r['poster_time'],
-                            'author'=>['id'=>(int)$r['author'],'name'=>$r['poster_name']],'firstPost'=>['id'=>$r['id_first_msg']],
+                            'author'=>['id'=>(int)$r['author'],'name'=>self::smfTitle((string)$r['poster_name'])],'firstPost'=>['id'=>$r['id_first_msg']],
                             'locked'=>$r['locked']!=='0','pinned'=>!empty($r['is_sticky']),'views'=>(int)$r['num_views'],
                             'hidden'=>$r['approved']!=='1' || $r['first_approved']!=='1'];
                         if (!empty($r['id_poll'])) {
@@ -677,10 +735,27 @@ final class OtherForums {
                         yield $topic;
                     }
                 } else {
-                    foreach ($this->scan('SELECT t.*,u.uid author FROM transfer_topics t LEFT JOIN src_users u ON t.uid=u.uid') as $r)
-                        yield ['id'=>$r['tid'],'forum'=>$r['fid'],'title'=>plain($r['subject']),'date'=>(int)$r['dateline'],
-                            'author'=>['id'=>(int)$r['author'],'name'=>$r['username']],'locked'=>$r['closed']!=='0',
+                    // A MyBB prefix is a single topic label. Ignore display templates,
+                    // and never duplicate a thread when a prefix ID is ambiguous.
+                    $q='SELECT t.*,u.uid author,x.label FROM transfer_topics t LEFT JOIN src_users u ON t.uid=u.uid
+                        LEFT JOIN (SELECT pid,MAX(prefix) label FROM src_threadprefixes GROUP BY pid HAVING COUNT(*)=1) x
+                        ON t.prefix=x.pid';
+                    foreach ($this->scan($q) as $r) {
+                        $topic=['id'=>$r['tid'],'forum'=>$r['fid'],'title'=>plain($r['subject']),'date'=>(int)$r['dateline'],
+                            'author'=>['id'=>(int)$r['author'],'name'=>$r['username']],'locked'=>!in_array($r['closed'],['0',''],true),
                             'pinned'=>!empty($r['sticky']),'views'=>(int)$r['views'],'hidden'=>$r['visible']!=='1'];
+                        if (!empty($r['prefix'])) {
+                            $tag=plain($r['label']??'');
+                            if (self::quantity($r['prefix']) && $tag!=='' && mb_strlen($tag)<=150 && !preg_match('/[<>,\p{Cc}]/u',$tag))
+                                $topic['prefix']=$tag;
+                            else $this->recordSkip('unavailable or invalid MyBB thread prefixes');
+                        }
+                        if (!empty($r['poll'])) {
+                            if (!$topic['hidden'] && ($poll=$this->boardPoll($r,false))) $topic['poll']=$poll;
+                            else $this->recordSkip('hidden or invalid MyBB polls');
+                        }
+                        yield $topic;
+                    }
                 }
                 return;
             case 'posts':
@@ -689,9 +764,26 @@ final class OtherForums {
                      FROM transfer_posts p LEFT JOIN src_members u ON u.id_member=p.id_member':
                     'SELECT pid id,tid topic,u.uid author,p.username name,dateline created,edittime edited,message body,visible
                      FROM transfer_posts p LEFT JOIN src_users u ON u.uid=p.uid';
-                foreach ($this->scan($q) as $r)
-                    yield ['id'=>$r['id'],'item_id'=>$r['topic'],'author'=>['id'=>(int)$r['author'],'name'=>$r['name']],
-                        'date'=>(int)$r['created'],'edited'=>(int)$r['edited']?:null,'content'=>self::postText((string)$r['body'],smf:$smf),'hidden'=>$r['visible']!=='1'];
+                foreach ($this->scan($q) as $r) {
+                    $body=(string)$r['body'];
+                    // MyBB can place a file marker between two paragraphs.
+                    // Remove standalone lines only for unique, visible files
+                    // on this post. Leave quotes and literal examples intact.
+                    if (!$smf && stripos($body,'[attachment=')!==false
+                        && !preg_match('/\[(?:code|php|quote|noparse|nobbc)|\x60{3}|‵‵‵/i',$body)) {
+                        $attachment??=$this->db->prepare("SELECT attachname,filesize FROM linked_attachments WHERE aid=? AND pid=? AND visible='1'");
+                        $clean=preg_replace_callback('/^[ \t]*\[attachment=([1-9]\d{0,9})\][ \t]*(?:\n|\z)/im',
+                            static function(array $match) use ($attachment,$r): string {
+                                $attachment->execute([$match[1],$r['id']]);
+                                $linked=$attachment->fetch();
+                                return $linked && self::quantity($linked['filesize']) && self::validPath($linked['attachname']??'')
+                                    ? '':$match[0];
+                            },str_replace(["\r\n","\r"],"\n",$body),128);
+                        if (trim($clean??'')!=='') $body=$clean;
+                    }
+                    yield ['id'=>$r['id'],'item_id'=>$r['topic'],'author'=>['id'=>(int)$r['author'],'name'=>$smf?self::smfTitle((string)$r['name']):$r['name']],
+                        'date'=>(int)$r['created'],'edited'=>(int)$r['edited']?:null,'content'=>self::postText($body,smf:$smf,mybb:!$smf),'hidden'=>$r['visible']!=='1'];
+                }
                 return;
             case 'follows':
                 yield from $this->scan($smf?
@@ -719,7 +811,10 @@ final class OtherForums {
             case 'groups':
                 $q=$bb?'SELECT group_id id,group_name name,group_message_limit,group_max_recipients FROM src_groups':
                     'SELECT user_group_id id,title name FROM src_user_group';
-                foreach ($this->scan($q) as $row) yield $this->groupRecord($row);
+                foreach ($this->scan($q) as $row) {
+                    if ($bb) $row['name']=self::smfTitle((string)$row['name']);
+                    yield $this->groupRecord($row);
+                }
                 return;
             case 'members':
                 $q=$bb?
@@ -729,7 +824,7 @@ final class OtherForums {
                         ON p.user_id=u.user_id";
                 foreach ($this->scan($q) as $r) {
                     $blocked=$bb?!in_array($r['user_type'],['0','3'],true):($r['user_state']!=='valid' || !empty($r['is_banned']));
-                    yield ['id'=>(int)$r['user_id'],'name'=>$r['username'],'email'=>$bb?$r['user_email']:$r['email'],
+                    yield ['id'=>(int)$r['user_id'],'name'=>$bb?self::smfTitle((string)$r['username']):$r['username'],'email'=>$bb?$r['user_email']:$r['email'],
                         'joined'=>(int)($bb?$r['user_regdate']:$r['register_date']),'lastActivity'=>(int)($bb?$r['user_lastvisit']:$r['last_activity']),
                         'profile'=>self::draftSignature(($bb?$r['user_sig']:$r['signature'])??''),
                         'primaryGroup'=>(int)($bb?$r['group_id']:$r['user_group_id'])?:null,
@@ -739,7 +834,7 @@ final class OtherForums {
             case 'forums':
                 if ($bb) {
                     foreach ($this->scan('SELECT * FROM src_forums') as $r) {
-                        yield ['id'=>$r['forum_id'],'name'=>$r['forum_name'],'description'=>$r['forum_desc'],'parentId'=>$r['parent_id'],
+                        yield ['id'=>$r['forum_id'],'name'=>self::smfTitle($r['forum_name']),'description'=>$r['forum_desc'],'parentId'=>$r['parent_id'],
                             'type'=>$r['forum_type']==='0'?'category':'discussions','position'=>(int)$r['left_id'],'readonly'=>$r['forum_status']!=='0' || $r['forum_type']==='2'];
                     }
                     if ($this->scan("SELECT COUNT(*) FROM src_topics WHERE forum_id='0'")->fetchColumn())
@@ -759,11 +854,16 @@ final class OtherForums {
                     }
                     $id=$bb?$r['topic_id']:$r['thread_id'];
                     $author=(int)$r['uid'];
-                    yield ['id'=>$id,'forum'=>$bb?((int)$r['forum_id']?:2147483647):$r['node_id'],
-                        'title'=>$bb?$r['topic_title']:$r['title'],'date'=>(int)($bb?$r['topic_time']:$r['post_date']),
+                    $topic=['id'=>$id,'forum'=>$bb?((int)$r['forum_id']?:2147483647):$r['node_id'],
+                        'title'=>$bb?self::smfTitle($r['topic_title']):$r['title'],'date'=>(int)($bb?$r['topic_time']:$r['post_date']),
                         'author'=>$bb && $author===1?0:$author,'locked'=>$bb?$r['topic_status']!=='0':$r['discussion_open']!=='1',
                         'views'=>(int)($bb?$r['topic_views']:$r['view_count']),'pinned'=>$bb?!empty($r['topic_type']):!empty($r['sticky']),
                         'hidden'=>$bb?($r['topic_visibility']??$r['topic_approved'])!=='1':$r['discussion_state']!=='visible'];
+                    if ($bb && !empty($r['poll_title'])) {
+                        if (!$topic['hidden'] && ($poll=$this->boardPoll($r,true))) $topic['poll']=$poll;
+                        else $this->recordSkip('hidden or invalid phpBB polls');
+                    }
+                    yield $topic;
                 }
                 return;
             case 'posts':
@@ -772,7 +872,7 @@ final class OtherForums {
                 foreach ($this->scan($q) as $r) {
                     $author=(int)$r['uid'];
                     yield ['id'=>$r['post_id'],'item_id'=>$bb?$r['topic_id']:$r['thread_id'],'date'=>(int)($bb?$r['post_time']:$r['post_date']),
-                        'author'=>['id'=>$bb && $author===1?0:$author,'name'=>$bb?$r['post_username']:$r['username']],
+                        'author'=>['id'=>$bb && $author===1?0:$author,'name'=>$bb?self::smfTitle($r['post_username']??''):$r['username']],
                         'content'=>self::postText((string)($bb?$r['post_text']:$r['message']),$bb),'edited'=>(int)($bb?$r['post_edit_time']:$r['last_edit_date'])?:null,
                         'hidden'=>$bb?($r['post_visibility']??$r['post_approved'])!=='1':$r['message_state']!=='visible'];
                 }

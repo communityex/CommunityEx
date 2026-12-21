@@ -37,6 +37,10 @@ final class AdminSession {
         header('Content-Language: '.cxLocale());
         $title=cxHtml('Administrator sign-in');
         $next=['imports'=>'Import forums','migration'=>'Migration review','setup-guides'=>'Setup guides'];
+        if ($route==='admin-forums' && ($_GET['edit']??'')==='add') {
+            $route='new-forum';
+            $next[$route]='Add forum';
+        }
         $listing=$route==='admin-login'?filter_var($_GET['listing']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]):0;
         echo '<!doctype html><html lang="'.cxLocale().'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'.
             '<title>'.$title.'</title><link rel="stylesheet" href="theme.css"></head><body><main class="wrap narrow"><section class="card pad stack">'.
@@ -77,7 +81,8 @@ final class AdminSession {
         $listing=filter_var($_POST['listing']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         if ($listing) redirectTo('?p=downloads&id='.$listing.'&readers=1#readers');
         redirectTo(match($_POST['destination']??'') {
-            'imports'=>'?p=imports','migration'=>'?p=migration','setup-guides'=>'?p=setup-guides',default=>'?p=admin'
+            'imports'=>'?p=imports','migration'=>'?p=migration','setup-guides'=>'?p=setup-guides',
+            'new-forum'=>'?p=admin-forums&edit=add',default=>'?p=admin'
         });
     }
 

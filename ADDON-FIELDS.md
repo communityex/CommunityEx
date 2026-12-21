@@ -63,6 +63,7 @@ Declare any required hook names in the manifest's `hooks` array and return a clo
 | `profile.actions` | Listed, unblocked profile | `profile` with ID, name and role |
 | `download.top` | Visible free download listing | `download` with ID, title, collection, author, updated time and hits |
 | `admin.dashboard` | Unlocked administration dashboard | Empty array |
+| `avatar.status` | Eligible reader avatars | Only the route name. Returns the same marker for every eligible avatar in a batch. |
 
 A package that declares `"hooks": ["board.top"]` can use the following handler.
 
@@ -76,7 +77,9 @@ return [
 ];
 ```
 
-The add-on audience applies to each hook. A visible topic or board may still be private. Never forward payloads to another audience or include them in a public cache.
+The add-on audience applies to display hooks. A visible topic or board may still be private. Never forward payloads to another audience or include them in a public cache.
+
+The separate `editor.formats` callback returns a JSON object describing inline post tags. For example, `{"hint":{"type":"mark","label":"Hint","button":true}}` renders highlighted text between `[hint]` and `[/hint]`. The core accepts only the types in `AddonCatalog::editorFormats()`. A package can declare up to 24 tags. The first package in display order wins a name conflict. CommunityEx accepts 32 tags overall and up to 12 shortcuts. The audience controls shortcuts. All readers of a post receive the same formatting. Return only public definitions and keep these independent of the current user. No draft or post text goes to the callback.
 
 ## Verification
 

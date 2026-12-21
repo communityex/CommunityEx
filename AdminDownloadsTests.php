@@ -30,8 +30,8 @@ function adminDownloadsTests(string $dir): void {
         file_put_contents($site.'/library/paid.txt','Private paid fixture');
         file_put_contents($site.'/library/void.txt','');
         withServer($site,static function(string $base) use($password,$site,$file,$original) {
-            $login=static function(string $role) use($base,$password): TestClient {
-                $user=new TestClient($base);
+            $login=static function(string $role,bool $unlock=true) use($base,$password): TestClient {
+                $user=new TestClient($base,$unlock);
                 $user->request('?p=login');
                 $user->action('login',['email'=>$role.'@example.test','password'=>$password]);
                 $user->request('?p=settings');
@@ -138,6 +138,61 @@ function adminDownloadsTests(string $dir): void {
             $last=$admin->request($filter.'&page=2');
             check(str_contains($first,'rel="next"') && str_contains($first,'filter=hidden') && str_contains($first,'q=Manual'),'search and filter preserved by numbered pager');
             check(str_contains($last,'Manual 1</b>') && str_contains($last,'rel="prev"') && !str_contains($last,'Paid guide'),'second filtered page');
+
+            // A migrated package may be visible in a category even when its
+            // source download rights have not yet been granted to members.
+            add('legacy',['kind'=>'downloads','source_id'=>'710','local_id'=>$id,'original'=>'{}']);
+            configure('imported_catalog_2','listings');
+            $admin->action($listing,['id'=>$id,'revision'=>$revision($edit)]+$published);
+            query('UPDATE downloads SET updated=1 WHERE id=?',[$id]);
+            query("UPDATE downloads SET hidden=0,updated=updated+30 WHERE title LIKE 'Manual %'");
+            $catalog='?p=downloads&category=2';
+            $featured=$catalog.'&filter=featured';
+            $state='manage-download-state';
+            $change=static fn(string $op):array=>['id'=>$id,'revision'=>$revision($edit),'operation'=>$op];
+            $pin=$change('pin');
+            foreach ([$guest,$member,$mod,$login('admin',false)] as $other) $other->action($state,$pin,403);
+            $admin->request('',['action'=>$state,'csrf'=>$member->csrf]+$pin,403);
+            $admin->action($state,['operation'=>'pin','id'=>$paid,'revision'=>$revision($page.'&id='.$paid)],409);
+            check(!str_contains($member->request($catalog),'Project &lt;notes&gt;'),'old listing initially beyond the first page');
+            $admin->action($state,$pin);
+            $admin->action($state,$pin,409);
+            $admin->action($state,$change('feature'));
+            $first=$member->request($catalog);
+            check(str_contains($first,'Project &lt;notes&gt;') && strpos($first,'Project &lt;notes&gt;')<strpos($first,'Manual ')
+                && str_contains($first,'>Pinned</span>') && str_contains($first,'>Featured</span>'),'pinned listings sort before pagination and both badges appear');
+            $only=$member->request($featured.'&q=Project');
+            check(str_contains($only,'Project &lt;notes&gt;') && !str_contains($only,'Manual '),'featured filter narrows an authorized search');
+            check(!str_contains($guest->request('?p=downloads&filter=featured'),'Project &lt;notes&gt;'),'promotion does not widen the category audience');
+            check(str_contains($admin->request($page.'&filter=pinned'),'Project &lt;notes&gt;')
+                && str_contains($admin->request($page.'&filter=featured'),'Project &lt;notes&gt;'),'administrative placement filters');
+            $member->request($url,null,404);
+            $admin->action($state,$change('unfeature'));
+            $admin->action($state,$change('unpin'));
+            check(!str_contains($member->request($featured),'Project &lt;notes&gt;') && !str_contains($member->request($catalog),'Project &lt;notes&gt;'),'placement removable');
+            $admin->action($state,$change('hide'));
+            $member->request($view,null,404);
+            $admin->action($listing,['id'=>$id,'revision'=>$revision($edit)]+$published);
+            $delete=$change('delete')+['reason'=>'Retire old guide'];
+            $admin->action($state,$delete,422);
+            $admin->action($state,['confirmed'=>'on']+$delete);
+            check(value('SELECT hidden FROM downloads WHERE id=?',[$id])===4 && str_contains($admin->request($page.'&filter=trash'),'Project &lt;notes&gt;')
+                && !str_contains($admin->request($page.'&q=Project'),'Project &lt;notes&gt;'),'trash isolated from the active catalogue');
+            foreach ([$admin,$member] as $actor) {
+                $actor->request($view,null,404);
+                $actor->request($url,null,404);
+                $actor->request($url,null,404,'0-2');
+                $actor->request('?p=preview&id='.$link['file'],null,404);
+            }
+            $admin->action($listing,['id'=>$id,'revision'=>$revision($edit)]+$published,409);
+            $admin->action($state,$change('restore'));
+            $member->request($view,null,404);
+            $admin->action($listing,['id'=>$id,'revision'=>$revision($edit)]+$published);
+            $admin->action($state,['confirmed'=>'on']+$delete,409);
+            check(str_contains($member->request($view),'Project &lt;notes&gt;') && $admin->request($url)===$original
+                && value("SELECT local_id FROM legacy WHERE kind='downloads' AND source_id='710'")===$id
+                && value("SELECT count(*) FROM audit WHERE event LIKE '%Retire old guide%'")===1,'restore preserves original file, mapping and audited deletion');
+            $member->request($url,null,404);
             check(file_get_contents($file)===$original && !str_contains(json_encode(rows('SELECT * FROM audit')),'releases/notes.txt'),'original unchanged and paths absent from audit');
         });
         verifyDatabase();

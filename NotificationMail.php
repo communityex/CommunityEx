@@ -3,6 +3,87 @@ declare(strict_types=1);
 require_once __DIR__.'/AccountActivation.php';
 require_once __DIR__.'/Seo.php';
 require_once __DIR__.'/AdminNotices.php';
+require_once __DIR__.'/Addons.php';
+
+// Alert rows also drive the email digest. Apply a member's on-site choices
+// when reading alerts so muting the bell never changes follows or email consent.
+final class NotificationControl {
+    private const DEFAULTS=['topics'=>true,'boards'=>true,'messages'=>true];
+    private const ID='notification-control';
+
+    public static function preferences(int $uid): array {
+        $saved=json_decode(setting('am:'.self::ID.':'.$uid),true,4);
+        $choices=self::DEFAULTS;
+        foreach ($choices as $key=>$_) if (is_bool($saved[$key]??null)) $choices[$key]=$saved[$key];
+        return $choices;
+    }
+
+    public static function options(): ?array {
+        global $me;
+        if (!$me) return null;
+        try {return AddonCatalog::active()[self::ID]['state']['options']??null;}
+        catch (Problem) {return null;}
+    }
+
+    public static function inApp(): array {
+        global $me;
+        $options=self::options();
+        return $options?self::resolve((int)$me['id'],$options):self::DEFAULTS;
+    }
+
+    private static function resolve(int $uid,array $options): array {
+        $result=self::preferences($uid);
+        foreach ($result as $key=>$value) {
+            $result[$key]=match ($options[$key]) {'on'=>true,'off'=>false,default=>$value};
+        }
+        return $result;
+    }
+
+    // The opening post belongs to a forum follow. Later posts are topic replies.
+    public static function alertFilter(array $choices): string {
+        if ($choices['topics'] && $choices['boards']) return '';
+        if (!$choices['topics'] && !$choices['boards']) return ' AND 1=0';
+        $op=$choices['boards']?'=':'<>';
+        return " AND p.id$op(SELECT MIN(nc.id) FROM posts nc WHERE nc.topic=t.id)";
+    }
+
+    // The mail worker has no signed-in viewer. Resolve the actual recipient's
+    // role and membership at dispatch, even for a previously confirmed digest.
+    public static function mailPolicy(int $uid,string $role): array {
+        $all=['topics','boards','downloads','staff'];
+        $normal=['blocked'=>[],'options'=>null];
+        $unavailable=['blocked'=>$all,'options'=>null];
+        try {
+            $state=AddonCatalog::registry()[self::ID]??null;
+            if (empty($state['enabled'])) return $normal;
+            // Validate just this package. Looking up the whole catalog once per
+            // recipient would re-read unrelated add-ons for every digest.
+            if (AddonCatalog::serverPaused() || setting('addons_paused','0')!=='0') return $normal;
+            $package=AddonCatalog::package(self::ID);
+            if ($state['requires'] || AddonCatalog::problems([self::ID=>$state],[self::ID=>$package])) return $unavailable;
+        } catch (Problem) {return $unavailable;}
+        $audience=$state['audience'];
+        $applies=match ($audience) {
+            'everyone','members'=>true,
+            'staff'=>in_array($role,['admin','moderator'],true),
+            'admin'=>$role==='admin',
+            default=>preg_match('/^group-([1-9][0-9]*)$/D',$audience,$m) &&
+                value('SELECT 1 FROM membership JOIN teams ON teams.id=membership.team WHERE user=? AND team=?',[$uid,(int)$m[1]])
+        };
+        if (!$applies) return $normal;
+        $blocked=array_filter($all,static fn($key)=>$state['options']['mail-'.$key]==='off');
+        return ['blocked'=>array_values($blocked),'options'=>$state['options']];
+    }
+
+    public static function digestLink(array $r,array $policy): string {
+        if ($policy['options']) {
+            $shown=self::resolve((int)$r['user'],$policy['options']);
+            // A digest can include categories the member muted in the bell.
+            if (($r['topics'] && !$shown['topics']) || ($r['boards'] && !$shown['boards'])) return '?p=following';
+        }
+        return '?p=alerts';
+    }
+}
 
 function notificationMailProvisioned(): bool {
     return getenv('CX_NOTIFICATION_MAIL')==='1' && mailControlsAllowed()
@@ -28,12 +109,17 @@ function notificationMailControls(): void {
             '<button class="primary">'.cxHtml('Confirm email updates').'</button></form>';
     } else {
         $active=($row['state']??'')==='active';
-        echo '<p>'.cxHtml('Receive an email at your account address about unread activity, at most once an hour. Messages link back here without including the content.').'</p>'.
-            form('notification-save').box('topics',cxText('Replies to topics I follow'),!empty($row['topics'])).
-            box('boards',cxText('New topics in forums I follow'),!empty($row['boards'])).
-            box('downloads',cxText('Changes to downloads I follow'),!empty($row['downloads']));
-        if ($me['role']==='admin') echo box('staff',cxText('New work in the administration queues'),!empty($row['staff']));
-        echo '<button class="primary">'.($active?cxHtml('Save email preferences'):cxHtml('Send a verification code')).'</button></form>';
+        $blocked=NotificationControl::mailPolicy((int)$me['id'],$me['role'])['blocked'];
+        $labels=['topics'=>'Replies to topics I follow','boards'=>'New topics in forums I follow',
+            'downloads'=>'Changes to downloads I follow'];
+        if ($me['role']==='admin') $labels['staff']='New work in the administration queues';
+        $editable=array_diff(array_keys($labels),$blocked);
+        if ($editable) echo '<p>'.cxHtml('Receive an email at your account address about unread activity, at most once an hour. Messages link back here without including the content.').'</p>'.form('notification-save');
+        foreach ($labels as $key=>$label) {
+            if (in_array($key,$blocked,true)) echo '<div class="muted">'.cxHtml($label).' · '.cxHtml('Off by site policy').'</div>';
+            else echo box($key,cxText($label),!empty($row[$key]));
+        }
+        if ($editable) echo '<button class="primary">'.($active?cxHtml('Save email preferences'):cxHtml('Send a verification code')).'</button></form>';
     }
     if ($row) echo actionBtn('notification-stop',0,cxText('Stop email updates'));
     echo '</section>';
@@ -49,6 +135,8 @@ function notificationMailAction(string $action,int $uid): string {
     $back='?p=settings#email-updates';
     if ($action==='notification-stop') {
         query('DELETE FROM notification_mail WHERE user=?',[$uid]);
+        // Consent cannot be revived by later verifying a different mailbox.
+        query('DELETE FROM settings WHERE name=?',['am:member-reminders:'.$uid]);
         $_SESSION['notice']=cxText('Email updates stopped.');
         return $back;
     }
@@ -73,6 +161,8 @@ function notificationMailAction(string $action,int $uid): string {
         return $back;
     }
     ensure($action==='notification-save',cxText('Unknown email action.'));
+    foreach (NotificationControl::mailPolicy($uid,$user['role'])['blocked'] as $key)
+        ensure(!isset($_POST[$key]),cxText('This email update is disabled by the site.'),403);
     $options=[];
     foreach (['topics','boards','downloads','staff'] as $k) $options[$k]=(int)isset($_POST[$k]);
     ensure(array_sum($options)>0,cxText('Choose at least one update or stop email updates.'));
@@ -101,7 +191,8 @@ function notificationForumActivity(array $r,int $last): bool {
     if ($r['boards']) $condition[]='(EXISTS (SELECT 1 FROM board_follows f WHERE f.board=t.board AND f.user=a.user)
         AND p.id=(SELECT min(id) FROM posts WHERE topic=t.id))';
     return (bool)value("SELECT 1 FROM alerts a JOIN posts p ON p.id=a.post JOIN topics t ON t.id=p.topic
-        WHERE a.user=? AND a.seen=0 AND p.author IS NOT a.user AND p.id>? AND p.id<=? AND p.hidden=0 AND t.hidden=0 AND t.board IN ($scope)
+        WHERE a.user=? AND a.seen=0 AND (p.author IS NULL OR p.author<>a.user)
+        AND p.id>? AND p.id<=? AND p.hidden=0 AND t.hidden=0 AND t.board IN ($scope)
         AND (".implode(' OR ',$condition).') LIMIT 1',[$r['user'],$r['post_cursor'],$last]);
 }
 function notificationDownloadActivity(array $r,int $last): bool {
@@ -122,9 +213,15 @@ function notificationMailClaim(int $uid,#[SensitiveParameter] ?array $verificati
     if (!$r || !notificationMailEnabled() || !activationMailbox((string)$r['email'])) return null;
     $base=seoSiteUrl();
     $settings=$base.'?p=settings#email-updates';
+    $policy=NotificationControl::mailPolicy($uid,$r['role']);
+    foreach ($policy['blocked'] as $key) $r[$key]=0;
     if ($r['state']==='pending') {
         // This could be a new request created after the worker selected jobs.
         if (!$verification || $r['expires']<=$now) return null;
+        if (!$r['topics'] && !$r['boards'] && !$r['downloads'] && !($r['staff'] && $r['role']==='admin')) {
+            query("DELETE FROM notification_mail WHERE user=? AND state='pending'",[$uid]);
+            return null;
+        }
         [$code,$digest]=$verification;
         query("UPDATE notification_mail SET digest=?,state='sent',expires=? WHERE user=?",
             [$digest,$now+900,$uid]);
@@ -133,7 +230,7 @@ function notificationMailClaim(int $uid,#[SensitiveParameter] ?array $verificati
     }
     [$post,$edit]=notificationCursors();
     $lines=[];$counts=[];
-    if (notificationForumActivity($r,$post)) $lines[]='Unread forum activity '.$base.'?p=alerts';
+    if (notificationForumActivity($r,$post)) $lines[]='Unread forum activity '.$base.NotificationControl::digestLink($r,$policy);
     if (notificationDownloadActivity($r,$edit)) $lines[]='Updated downloads '.$base.'?p=following-downloads&filter=updated';
     if ($r['staff'] && $r['role']==='admin') {
         $prior=json_decode($r['counts'],true,8,JSON_THROW_ON_ERROR);

@@ -152,6 +152,7 @@ function embedTests(string $dir): void {
                 check(str_contains($shown,'class="post-topic"') && !str_contains($shown,'Discussion 2') &&
                     str_contains($shown,'data-load-video='),'guest sees public card and video prompt only');
                 check(str_contains($guest->headers,'https://www.youtube-nocookie.com'),'topic policy allows the opt-in player');
+                check(str_contains($shown,'src="app.js?') && !str_contains($shown,'src="editor.js?'),'guest video needs only the reader script');
                 $html='<p>Imported article</p><p><a href="<___base_url___>/topic/834/">View the full article</a></p>';
                 $pid=add('posts',['topic'=>1,'created'=>2,'body'=>importedPostText($html)]);
                 add('legacy',['kind'=>'posts','source_id'=>'900','local_id'=>$pid,'original'=>json_encode(['content'=>$html])]);
@@ -164,6 +165,7 @@ function embedTests(string $dir): void {
                     $shown=$guest->request('?p='.$page.'&id=1');
                     check(str_contains($shown,'data-load-video="Abc_dE-1234"') && !str_contains($shown,'<iframe') &&
                         str_contains($guest->headers,'frame-src https://www.youtube-nocookie.com'),'consent and CSP on '.$page);
+                    check(str_contains($shown,'src="app.js?') && !str_contains($shown,'src="editor.js?'),'standalone video handler on '.$page);
                 }
                 $client=new TestClient($base);
                 $client->request('?p=login');

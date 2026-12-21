@@ -139,6 +139,9 @@ function sqlTestHead(TestClient $actor,string $path,int $expected=200): void {
 function sqlTestReactions(TestClient $owner,TestClient $reader,TestClient $guest,string $url,int $first,int $reply): void {
     $owner->action('like',['id'=>$first]);
     $reader->action('like',['id'=>$reply]);
+    // A retry from the enhanced button must work on each SQL adapter.
+    $reader->action('like',['id'=>$reply,'set_to'=>'1']);
+    check(value('SELECT COUNT(*) FROM reactions WHERE post=?',[$reply])===1,'retrying a like leaves one reaction');
     // Imported labels share the same post/user key as a local Like.
     $other=(int)value("SELECT id FROM users WHERE email='reader@example.test'");
     add('reactions',['post'=>$first,'user'=>$other,'label'=>'Like']);
@@ -607,6 +610,7 @@ function sqlTestSocialStorage(): void {
 function sqlTestLatestActivity(): void {
     global $boards,$scope;
     require_once __DIR__.'/Pages.php';
+    require_once __DIR__.'/NotificationMail.php';
     $prior=[$boards??[],$scope??'0'];
     try {
         atomic(static function() {
@@ -648,6 +652,17 @@ function sqlTestLatestActivity(): void {
                 && $perBoard[$b]['id']==(int)value('SELECT MAX(id) FROM posts WHERE topic=? AND hidden=0',[$other])
                 && $perBoard[$a]===latestBoardPosts([$a])[$a],
                 'board activity respects visibility and breaks post timestamp ties by ID');
+
+            // Exercise nullable author comparisons on every SQL backend. A
+            // guest reply is eligible for a digest, a member's own reply is not.
+            $reader=add('users',['name'=>'Digest reader','joined'=>1]);
+            $reply=$perBoard[$a]['id'];
+            add('follows',['topic'=>$latest,'user'=>$reader]);
+            add('alerts',['post'=>$reply,'user'=>$reader]);
+            $r=['id'=>$reader,'user'=>$reader,'role'=>'member','topics'=>1,'boards'=>0,'post_cursor'=>$reply-1];
+            check(notificationForumActivity($r,$reply),'guest reply on a followed topic');
+            query('UPDATE posts SET author=? WHERE id=?',[$reader,$reply]);
+            check(!notificationForumActivity($r,$reply),'skip own reply in digest');
         },true);
     } finally {
         [$boards,$scope]=$prior;

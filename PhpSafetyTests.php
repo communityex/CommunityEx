@@ -57,6 +57,8 @@ function phpSafetyTests(string $dir): void {
             $adminClient=$owner($base);
             $overview=$adminClient->request('?p=admin');
             $info=$panel($overview);
+            check(str_contains($info,'All capability checks (11)') && str_contains($info,'cli-server') &&
+                substr_count($info,'<dt class="grow">')===11,'all capabilities have a result in the serving worker');
             check($panel($adminClient->request('?p=security-review'))===$info,'overview and security review use the same findings');
             check(str_contains($info,'PHP-SAFETY.md') && !str_contains($info,PHP_BINARY) && !str_contains($info,__DIR__)
                 && !str_contains($info,'phpinfo()'),'operator guidance without configuration dump or file paths');
@@ -86,6 +88,8 @@ function phpSafetyTests(string $dir): void {
                 'disabled web functions remove the badge independently of the running CLI settings');
             check(!str_contains($info,'cx_private_marker') && !str_contains($info,'<code>proc_open</code>'),
                 'no ini values or disabled process capabilities exposed');
+            check(str_contains($info,'<dt class="grow">proc_open</dt><dd>Disabled by PHP</dd>') &&
+                substr_count($info,'<dd>Disabled by PHP</dd>')>=10,'explicitly disabled functions remain visible with their status');
             check(str_contains($info,'does not establish compromise, security or compliance'),'empty results make no security assurance');
         });
     } finally {

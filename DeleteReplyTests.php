@@ -4,6 +4,135 @@ if (PHP_SAPI!=='cli') {http_response_code(404);exit;}
 require_once __DIR__.'/DeleteReply.php';
 require_once __DIR__.'/TwoStep.php';
 
+// Use the migration pipeline so this discussion carries the actual source
+// mappings, a hidden solution, an attachment, reactions and a topic subscription.
+function importedTopicRemovalTests(string $site): void {
+    global $db;
+    $data=$site.'/imported';
+    ensure(mkdir($data,0700),'Cannot create imported discussion site.');
+    putenv('CX_DATA='.$data);
+    $db=connect(true);
+    $password=bin2hex(random_bytes(18));
+    $hash=passwordFor($password);
+    add('users',['name'=>'Owner','role'=>'admin','email'=>'owner@example.test','password'=>$hash,'joined'=>1]);
+    fixture(5,$site.'/snapshot');
+    (new Migrator())->run($site.'/snapshot',false);
+    query("UPDATE boards SET access='public'");
+    query("UPDATE users SET email='author@example.test',password=? WHERE id=2",[$hash]);
+    $mod=add('users',['name'=>'Helper','role'=>'moderator','email'=>'mod@example.test','password'=>$hash,'joined'=>1]);
+    $attachment=file_get_contents($site.'/snapshot/files/test.txt');
+    $topic=(int)value("SELECT local_id FROM legacy WHERE kind='topics' AND source_id='54'");
+    $board=(int)value('SELECT board FROM topics WHERE id=?',[$topic]);
+    $file=(int)value('SELECT id FROM files WHERE post=1');
+    check($topic>0 && $file>0 && $board>0 && value('SELECT count(*) FROM posts WHERE topic=?',[$topic])===2,
+        'imported thread and file exist');
+    $protected=static fn()=>[
+        rows('SELECT * FROM legacy ORDER BY kind,source_id'),
+        rows('SELECT * FROM posts ORDER BY id'),
+        rows('SELECT * FROM files ORDER BY id'),
+        rows('SELECT * FROM reactions ORDER BY post'),
+        rows('SELECT * FROM follows ORDER BY topic'),
+        rows('SELECT board,created,updated,author,title,locked,answer FROM topics ORDER BY id')
+    ];
+    $original=$protected();
+    withServer($site,static function(string $base) use($password,$mod,$topic,$board,$file,$attachment,$original,$protected): void {
+        $login=static function(string $name,bool $unlock=false) use($base,$password): TestClient {
+            $c=new TestClient($base,$unlock);
+            $c->request('?p=login');
+            $c->action('login',['email'=>$name.'@example.test','password'=>$password]);
+            $c->request();
+            return $c;
+        };
+        $owner=$login('owner',true);
+        $locked=$login('owner');
+        $moderator=$login('mod');
+        $author=$login('author');
+        $guest=new TestClient($base);
+        $path='?p=topic&id='.$topic;
+        $forum='?p=board&id='.$board;
+        $bin=$forum.'&filter=trash';
+        $download='?p=file&id='.$file;
+        $target=['id'=>$topic];
+        $confirmed=$target+['confirm'=>'trash'];
+        $state=static fn()=>(int)value('SELECT hidden FROM topics WHERE id=?',[$topic]);
+        $absent=static function(TestClient $viewer) use($path,$forum,$download): void {
+            $viewer->request($path,null,404);
+            $viewer->request('?p=jump&id=1',null,404);
+            $viewer->request($download,null,404);
+            foreach ([$forum,$forum.'&filter=featured','?p=activity&filter=featured'] as $url)
+                check(!str_contains($viewer->request($url),'Migrated'),'removed topic absent from '.$url);
+        };
+        check($guest->request($download)===$attachment,'public import attachment starts readable');
+        check(str_contains($owner->request($path),'value="trash-topic"'),'unlocked admin sees trash control');
+        foreach ([$guest,$author,$moderator,$locked] as $other) {
+            check(!str_contains($other->request($path),'value="trash-topic"'),'no trash control without admin unlock');
+            $other->action('trash-topic',$confirmed,403);
+        }
+        foreach (['pinned','featured','hidden'] as $flag) {
+            $author->action($flag,$target,403);
+            $locked->action($flag,$target,403);
+        }
+        $owner->request('',['action'=>'trash-topic','csrf'=>'expired']+$confirmed,403);
+        $owner->action('trash-topic',$target,422);
+        $owner->action('recover-topic',$target,409);
+        query('UPDATE posts SET hidden=2 WHERE id=2');
+        $owner->action('trash-topic',$confirmed,409);
+        query('UPDATE posts SET hidden=1 WHERE id=2');
+        check($state()===0 && $protected()===$original,'failed removals leave imported data intact');
+        // The source topic is pinned. Toggle it in both directions.
+        $moderator->action('pinned',$target);
+        check((int)value('SELECT pinned FROM topics WHERE id=?',[$topic])===0,'moderator unpins imported topic');
+        $moderator->action('pinned',$target);
+        $moderator->action('featured',$target);
+        $page=$author->request($path);
+        check(str_contains($page,'Pinned') && str_contains($page,'Featured') &&
+            str_contains($guest->request($forum.'&filter=featured'),'Migrated'),'pin and feature visible to readers');
+        $moderator->action('hidden',$target);
+        check($state()===1,'moderator hides topic');
+        $absent($author);
+        check(!str_contains($owner->request($path),'value="delete-topic"'),'imported discussion cannot be purged');
+        $moderator->action('hidden',$target);
+        check($guest->request($download)===$attachment,'unhide restores file access');
+
+        $owner->action('trash-topic',$confirmed);
+        check($owner->location===$forum && $state()===4,'thread moved to its board trash');
+        $owner->action('trash-topic',$confirmed,409);
+        $owner->action('hidden',$target,404);
+        $moderator->action('featured',$target,404);
+        foreach ([$guest,$author,$moderator,$locked,$owner] as $viewer) $absent($viewer);
+        foreach ([$guest,$author,$moderator,$locked] as $other) {
+            $page=$other->request($bin);
+            check(!str_contains($page,'Migrated') && !str_contains($page,'value="recover-topic"'),'trash is admin only');
+            $other->action('recover-topic',$target,403);
+        }
+        $page=$owner->request($bin);
+        check(str_contains($page,'Migrated') && str_contains($page,'value="recover-topic"') &&
+            !str_contains($page,'example.txt'),'trash lists only the record and restore action');
+        check($protected()===$original,'trash preserves source mappings, posts and relationships');
+        $owner->action('recover-topic',$target);
+        check($owner->location===$path && $state()===1,'recovery is a hidden review step');
+        $owner->action('recover-topic',$target,409);
+        $absent($guest);
+        $absent($author);
+        $page=$moderator->request($path);
+        check(str_contains($page,'Hidden topic') && str_contains($page,'Second') && $owner->request($download)===$attachment,
+            'staff can review the hidden thread and attachment');
+        $owner->action('hidden',$target);
+        $page=$guest->request($path);
+        check($state()===0 && str_contains($page,'Pinned') && str_contains($page,'Featured') &&
+            !str_contains($page,'>Second<') && $guest->request($download)===$attachment && $protected()===$original,
+            'republishing preserves hidden replies, flags and all original attachment bytes');
+        foreach (['Moved to trash','Restored as hidden'] as $description)
+            check(value('SELECT count(*) FROM audit WHERE actor=1 AND event=?',[$description.' topic #'.$topic])===1,
+                'one administrator audit entry for '.$description);
+        foreach (['pinned'=>2,'featured'=>1,'hidden'=>2] as $flag=>$count)
+            check(value('SELECT count(*) FROM audit WHERE actor=? AND event=?',[$mod,"Toggled $flag on topic #$topic"])===$count,
+                'only successful moderator changes audited for '.$flag);
+    });
+    verifyDatabase();
+    echo "Imported topic moderation, trash, hidden recovery and attachment checks passed.\n";
+}
+
 function deleteReplyTests(string $dir): void {
     global $db;
     $old=$db??null;
@@ -148,6 +277,7 @@ function deleteReplyTests(string $dir): void {
         });
         verifyDatabase();
         echo "Hidden reply and standalone topic deletion checks passed.\n";
+        importedTopicRemovalTests($site);
     } finally {
         $db=$old;
         foreach ($env as $key=>$val) putenv($val===false?$key:$key.'='.$val);

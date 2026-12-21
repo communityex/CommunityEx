@@ -9,9 +9,11 @@ function performanceIndexTests(string $dir): void {
     try {
         putenv('CX_DATA='.$root);
         $db=connect(true);
-        $ready=['cx_users_activity'=>'ready','cx_downloads_author'=>'ready','cx_board_order'=>'ready'];
+        $extra=['cx_staff_board','cx_staff_thread','cx_post_visibility','cx_participant_inbox','cx_saved_by_member','cx_followed_by_member'];
+        $ready=array_fill_keys(array_merge(['cx_users_activity','cx_downloads_author','cx_board_order'],$extra),'ready');
         $planned=array_fill_keys(array_keys($ready),'planned');
         check(DatabaseConfig::performanceIndexes($db)===$ready,'new installation includes all performance indexes');
+        foreach ($extra as $index) $db->exec("DROP INDEX $index");
         $db->exec("INSERT INTO users(name,joined,seen,listed,blocked,public_stats) VALUES
             ('Visible',1,1000,1,0,1),('Unlisted',1,1000,0,0,1),('Blocked',1,1000,1,1,1),('Private',1,1000,1,0,0);
             INSERT INTO collections(name) VALUES('Restricted'),('Public');
@@ -41,6 +43,10 @@ function performanceIndexTests(string $dir): void {
             CREATE INDEX local_members ON users(listed,blocked,public_stats,seen,id,name);
             CREATE INDEX local_downloads ON downloads(author,hidden,paid,collection,created,id)');
         check(DatabaseConfig::performanceIndexes($db,true)===$ready,'equivalent prefixes and reverse ordering recognized');
+        foreach ($extra as $index) $db->exec("DROP INDEX $index");
+        $db->exec('CREATE INDEX mixed_staff_posts ON posts(topic,created DESC,id);
+            CREATE INDEX mixed_staff_topics ON topics(board,pinned DESC,updated,id DESC,hidden);
+            CREATE INDEX partial_unread ON participants(user,seen,thread) WHERE seen=0');
         $db->exec('DROP INDEX local_members; DROP INDEX local_downloads; DROP INDEX local_order;
             CREATE INDEX mixed_topics ON topics(board,hidden,pinned DESC,updated DESC,id);
             CREATE INDEX mixed_order ON users(listed,blocked,public_stats,seen DESC,id);

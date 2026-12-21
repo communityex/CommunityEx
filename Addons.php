@@ -7,8 +7,12 @@ require_once __DIR__.'/AddonFields.php';
 final class AddonCatalog {
     public const KEY='addons_registry';
     public const HOOKS=['home.top','home.aside','topic.top','post.footer','member.top','site.footer',
-        'board.top','topic.actions','post.actions','profile.actions','download.top','admin.dashboard'];
+        'board.top','topic.actions','post.actions','profile.actions','download.top','admin.dashboard',
+        'avatar.status','editor.formats','member.settings'];
+    private static ?array $formats=null;
     private static ?array $active=null;
+    private static ?array $verified=null;
+    private static ?array $viewer=null;
     private static array $callbacks=[];
     private static array $failed=[];
     private static ?bool $hold=null;
@@ -183,25 +187,54 @@ final class AddonCatalog {
     }
     public static function reset(): void {
         self::$active=null;
+        self::$verified=null;
+        self::$viewer=null;
+        self::$formats=null;
         self::$hold=null;
         self::$callbacks=self::$failed=[];
     }
-    public static function active(bool $system=false,bool $fresh=false): array {
-        // A write may follow a viewer refresh or a group/registry change.
-        if ($fresh) {self::$active=null;self::$hold=null;}
-        global $me,$admin,$staff;
-        if (self::paused()) return [];
-        if (!$system && self::$active!==null) return self::$active;
-        $saved=self::registry();
-        $found=$active=[];
+    // Fields, navigation and editor formatting share the same package files
+    // on a GET. Reuse only verified metadata for an unchanged registry. Each
+    // package still passes a separate digest check before its first callback.
+    private static function verified(array $saved): array {
+        global $db;
+        $reuse=PHP_SAPI!=='cli' && ($_SERVER['REQUEST_METHOD']??'')==='GET' && !$db->inTransaction();
+        if ($reuse && self::$verified!==null && self::$verified[0]===$saved) return self::$verified[1];
+        $found=[];
         foreach ($saved as $id=>$r) if ($r['enabled']) {
             try {$found[$id]=self::package($id);}
             catch (Problem) {continue;}
         }
-        $errors=self::problems($saved,$found);
+        $valid=array_diff_key($found,self::problems($saved,$found));
+        self::$verified=$reuse?[$saved,$valid]:null;
+        return $valid;
+    }
+    public static function forFields(): array {
+        // Re-evaluate pause state, registry and group membership on each field
+        // lookup. Never reuse package metadata for a submission or transaction.
+        self::$active=null;
+        self::$hold=null;
+        self::$formats=null;
+        return self::active();
+    }
+    private static function checkViewer(): void {
+        global $db,$me,$admin,$staff;
+        $viewer=[$db instanceof PDO?spl_object_id($db):null,$me['id']??0,$me['version']??0,(bool)$admin,(bool)$staff];
+        if ($viewer!==self::$viewer) {
+            self::reset();
+            self::$viewer=$viewer;
+        }
+    }
+    public static function active(bool $system=false,bool $fresh=false): array {
+        global $me,$admin,$staff;
+        self::checkViewer();
+        if ($fresh) {self::$active=null;self::$verified=null;self::$hold=null;self::$formats=null;}
+        if (self::paused()) return [];
+        if (!$system && self::$active!==null) return self::$active;
+        $saved=self::registry();
+        $active=[];
         $groups=null;
-        foreach ($found as $id=>$m) {
-            if (isset($errors[$id])) continue;
+        foreach (self::verified($saved) as $id=>$m) {
             $r=$saved[$id];
             $visible=$system || match ($r['audience']) {
                 'everyone'=>true,'members'=>(bool)$me,'guests'=>!$me,'admin'=>(bool)$admin,'staff'=>(bool)$staff,
@@ -212,6 +245,32 @@ final class AddonCatalog {
         uasort($active,static fn($a,$b)=>[$a['state']['priority'],$a['id']]<=>[$b['state']['priority'],$b['id']]);
         if (!$system) self::$active=$active;
         return $active;
+    }
+    /** A format describes text, never HTML. Render saved tags for all readers of
+     * the post, while the package's audience controls who gets toolbar shortcuts. */
+    public static function editorFormats(bool $toolbar=false): array {
+        self::checkViewer();
+        if (self::paused()) return [];
+        if (self::$formats===null) {
+            self::$formats=[];
+            try {$packages=self::active(true);} catch (Problem) {return [];}
+            foreach ($packages as $m) {
+                if (!in_array('editor.formats',$m['hooks'],true)) continue;
+                $raw=self::run($m,'editor.formats');
+                $items=strlen($raw)<=8192?json_decode($raw,true,4):null;
+                if (!is_array($items) || count($items)>24) continue;
+                foreach ($items as $tag=>$item) {
+                    if (count(self::$formats)>=32) break 2;
+                    if (!is_string($tag) || !preg_match('/^[a-z][a-z0-9]{0,19}$/D',$tag) || !is_array($item)
+                        || !in_array($item['type']??null,['strong','em','del','u','mark','sub','sup','kbd','spoiler','small'],true)
+                        || !self::label($item['label']??null,60) || !is_bool($item['button']??null)) continue;
+                    self::$formats[$tag]??=['package'=>$m['id'],'type'=>$item['type'],'label'=>$item['label'],'button'=>$item['button']];
+                }
+            }
+        }
+        if (!$toolbar || !self::$formats) return self::$formats;
+        try {$visible=self::active();} catch (Problem) {return [];}
+        return array_slice(array_filter(self::$formats,static fn($item)=>$item['button'] && isset($visible[$item['package']])),0,12,true);
     }
     public static function run(array $m,string $hook,array $data=[],bool $write=false): string {
         $id=$m['id'];
@@ -301,14 +360,17 @@ final class AddonContext {
         ensure(strlen($encoded)<=16384,'Add-on storage limit reached.');
         configure('addon_data_'.$this->id,$encoded);
     }
-    public function button(string $action,string $label,int $target=0): string {
+    public function formStart(string $action,int $target=0,string $class='inline'): string {
         if (!$this->member) return '';
         ensure(in_array($action,$this->actions,true),'Unknown action.');
-        return form('addon-run',$target,'inline').
+        return form('addon-run',$target,$class).
             '<input type="hidden" name="addon" value="'.esc($this->id).'">'.
             '<input type="hidden" name="operation" value="'.esc($action).'">'.
-            '<input type="hidden" name="revision" value="'.esc($this->revision).'">'.
-            '<button class="primary">'.esc($label).'</button></form>';
+            '<input type="hidden" name="revision" value="'.esc($this->revision).'">';
+    }
+    public function button(string $action,string $label,int $target=0): string {
+        $start=$this->formStart($action,$target);
+        return $start===''?'':$start.'<button class="primary">'.esc($label).'</button></form>';
     }
 }
 
@@ -342,6 +404,7 @@ function addonChange(string $action,int $target): string {
         ensure(field('revision',32)===$m['state']['revision'],'Settings changed. Reload the page.',409);
         throttle("addon:$id:$uid",15,60);
         AddonCatalog::run($m,'action.'.$op,['target'=>$target],true);
+        if ($id==='notification-control') return '?p=settings#addon-notification-control';
         return isset($m['page'])?'?p=addon&slug='.$id:'?p=home#addon-'.$id;
     }
     ensure($uid===memberAdminActor(),'Administrator access required.',403);
@@ -373,6 +436,12 @@ function addonChange(string $action,int $target): string {
         $from=$r?($r['schema']??1):0;
         ensure($m['schema']>=$from,'Cannot downgrade add-on data.',409);
         ensure(!$r || $m['schema']===$from || in_array('upgrade',$m['lifecycle'],true),'A data upgrade callback is required.',409);
+        // A replacement within the same timestamp tick can leave the previous
+        // PHP program cached even though the verified source digest changed.
+        // Invalidate only this entry, before any migration callback can run.
+        if (function_exists('opcache_invalidate') && !@opcache_invalidate($m['path'],true)
+            && function_exists('opcache_is_script_cached') && @opcache_is_script_cached($m['path']))
+            throw new Problem('Refresh the PHP code cache before updating this add-on.',503);
         $saved[$id]=['version'=>$version,'digest'=>$m['digest'],'enabled'=>false,'requires'=>$m['requires'],'schema'=>$m['schema'],
             'revision'=>bin2hex(random_bytes(16)),
             'audience'=>$r['audience']??'everyone','priority'=>$r['priority']??100,
@@ -403,6 +472,8 @@ function addonChange(string $action,int $target): string {
                     ],true);
                 }
                 AddonFields::removePackage($id);
+                // Per-member preferences must be removable even if the package is missing.
+                query('DELETE FROM settings WHERE name LIKE ?',["am:$id:%"]);
                 unset($saved[$id]);
                 query('DELETE FROM settings WHERE name=?',['addon_data_'.$id]);
                 query('DELETE FROM settings WHERE name=?',['addon_tasks_'.$id]);
@@ -456,6 +527,8 @@ function addonSettings(array $m,array $r,string $revision,array $audiences): voi
         '<div class="ax-fields"><label>Audience<select name="audience">'.options($audiences,$r['audience']).'</select></label>'.
         '<label>Display order · lowest first<input type="number" name="priority" min="0" max="999" value="'.$r['priority'].'" required></label></div>';
     if ($m['topicFields']) echo '<small>Changing the audience also changes who can see and search existing topic details.</small>';
+    if ($id==='notification-control') echo '<small>Choose which alerts members can change. Email always requires opt-in. Mail rules use the recipient’s role or group at delivery.</small>';
+    if (in_array('editor.formats',$m['hooks'],true)) echo '<small>Audience controls toolbar shortcuts. Everyone who can read a post sees the same formatting. These tags do not limit access to text.</small>';
     foreach ($m['settings'] as $key=>$spec) {
         $v=$values[$key];
         $attrs=' name="opt-'.esc($key).'"'.(empty($spec['optional'])?' required':'');
@@ -482,15 +555,44 @@ function addonAdminPage(): void {
     $audiences=blockAudienceOptions();
     $all=array_keys($saved+$found);
     sort($all);
-    $count=count(array_filter($saved,static fn($r)=>$r['enabled']));
+    // Search the public package metadata only. Configuration values, private
+    // state and diagnostics never enter the filter index.
+    $places=['home.top'=>'Forum directory','home.aside'=>'Sidebar','topic.top'=>'Topics','topic.actions'=>'Topics',
+        'board.top'=>'Forums','post.footer'=>'Posts','post.actions'=>'Posts','member.top'=>'Profiles',
+        'profile.actions'=>'Profiles','site.footer'=>'Site footer','download.top'=>'Downloads',
+        'admin.dashboard'=>'Administration','avatar.status'=>'Avatars','editor.formats'=>'Editor','member.settings'=>'Member settings'];
+    $states=['installed'=>'Installed','enabled'=>'Enabled','disabled'=>'Disabled','available'=>'Available','review'=>'Needs review'];
+    $totals=array_fill_keys(array_keys($states),0);
+    $catalog=$areas=[];
+    foreach ($all as $id) {
+        $m=$found[$id]??null;
+        $r=$saved[$id]??null;
+        $valid=isset($m['digest']);
+        $issue=$issues[$id]??$m['error']??($valid && !$m['compatible']?'Check the application, PHP and extension requirements.':'');
+        $flags=$r?['installed',$r['enabled']?'enabled':'disabled']:[];
+        if ($issue) $flags[]='review';
+        elseif (!$r) $flags[]='available';
+        foreach ($flags as $flag) $totals[$flag]++;
+        $tags=[];
+        foreach ($m['hooks']??[] as $hook) $tags[]=$places[$hook]??$hook;
+        if (!empty($m['topicFields'])) $tags[]='Topic fields';
+        if (isset($m['page'])) $tags[]='Custom page';
+        if (!$tags && (!empty($m['tasks']) || !empty($m['events']))) $tags[]='Background';
+        $tags=array_unique($tags);
+        foreach ($tags as $tag) $areas[$tag]=($areas[$tag]??0)+1;
+        $catalog[$id]=[$issue,$flags,$tags];
+    }
+    ksort($areas);
+    foreach ($states as $key=>$label) $states[$key]=$label.' ('.$totals[$key].')';
+    foreach ($areas as $key=>$total) $areas[$key]=$key.' ('.$total.')';
     titleBar('Add-ons');
-    echo '<div class="stack ax-manage"><section class="card pad"><h2>'.count($saved).' installed · '.$count.' enabled</h2>'.
+    echo '<div class="stack ax-manage"><section class="card pad ax-overview"><h2>'.count($saved).' installed · '.$totals['enabled'].' enabled <span>· '.$totals['available'].' available</span></h2>'.
         '<p>Install a package, choose who sees it, then enable it. Disable an add-on to keep its settings and data.</p>'.
         '<details><summary>Install or update a package from disk</summary>'.
         '<p>Only install PHP you have reviewed. It runs with the forum’s full permissions. Back up the database and package files first.</p>'.
         '<p>Place <code>addon.json</code> and <code>addon.php</code> in <code>addons/package-id/</code> outside the web root. Refresh this page to discover the package.</p>'.
         '<p>For updates, disable dependent add-ons first, then the package. Replace the files with a newer version, refresh PHP’s code cache and select Update. Check the retained options before enabling.</p>'.
-        '<p>To pause all packages during recovery, set <code>CX_ADDONS_OFF=1</code> on the server.</p></details></section>';
+        '<p>To pause all packages during recovery, set <code>CX_ADDONS_OFF=1</code> on the server.</p></details>';
     $pause=setting('addons_paused','0');
     if (AddonCatalog::serverPaused()) echo '<p class="notice">The server has paused all add-ons. No add-on code will run.</p>';
     else {
@@ -499,19 +601,32 @@ function addonAdminPage(): void {
             '<input type="hidden" name="revision" value="'.hash('sha256',$pause).'"><button class="soft">'.
             ($paused?'Resume enabled add-ons':'Pause all add-ons').'</button></form>';
     }
+    echo '</section>';
     if (!$all) echo '<p>No local packages found.</p>';
+    else echo '<div class="card pad ax-filters" role="search" aria-label="Filter add-ons" hidden>'.
+        '<label>Find add-ons<input type="search" autocomplete="off" maxlength="100" placeholder="Name or keyword"></label>'.
+        '<label>Status<select data-ax-state>'.options([''=>'All statuses ('.count($all).')']+$states,'').'</select></label>'.
+        '<label>Placement<select data-ax-area>'.options([''=>'All placements']+$areas,'').'</select></label>'.
+        '<button type="button" class="soft">Clear filters</button><small role="status" aria-atomic="true"></small></div>';
     foreach ($all as $id) {
         $m=$found[$id]??null;
         $r=$saved[$id]??null;
         $revision=addonRevision($r,$m);
         $valid=isset($m['digest']);
-        $issue=$issues[$id]??$m['error']??($valid && !$m['compatible']?'Check the application, PHP and extension requirements.':'');
+        [$issue,$flags,$tags]=$catalog[$id];
         $state=$issue?'Check package':(!$r?'Available':(!$r['enabled']?'Disabled':($paused?'Paused':'Enabled')));
-        echo '<section class="card pad ax-package" id="addon-'.$id.'"><div class="ax-head"><h2>'.esc($m['name']??$id).'</h2>'.
-            '<span class="badge">'.esc($state).'</span></div>';
+        echo '<section class="card pad ax-package" id="addon-'.$id.'" data-ax-status="'.esc(implode(' ',$flags)).'">'.
+            '<div class="ax-head"><h2 tabindex="-1">'.esc($m['name']??$id).'</h2>'.
+            '<span class="badge"'.($state==='Enabled'?' data-ax-live':'').'>'.esc($state).'</span></div>';
         if ($r) echo '<div class="muted">Installed '.$r['version'].' · '.esc($audiences[$r['audience']]??'Unavailable group').' · Order '.$r['priority'].'</div>';
         if ($valid) {
-            echo '<p>'.esc($m['summary']).'</p><details><summary>Package details · '.esc($id).' '.$m['version'].'</summary>'.
+            echo '<p class="ax-description">'.esc($m['summary']).'</p>';
+            if ($tags) {
+                echo '<ul class="ax-places" aria-label="Placements">';
+                foreach ($tags as $tag) echo '<li>'.esc($tag).'</li>';
+                echo '</ul>';
+            }
+            echo '<details><summary>Package details · '.esc($id).' '.$m['version'].'</summary>'.
                 '<p>CommunityEx '.$m['minimum'].(isset($m['maximum'])?' through '.$m['maximum']:' or later').'</p>'.
                 '<p>Storage version '.$m['schema'].'</p>';
             if (isset($m['php'])) echo '<p>Minimum PHP '.$m['php'].'</p>';

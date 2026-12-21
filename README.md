@@ -1,12 +1,16 @@
 # CommunityEx
 
-**Free, open-source, self-hosted PHP forum software · 0.3.32**
+**Free, open-source, self-hosted PHP forum software · 0.3.33**
 
 [Administrator manual](ADMINISTRATOR.md) · [Developer manual](DEVELOPER.md) · [Try the public demo](https://communityex.org/) · [Download the latest release](https://communityex.org/pages/communityex-download/) · [Languages](#languages) · [Install](#install-communityex) · [Upgrade](UPGRADE.md) · [Import a forum](#import-a-forum) · [Security](SECURITY.md) · [Review and testing](#what-was-reviewed-and-what-worked)
 
 CommunityEx brings discussions, private messages, [member chat](CHAT.md), events, downloads and publishing together on a site you host. [Social registration and sign-in](SOCIAL-LOGIN.md) support Google, Facebook and GitHub as optional providers. **SQLite is the default**, so you can run a forum without installing a database server. MySQL, MariaDB and PostgreSQL are also available.
 
+**How it compares.** As a new product, CommunityEx is less mature than phpBB, XenForo and Invision Community, with a shorter track record in production and fewer third-party add-ons.
+
 **Built-in voice chat.** Members can record and preview a [voice note](VOICE-NOTES.md) before sending it, or start a [live one-to-one call](VOICE-CALLS.md) right inside a direct chat. Your forum can relay calls over HTTPS so callers don’t see each other’s IP addresses. Administrators can also choose a [TURN relay](TURN.md) or direct connections. Voice notes and calls are optional and start off.
+
+**Live conversations.** Open topics and private conversations check for new replies. When you’re typing or reading earlier messages, a button lets you catch up without losing your draft. Paste a screenshot, enlarge a local thumbnail or check each file’s progress before the post is published.
 
 CommunityEx is an independent project inspired by Invision Community. CommunityEx was built from scratch and never reverse engineered. It has no affiliation with Invision Community.
 
@@ -24,15 +28,15 @@ php showcase.php
 
 Visit [127.0.0.1:8080](http://127.0.0.1:8080/). Open **Introductions → Welcome to CommunityEx**, try the guides, search Downloads or sign in as **Visitor** with the temporary password printed in your terminal. Each run creates a fresh sample in a separate directory. See [the local demo guide](SHOWCASE.md) for required extensions, reset behavior and differences from the hosted sample.
 
-## Help test forum imports
+## Forum migration
 
 A forum with ten years of activity is running very well on CommunityEx after a single import from Invision Community 5.
 
-We’ve rehearsed an import from a real **Invision Community 4.5.4.2** backup. We’d like help testing other v4 releases, themes and storage setups. We also welcome testers using **Invision Community 5**, **phpBB 3.x**, **Simple Machines Forum 2.x (SMF)**, **MyBB 1.8** or **XenForo 2.x**.
+Migration rehearsals have included an **Invision Community 4.5.4.2** backup and fresh installations of **phpBB 3.3.20**, **Simple Machines Forum 2.1.8** and **MyBB 1.8.41**. XenForo 2.x coverage uses synthetic exports.
 
 [Try an import](#import-a-forum) on a private, empty installation using a copy of your backup. Compare topic and post counts, open a few attachments and check which forums guests and members can see.
 
-[Share your results on GitHub Issues](https://github.com/communityex/CommunityEx/issues/new). Tell us your forum software and version, your CommunityEx version and what worked or went wrong. Successful imports are useful to hear about, too. **Never post database backups, member data, passwords or license keys.**
+If you [report an issue](https://github.com/communityex/CommunityEx/issues/new), include both software versions and a reproducible example. **Never post database backups, member data, passwords or license keys.**
 
 ## Moving from Invision Community
 
@@ -47,7 +51,7 @@ You can rehearse a migration from a self-hosted Invision 4 or 5 backup before sw
 | [Find similar topics](SIMILAR-TOPICS.md) | Offer related discussions under a topic and let members check for earlier answers while composing. Matching stays on your installation. |
 | [Choose where to host](#install-communityex) | Start on SQLite or install directly on MySQL, MariaDB or PostgreSQL. The same application supports all four. |
 | [Choose how voice travels](VOICE-CALLS.md) | Relay one-to-one calls through your existing HTTPS host, require TURN, or offer direct connections with a warning for both participants. [Voice notes](VOICE-NOTES.md) have a separate switch. |
-| [Extend the forum](ADDONS.md) | Start with seven packages, add a localized page, react to published posts or run scheduled tasks. [Build and inspect packages](ADDON-TOOLS.md) from the command line. |
+| [Extend the forum](ADDONS.md) | Start with fifteen packages, add a localized page, react to published posts or run scheduled tasks. [Build and inspect packages](ADDON-TOOLS.md) from the command line. |
 | [Control each rollout](PUBLISHING.md) | Set approval rules by site, group or individual member. Test what members see before opening the community. |
 
 Themes and add-ons use different APIs. Theme import transfers supported design data. Invision plugins and XenForo add-ons require native implementations. CommunityEx never loads their PHP code.
@@ -63,15 +67,24 @@ Themes and add-ons use different APIs. Theme import transfers supported design d
 | Publishing | Pages, a [custom homepage](#choose-a-homepage), menus, [member blogs and searchable writer directory](BLOGS.md), [clubs](CLUBS.md), events with venue links and [free courses](COURSES.md) |
 | Discovery | [Readable URLs, discussion structured data, AI crawler preferences, RSS and XML sitemaps](URLS.md), [feed uploads](RssImport.md) and [scheduled feed refresh](RSS-SCHEDULES.md) |
 | Media | Galleries, moderated post images, versioned downloads, UTC download rankings, [reviews and comments](FEEDBACK.md) |
+| Publishing | [Pin, feature, hide or recover topics and downloads](ADMINISTRATOR.md#manage-topics-and-downloads), including imported content. Configure [branded email with a plain-text alternative](MAIL.md). |
 | Store | [Manual orders, Stripe Checkout and Stripe Tax](COMMERCE.md), [PayPal](PAYPAL.md), fixed-term memberships, [recurring Stripe subscriptions](COMMERCE.md#recurring-subscriptions) and [donation campaigns](DONATIONS.md) |
-| Administration | [Eleven interface language options](LANGUAGES.md), [sign-in options](SECURITY.md#sign-in-identifiers), review queues, themes, [sidebar blocks and HTML](BLOCKS.md), [site controls](SITE-CONTROLS.md), member permissions, [group limits](GROUP-LIMITS.md), [publishing limits](PUBLISHING.md) and [moderation](MODERATION.md) |
+| Administration | [Eleven interface language options](LANGUAGES.md), [sign-in options](SECURITY.md#sign-in-identifiers), [settings search](ADMINISTRATOR.md#find-settings-and-setup-guides), review queues, [live theme previews](ADMINISTRATOR.md#edit-a-theme), [forum permission matrix](ADMINISTRATOR.md#manage-forum-permissions), [sidebar blocks and HTML](BLOCKS.md), [site controls](SITE-CONTROLS.md), member permissions, [group limits](GROUP-LIMITS.md), [publishing limits](PUBLISHING.md) and [moderation](MODERATION.md) |
 
-### Try the seven bundled add-ons
+### Try the fifteen bundled add-ons
 
 Open **Administration → Configuration → Add-ons**. Select **Install**, review **Settings** and choose **Enable**. Each package starts off. Use the [add-on guide](ADDONS.md) for setup and the native PHP API.
 
 | Package | What it adds |
 | --- | --- |
+| [Search window](ADDONS.md#search-window) | Limit the optional SQLite full-text index to recent posts. Older discussions stay searchable. |
+| [Member reminders](ADDONS.md#member-reminders) | Review opt-in invitations for inactive members before sending a small batch. |
+| [Notification control](ADDONS.md#notification-control) | Let members choose alerts for followed topics, forums and private messages. Set rules by audience and restrict digest categories. |
+| [Member flags](ADDONS.md#member-flags) | Let members choose a flag to share on profiles and posts. Show popular choices in the sidebar. |
+| Campaign progress | Show your Donate goal in the sidebar and review settled order counts by payment method in administration. |
+| Sponsor rotation | Schedule two sponsor messages, choose their placement and audience, and set how often each appears. |
+| Formatting kit | Arrange BBCode shortcuts for quick replies and full posts. Add highlights, keyboard keys, spoilers and custom tags. |
+| Member presence | Mark recently active members on avatars, respecting the site’s activity and profile visibility rules. |
 | Notice board | Schedule a forum or topic announcement with an optional HTTPS link. |
 | Open questions | Help visitors find readable discussions awaiting their first reply. |
 | Event clock | Count down to the next visible event, including recurring events. |
@@ -190,7 +203,7 @@ Open [**Setup guides**](ADMINISTRATOR.md#find-settings-and-setup-guides) on the 
 
 **Back up with the installed release before connecting newer code.** Pause traffic and jobs. For SQLite, run `php console.php backup /private/before.sqlite` with a new private filename. For a server database, use the [native backup and restore tools](UPGRADE.md#server-database-snapshot). Save external media, configuration, keys and the matching code separately. Rehearse a restore. Even the first SQLite connection from a newer release can change the database.
 
-CommunityEx 0.3.32 keeps schema 22 used by 0.3.27 through 0.3.31. The published 0.3.25 and 0.3.26 packages use schema 21. For a manual upgrade, set `CX_DATA` to your existing private directory. From the new release run `php console.php upgrade-existing --backup-confirmed`, then `php console.php check`. Keep the existing database driver and skip the fresh installer and core import. See [Upgrade and rollback](UPGRADE.md) for checks before reopening.
+CommunityEx 0.3.33 keeps schema 22 used by 0.3.27 through 0.3.32. The published 0.3.25 and 0.3.26 packages use schema 21. For a manual upgrade, set `CX_DATA` to your existing private directory. From the new release run `php console.php upgrade-existing --backup-confirmed`, then `php console.php check`. Keep the existing database driver and skip the fresh installer and core import. See [Upgrade and rollback](UPGRADE.md) for checks before reopening.
 
 Schedule `php console.php download-prune` daily for the default 30-day retention. Full-history imports explicitly retain member receipts.
 
@@ -205,8 +218,8 @@ Start with one empty installation, a trusted UTF-8 MySQL or MariaDB backup and m
 | Invision Community 4 and 5 | SQL backup or restored local database. Members, groups, nested forums, topics, posts, reactions, follows, supported private conversations, download listings and file references. Pages start as drafts and menu items start disabled. The web preview can convert supported themes, restore approved download feedback and publish approved events on open calendars. |
 | Invision REST API | Groups, members, forums, topics and posts. Optional `--messages` requires additional access. Use SQL for media references, Downloads, Pages, events and source permissions. |
 | Simple Machines Forum 2.x | Core forum data, subscriptions, calendar drafts and attachments. [SMF options](ADMINISTRATOR.md#import-simple-machines-forum-20-or-21) include verified board permissions, theme settings, Downloads System, Gallery and SimplePortal blocks. |
-| MyBB 1.8 | Experimental core import, subscriptions, reputation, non-private calendar drafts and supported post attachments |
-| phpBB 3.x | Experimental core import, bookmarks, board subscriptions, global announcements and supported post attachments. Bot accounts are excluded. |
+| MyBB 1.8 | Experimental core import, subscriptions, reputation, poll results, theme settings, uploaded avatars, non-private calendar drafts and supported post attachments |
+| phpBB 3.x | Experimental core import, bookmarks, board subscriptions, global announcements, poll results, style settings and supported post attachments. Bot accounts are excluded. |
 | XenForo 2.x | Experimental core import, nodes, secondary groups, forum watches and saved topics. Supported post attachments from standard storage layouts. |
 
 The experimental adapters cover members, groups, boards, topics, posts, moderation flags and topic subscriptions. Private messages and plug-in code stay out of these snapshots. The SMF importer can restore supported board permissions when explicitly selected. Review other custom permissions separately. Accounts start without usable passwords or staff privileges unless an eligible migration option is explicitly selected.
@@ -215,7 +228,7 @@ The experimental adapters cover members, groups, boards, topics, posts, moderati
 
 **Invision add-ons cannot run on CommunityEx.** The importer does not convert plugin code. Recreate the required behavior independently with the [native add-on API](ADDONS.md#build-a-package). Where a feature has its own data, plan a separate migration and verify its permissions before enabling it.
 
-**Sign-in migration** has two paths. The complete Invision job can retain compatible hashes directly in the new account database. For a time-limited alternative on Invision 4 and 5, phpBB, SMF, MyBB and XenForo, use the separate [operator procedure](PASSWORD-IMPORT.md). It needs the original backup and a list of reviewed source IDs. Compatible modern hashes are encrypted for up to seven days. The first successful sign-in upgrades the password to Argon2id. Standard MyBB 1.8 credentials, unsupported formats, old short passwords and privileged accounts need verified recovery.
+**Sign-in migration** has two paths. The complete Invision job can retain compatible hashes directly in the new account database. For a time-limited alternative on Invision 4 and 5, phpBB, SMF, MyBB and XenForo, use the separate [operator procedure](PASSWORD-IMPORT.md). It needs the original backup and a list of reviewed source IDs. One-time credentials are encrypted for up to seven days. Standard MyBB 1.8 credentials also receive an Argon2id wrapper before storage. The first successful sign-in upgrades the password to Argon2id. Unsupported formats, passwords below current policy and privileged accounts need verified recovery.
 
 ### Preview and apply
 
@@ -331,6 +344,12 @@ The [caching guide](CACHING.md) explains optional forum totals and guest statist
 
 See [search](SEARCH.md) for optional SQLite indexing. The General settings panel offers structured data for eligible public discussions and separate crawler preferences for search and AI training. These controls start off. Review visibility and the generated rules before deploying them.
 
+### Import and interface checks for 0.3.33
+
+We expanded three fictional forums and imported 3,186 members, 6,115 topics, 121,527 posts and 1,730 post attachments. The checks covered phpBB 3.3.20, Simple Machines Forum 2.1.8 and MyBB 1.8.41. We checked board permissions, attachment delivery and supported theme settings. We also tested the SMF importer against simulated add-on tables with 2,520 downloads and 890 gallery images. Third-party modifications can use different schemas.
+
+Chromium and WebKit checks covered pages from 320 to 1,440 pixels wide, including the editor, member directory, downloads, clubs, blogs and gallery. We also checked the installer, administrator navigation and visibility of restricted files. These local tests used synthetic data. Rehearse your own import and check access before opening registration.
+
 ### Real forum import checks for 0.3.29
 
 On Windows with PHP 8.5.14, the application suite passed 20,742 assertions. A separate suite passed 439 security checks. These are project tests. They do not establish regulatory compliance or cover every configuration.
@@ -368,7 +387,9 @@ Two full Invision 5 rehearsals checked the original submitter IDs for 2,375 down
 
 ### Import checks for 0.3.23
 
-The import tests used fresh phpBB 3.3.20, Simple Machines Forum 2.1.8 and MyBB 1.8.41 installations with fictional accounts and posts. They checked SQL exports, resumed uploads, automatic detection, rollback, content counts, moderation, subscriptions, access controls and attachment bytes. A separate Invision Community 5 rehearsal covered download reviews, comments, author responses, theme selection, the member directory and events. XenForo 2.x coverage uses synthetic SQL and attachment fixtures. Rehearse your own version and add-ons on an isolated copy before going live.
+Fresh installations of phpBB 3.3.20, Simple Machines Forum 2.1.8 and MyBB 1.8.41 supplied 276 fictional members, 268 topics, 3,394 posts, 90 post attachments and 25 eligible polls. The rehearsals checked SQL exports, resumed uploads, automatic detection, rollback, moderation, subscriptions, access controls and file contents. We checked each custom design on the forum index and a topic in Chromium at 320, 390 and 1,440 pixels. Theme conversion covers supported style values and local artwork. Custom templates and plug-ins need separate work. See the [theme guide](ADMINISTRATOR.md#import-phpbb-and-mybb-themes).
+
+A separate Invision Community 5 rehearsal covered download reviews, comments, author responses, theme selection, the member directory and events. XenForo 2.x coverage uses synthetic SQL and attachment fixtures. Rehearse your own version and add-ons on an isolated copy before going live.
 
 ### Release checks for 0.3.20
 

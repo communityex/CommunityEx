@@ -56,7 +56,7 @@ function friendlyUrlTests(string $dir): void {
             check(str_contains($topicHtml,'Headings &amp; anchors') && str_contains($topicHtml,'?p=topic&amp;id=37') &&
                 !str_contains($topicHtml,'/topic/37/'),'heading and post example unchanged');
             check(str_contains($topicHtml,'href="#main"') && str_contains($topicHtml,'href="/theme.css?') &&
-                str_contains($topicHtml,'src="/editor.js?'),'same-page anchors and static resources');
+                str_contains($topicHtml,'src="/app.js?') && !str_contains($topicHtml,'src="/editor.js?'),'guest anchors and reading assets');
             check(str_contains($guest->request('index.php?p=topic&id=1'),'href="/post/1/"'),'old index.php links work');
             check(str_contains($guest->request('?p=topic&id=1'),'href="/post/1/"'),'old query links work');
             check(str_contains($guest->request('pages/getting-started/'),'Page content'),'page slug');
@@ -100,7 +100,7 @@ function friendlyUrlTests(string $dir): void {
             $reader->request('?p=login');
             $reader->action('login',['email'=>'reader@example.test','password'=>$password]);
             $html=$reader->request('topic/1/');
-            foreach (['href="/community/"','action="/community/"','src="/community/app.js?','href="/community/topic/1-headings-anchors/page/2/"',
+            foreach (['href="/community/"','action="/community/"','src="/community/app.js?','src="/community/editor.js?','href="/community/topic/1-headings-anchors/page/2/"',
                 'href="/community/?p=edit&amp;id=1"','href="/community/members/2/"'] as $attr) {
                 check(str_contains($html,$attr),'subfolder '.$attr);
             }

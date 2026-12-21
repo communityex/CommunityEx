@@ -93,6 +93,17 @@ final class PasswordImport {
         $approved=self::approved($ids);
         [$counts,$candidates]=self::read($family,$backup,$source,$approved);
         $expires=$source['completed']+604800;
+        // Wrap the old MyBB verifier before any database write. Compute the
+        // expensive Argon2id hashes outside the transaction, after matching
+        // the original export. A preview needs no cryptographic work.
+        foreach ($candidates as $id=>$candidate) {
+            if (!isset($candidate['mybbSalt'])) continue;
+            ensure($family==='mybb' && $candidate['prefix']==='' &&
+                preg_match('/^[a-zA-Z0-9]{8}$/D',$candidate['mybbSalt']) &&
+                preg_match('/^[a-f0-9]{32}$/D',$candidate['hash']),'Invalid MyBB credential.');
+            $candidates[$id]['hash']=$apply?password_hash($candidate['hash'],PASSWORD_ARGON2ID):null;
+        }
+        unset($candidate);
 
         return atomic(static function() use($family,$source,$counts,$candidates,$expires,$apply) {
             ensure(self::source($family)===$source,'The installed source changed. Review the import again.');
@@ -108,7 +119,8 @@ final class PasswordImport {
             }
             foreach ($candidates as $id=>$record) {
                 $hash=$record['hash'];
-                if (!is_string($hash) || !PasswordBridge::supported($hash)) {
+                if (($apply || !isset($record['mybbSalt'])) &&
+                    (!is_string($hash) || !PasswordBridge::supported($hash,$record['prefix']??''))) {
                     $report['unsupported']++;
                     continue;
                 }
@@ -127,7 +139,8 @@ final class PasswordImport {
                 }
                 $report['eligible']++;
                 if ($apply) {
-                    PasswordBridge::stage($account['id'],$account['version'],$email,$hash,$expires,$record['prefix']);
+                    PasswordBridge::stage($account['id'],$account['version'],$email,$hash,$expires,
+                        $record['prefix'],$record['mybbSalt']??null);
                     $report['staged']++;
                 }
             }

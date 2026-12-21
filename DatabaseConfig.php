@@ -181,7 +181,15 @@ final class DatabaseConfig {
     private const PERFORMANCE_INDEXES=[
         'cx_users_activity'=>['users','listed,blocked,public_stats,seen DESC,id DESC'],
         'cx_downloads_author'=>['downloads','author,hidden,paid,collection,created,id'],
-        'cx_board_order'=>['topics','board,hidden,pinned DESC,updated DESC,id DESC']
+        'cx_board_order'=>['topics','board,hidden,pinned DESC,updated DESC,id DESC'],
+        // Staff lists include more than one visibility state. Putting hidden
+        // first in those indexes would require sorting the whole board/thread.
+        'cx_staff_board'=>['topics','board,pinned DESC,updated DESC,id DESC,hidden'],
+        'cx_staff_thread'=>['posts','topic,created,id'],
+        'cx_post_visibility'=>['posts','hidden,topic,id'],
+        'cx_participant_inbox'=>['participants','user,seen,thread'],
+        'cx_saved_by_member'=>['bookmarks','user,topic'],
+        'cx_followed_by_member'=>['follows','user,topic']
     ];
 
     /** Ordered keys of usable, full-table B-trees. Keep expression positions. */
@@ -215,21 +223,24 @@ final class DatabaseConfig {
 
     /** New installations and explicit CLI maintenance only. Never drop a DBA's index. */
     public static function performanceIndexes(PDO $db,bool $apply=false): array {
-        $result=$missing=[];
+        $result=$missing=$tables=[];
         foreach (self::PERFORMANCE_INDEXES as $name=>[$table,$columns]) {
             $prefix=explode(',',str_replace(' DESC','',$columns));
-            $indexes=self::indexKeys($db,$table);
+            $indexes=$tables[$table]??=self::indexKeys($db,$table);
             foreach ($indexes as $index) {
                 if (array_slice($index['columns'],0,count($prefix))!==$prefix) continue;
                 // The two suffixes for the online panel can also be scanned
                 // backwards together. The timeline uses equality predicates.
                 if ($table==='users' && $index['desc'][3]!==$index['desc'][4]) continue;
                 // All three varying keys must run in the same direction.
-                if ($table==='topics' && count(array_unique(array_slice($index['desc'],2,3)))!==1) continue;
+                if ($table==='topics' && count(array_unique(array_slice($index['desc'],$name==='cx_board_order'?2:1,3)))!==1) continue;
+                if ($name==='cx_staff_thread' && $index['desc'][1]!==$index['desc'][2]) continue;
                 $result[$name]='ready';
                 continue 2;
             }
             ensure(!isset($indexes[$name]),"Index $name has a different definition. Ask the database administrator to review it.");
+            // DDL bypasses the query translator. USER is a PostgreSQL keyword.
+            if (isPgsql($db)) $columns=preg_replace('/\buser\b/','"user"',$columns);
             $missing[$name]="CREATE INDEX $name ON $table($columns)";
             $result[$name]='planned';
         }

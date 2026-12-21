@@ -12,6 +12,22 @@ The server environment variable `CX_MAIL_FROM` overrides the saved address. You 
 
 If registration already requires email confirmation, switch to administrator approval before clearing the sender.
 
+## Customize message design
+
+Plain text is the default. To use your community’s branding, open **Administration → Email settings → Email design**.
+
+1. Choose **Branded HTML with a plain text alternative**.
+2. Pick the header and button color. CommunityEx chooses dark or light text for contrast. The heading uses the site name from **Administration → Community settings**.
+3. Optionally add a one-line footer of up to 120 characters. Keep the site name and footer suitable for anyone who might receive a registration code. HTML tags are not accepted.
+4. Select **Save email design** to refresh the illustrated example. Saving does not send a message, enable a worker, or change the sender. The example uses fictional activity. Long text may be shortened in the illustration.
+5. Use **Test delivery** to check an actual message in your mail app. To revert, choose **Plain text** and save the design again.
+
+The branded format applies to registration, imported account activation, update verification, activity summaries and administrator tests. Each message carries both plain text and HTML in one email. The receiving app chooses which version to show. PHP mail and both SMTP methods use the same layout.
+
+Verification messages keep the code as selectable text, including leading zeros. Enter the code in the browser where you requested it. Summary buttons link to the existing alerts, downloads, administration and email preferences pages using the configured public HTTPS address. The layout adds no tracking pixels, external pictures or remote fonts. It does not add post text, private messages or staff case details.
+
+Hosted and restricted installations keep design editing and test messages unavailable. Operator-assisted recovery of an imported account does not itself send an email.
+
 ## Choose a transport
 
 CommunityEx starts with PHP mail. In **Administration → Email settings → Delivery method**, choose PHP mail, SMTP with STARTTLS or SMTP over TLS. Expand **How to set up PHP mail or an SMTP relay** for a local check of each option. Fix any missing prerequisites on the server, reload the page and save your choice. These checks never contact the relay.
@@ -53,4 +69,4 @@ Schedule `php console.php notification-mail` separately from imported account ac
 
 ## Offline tests
 
-Run `php console.php build`, `php EmailSettingsTests.php` and `php NotificationMailTests.php` in a development checkout. The settings tests use a disposable database, a loopback site and simulated mail transports. The notification tests capture messages in memory. Both run without contacting a mail provider.
+Run `php console.php build`, `php EmailSettingsTests.php` and `php NotificationMailTests.php` in a development checkout. The settings tests use a disposable database, a loopback site and simulated mail transports. They check design permissions, branding, link destinations, escaped content, code formatting and both MIME parts. The notification tests capture messages in memory. Both run without contacting a mail provider.

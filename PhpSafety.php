@@ -26,22 +26,47 @@ final class PhpSafety {
         return filter_var($value,FILTER_VALIDATE_BOOLEAN,FILTER_NULL_ON_FAILURE);
     }
 
-    private static function findings(): array {
+    // Configuration and what the running worker actually exposes can differ.
+    // Only show the fixed checklist, never the site's full disabled list.
+    private static function inventory(): array {
         static $cached;
         if (isset($cached)) return $cached;
-        $checks=[];
-        foreach (self::PROCESS as $function) $checks[$function]=self::native($function);
-        $dl=self::native('dl');
-        if ($dl!==false) $checks['dl']=$dl===true?self::enabled('enable_dl'):null;
-        if (extension_loaded('ffi') && class_exists('FFI',false)) $checks['FFI']=self::enabled('ffi.enable');
-
-        $process=$native=$unknown=[];
-        foreach ($checks as $name=>$available) {
-            if ($available===null) $unknown[]=$name;
-            elseif ($available && in_array($name,self::PROCESS,true)) $process[]=$name;
-            elseif ($available) $native[]=$name;
+        $list=self::native('ini_get')===true?ini_get('disable_functions'):false;
+        $disabled=$list===false?[]:preg_split('/[\s,]+/',strtolower($list),-1,PREG_SPLIT_NO_EMPTY);
+        $result=[];
+        foreach ([...self::PROCESS,'dl'] as $name) {
+            $builtin=self::native($name);
+            $listed=in_array($name,$disabled,true);
+            $result[$name]=match(true) {
+                $builtin===null=>'Unknown',
+                !$builtin && $listed=>'Disabled by PHP',
+                !$builtin && function_exists($name)=>'User-defined replacement',
+                !$builtin=>$list===false?'Unavailable · policy unknown':'Not available',
+                $listed=>'Configuration mismatch',
+                $name==='dl'=>match(self::enabled('enable_dl')) {
+                    true=>'Available', false=>'Disabled by PHP', null=>'Unknown'
+                },
+                default=>'Available'
+            };
         }
-        return $cached=[$process,$native,$unknown];
+        $result['FFI']=match(true) {
+            !extension_loaded('ffi') || !class_exists('FFI',false)=>'Not available',
+            self::native('ini_get')===true && strtolower(trim((string)ini_get('ffi.enable')))==='preload' && PHP_SAPI!=='cli'=>'Preload only',
+            default=>match(self::enabled('ffi.enable')) {
+                true=>'Available', false=>'Disabled by PHP', null=>'Unknown'
+            }
+        };
+        return $cached=$result;
+    }
+
+    private static function findings(): array {
+        $process=$native=$unknown=[];
+        foreach (self::inventory() as $name=>$status) {
+            if (in_array($status,['Unknown','Configuration mismatch','Unavailable · policy unknown'],true)) $unknown[]=$name;
+            elseif ($status==='Available' && in_array($name,self::PROCESS,true)) $process[]=$name;
+            elseif ($status==='Available') $native[]=$name;
+        }
+        return [$process,$native,$unknown];
     }
 
     public static function badge(): string {
@@ -56,6 +81,8 @@ final class PhpSafety {
         ensure($admin,'Administrator access required.',403);
         [$process,$native,$unknown]=self::findings();
         echo '<section id="php-safety" class="card pad" tabindex="-1"><h2>'.cxHtml('PHP capabilities').'</h2>';
+        echo '<p><strong>PHP '.PHP_MAJOR_VERSION.'.'.PHP_MINOR_VERSION.'</strong> · '.esc(PHP_SAPI).
+            ' · '.cxHtml('Current web request').'</p>';
         if ($process || $native) {
             echo '<p class="notice">'.cxHtml('Review these enabled PHP capabilities. They can increase the impact of a compromised web application.').'</p>';
             if ($process) echo '<p><strong>'.cxHtml('Process control').'</strong><br><code>'.implode('</code>, <code>',$process).'</code></p>';
@@ -66,6 +93,12 @@ final class PhpSafety {
         if (!$process && !$native && !$unknown) {
             echo '<p>'.cxHtml('None of the checked capabilities were detected in this web request.').'</p>';
         }
+        $rows=self::inventory();
+        echo '<details><summary>'.cxHtml('All capability checks').' ('.count($rows).')</summary><dl>';
+        foreach ($rows as $name=>$status) {
+            echo '<div class="row"><dt class="grow">'.esc($name).'</dt><dd>'.cxHtml($status).'</dd></div>';
+        }
+        echo '</dl><p>'.cxHtml('Available means PHP exposes the native feature. Server policies can still restrict it. No commands were run.').'</p></details>';
         echo '<p class="muted">'.cxHtml('This check reports availability. It does not establish compromise, security or compliance.').'</p>';
         echo '<details><summary>'.cxHtml('How to review the server').'</summary>'.
             '<p>'.cxHtml('Ask your host which features this site needs. Back up the web PHP configuration and test changes on a separate copy.').'</p>'.

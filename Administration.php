@@ -26,21 +26,22 @@ function adminSection(string $route): bool {
 }
 
 function adminNav(string $route): void {
+    require_once __DIR__.'/AdminSearch.php';
     $current=['event-edit'=>'events','page-editor'=>'pages','club-edit'=>'clubs','club-members'=>'clubs','course-admin'=>'courses','blog-editor'=>'blog-settings'][$route]??$route;
     echo '<div class="admin-shell"><aside class="card admin-rail"><a class="admin-head" href="?p=admin">'.icon('tool').' '.cxHtml('Administration').'</a>';
-    echo actionBtn('admin-lock',0,'Lock administration');
     // A compact native disclosure keeps the mobile controls keyboard accessible.
     echo '<details><summary>'.cxHtml('Manage community').'</summary></details><nav aria-label="'.cxHtml('Administration').'">';
     foreach (ADMIN_NAV as $label=>$items) {
-        echo '<div><h2>'.cxHtml($label).'</h2>';
+        $symbol=match($label){'Community'=>'members','Publishing'=>'book','Moderation'=>'lock','Commerce'=>'layers',default=>'tool'};
+        echo '<div><h2>'.icon($symbol,15).cxHtml($label).'</h2>';
         foreach ($items as $key=>$name) {
             $attr=$key===$current?' aria-current="page"':'';
-            $extra=match($key){'gallery'=>'&amp;filter=albums','events'=>'&amp;filter=all',default=>''};
-            echo '<a href="?p='.$key.$extra.'"'.$attr.'>'.cxHtml($name).'</a>';
+            echo '<a href="'.esc(AdminSearch::menuLink($key)).'"'.$attr.'>'.cxHtml($name).'</a>';
         }
         echo '</div>';
     }
     echo '</nav></aside><div class="admin-main">';
+    AdminSearch::toolbar($route);
 }
 
 function adminPage(int $id): void {
@@ -53,23 +54,22 @@ function adminPage(int $id): void {
     echo addonRender('admin.dashboard');
     echo '<div class="admin-counts">';
     foreach ([
-        'admin-members'=>['Members',value('SELECT count(*) FROM users')],
-        'admin-forums'=>['Forums',count($boards)],
-        'admin-downloads'=>['Downloads',value('SELECT count(*) FROM downloads')],
-        'gallery'=>['Albums',value('SELECT count(*) FROM gallery_albums')]
-    ] as $route=>[$label,$count]) {
-        $extra=$route==='gallery'?'&amp;filter=albums':'';
-        echo '<a class="card" href="?p='.$route.$extra.'"><strong>'.number_format($count).'</strong><span>'.cxHtml($label).' <span aria-hidden="true">↗</span></span></a>';
+        'admin-members'=>['Members','members',value('SELECT count(*) FROM users')],
+        'admin-forums'=>['Forums','chat',count($boards)],
+        'admin-downloads'=>['Downloads','file',value('SELECT count(*) FROM downloads WHERE hidden<>4')],
+        'gallery'=>['Albums','layers',value('SELECT count(*) FROM gallery_albums')]
+    ] as $route=>[$label,$symbol,$count]) {
+        echo '<a class="card" href="'.esc(AdminSearch::menuLink($route)).'">'.icon($symbol,20).'<strong>'.number_format($count).'</strong><span>'.cxHtml($label).' <span aria-hidden="true">↗</span></span></a>';
     }
     echo '</div><div class="admin-dash"><div class="stack">';
     adminNoticePanel();
     PhpSafety::panel();
-    echo '<section class="card pad"><h2>'.cxHtml('Community settings').'</h2>'.form('settings').
+    echo '<section class="card pad" id="community-settings"><h2>'.cxHtml('Community settings').'</h2>'.form('settings').
         input('title','Site name',setting('title'),'text',60).input('intro','Welcome text',setting('intro'),'text',200,false).
         box('open','Allow new accounts',setting('registration')==='open').
         '<a href="?p=guard">'.cxHtml('Registration, spam filters & account approvals').'</a><button class="primary">'.cxHtml('Save settings').'</button></form></section></div>';
     echo '<div class="stack"><section class="card pad"><h2>'.cxHtml('Site status').'</h2><p>CommunityEx '.VERSION.' · '.cxHtml(maintenanceActive()?'Maintenance mode':'Online').'</p>';
-    echo '<p>'.cxHtml('{count} topics',['count'=>number_format(value('SELECT count(*) FROM topics'))]).' · '.cxHtml('{count} posts',['count'=>number_format(value('SELECT count(*) FROM posts'))]).'</p>';
+    echo '<p>'.cxHtml('{count} topics',['count'=>number_format(value('SELECT count(*) FROM topics WHERE hidden<>4'))]).' · '.cxHtml('{count} posts',['count'=>number_format(value('SELECT count(*) FROM posts WHERE topic NOT IN (SELECT id FROM topics WHERE hidden=4)'))]).'</p>';
     echo '<p>'.cxHtml('{visible} of {total} forums and categories visible to guests.',['visible'=>count(accessible(null)),'total'=>count($boards)]).'</p>';
     echo '<a class="more" href="?p=general">'.cxHtml('General settings').'</a></section><section class="card pad"><h2>'.cxHtml('Recent changes').'</h2>';
     adminHistory(5,0);
@@ -96,6 +96,11 @@ function adminLog(): void {
 function adminForums(int $id): void {
     global $admin,$boards;
     ensure($admin,'Administrator access required.',403);
+    if ($id && param('edit')==='permissions') {
+        require_once __DIR__.'/ForumPermissions.php';
+        ForumPermissions::page($id);
+        return;
+    }
     if ($id || param('edit')==='add') {
         titleBar(cxText($id?'Forum settings':'New forum'),'<a class="btn soft" href="?p=admin-forums">'.cxHtml('All forums').'</a>');
         boardEditor($id);
@@ -128,6 +133,7 @@ function adminForums(int $id): void {
         $meta=in_array($board['kind'],['category','redirect'],true)?cxHtml(ucfirst($board['kind'])):cxHtml('{count} topics',['count'=>number_format($counts[$key]??0)]);
         echo '<div class="row admin-forum">'.icon($board['icon']).'<div class="grow"><small>'.$parent.'</small><b>'.esc($board['name']).
             '</b><br><small>'.$meta.$read.' · '.cxHtml('Position {number}',['number'=>(int)$board['position']]).'</small></div><span class="badge">'.cxHtml($label).'</span>'.
+            '<a class="btn soft" href="?p=admin-forums&amp;id='.$key.'&amp;edit=permissions">'.cxHtml('Permissions').'</a>'.
             '<a class="btn soft" aria-label="'.cxHtml('Edit {name}',['name'=>$board['name']]).'" href="?p=admin-forums&amp;id='.$key.'">'.cxHtml('Edit').'</a></div>';
     }
     if (!$found) echo '<p>'.cxHtml('No matching forums.').'</p>';

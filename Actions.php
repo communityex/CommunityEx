@@ -9,7 +9,7 @@ require_once __DIR__.'/ProfileIdentity.php';
 // publish new field values on the still-visible topic.
 function topicFieldsEditable(array $p,bool $review): bool {
     return !$review && !$p['hidden'] && AddonFields::definitions()
-        && (int)value('SELECT id FROM posts WHERE topic=? ORDER BY created,id LIMIT 1',[$p['topic']])===(int)$p['id'];
+        && openingPostId((int)$p['topic'])===(int)$p['id'];
 }
 function field(string $k,int $max=100,bool $required=true): string {
     $v=$_POST[$k]??'';
@@ -126,7 +126,11 @@ function upload(int $pid): void {
     savePostBatch($pid,$files,false);
 }
 function savePostBatch(int $pid,array $files,bool $split): void {
-    $author=(int)value('SELECT author FROM posts WHERE id=?',[$pid]);
+    // Recheck the actual destination inside the publication transaction.
+    // A staged batch could have started in another forum or under older rules.
+    $target=one('SELECT p.author,t.board FROM posts p JOIN topics t ON t.id=p.topic WHERE p.id=?',[$pid]);
+    ensure($target && forumAttachmentAllowed((int)$target['board'],true),'Attachments are unavailable in this forum.',403);
+    $author=(int)$target['author'];
     $limits=postUploadLimits($author,$split);
     ensure($limits['count'] && $limits['bytes'],'Uploads are unavailable for your group.',403);
     ensure(count($files)<=$limits['count'],'Too many attachments. Choose up to '.$limits['count'].' files.');
@@ -188,8 +192,41 @@ function saveBoard(int $id): string {
     $_SESSION['notice']='Forum saved.';
     return '?p=admin-forums';
 }
+// Enhanced controls send the intended state. A retry after a lost response
+// must never inadvertently undo a save or replace an imported reaction.
+function updateTopicChoice(string $action,int $id,int $uid): void {
+    $post=$action==='like';
+    PostApprovals::requireOpen($post?post($id):topic($id));
+    $table=match($action){'like'=>'reactions','follow'=>'follows','bookmark'=>'bookmarks'};
+    $key=$post?'post':'topic';
+    $wanted=array_key_exists('set_to',$_POST)?field('set_to',1):null;
+    ensure(in_array($wanted,[null,'0','1'],true),'Invalid choice.');
+    if ($wanted!=='1') {
+        $deleted=query("DELETE FROM $table WHERE $key=? AND user=?",[$id,$uid])->rowCount();
+        if ($deleted || $wanted==='0') return;
+    }
+    if ($post) query("INSERT INTO reactions(post,user,label) VALUES(?,?,?) ON CONFLICT(post,user) DO NOTHING",[$id,$uid,'Like']);
+    else query("INSERT INTO $table(topic,user) VALUES(?,?) ON CONFLICT(topic,user) DO NOTHING",[$id,$uid]);
+}
+
+function topicChoiceResult(string $action,int $id,int $uid): array {
+    $result=['action'=>$action,'id'=>$id,'active'=>false];
+    if ($action==='like') {
+        $result['reactions']=[];
+        foreach (rows('SELECT label,COUNT(*) n,MAX(CASE WHEN user=? THEN 1 ELSE 0 END) mine
+            FROM reactions WHERE post=? GROUP BY label ORDER BY label',[$uid,$id]) as $row) {
+            $result['reactions'][]=$row['label'].' '.$row['n'];
+            if ($row['mine']) $result['active']=true;
+        }
+    } else {
+        $table=match($action){'follow'=>'follows','bookmark'=>'bookmarks'};
+        $result['active']=(bool)value("SELECT 1 FROM $table WHERE topic=? AND user=?",[$id,$uid]);
+    }
+    return $result;
+}
+
 function change(string $action,int $id): string {
-    global $me,$staff,$admin;
+    global $me,$staff,$admin,$scope;
     $uid=member();
     $now=time();
     if ($action==='submit-download') return MemberPackages::submit();
@@ -279,11 +316,9 @@ function change(string $action,int $id): string {
             if ($staff && $p['author']!==$uid) audit($uid,"Edited post #$id");
             if ($review) return PostApprovals::submitted($action,$p['topic'],null);
             return postUrl($id);
-        case 'like':
-            PostApprovals::requireOpen(post($id));
-            if (!query('DELETE FROM reactions WHERE post=? AND user=?',[$id,$uid])->rowCount())
-                add('reactions',['post'=>$id,'user'=>$uid,'label'=>'Like']);
-            return postUrl($id);
+        case 'like': case 'bookmark': case 'follow':
+            updateTopicChoice($action,$id,$uid);
+            return $action==='like'?postUrl($id):'?p=topic&id='.$id;
         case 'report':
             PostApprovals::requireOpen(post($id));
             query('INSERT OR REPLACE INTO flags(post,user,reason) VALUES(?,?,?)',[$id,$uid,field('reason',500)]);
@@ -293,13 +328,13 @@ function change(string $action,int $id): string {
             if (!query('DELETE FROM board_follows WHERE board=? AND user=?',[$id,$uid])->rowCount())
                 add('board_follows',['user'=>$uid,'board'=>$id]);
             return '?p=board&id='.$id;
-        case 'bookmark': case 'follow':
-            PostApprovals::requireOpen(topic($id));
-            $table=$action==='bookmark'?'bookmarks':'follows';
-            if (!query("DELETE FROM $table WHERE topic=? AND user=?",[$id,$uid])->rowCount()) add($table,['topic'=>$id,'user'=>$uid]);
-            return '?p=topic&id='.$id;
         case 'read':
-            query('UPDATE alerts SET seen=1 WHERE user=?',[$uid]);return '?p=alerts';
+            $filter=NotificationControl::alertFilter(NotificationControl::inApp());
+            // Match the bell and notification list, including the current board permissions.
+            query("UPDATE alerts SET seen=1 WHERE user=? AND seen=0 AND EXISTS
+                (SELECT 1 FROM posts p JOIN topics t ON t.id=p.topic WHERE p.id=alerts.post
+                 AND p.hidden=0 AND t.hidden=0 AND t.board IN ($scope)$filter)",[$uid]);
+            return '?p=alerts';
         case 'send':
             if (!$id) {
                 $other=(int)field('recipient',16);
@@ -316,7 +351,7 @@ function change(string $action,int $id): string {
     }
     ensure($staff,'Staff only.',403);
     switch ($action) {
-        case 'locked': case 'pinned': case 'hidden':
+        case 'locked': case 'pinned': case 'hidden': case 'featured':
             PostApprovals::requireOpen(topic($id));
             query("UPDATE topics SET $action=1-$action WHERE id=?",[$id]);
             audit($uid,"Toggled $action on topic #$id");return '?p=topic&id='.$id;
@@ -348,8 +383,9 @@ function change(string $action,int $id): string {
     }
     if ($action==='languages') return UiLanguage::save();
     if (str_starts_with($action,'manage-member-')) return manageMember($action,$id,$uid);
-    if (in_array($action,['manage-download-category','manage-download-listing'],true)) return manageDownload($action,$id,$uid);
+    if (in_array($action,['manage-download-category','manage-download-listing','manage-download-state'],true)) return manageDownload($action,$id,$uid);
     switch ($action) {
+        case 'trash-topic': case 'recover-topic': return trashTopic($id,$action==='recover-topic');
         case 'delete-reply': case 'delete-topic': return deleteForumRecord($action==='delete-topic',$id);
         case 'rss-import-preview': case 'rss-import-apply': case 'rss-import-cancel': return rssImportAction($action,$uid);
         case 'posting-controls': return savePostingControls($uid);
@@ -370,6 +406,9 @@ function change(string $action,int $id): string {
             audit($uid,'Changed site settings');
             return '?p=admin';
         case 'board': return saveBoard($id);
+        case 'forum-permissions':
+            require_once __DIR__.'/ForumPermissions.php';
+            return ForumPermissions::save($id,$uid);
         case 'guard': case 'approve-signup': case 'reject-signup': return registrationAdmin($action,$id);
         case 'event': return saveEvent($id);
         case 'save-page': return savePage($id);

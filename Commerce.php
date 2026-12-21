@@ -453,7 +453,7 @@ function shopCatalog(bool $manage): void {
     foreach (rows("SELECT DISTINCT category FROM shop_products WHERE $scope AND category<>'' ORDER BY category COLLATE NOCASE") as $row)
         $categories[$row['category']]=$row['category'];
     $p=$manage?'commerce-products':'shop';
-    echo '<form class="tools filters" method="get"><input type="hidden" name="p" value="'.$p.'">';
+    echo '<form class="tools filters browse-filters" method="get"><input type="hidden" name="p" value="'.$p.'">';
     echo '<label class="grow">'.cxHtml('Search').'<input type="search" name="q" maxlength="250" value="'.esc($q).'"></label>';
     echo '<label>'.cxHtml('Category').'<select name="category">'.options($categories,$category).'</select></label>';
     echo '<label>'.cxHtml('Show').'<select name="filter">'.options(array_map('cxText',$filters),$filter).'</select></label>';

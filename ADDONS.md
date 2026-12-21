@@ -1,6 +1,6 @@
 # CommunityEx add-ons
 
-CommunityEx 0.3.20 includes seven optional packages. New installations start with all seven off. They use the existing settings table and require no database schema change. See the [administrator manual](ADMINISTRATOR.md) and [developer manual](DEVELOPER.md) for installation and recovery.
+CommunityEx includes fifteen optional packages. All start disabled. The packages use the existing settings table. Applying Search window also creates or updates the optional SQLite search index and its triggers. See the [administrator manual](ADMINISTRATOR.md) and [developer manual](DEVELOPER.md) for installation and recovery.
 
 ## Turn on a bundled package
 
@@ -11,6 +11,14 @@ CommunityEx 0.3.20 includes seven optional packages. New installations start wit
 
 | Package | Where to check | Options and behavior |
 | --- | --- | --- |
+| [Search window](addons/search-window/addon.json) | Administration dashboard | Choose how many days of posts to index. [Apply the window](#search-window) from the command line. |
+| [Member reminders](addons/member-reminders/addon.json) | Account settings and administration dashboard | Members request invitations and administrators [review batches](#member-reminders) before delivery. |
+| [Notification control](addons/notification-control/addon.json) | Account settings, header and notifications | Set [alert rules](#notification-control) and restrict optional email categories by audience. |
+| [Member flags](addons/member-flags/addon.json) | Account settings, directory, topics and profiles | Members pick a [flag](#member-flags) and can remove it at any time. |
+| [Campaign progress](addons/campaign-progress/addon.json) | Forum sidebar and administration dashboard | Configure [Donate](DONATIONS.md) first. Visitors see eligible offers and the shared one-time goal. Administrators can see settled order counts. The add-on uses existing checkout and billing settings. |
+| [Sponsor rotation](addons/sponsor-rotation/addon.json) | Directory, forums and topics | Set a name and HTTPS destination for each sponsor. Optional UTC dates, forum, audience and relative weights determine which message appears. A zero weight pauses a sponsor. The package stores no visit or click history and skips requests carrying DNT or GPC. |
+| [Formatting kit](addons/formatting-kit/addon.json) | Post editor, quick replies and previews | Order the toolbar buttons, choose the basic BBCode option and optionally map a custom tag to a supported format. |
+| [Member presence](addons/member-presence/addon.json) | Topics, lists and member directory | Set the marker shape, colour and label. Only members with visible activity within the existing time window qualify. No new tracking is required. |
 | [Notice board](addons/notice-board/addon.json) | Forum directory, topics or both | Set the headline, plain-text message and optional HTTPS link. The first and last dates are inclusive UTC days. Leave either blank for an open end. |
 | [Open questions](addons/open-questions/addon.json) | Directory sidebar | Choose how many days to look back, the number of results and the order. Each listed topic has one visible post, accepts replies and belongs to a forum this viewer can read. |
 | [Event clock](addons/event-clock/addon.json) | Directory sidebar | Set the horizon and time details. The countdown updates on page load. It uses calendar visibility and the event’s own time zone, including recurring events. |
@@ -24,6 +32,48 @@ The directory is the forum list, including when a custom page is the homepage. T
 An audience can be everyone, guests, members, staff, unlocked administrators or one member group. Choosing **Guests** hides all signed-in views, including the administrator’s. Only a signed-in member can submit a package action, so choose another audience for interactive packages. Audience settings cover presentation, page access and member actions. Publication observers and scheduled tasks run for the installation.
 
 The [topic field and hook reference](ADDON-FIELDS.md) includes the manifest format and placements on boards, topics, posts, profiles, downloads and the administration dashboard.
+
+### Configure the editor
+
+Under **Formatting kit → Settings**, enter button names in the desired order. Try `spoiler, mark, kbd, sup, sub, small`. To add a hint button, set **Custom tag** to `hint`, choose **Highlight** and include `custom` in the order. Use a unique name beginning with a letter. The optional basic tags are `[b]`, `[i]`, `[u]` and `[s]`. Full posts and quick replies use the same controls.
+
+Select text and choose a button. In **Preview**, `[kbd]Enter[/kbd]` displays a keyboard key and `[spoiler]Answer[/spoiler]` gives the reader a reveal control. Tags work within one line. Fenced code and inline code keep their literal text. Spoilers hide text visually and provide no confidentiality. The audience controls shortcuts only. Every reader can see the formatted post. Disabling the package, removing an alias or turning off a format makes that syntax visible as plain text. Private messages use their original editor.
+
+## Search window
+
+Use this when a large SQLite FTS5 index takes too much space. Check `php console.php search-index status` first. Other database engines keep their existing search behavior. Set the window from 1 to 3,650 days, with 180 as the default. Searches can still find older posts within the visitor's permissions. Scanning older posts can take longer.
+
+Back up the database. During a quiet period, run `php console.php search-index refresh` to apply the initial window or a changed setting. Rebuilding can delay writes. Check the status again and try a search for an older discussion. Schedule `php console.php addon-tasks` daily to advance the applied window.
+
+Pausing or uninstalling leaves the existing boundary in place. Run `php console.php search-index build` for a full index or `php console.php search-index remove` for ordinary search without the index.
+
+## Member reminders
+
+Set the forum's public HTTPS URL, configure email updates and choose **Members** or **Everyone** as the package audience. Regular members with verified email updates can request reminders in **Account settings**. They can stop them there. Imported accounts, staff and blocked members are excluded. Enabling the package alone sends no mail.
+
+In **Administration → Review invitations**, preview the message and review counts for inactive contributors, members who never posted and members who never returned. Choose a group to queue a batch. The inactivity thresholds, minimum interval between invitations and batch size are configurable. Queued invitations expire after 24 hours.
+
+Run `php console.php member-reminders` for a dry run. Use `php console.php member-reminders --send` to deliver the reviewed batch. The command rechecks eligibility and consent before sending. Stopping email updates also stops reminders. The add-on never deletes inactive accounts.
+
+## Notification control
+
+Under **Administration → Add-ons → Notification control → Settings**, choose the audience. Start with **Members** or a test group. For each of the three forum alerts, select **Member choice**, **Always on** or **Always off**. Save the settings and enable the package.
+
+| Control | Effect |
+| --- | --- |
+| Replies to followed topics | Shows later posts in the notification list and unread total. |
+| New topics in followed forums | Shows the opening post in the notification list and unread total. |
+| Unread private message indicator | Shows the unread indicator on the inbox icon. Messages remain available in the inbox. |
+
+Members use **Account settings → Forum notifications**. Their previous choices return when a locked option becomes editable again. Muting an alert leaves follows intact. The notification list hides muted items, so **Mark all read** skips those categories. Unread items can reappear when a member turns alerts back on.
+
+[Email updates](NOTIFICATIONS.md) have independent choices for replies, new topics, downloads and administration queues. Administrators can disable a category for an audience. Only a member can opt in and confirm the mailbox. The worker checks the recipient’s current role and group membership before delivery. Disabling or pausing the package restores ordinary forum behavior, including eligible emails that members already requested. Uninstalling removes the package’s saved alert choices.
+
+## Member flags
+
+Open **Account settings** or **More → Member flags** to select or remove a flag. The add-on offers 249 choices. It never looks up a member's location. Only listed, unblocked members who share public statistics can appear in the results. The directory and sidebar show counts, and profiles and posts can show the selected flag.
+
+Built-in graphics work offline. The [country-flag-icons](https://www.npmjs.com/package/country-flag-icons) artwork is bundled under its MIT license in the package. Administrators can also choose two-letter codes or device emoji. Some systems show emoji as two letters.
 
 ## Install third-party code and apply updates
 
@@ -105,6 +155,7 @@ All version fields take three numeric components. Optional `maximum` sets an inc
 | `topic.top` | `topic` contains the current permitted topic |
 | `post.footer` | `post` contains this displayed post |
 | `member.top` | `profile` includes the displayed profile’s ID, name, role and bio |
+| `member.settings` | The signed-in member's own account settings page. Use a separate form for each preference. |
 | `site.footer` | Empty on selected community pages before the footer |
 
 Return a string with escaped HTML or an empty string. Keep each result under 128 KiB. Use `esc()` for member and administrator text. Avoid output, global declarations, cookies, external requests, per-post queries and writes in render handlers. Never share rendered fragments across visitors. A moderation view can include hidden content. Recheck content-specific visibility before linking to any other record.

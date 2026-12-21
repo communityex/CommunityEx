@@ -359,6 +359,7 @@ final class Backup {
             yield ['id'=>$r['file_id'],'collection'=>$r['file_cat'],'title'=>$r['file_name']??'(untitled)','content'=>$r['file_desc']??'',
                 'author'=>!empty($r['file_is_anon'])?0:(int)$r['member_id'],'created'=>(int)$r['file_submitted'],'updated'=>(int)($r['file_updated']?:$r['file_submitted']),
                 'version'=>$r['file_version'],'topic'=>(int)$r['tid'],'hits'=>(int)$r['file_downloads'],'views'=>(int)($r['file_views']??0),'hidden'=>$r['file_open']!=='1' || (int)$r['file_published']>time(),
+                'pinned'=>($r['file_pinned']??null)==='1','featured'=>($r['file_featured']??null)==='1',
                 'paid'=>self::downloadRequiresPurchase($r)];
     }
     // Keep exact storage keys, including case, spaces and literal '#' characters.

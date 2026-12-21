@@ -93,6 +93,15 @@ function downloadApprovalsTests(string $dir): void {
             $admin->action($approve,['id'=>$id],409);
             check($status($id)===2,'unauthorized or invalid requests cannot publish a listing');
 
+            $admin->action('manage-download-state',$editor($id)+['operation'=>'delete','confirmed'=>'on','reason'=>'Remove pending file']);
+            $admin->action($approve,$decision,409);
+            $admin->action('manage-download-state',$editor($id)+['operation'=>'restore']);
+            check($status($id)===1,'restoring a pending listing leaves it hidden');
+            configure('review_downloads','0');
+            $admin->action($listing,$editor($id)+$changed);
+            check($status($id)===2,'trash and restore cannot bypass the pending review');
+            configure('review_downloads','1');
+
             $before=$editor($id);
             $admin->action($listing,$before+$changed);
             $admin->action($listing,$before+$changed,409);

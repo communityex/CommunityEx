@@ -323,7 +323,7 @@ function feedbackTarget(string $type,int $id): array {
         $canWrite=!$closed && nextEventSlot($row,time())!==null;
     } else {
         $row=one('SELECT id,title,author,collection,paid,hidden,version FROM downloads WHERE id=?',[$id]);
-        ensure($row && isset(collectionsFor($me)[$row['collection']]),'Download not found.',404);
+        ensure($row && (int)$row['hidden']!==4 && isset(collectionsFor($me)[$row['collection']]),'Download not found.',404);
         $closed=$row['paid'] || $row['hidden'];
         ensure($admin || !$closed,'Download not found.',404);
         $canWrite=!$closed;

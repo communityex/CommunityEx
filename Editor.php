@@ -6,7 +6,7 @@ require_once __DIR__.'/Embeds.php';
  * Parse plain user text, never generated markup. Bound nesting and per-token
  * work so a malformed legacy post still displays as escaped text.
  */
-function editorInline(string $text,int $depth=0,bool $links=true): string {
+function editorInline(string $text,int $depth=0,bool $links=true,array $formats=[]): string {
     if ($depth>=4 || strpbrk($text,'`[*_~:+')===false) return esc($text);
     $tokens=<<<'PATTERN'
 %
@@ -21,11 +21,36 @@ function editorInline(string $text,int $depth=0,bool $links=true): string {
  | (?<!\+)\+\+(?=\S)(?<underline>.{1,2048}?)(?<!\s)\+\+(?!\+)
 %ixu
 PATTERN;
-    $html='';$offset=0;
+    $html='';$offset=0;$open=[];
+    if ($formats && str_contains($text,'[/')) {
+        // Recognize paired tags only in ordinary text, outside Markdown code
+        // and link destinations. A bare URL must stop before the closing tag.
+        $tokens=str_replace('(?<bare>https?://[^\s<>"`]++)',
+            '\[(?<closing>/?)(?<format>[a-z][a-z0-9]{0,19})\] | (?<bare>https?://(?:(?!\[/)[^\s<>"`])++)',$tokens);
+    }
     while (preg_match($tokens,$text,$match,PREG_OFFSET_CAPTURE|PREG_UNMATCHED_AS_NULL,$offset)) {
         [$token,$pos]=$match[0];
         $html.=esc(substr($text,$offset,$pos-$offset));
         $offset=$pos+strlen($token);
+        if (isset($match['format'][0])) {
+            $name=strtolower($match['format'][0]);
+            $spec=$formats[$name]??null;
+            $last=$open?array_key_last($open):null;
+            if ($spec && $match['closing'][0]==='' && count($open)+$depth<4) {
+                $open[]=[$name,$html,$token];
+                $html='';
+            } elseif ($spec && $match['closing'][0]==='/' && $last!==null && $open[$last][0]===$name && $html!=='') {
+                [,$before]=array_pop($open);
+                $kind=$spec['type'];
+                // A fixed vocabulary keeps settings out of markup and styles.
+                $html=$before.match($kind) {
+                    'spoiler'=>'<span class="bb-spoiler"><label><input type="checkbox" autocomplete="off">'.esc($spec['label']).'</label><span>'.$html.'</span></span>',
+                    'strong','em','del','u','mark','sub','sup','kbd','small'=>'<'.$kind.'>'.$html.'</'.$kind.'>',
+                    default=>$html
+                };
+            } else $html.=esc($token);
+            continue;
+        }
         if ($match['code'][0]!==null) {
             $html.='<code>'.esc($match['code'][0]).'</code>';
             continue;
@@ -50,11 +75,15 @@ PATTERN;
         }
         foreach (['both'=>'strong','bold'=>'strong','italic'=>'em','em'=>'em','strike'=>'del','underline'=>'u'] as $name=>$tag) {
             if ($match[$name][0]===null) continue;
-            $content=editorInline($match[$name][0],$depth+1,$links);
+            $content=editorInline($match[$name][0],$depth+1,$links,$formats);
             if ($name==='both') $content='<em>'.$content.'</em>';
             $html.='<'.$tag.'>'.$content.'</'.$tag.'>';
             break;
         }
+    }
+    while ($open) {
+        [,$before,$literal]=array_pop($open);
+        $html=$before.esc($literal).$html;
     }
     return $html.esc(substr($text,$offset));
 }
@@ -65,6 +94,8 @@ function bodyHtml(string $raw,bool $forumPost=false,bool $videosOnly=false,bool 
     // inline tokens, block markers, code fences or possible embed URLs.
     if (!$paragraphs && preg_match('%[`\[*_~+:/?]|‵‵‵|^(?:[>#-]|\d{1,6}[.)])%m',$raw)===0) return esc($raw);
     $lines=explode("\n",$raw);
+    $formats=$forumPost && str_contains($raw,'[/') && class_exists(AddonCatalog::class,false)
+        && isset($GLOBALS['db'])?AddonCatalog::editorFormats():[];
     $embeds=$forumPost || $videosOnly?new PostEmbeds():null;
     $blocks=[];$code=null;$group='';$items=[];
     $flush=static function() use(&$blocks,&$group,&$items): void {
@@ -93,16 +124,16 @@ function bodyHtml(string $raw,bool $forumPost=false,bool $videosOnly=false,bool 
             $kind=match ($match[1]) {'>'=>'blockquote','-','*','+'=>'ul',default=>'ol'};
             if ($group!==$kind) $flush();
             $group=$kind;
-            $items[]=editorInline($match[2]);
+            $items[]=editorInline($match[2],formats:$formats);
             continue;
         }
         $flush();
         if (preg_match('/^(#{1,3})\s+(.+)$/D',$line,$match)) {
             $level=1+strlen($match[1]);
-            $blocks[]='<h'.$level.'>'.editorInline($match[2]).'</h'.$level.'>';
+            $blocks[]='<h'.$level.'>'.editorInline($match[2],formats:$formats).'</h'.$level.'>';
         } else {
             $embeds?->consider(count($blocks),$line,$videosOnly);
-            $blocks[]=editorInline($line);
+            $blocks[]=editorInline($line,formats:$formats);
         }
     }
     $flush();
@@ -148,6 +179,12 @@ function editorIcon(string $name): string {
         'subhead'=>'M3 5v14M13 5v14M3 12h10M17 14c1-4 7-1 3 2l-3 3h5',
         'clear'=>'M5 18l-3-3L14 3l7 7-10 10H7zM8 9l7 7M13 20h9',
         'expand'=>'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6',
+        'keyboard'=>'M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2zM6 9h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M6 12h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M9 15h6',
+        'mark'=>'M6 13l10-10 5 5-10 10zM7 15l-4 4h6m4 2h8',
+        'spoiler'=>'M3 3l18 18M10 5c5-1 9 3 12 7l-3 4M6 7l-4 5c4 6 9 8 14 6M9 10a3 3 0 0 0 4 5',
+        'sup'=>'M4 9l10 11M4 20l10-11M16 5c1-4 7-2 4 1l-4 4h5',
+        'sub'=>'M4 5l10 11M4 16 14 5M16 15c1-4 7-2 4 1l-4 4h5',
+        'small'=>'M3 5h11M8.5 5v14M5 19h7m1-9h9m-4.5 0v9M15 19h5',
         'strike'=>'M17 6Q15 3 10 4C5 5 5 10 12 12M16 14c6 6-6 9-10 4M3 12h18',
         'heading'=>'M4 5v14M14 5v14M4 12h10M18 14l2-2v7',
         'bullets'=>'M4 5h.5v.5H4zM4 12h.5v.5H4zM4 19h.5v.5H4zM9 5h12M9 12h12M9 19h12',
@@ -209,7 +246,7 @@ function cxScriptLabels(bool $composer=false): string {
         'Rocket','Fire','Done','Warning','Pin','Gamepad','Joystick','Trophy',
     ]:[
         'Use an image up to 2 MiB.','Reading artwork…','Cannot read this image.','Load YouTube video',
-        'YouTube video','Close YouTube player',
+        'YouTube video','Close YouTube player','Preview','Remove file','Previous','Next','Done',
         'Cancel upload','Upload canceled. Your files and text are still here.',
         'Upload failed. Your files and text are still here. Try again.',
         'Uploading','Submitting…','Files upload when you submit.',
@@ -220,19 +257,19 @@ function cxScriptLabels(bool $composer=false): string {
     return ' data-cx-labels="'.esc(json_encode($labels,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)).'"';
 }
 
-function editor(string $label,string $text='',bool $file=true): void {
+function editor(string $label,string $text='',bool $file=true,?array $attachmentBoards=null): void {
     global $route;
     $private=in_array($route,['inbox','compose'],true) || in_array($label,['Send reply','Send message'],true);
     $limit=$private?30000:50000;
     $draft=$file && !$private?editorDraftKey():'';
-    $formats=$file && !$private?postFormats():[];
+    $formats=$file && !$private && $attachmentBoards!==[]?postFormats():[];
     $tools=[
         ['undo'=>'Undo','redo'=>'Redo'],
         ['bold'=>'Bold','italic'=>'Italic','underline'=>'Underline','strike'=>'Strikethrough'],
         ['heading'=>'Heading','subhead'=>'Subheading'],
         ['bullets'=>'Bulleted list','numbers'=>'Numbered list','quote'=>'Quote'],
-        ['inline'=>'Inline code','code'=>'Code block','link'=>'Insert link','emoji'=>'Emoji'],
-        ['clear'=>'Clear formatting']
+        ['inline'=>'Inline code','code'=>'Code block'],
+        ['link'=>'Insert link','emoji'=>'Emoji','clear'=>'Clear formatting']
     ];
     $shortcuts=['bold'=>'B','italic'=>'I','underline'=>'U','strike'=>'Shift+S','link'=>'K','inline'=>'E','undo'=>'Z','redo'=>'Shift+Z'];
     $hint=$private?'Write a private message…':($label==='Publish topic'?'Start the discussion…':'Write your reply…');
@@ -242,11 +279,14 @@ function editor(string $label,string $text='',bool $file=true): void {
     <div class="compose-box">
         <div class="compose-tools" hidden>
             <div class="compose-modes" role="group" aria-label="<?=cxHtml('Editor mode')?>">
-                <button type="button" data-mode="write" aria-pressed="true"><?=editorIcon('write')?><?=cxHtml('Write')?></button>
-                <button type="button" data-mode="source" aria-pressed="false" hidden><?=editorIcon('source')?><?=cxHtml(cxLocale()==='en'?'Source':'Source code')?></button>
-                <button type="button" data-mode="preview" aria-pressed="false"><?=editorIcon('preview')?><?=cxHtml('Preview')?></button>
+                <button type="button" data-mode="write" aria-pressed="true" title="<?=cxHtml('Write')?>"><?=editorIcon('write')?><span><?=cxHtml('Write')?></span></button>
+                <button type="button" data-mode="source" aria-pressed="false" title="<?=cxHtml(cxLocale()==='en'?'Source':'Source code')?>" hidden><?=editorIcon('source')?><span><?=cxHtml(cxLocale()==='en'?'Source':'Source code')?></span></button>
+                <button type="button" data-mode="preview" aria-pressed="false" title="<?=cxHtml('Preview')?>"><?=editorIcon('preview')?><span><?=cxHtml('Preview')?></span></button>
             </div>
-            <button type="button" class="compose-expand" title="<?=cxHtml('Expand editor')?>" aria-label="<?=cxHtml('Expand editor')?>" aria-pressed="false"><?=editorIcon('expand')?></button>
+            <div class="compose-utilities">
+                <button type="button" class="compose-shortcuts" aria-haspopup="dialog" aria-keyshortcuts="Control+/ Meta+/" title="<?=cxHtml('Keyboard shortcuts')?>" aria-label="<?=cxHtml('Keyboard shortcuts')?>" hidden><?=editorIcon('keyboard')?></button>
+                <button type="button" class="compose-expand" title="<?=cxHtml('Expand editor')?>" aria-label="<?=cxHtml('Expand editor')?>" aria-pressed="false"><?=editorIcon('expand')?></button>
+            </div>
             <div class="compose-bar" role="toolbar" aria-label="<?=cxHtml('Text formatting')?>">
             <?php foreach ($tools as $group):?><div class="compose-group">
             <?php foreach ($group as $key=>$title):
@@ -255,8 +295,21 @@ function editor(string $label,string $text='',bool $file=true): void {
                 $panel=in_array($key,['link','emoji'],true);
                 ?><button type="button" data-tool="<?=$key?>" title="<?=cxHtml($title).esc($hintKey)?>" aria-label="<?=cxHtml($title)?>"<?=$keybind?' aria-keyshortcuts="Control+'.$keybind.' Meta+'.$keybind.'"':''?><?=$panel?' aria-expanded="false" aria-controls="compose-'.$key.'"':''?>><?=editorIcon($key)?></button>
             <?php endforeach;?></div><?php endforeach;?>
+            <?php if ($context==='post' && class_exists(AddonCatalog::class,false) && ($extra=AddonCatalog::editorFormats(true))):?>
+            <div class="compose-group compose-extras">
+            <?php foreach ($extra as $tag=>$spec):
+                $symbol=['kbd'=>'keyboard','strong'=>'bold','em'=>'italic','del'=>'strike','u'=>'underline'][$spec['type']]??$spec['type'];?>
+                <button type="button" data-tool="bb-<?=$tag?>" data-tag="<?=$tag?>" title="<?=esc($spec['label'])?>" aria-label="<?=esc($spec['label'])?>"><?=editorIcon($symbol)?></button>
+            <?php endforeach;?></div>
+            <?php endif;?>
             </div>
         </div>
+        <dialog class="compose-keys" aria-label="<?=cxHtml('Keyboard shortcuts')?>">
+            <div class="compose-keys-heading"><?=editorIcon('keyboard')?><strong><?=cxHtml('Keyboard shortcuts')?></strong>
+                <button type="button" class="plain" aria-label="<?=cxHtml('Done')?>" autofocus><?=editorIcon('close')?></button>
+            </div>
+            <dl></dl>
+        </dialog>
         <div class="compose-panel" id="compose-link" hidden>
             <label><?=cxHtml('Link text')?><input data-link-label type="text" maxlength="300" autocomplete="off"></label>
             <label><?=cxHtml('Web address')?><input data-link-url type="text" inputmode="url" placeholder="https://" autocomplete="off" maxlength="2048"></label>
@@ -291,6 +344,7 @@ function editor(string $label,string $text='',bool $file=true): void {
                     <input name="attachment[]" type="file"<?=$limits['count']>1?' multiple':''?> accept=".<?=implode(',.',array_keys(postFileTypes($formats)))?>"
                         data-count="<?=$native['count']?>" data-bytes="<?=$native['bytes']?>" data-total="<?=$native['available']?>"
                         <?php if ($chunked):?>data-chunk-size="<?=$piece?>" data-chunk-count="<?=$chunk['count']?>" data-chunk-bytes="<?=$chunk['bytes']?>" data-chunk-total="<?=$chunk['available']?>" data-chunk-hint="<?=esc($chunk['hint'])?>"<?php endif;?>
+                        <?php if ($attachmentBoards!==null):?>data-attachment-boards="<?=implode(',',array_map('intval',$attachmentBoards))?>"<?php endif;?>
                         aria-describedby="attachment-hint">
                 </label>
                 <input name="attachment_count" type="hidden" value="">

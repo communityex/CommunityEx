@@ -36,6 +36,13 @@ function privacyErasureImportedLoginTests(): void {
     rejects(fn()=>privacyErasure($case,true,$token),'changed preview');
     $stage($uid);
     $preview=privacyErasure($case);
+    configure("am:member-flags:$uid",'NZ');
+    configure("am:member-flags:$other",'GB');
+    rejects(fn()=>privacyErasure($case,true,$preview['confirmation']),'changed preview');
+    $preview=privacyErasure($case);
+    configure("am:member-flags:$uid",'DE');
+    rejects(fn()=>privacyErasure($case,true,$preview['confirmation']),'changed preview');
+    $preview=privacyErasure($case);
     $before=$grant($uid);
     $stage($other);
     $unrelated=$grant($other);
@@ -48,6 +55,8 @@ function privacyErasureImportedLoginTests(): void {
         putenv($key===false?'CX_AUDIT_KEY':'CX_AUDIT_KEY='.$key);
     }
     $result=privacyErasure($case,true,$preview['confirmation']);
+    check($result['remove']['addon_preferences']===1 && !value('SELECT 1 FROM settings WHERE name=?',["am:member-flags:$uid"])
+        && value('SELECT value FROM settings WHERE name=?',["am:member-flags:$other"])==='GB','only the erased member loses add-on preferences');
     check($result['remove']['import_credentials']===1 && !str_contains(json_encode($result,JSON_THROW_ON_ERROR),'synthetic-sealed-'),
         'application reports the count without the sealed login');
     check($grant($uid)===null && $unrelated!==null && $grant($other)===$unrelated,'only the reviewed account loses its staged login');
@@ -127,7 +136,7 @@ function privacyErasureTests(string $dir): void {
             rejects(fn()=>privacyErasure($id,true),'CX_ERASURE_CONFIRM');
             $preview=privacyErasure($id);
             check($preview['status']==='preview' && $preview['account_id']===2 && $preview['case_id']===$id &&
-                $preview['remove']===['activation_requests'=>1,'import_credentials'=>0,'authenticators'=>1,'recovery_codes'=>1] &&
+                $preview['remove']===['addon_preferences'=>0,'activation_requests'=>1,'import_credentials'=>0,'authenticators'=>1,'recovery_codes'=>1] &&
                 $preview['retained_examples_for_review']['posts']===1 && $preview['retained_examples_for_review']['private_messages']===1,
                 'preview counts core credentials and retained material');
             $report=json_encode($preview,JSON_THROW_ON_ERROR);

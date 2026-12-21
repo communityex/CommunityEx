@@ -1,8 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// Only the delivery method and sender identity are selectable here. The relay
-// destination, credentials and an explicit transport override stay server-owned.
+// The relay destination, credentials and explicit transport override stay server-owned.
 const MAIL_METHODS=['php'=>'PHP mail','starttls'=>'SMTP with STARTTLS','smtps'=>'SMTP over TLS'];
 
 function mailControlsAllowed(): bool {
@@ -70,6 +69,174 @@ function mailFromHeader(string $address): string {
     return implode(' ',$words).' <'.$address.'>';
 }
 
+/** One template for web requests and workers. The text body remains authoritative.
+ * Only fixed digest destinations can become links. Never use the request host,
+ * interpolate raw markup or load a remote logo, tracking pixel or font. */
+final class CommunityMailDesign {
+    private const ACCENT='#4844c7';
+    private const LINKS=[
+        'Unread forum activity '=>['?p=alerts','View forum activity'],
+        'Updated downloads '=>['?p=following-downloads&filter=updated','See updated downloads'],
+        'Administration updates '=>['?p=admin#admin-notices','Open administration'],
+        ''=>['?p=settings#email-updates','Manage email preferences']
+    ];
+
+    private static function escape(#[SensitiveParameter] string $text): string {
+        return htmlspecialchars($text,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+    }
+
+    private static function accent(): string {
+        $value=setting('mail_accent');
+        return preg_match('/^#[0-9a-f]{6}$/iD',$value)?$value:self::ACCENT;
+    }
+
+    // Choose the more legible of black and white against the selected color.
+    private static function ink(string $color): string {
+        $light=0;
+        foreach ([.2126,.7152,.0722] as $i=>$weight) {
+            $part=hexdec(substr($color,1+2*$i,2))/255;
+            $light+=$weight*($part<=.04045?$part/12.92:(($part+.055)/1.055)**2.4);
+        }
+        return $light>.179?'#000000':'#ffffff';
+    }
+
+    private static function title(): string {
+        return trim(mb_substr(setting('title','CommunityEx'),0,60))?:'CommunityEx';
+    }
+
+    public static function save(int $uid): string {
+        global $admin;
+        ensure($admin && mailControlsAllowed(),'Email design changes are unavailable.',403);
+        $format=field('mail_design',10);
+        $accent=field('mail_accent',7);
+        $footer=field('mail_footer',120,false);
+        ensure(in_array($format,['plain','branded'],true),'Select a supported email design.');
+        ensure(preg_match('/^#[a-f0-9]{6}$/iD',$accent),'Choose a six-digit email accent color.');
+        ensure(!preg_match('/[\p{C}<>]/u',$footer),'Use one line of plain text for the footer.');
+        configure('mail_design',$format);
+        configure('mail_accent',strtolower($accent));
+        configure('mail_footer',$footer);
+        audit($uid,'Updated email design');
+        $_SESSION['notice']='Email design saved. No message was sent.';
+        return '?p=email#mail-design';
+    }
+
+    /** Preview uses a fictional message and SVG presentation attributes. The
+     * admin page keeps its existing CSP and never evaluates email HTML. */
+    public static function controls(): void {
+        if (!mailControlsAllowed()) return;
+        $color=self::accent();
+        $ink=self::ink($color);
+        $title=self::title();
+        $footer=setting('mail_footer');
+        $short=static fn(string $s,int $limit): string=>self::escape(mb_strimwidth($s,0,$limit,'…','UTF-8'));
+        ?>
+        <section class="card pad stack" id="mail-design">
+            <h2><?=cxHtml('Email design')?></h2>
+            <?=form('email-settings')?>
+            <label><?=cxHtml('Message format')?><select name="mail_design" required>
+                <?=options(['plain'=>cxText('Plain text'),'branded'=>cxText('Branded HTML with a plain text alternative')],setting('mail_design','plain'))?>
+            </select></label>
+            <label><?=cxHtml('Header and button color')?><input type="color" name="mail_accent" value="<?=$color?>" required></label>
+            <?=input('mail_footer','Optional footer', $footer,'text',120,false)?>
+            <small><?=cxHtml('Your site name and footer will be visible to recipients. Leave private details out. No remote images or tracking are added.')?></small>
+            <button class="primary"><?=cxHtml('Save email design')?></button></form>
+            <details open>
+                <summary><?=cxHtml('Branded example with saved settings')?></summary>
+                <svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 400 245" role="img"
+                    aria-label="<?=esc($title.' · '.cxText('Sample activity email'))?>" font-family="Arial,sans-serif">
+                    <rect x="1" y="9" width="398" height="232" rx="12" fill="#ffffff" stroke="#dce2ee"/>
+                    <path d="M1 21Q1 9 13 9H387Q399 9 399 21V63H1Z" fill="<?=$color?>"/>
+                    <g fill="<?=$ink?>" font-weight="bold"><text x="21" y="42" font-size="17">•••</text>
+                        <text x="60" y="42" font-size="16"><?=$short($title,31)?></text></g>
+                    <text x="21" y="96" fill="#14203a" font-size="20" font-weight="bold">Your community updates</text>
+                    <text x="21" y="120" fill="#445270" font-size="14">Here’s what’s new since your last update.</text>
+                    <rect x="21" y="136" width="175" height="37" rx="7" fill="<?=$color?>"/>
+                    <text x="108" y="159" text-anchor="middle" fill="<?=$ink?>" font-size="14" font-weight="bold">View forum activity</text>
+                    <path d="M1 190H399" stroke="#dce2ee"/>
+                    <text x="21" y="211" fill="#445270" font-size="12">Manage email preferences</text>
+                    <text x="21" y="229" fill="#445270" font-size="12"><?=$short($footer?:$title,44)?></text>
+                </svg>
+                <small><?=cxHtml('Save your changes to refresh the example. Email apps may render the design differently.')?></small>
+            </details>
+        </section>
+        <?php
+    }
+
+    private static function html(string $subject,#[SensitiveParameter] string $body,string $brand,string $footer): string {
+        $color=self::accent();
+        $ink=self::ink($color);
+        $heading=self::escape(match ($subject) {
+            'Confirm your community registration'=>'Confirm your registration',
+            'Activate your community account'=>'Activate your account',
+            'Confirm CommunityEx email updates'=>'Confirm email updates',
+            'CommunityEx updates'=>'Your community updates',
+            'CommunityEx delivery test'=>'Email delivery test',
+            default=>$subject
+        });
+        $title=self::escape($brand);
+        $details='';
+        $base='';
+        if ($subject==='CommunityEx updates') {
+            require_once __DIR__.'/Seo.php';
+            $base=seoSiteUrl();
+            $details='<p style="margin:0 0 20px">Here’s what’s new since your last update.</p>';
+        }
+        foreach (preg_split('/\r\n?|\n/',$body) as $line) {
+            if ($line==='') continue;
+            if ($base!=='') foreach (self::LINKS as $prefix=>[$path,$label]) {
+                if ($line!==$prefix.$base.$path) continue;
+                $url=self::escape($base.$path);
+                $style=$prefix===''?'color:#374569;text-decoration:underline;font-size:14px':
+                    "display:inline-block;padding:12px 18px;background-color:$color;color:$ink;font-size:15px;font-weight:bold;text-decoration:none;border-radius:8px";
+                $details.='<p style="margin:0 0 14px"><a style="'.$style.'" href="'.$url.'">'.$label.'</a></p>';
+                continue 2;
+            }
+            if (preg_match('/^Your (registration|confirmation|account activation) code is ([0-9]{8}|[0-9]{10})\.( It expires in 15 minutes\.)?$/D',$line,$m)) {
+                $details.='<p style="margin:0 0 10px">Your '.$m[1].' code</p>'.
+                    '<p dir="ltr" style="margin:0 0 16px;padding:15px 8px;background-color:#edf1f9;border-radius:9px;font:bold 24px/32px monospace;text-align:center;letter-spacing:2px;color:#14203a">'.$m[2].'</p>';
+                if (isset($m[3])) $details.='<p style="margin:0 0 12px">It expires in 15 minutes.</p>';
+                continue;
+            }
+            $details.='<p style="margin:0 0 12px">'.self::escape($line).'</p>';
+        }
+        $note=self::escape($footer!==''?$footer:$brand);
+        return <<<HTML
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>$heading</title></head>
+<body style="margin:0;background-color:#f0f3f9;color:#14203a">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#f0f3f9"><tr>
+<td align="center" style="padding:28px 10px;font-family:Arial,Helvetica,sans-serif">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#ffffff" style="max-width:580px;border:1px solid #dce2ee;border-radius:16px;border-collapse:separate;overflow-wrap:anywhere;word-break:break-word">
+<tr><td align="left" bgcolor="$color" style="background-color:$color;padding:20px 22px;border-radius:15px 15px 0 0;font-size:19px;line-height:26px;font-weight:bold;color:$ink"><span aria-hidden="true" style="letter-spacing:2px">•••</span> &nbsp;$title</td></tr>
+<tr><td align="left" style="padding:26px 22px 14px;font-size:16px;line-height:25px;color:#354360">
+<h1 style="font-size:24px;line-height:31px;color:#14203a;margin:0 0 16px">$heading</h1>
+$details
+</td></tr>
+<tr><td align="left" style="border-top:1px solid #dce2ee;padding:17px 22px;font-size:13px;line-height:20px;color:#52607a">$note</td></tr>
+</table></td></tr></table></body></html>
+HTML;
+    }
+
+    /** Return the same multipart entity for mail() and both SMTP transports.
+     * The hyphen in the boundary cannot occur in the base64 parts. */
+    public static function message(string $subject,#[SensitiveParameter] string $body): ?array {
+        if (setting('mail_design','plain')!=='branded') return null;
+        $brand=self::title();
+        $footer=setting('mail_footer');
+        $text=$brand."\r\n\r\n".$body.($footer!==''?"\r\n\r\n".$footer:'');
+        $html=self::html($subject,$body,$brand,$footer);
+        $boundary='cx-'.bin2hex(random_bytes(18));
+        $headers=['MIME-Version'=>'1.0','Content-Type'=>'multipart/alternative; boundary="'.$boundary.'"'];
+        $message='';
+        foreach (['plain'=>$text,'html'=>$html] as $kind=>$part) {
+            $message.="--$boundary\r\nContent-Type: text/$kind; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n".
+                chunk_split(base64_encode(preg_replace('/\r\n?|\n/',"\r\n",$part)));
+        }
+        return [$headers,$message."--$boundary--\r\n"];
+    }
+}
+
 // The relay is selected only by the operator. STARTTLS is mandatory on smtp,
 // and smtps negotiates TLS before any SMTP commands. No plaintext fallback.
 function smtpMailOptions(#[SensitiveParameter] string $to,string $subject,#[SensitiveParameter] string $body,string $sender,?string $transport=null): array {
@@ -77,9 +244,12 @@ function smtpMailOptions(#[SensitiveParameter] string $to,string $subject,#[Sens
     $protocol=$transport==='starttls'?'smtp':'smtps';
     $message='Date: '.gmdate(DATE_RFC2822)."\r\n"
         .'Message-ID: <'.bin2hex(random_bytes(16)).'@'.substr(strrchr($sender,'@'),1).">\r\n"
-        .'From: '.mailFromHeader($sender)."\r\nTo: ".$to."\r\nSubject: ".$subject."\r\n"
-        ."MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
-        .chunk_split(base64_encode($body));
+        .'From: '.mailFromHeader($sender)."\r\nTo: ".$to."\r\nSubject: ".$subject."\r\n";
+    [$headers,$payload]=CommunityMailDesign::message($subject,$body)??[
+        ['MIME-Version'=>'1.0','Content-Type'=>'text/plain; charset=UTF-8','Content-Transfer-Encoding'=>'base64'],
+        chunk_split(base64_encode($body))];
+    foreach ($headers as $name=>$value) $message.=$name.': '.$value."\r\n";
+    $message.="\r\n".$payload;
     $offset=0;
     $options=[
         CURLOPT_URL=>$protocol.'://'.getenv('CX_SMTP_HOST').':'.mailRelayPort($transport),
@@ -111,7 +281,10 @@ function deliverCommunityEmail(#[SensitiveParameter] string $to,string $subject,
     ensure(activationMailbox($sender) && validMailName(setting('mail_name')) && mailTransportIssue($transport)==='',
         'Email delivery is unavailable. Contact the administrator.',503);
     try {
-        if ($transport==='php') return @mail($to,$subject,$body,['From'=>mailFromHeader($sender)]);
+        if ($transport==='php') {
+            [$headers,$payload]=CommunityMailDesign::message($subject,$body)??[[],$body];
+            return @mail($to,$subject,$payload,['From'=>mailFromHeader($sender)]+$headers);
+        }
         $handle=curl_init();
         return $handle && @curl_setopt_array($handle,smtpMailOptions($to,$subject,$body,$sender,$transport))
             && @curl_exec($handle)===true && curl_getinfo($handle,CURLINFO_RESPONSE_CODE)===250;
@@ -124,6 +297,7 @@ function deliverCommunityEmail(#[SensitiveParameter] string $to,string $subject,
 function saveEmailSettings(int $uid): string {
     global $admin;
     ensure($admin,'Administrator access required.',403);
+    if (isset($_POST['mail_design'])) return CommunityMailDesign::save($uid);
     if (isset($_POST['mail_updates'])) {
         require_once __DIR__.'/NotificationMail.php';
         ensure(mailControlsAllowed() && getenv('CX_NOTIFICATION_MAIL')==='1','The server controls email updates.',409);
@@ -289,6 +463,7 @@ function emailSettingsPage(): void {
     <small><?=cxHtml('Leave the name empty to use only the email address.')?></small>
     <?php mailDeliveryControls($transport);?>
     <button class="primary"><?=cxHtml('Save email settings')?></button></form></section>
+    <?php CommunityMailDesign::controls();?>
     <section class="card pad"><h2><?=cxHtml('Test delivery')?></h2>
     <p><?=cxHtml('Send a short message to the email address on your administrator account. Save any changes first.')?></p>
     <?php if ($ready):?>

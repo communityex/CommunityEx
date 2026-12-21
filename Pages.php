@@ -64,7 +64,11 @@ function boardList(?int $parent=null): void {
     ProfileTiles::prepare(array_column($latest,'author'));
     foreach ($groups as $key=>$items) {
         $group=$boards[$key]??null;
-        ?><section class="card boards"><div class="sectiontitle"><h2><?=$group?'<a href="?p=board&amp;id='.$key.'">'.esc($group['name']).'</a>':cxHtml('Forums')?></h2>
+        $name=$group['name']??cxText('Forums');
+        ?><section class="card boards"><div class="sectiontitle"><h2><?=$group?'<a href="?p=board&amp;id='.$key.'">'.esc($group['name']).'</a>':cxHtml('Forums')?>
+        <?php if ($items):?><button hidden type="button" class="plain forum-fold" aria-expanded="true"
+            aria-label="<?=cxHtml('Hide forums in {name}',['name'=>$name])?>"
+            data-expand="<?=cxHtml('Show forums in {name}',['name'=>$name])?>"><?=icon('down',16)?></button><?php endif;?></h2>
         <span class="muted"><?=cxHtml('Topics')?></span><span class="muted"><?=cxHtml('Posts')?></span><span class="muted"><?=cxHtml('Latest post')?></span></div>
         <?php if (!$items) echo '<p class="empty">'.cxHtml('No forums here yet.').'</p>';
         foreach ($items as $b):
@@ -79,7 +83,7 @@ function boardList(?int $parent=null): void {
             <?php if (isset($byParent[$id])): ?><div class="sub"><?php foreach ($byParent[$id] as $child):?><a href="?p=board&amp;id=<?=$child['id']?>"><?=esc($child['name'])?></a><?php endforeach;?></div><?php endif;?>
             </div></div><span class="count"><?=number_format((int)($counts[$id]['topics']??0))?></span><span class="count"><?=number_format((int)($counts[$id]['posts']??0))?></span>
             <div class="row last"><?php if ($last):?><?=avatar($last['username']??'Guest',$last['author']??0)?><div>
-            <a class="clip" href="?p=jump&amp;id=<?=$last['id']?>"><?=esc($last['title'])?></a><div class="muted clip"><?=personLink($last)?> · <?=ago($last['created'])?></div></div>
+            <a class="clip" href="?p=jump&amp;id=<?=$last['id']?>" title="<?=esc($last['title'])?>"><?=esc($last['title'])?></a><div class="muted clip"><span><?=personLink($last)?></span> · <?=ago($last['created'])?></div></div>
             <?php else:?><span class="muted"><?=cxHtml('No posts yet')?></span><?php endif;?></div>
             </div><?php endforeach;?></section><?php
     }
@@ -113,11 +117,15 @@ function latestActivityPanel(string $title): void {
 }
 function homePage(): void {
     global $me,$admin,$boards;
-    $midnight=themeValue('layout')==='midnight';
+    // An imported forum already supplies its identity in the navigation or masthead.
+    $compact=themeValue('forum_header')==='compact';
+    $midnight=!$compact && themeValue('layout')==='midnight';
     $sky=$midnight && !artUrl('banner');
     if ($sky) nightBanner();
-    if (!$midnight):?><section class="hero"><div><h1><?=cxHtml('Community forums')?></h1><p><?=esc(setting('intro'))?></p></div></section>
-    <div class="row toolbar"><h2><?=cxHtml('Forums')?></h2><div class="tools">
+    if (!$midnight):
+    if (!$compact):?><section class="hero"><div><h1><?=cxHtml('Community forums')?></h1><p><?=esc(setting('intro'))?></p></div></section>
+    <?php elseif (($intro=setting('intro'))!==''):?><p><?=esc($intro)?></p><?php endif;?>
+    <div class="row toolbar"><?php if ($compact):?><h1><?=cxHtml('Forums')?></h1><?php else:?><h2><?=cxHtml('Forums')?></h2><?php endif;?><div class="tools">
     <?php if ($admin):?><a href="?p=admin" class="btn soft"><?=icon('tool',16)?><?=cxHtml('Manage')?></a><?php endif;?>
     <?php if ($me):?><a href="?p=saved" class="btn soft"><?=icon('save',16)?><?=cxHtml('Saved')?></a><?php endif;?>
     <?php if (boardChoices()) echo newTopic();?></div></div>
@@ -132,7 +140,7 @@ function homePage(): void {
     elseif (AdminSession::eligible() && !Assurance::restricted() && AdminImport::ready()) {
         echo '<section class="card pad"><h2>Set up your community</h2><p>Import an existing forum before adding members or discussions, or start with a new forum.</p>'.
             '<div class="tools"><a class="btn primary" href="?p=imports">'.cxHtml('Import forums').'</a>'.
-            '<a class="btn soft" href="?p=admin#form">Create a forum</a></div></section>';
+            '<a class="btn soft" href="?p=admin-forums&amp;edit=add">Create a forum</a></div></section>';
     } else {
         echo '<section class="card pad"><h2>'.($admin?'Set up your community':'No visible forums yet').'</h2><p>'.($admin?'Create a category and a discussion forum.':'Check back later or sign in to see member areas.').'</p><a class="btn primary" href="?p='.($admin?'admin':'login').'">'.($admin?'Manage forums':'Sign in').'</a></section>';
     }
@@ -146,21 +154,27 @@ function forumBoardPage(int $id,string $title): void {
     if ($sidebar!=='') echo '</div>'.$sidebar.'</div>';
 }
 function topicsPage(string $route,int $id,string $title): void {
-    global $boards,$scope,$staff,$me,$offset;
+    global $boards,$scope,$staff,$me,$offset,$admin;
+    $trash=false;
     $cond="t.board IN ($scope) AND t.hidden=0";
     $params=[];$extra='';$order='t.updated DESC,t.id DESC';
     if ($route==='board') {
         $b=board($id);
-        $cond='t.board=?'.($staff?'':' AND t.hidden=0');
+        $trash=$admin && param('filter')==='trash';
+        $cond='t.board=?'.($trash?' AND t.hidden=4':($staff?' AND t.hidden<>4':' AND t.hidden=0'));
+        if (param('filter')==='featured') $cond.=' AND t.featured=1 AND t.hidden=0';
         $params[]=$id;
         $extra=isset(boardChoices()[$id])?newTopic($id):'';
         if ($me) $extra.=actionBtn('watch',$id,value('SELECT 1 FROM board_follows WHERE board=? AND user=?',[$id,$me['id']])?'Following forum':'Follow forum','bell');
         $extra.=seoBoardFeedLink($id);
+        if ($admin) $extra.='<a class="btn soft" href="?p=board&amp;id='.$id.($trash?'':'&amp;filter=trash').'">'.cxHtml($trash?'All topics':'Trash').'</a>';
         $order='t.pinned DESC,'.$order;
     } elseif (in_array($route,['saved','following'])) {
         $table=$route==='saved'?'bookmarks':'follows';
         if ($route==='following') $extra=downloadFollowingLink();
-        $cond.=" AND EXISTS(SELECT 1 FROM $table WHERE topic=t.id AND user=?)";
+        // Start from a member's usually small selection. The outer condition
+        // still enforces the current board scope and visibility of every topic.
+        $cond.=" AND t.id IN (SELECT topic FROM $table WHERE user=?)";
         $params[]=member();
     } elseif ($route==='search') {
         $result=forumSearch($scope);
@@ -171,6 +185,7 @@ function topicsPage(string $route,int $id,string $title): void {
     } else {
         $extra=newTopic();
         if (param('filter')==='mine') {$cond.=' AND t.author=?';$params[]=member();}
+        if (param('filter')==='featured') $cond.=' AND t.featured=1';
         if (param('filter')==='unread') {
             $cond.=' AND EXISTS(SELECT 1 FROM posts p WHERE p.topic=t.id AND p.hidden=0 AND p.id>COALESCE((SELECT last_post FROM reads WHERE user=? AND topic=t.id),0))';
             $params[]=member();
@@ -192,11 +207,15 @@ function topicsPage(string $route,int $id,string $title): void {
     }
     if ($route==='activity' && $me) {
         echo '<div class="tools filters">';
-        foreach ([''=>'Everything','mine'=>'My topics','unread'=>'Unread'] as $key=>$label)
+        foreach ([''=>'Everything','mine'=>'My topics','unread'=>'Unread','featured'=>'Featured'] as $key=>$label)
             echo '<a href="?p=activity&amp;filter='.$key.'" class="btn '.(param('filter')===$key?'primary':'soft').'">'.cxHtml($label).'</a>';
         echo '</div>';
     }
-    $total=$matches??value("SELECT COUNT(*) FROM topics t WHERE $cond",$params);
+    // Only the exact unread count needs to inspect all eligible topics. The
+    // page itself still uses the ordinary ordered query and the same predicate.
+    $scan=$route==='activity' && param('filter')==='unread' && ForumCounts::wideSqliteScope(count($boards))
+        ?' NOT INDEXED':'';
+    $total=$matches??value("SELECT COUNT(*) FROM topics t$scan WHERE $cond",$params);
     // A former discussion board can retain topics after becoming a category.
     // Only show its topic list if the current viewer can read something in it.
     if ($route==='board' && $b['kind']==='category' && !$total) return;
@@ -208,7 +227,10 @@ function topicsPage(string $route,int $id,string $title): void {
     $index=$route==='activity' && param('filter')==='' && count($boards)>5 && !isServerDb($GLOBALS['db'])
         && value("SELECT 1 FROM sqlite_master WHERE type='index' AND name='latest' AND tbl_name='topics'")
         ?' INDEXED BY latest':'';
+    // One reverse seek on the topic/visibility/date index for each displayed row.
+    // Never use a hidden reply as the destination of a public activity link.
     $list=rows("SELECT t.*,u.name username,(SELECT COUNT(*) FROM posts p WHERE p.topic=t.id AND p.hidden=0) n,
+        (SELECT p.id FROM posts p WHERE p.topic=t.id AND p.hidden=0 ORDER BY p.created DESC,p.id DESC LIMIT 1) latest_visible,
         CASE WHEN EXISTS(SELECT 1 FROM posts a WHERE a.id=t.answer AND a.topic=t.id AND a.hidden=0) THEN 1 ELSE 0 END solved
         FROM (SELECT t.id FROM topics t$index WHERE $cond ORDER BY $order LIMIT ".(PAGE+1)." OFFSET $listOffset) selected
         JOIN topics t ON t.id=selected.id
@@ -217,12 +239,20 @@ function topicsPage(string $route,int $id,string $title): void {
     echo '<section class="card list">';
     if (!$list) echo '<p class="empty">'.cxHtml('No topics found.').'</p>';
     foreach (array_slice($list,0,PAGE) as $t):
-        ?><article class="row line"><?=avatar($t['username']??'Guest',$t['author']??0)?><div class="grow">
+        if ($trash) {
+            echo '<article class="row line"><div class="grow"><strong>'.esc($t['title']).'</strong> · #'.(int)$t['id'].'</div>'.
+                actionBtn('recover-topic',(int)$t['id'],'Restore as hidden').'</article>';
+            continue;
+        }
+        ?><article class="row line topic-line"><?=avatar($t['username']??'Guest',$t['author']??0)?><div class="grow">
         <a class="subject" href="?p=topic&amp;id=<?=$t['id']?>"><?=$t['pinned']?icon('pin',16):''?><?=$t['locked']?icon('lock',15):''?><?=esc($t['title'])?></a>
-        <?php if($t['hidden']) echo '<span class="badge">'.cxHtml(PostApprovals::label($t)).'</span>'; if ($t['solved']) echo '<span class="badge">Solved</span>';?>
+        <?php if ($t['featured']) echo '<span class="badge">★ '.cxHtml('Featured').'</span>';
+        if($t['hidden']) echo '<span class="badge">'.cxHtml(PostApprovals::label($t)).'</span>';
+        if ($t['solved']) echo solutionLink((int)$t['answer']);?>
         <div class="muted"><?=personLink($t)?> · <a href="?p=board&amp;id=<?=$t['board']?>"><?=esc($boards[$t['board']]['name'])?></a>
         <?php if ($t['tags']) echo ' · '.esc($t['tags']);?></div></div>
-        <span class="tiny"><?=icon('chat',15)?> <?=max(0,$t['n']-1)?></span><span class="muted time"><?=ago($t['updated'])?></span></article>
+        <span class="tiny" title="<?=cxHtml('Replies')?>"><?=icon('chat',15)?><span class="reader-label"><?=cxHtml('Replies')?></span><?=number_format(max(0,$t['n']-1))?></span>
+        <span class="muted time"><?php if ($t['latest_visible']):?><a href="?p=jump&amp;id=<?=(int)$t['latest_visible']?>" title="<?=cxHtml('Latest post')?>"><span class="reader-label"><?=cxHtml('Latest post')?> </span><?=ago($t['updated'])?><?=icon('next',14)?></a><?php else:?><?=ago($t['updated'])?><?php endif;?></span></article>
     <?php endforeach;echo '</section>'; pagination($pages);
 }
 function editorPage(string $route,int $id): void {
@@ -251,7 +281,8 @@ function editorPage(string $route,int $id): void {
         similarTopicsComposer();
         AddonFields::form();
         pollEditor();
-        editor($review?'Submit topic for approval':'Publish topic');
+        $uploads=array_filter(array_keys($choices),static fn($id)=>forumAttachmentAllowed((int)$id,true));
+        editor($review?'Submit topic for approval':'Publish topic',attachmentBoards:$uploads);
     }
     echo '</div>';
 }
@@ -263,35 +294,126 @@ function forumBodyHtml(string $body,?array $layout): string {
     if (preg_match('~<(?:pre|blockquote|[ou]l|h[1-6]|div|figure|iframe|section|aside)\b~i',$html)) return $html;
     return '<p class="post-prose">'.str_replace("\n\n",'</p><p class="post-prose">',$html).'</p>';
 }
-function discussion(array $t): void {
+// Bind a background request to the page that opened it. An account change
+// in a different tab must never load that account's replies into the old tab.
+function discussionWatchKey(string $kind,int $id): string {
+    global $me,$staff,$admin;
+    return hash_hmac('sha256',implode('|',[$kind,$id,$me['id']??0,(int)$staff,(int)$admin]),$_SESSION['csrf']);
+}
+
+function latestDiscussionEntry(string $kind,int $id): int {
+    global $staff;
+    $source=$kind==='topic'?'posts WHERE topic=?'.($staff?'':' AND hidden=0'):'messages WHERE thread=?';
+    return (int)value("SELECT id FROM $source ORDER BY created DESC,id DESC LIMIT 1",[$id]);
+}
+
+function discussionStream(string $kind,int $id,int $pages,int $shown,?int $replies=null): void {
+    global $page,$me;
+    $latest=$page===$pages?$shown:latestDiscussionEntry($kind,$id);
+    $url='?p='.$kind.'&id='.$id.'&page='.$page;
+    if ($kind==='inbox') $url.='&from='.max(1,(int)param('from','1'));
+    $delay=$kind==='inbox'?9:($me?15:35);
+    echo '<div class="cx-stream" data-watch="'.discussionWatchKey($kind,$id).'" data-latest="'.$latest.
+        '" data-page="'.$page.'"'.($replies!==null?' data-replies="'.number_format($replies).'"':'').' data-delay="'.$delay.'" data-address="'.esc(FriendlyUrls::location($url)).
+        '" data-update="'.cxHtml($kind==='inbox'?'Show new messages':'Show new replies').
+        '" data-again="'.cxHtml('Check for updates again').'">';
+}
+
+function watchDiscussion(string $kind,int $id): never {
+    global $page,$staff;
+    ensure($id>0 && in_array($kind,['topic','inbox'],true) &&
+        hash_equals(discussionWatchKey($kind,$id),$_SERVER['HTTP_X_COMMUNITYEX_WATCH']),'Reload this page.',403);
+    // Perform the same authorization checks on every poll and again when
+    // loading content. Checking for activity alone never advances read state.
+    if ($kind==='topic') $topic=topic($id);
+    else threadFor($id);
+    header('X-Robots-Tag: noindex, nofollow');
+    header('Content-Type: application/json; charset=UTF-8');
+    $after=$_SERVER['HTTP_X_COMMUNITYEX_AFTER']??'';
+    ensure(preg_match('/^[0-9]{1,19}$/D',$after),'Invalid cursor.',400);
+    $latest=latestDiscussionEntry($kind,$id);
+    if ($latest<=(int)$after) { http_response_code(204); exit; }
+    if (($_SERVER['HTTP_X_COMMUNITYEX_LOAD']??'')!=='1') {
+        $source=$kind==='topic'?'posts WHERE topic=?'.($staff?'':' AND hidden=0'):'messages WHERE thread=?';
+        $size=$kind==='topic'?postsPerPage():PAGE;
+        $last=max(1,(int)ceil((int)value("SELECT COUNT(*) FROM $source",[$id])/$size));
+        echo json_encode(['page'=>$last],JSON_THROW_ON_ERROR);
+        exit;
+    }
+    // Reuse the normal paged renderer including files, signatures and
+    // moderation controls. pageCount clamps to the current final page.
+    $page=1000000;
+    primeDisplaySettings();
+    ob_start();
+    if ($kind==='topic') discussion($topic,true);
+    else messagesPage('inbox',$id,true);
+    $html=FriendlyUrls::html(ob_get_clean());
+    echo json_encode(['html'=>$html],JSON_THROW_ON_ERROR|JSON_HEX_TAG);
+    exit;
+}
+
+function solutionLink(int $post): string {
+    return '<a class="badge answer-link" href="?p=jump&amp;id='.$post.'">'.icon('tick',14).cxHtml('Solution').'</a>';
+}
+
+function discussionChoice(string $action,int $id,bool $active): string {
+    [$off,$on,$icon]=match($action) {
+        'like'=>['Like','Undo reaction','heart'],
+        'bookmark'=>['Save','Saved','save'],
+        'follow'=>['Follow','Following','bell'],
+    };
+    return form($action,$id,'inline topic-choice').
+        '<button class="'.($action==='like'?'plain':'soft').'" aria-pressed="'.($active?'true':'false').
+        '" data-off="'.cxHtml($off).'" data-on="'.cxHtml($on).'">'.icon($icon,16).cxHtml($active?$on:$off).'</button>'.
+        '<span role="status" data-error="'.cxHtml('Could not confirm the change. Please retry.').'"></span></form>';
+}
+
+function discussion(array $t,bool $refresh=false): void {
     global $me,$admin,$staff,$boards,$offset,$page;
     // render() already checked this topic and its board for the current viewer.
     $id=(int)$t['id'];
     $b=$boards[$t['board']];
     $managed=PostApprovals::managed($t);
-    $write=$me && !$managed && !$t['archived'] && ($b['can_reply']??true) && ($staff || (!$t['locked'] && !$b['readonly']));
+    $editable=$me && !$managed && !$t['archived'] && ($staff || (!$t['locked'] && !$b['readonly']));
+    $write=$editable && ($b['can_reply']??true);
+    // A restricted board may permit starting topics but prohibit replies,
+    // or vice versa. Match the edit endpoint even if an opener is hidden.
+    $opener=$editable && ($b['can_start']??true)!==($b['can_reply']??true)?openingPostId($id):null;
+    $size=postsPerPage();
+    $count=(int)value('SELECT COUNT(*) FROM posts WHERE topic=?'.($staff?'':' AND hidden=0'),[$id]);
+    $pages=pageCount($count,$size);
+    $replies=max(0,$count-1);
+    if (!$refresh) {
     $tools='';
     if ($me && !$managed) {
         $marks=one('SELECT EXISTS(SELECT 1 FROM follows WHERE user=? AND topic=?) following,
             EXISTS(SELECT 1 FROM bookmarks WHERE user=? AND topic=?) saved',[$me['id'],$id,$me['id'],$id]);
-        $tools.=actionBtn('follow',$id,$marks['following']?'Following':'Follow','bell');
-        $tools.=actionBtn('bookmark',$id,$marks['saved']?'Saved':'Save','save');
+        $tools.=discussionChoice('follow',$id,(bool)$marks['following']);
+        $tools.=discussionChoice('bookmark',$id,(bool)$marks['saved']);
     }
     if (!$managed && !$t['hidden']) $tools.=addonRender('topic.actions',['topic'=>$t]);
+    if ($write) $tools.='<a class="btn primary" data-reply-jump href="#reply">'.icon('reply',17).cxHtml('Reply').'</a>';
     titleBar($t['title'],$tools);
     if (!$t['hidden']) AddonFields::display($id);
     echo addonRender('topic.top',['topic'=>$t]);
-    ?><p class="muted"><a href="?p=board&amp;id=<?=$b['id']?>"><?=esc($b['name'])?></a> · <?=ago($t['created'])?> · <?=number_format($t['views'])?> views <?=esc($t['tags'])?></p>
+    ?><p class="muted topic-meta"><a href="?p=board&amp;id=<?=$b['id']?>"><?=icon('chat',15)?><?=esc($b['name'])?></a>
+    <span><?=icon('calendar',15)?><?=ago($t['created'])?></span>
+    <span><?=icon('reply',16)?><?=cxHtml('Replies')?> <b data-reply-count><?=number_format($replies)?></b></span>
+    <span><?=icon('eye',16)?><?=number_format($t['views'])?> <?=cxHtml('views')?></span>
+    <?php if ($t['answer'] && value('SELECT 1 FROM posts WHERE topic=? AND id=? AND hidden=0',[$id,$t['answer']])) echo solutionLink((int)$t['answer']);?>
+    <?php if ($t['tags']!==''):?><span><?=esc($t['tags'])?></span><?php endif;?></p>
     <?php if ($staff && !$managed):?><details class="mod"><summary><?=cxHtml('Moderator tools')?></summary><div class="tools">
-    <?php foreach (['locked'=>['Lock','Unlock'],'pinned'=>['Pin','Unpin'],'hidden'=>['Hide','Restore']] as $key=>$labels) echo actionBtn($key,$id,$labels[(int)(bool)$t[$key]]);
+    <?php foreach (['locked'=>['Lock','Unlock'],'pinned'=>['Pin','Unpin'],'featured'=>['Feature','Unfeature'],'hidden'=>['Hide','Restore']] as $key=>$labels) echo actionBtn($key,$id,$labels[(int)(bool)$t[$key]]);
+    if ($admin) echo '<details><summary>'.cxHtml('Delete topic').'</summary>'.form('trash-topic',$id).
+        '<label><input type="checkbox" name="confirm" value="trash" required> Move this discussion and all replies to the forum trash. Files will be retained.</label>'.
+        '<button class="soft">'.cxHtml('Move to trash').'</button></form></details>';
     if ($admin && !value('SELECT 1 FROM posts WHERE topic=? AND hidden=2 LIMIT 1',[$id])) echo form('move',$id,'row').'<select name="board" aria-label="'.cxHtml('Destination').'">'.options(boardChoices(),$b['id']).'</select><button class="soft">'.cxHtml('Move').'</button></form>';?>
     </div></details><?php endif;
     if (!$managed) pollPanel($t,$write);
     if ($t['hidden']) echo '<p class="notice">'.cxHtml($managed?PostApprovals::label($t):'Hidden topic').'</p>';
     if ($t['pinned']) echo '<span class="badge">'.cxHtml('Pinned').'</span>';
-    $size=postsPerPage();
-    $pages=pageCount(value('SELECT COUNT(*) FROM posts WHERE topic=?'.($staff?'':' AND hidden=0'),[$id]),$size);
-    pagination($pages,'Top');
+    if ($t['featured']) echo '<span class="badge">★ '.cxHtml('Featured').'</span>';
+    }
     $signatures=!$t['hidden'] && profileSignatureEnabled();
     // Page through narrow index entries before fetching bodies and signatures.
     // Repeat the ordering outside the join, including the tie-breaker for imports.
@@ -303,12 +425,14 @@ function discussion(array $t): void {
         ORDER BY p.created,p.id",[$id]);
     ProfileTiles::prepare(array_column($visible,'author'));
     $ids=array_column($visible,'id');
+    discussionStream('topic',$id,$pages,(int)end($ids),$replies);
+    pagination($pages,'Top');
     if (($_SERVER['REQUEST_METHOD']??'')==='GET') {
-        if ($page===1) query('UPDATE topics SET views=views+1 WHERE id=?',[$id]);
+        if (!$refresh && $page===1) query('UPDATE topics SET views=views+1 WHERE id=?',[$id]);
         if ($me && $ids) query('INSERT INTO reads(topic,user,last_post) VALUES(?,?,?) ON CONFLICT(topic,user) DO UPDATE SET last_post=max(last_post,excluded.last_post)',[$id,$me['id'],max($ids)]);
     }
     // Only fetch metadata for the current page.
-    $files=attachmentGroups('post',$ids);
+    $files=forumAttachmentAllowed((int)$b['id'])?attachmentGroups('post',$ids):[];
     $layouts=importedLayouts($visible,$boards);
     $reactions=$reacted=[];
     if ($ids) {
@@ -326,32 +450,39 @@ function discussion(array $t): void {
         <?=avatar($p['username']??'Guest',$p['author']??0)?><div class="grow"><strong><?=personLink($p)?></strong>
         <?php if (isset($p['role']) && $p['role']!=='member') echo '<span class="badge">'.cxHtml($p['role']).'</span>';
         if ($p['hidden']) echo '<span class="badge">'.cxHtml(PostApprovals::label($p)).'</span>';
-        if ($t['answer']===$pid) echo '<span class="badge">'.cxHtml('Solution').'</span>';?>
+        if (!empty($t['author']) && (int)$p['author']===(int)$t['author']) echo '<span class="badge topic-starter">'.cxHtml('Topic starter').'</span>';
+        if ((int)$t['answer']===(int)$pid && !$p['hidden']) echo '<span class="badge accepted-answer">'.icon('tick',14).cxHtml('Solution').'</span>';?>
         <div class="muted"><?=ago($p['created'])?><?=$p['edited']?' · '.cxHtml('Edited'):''?></div></div>
-        <a class="muted" href="?p=jump&amp;id=<?=$pid?>">#<?=$offset+$idx+1?></a></div>
+        <div class="post-links"><a class="muted" href="?p=jump&amp;id=<?=$pid?>">#<?=$offset+$idx+1?></a>
+        <button type="button" hidden class="plain copy-post" title="<?=cxHtml('Copy post link')?>" aria-label="<?=cxHtml('Copy post link')?>" data-copied="<?=cxHtml('Link copied')?>"><?=icon('link',17)?><?=icon('tick',17)?></button>
+        <span role="status"></span></div></div>
         <div class="body"><?=LinkedImages::render(forumBodyHtml($p['body'],$layouts[$pid]??null),$pid)?></div>
         <?php renderAttachmentList('post',$files[$pid]??[]);
         echo addonRender('post.footer',['post'=>$p]);
         if ($signatures && !$p['hidden'] && $p['signature']!==null) echo profileSignatureHtml($p['signature']);?>
         <?php if ($signatures && !$p['hidden'] && !empty($p['author']) && $p['author']===($me['id']??null)) echo $ownSignature??=privateSignatureImage($p['author']);?>
         <div class="tools postbar">
-        <?php foreach ($likes as $like) echo '<span class="badge">'.esc($like['label']).' '.$like['n'].'</span>';
+        <?php foreach ($likes as $like) echo '<span class="badge reaction-total">'.esc($like['label']).' '.$like['n'].'</span>';
         if (!$p['hidden'] && !$t['hidden'] && !$managed) echo addonRender('post.actions',['post'=>$p,'topic'=>$t]);
         if ($admin && (int)$p['hidden']===PostApprovals::PENDING)
             echo '<a href="?p=approvals#pending-posts">Review pending posts</a>';
         if ($me && !$managed && !PostApprovals::managed($p)):
-            echo actionBtn('like',$pid,isset($reacted[$pid])?'Undo reaction':'Like','heart','plain');
-            if ($write) echo '<button class="plain" data-quote="'.$pid.'">'.cxHtml('Quote').'</button>';
-            if ($write && ($staff || $p['author']===$me['id'])) echo '<a href="?p=edit&amp;id='.$pid.'">'.cxHtml('Edit').'</a>';
+            echo discussionChoice('like',$pid,isset($reacted[$pid]));
+            if ($write) echo '<button class="plain" data-quote="'.$pid.'">'.icon('quote',16).cxHtml('Quote').'</button>';
+            if (($opener===$pid?($b['can_start']??true):$write) && ($staff || $p['author']===$me['id']))
+                echo '<a href="?p=edit&amp;id='.$pid.'">'.cxHtml('Edit').'</a>';
             if ($staff) echo actionBtn('moderate',$pid,$p['hidden']?'Restore':'Hide','','plain').actionBtn('answer',$pid,$t['answer']===$pid?'Unmark solution':'Mark solution','','plain');
             ?><details><summary><?=cxHtml('Report')?></summary><?=form('report',$pid).input('reason','Reason','','text',500)?><button class="soft"><?=cxHtml('Submit report')?></button></form></details><?php endif;?>
         </div><?php if ($admin) replyRemovalControls($t,$p,$offset+$idx===0);?></article><?php endforeach;
     pagination($pages);
+    echo '</div>';
+    if ($refresh) return;
     if ($write) {
         echo '<section class="card pad" id="reply">'.form('reply',$id);
         $review=PostApprovals::required('replies');
         if ($review) echo '<p class="notice">An administrator must approve your reply before other members can see it.</p>';
-        editor($review?'Submit reply for approval':'Post reply');echo '</section>';
+        $uploads=forumAttachmentAllowed((int)$b['id'],true)?[(int)$b['id']]:[];
+        editor($review?'Submit reply for approval':'Post reply',attachmentBoards:$uploads);echo '</section>';
     } elseif (!$me && !$t['locked'] && !$t['archived'] && !$b['readonly']) echo '<a class="btn primary" href="?p=login&amp;next=reply&amp;id='.$id.'&amp;page='.$page.'">'.cxHtml('Sign in to reply').'</a>';
     else echo '<p class="notice">'.cxHtml('This discussion is closed.').'</p>';
     similarTopicsPanel($t);
@@ -442,6 +573,7 @@ function peoplePage(string $route,int $id): void {
         echo '<section class="card pad"><h2>'.cxHtml('Privacy').'</h2>'.privacyFooter().'</section>';
         twoStepSettings();
         notificationMailControls();
+        echo addonRender('member.settings');
         echo '</div>';
     } elseif ($route==='member') {
         // The current forum session identifies administrators. Allow email on
@@ -530,7 +662,7 @@ function peoplePage(string $route,int $id): void {
         pagination($pages,'Top');
         $members=rows("SELECT id,name,joined,listed,role,blocked,public_stats FROM users WHERE $where ORDER BY $order LIMIT ".(PAGE+1)." OFFSET $offset",$args);
         ProfileTiles::prepare(array_column(array_slice($members,0,PAGE),'id'));
-        echo '<section class="card list">';
+        echo '<section class="card list member-directory">';
         if (!$members) echo '<p class="empty">'.cxHtml('No members found.').'</p>';
         foreach (array_slice($members,0,PAGE) as $u) {
             if (!$admin && !$u['listed']) {
@@ -545,23 +677,35 @@ function peoplePage(string $route,int $id): void {
         echo '</section>';pagination($pages);
     }
 }
-function messagesPage(string $route,int $id): void {
+function messagesPage(string $route,int $id,bool $refresh=false): void {
     global $offset,$page;
     $uid=member();
-    echo '<div class="narrow">';
+    if (!$refresh) echo '<div class="narrow cx-mail">';
     if ($route==='compose') {
         $u=one('SELECT name FROM users WHERE id=? AND listed=1 AND blocked=0 AND password IS NOT NULL',[$id]);
         ensure($u && $uid!==$id,'Recipient unavailable.',404);
-        titleBar(cxText('Message {name}',['name'=>$u['name']]));
-        echo '<section class="card pad">'.form('send').'<input type="hidden" name="recipient" value="'.$id.'">'.input('title','Subject');
+        echo '<a class="mail-back" href="?p=inbox">'.icon('next',16).cxHtml('All messages').'</a>';
+        titleBar(cxText('New message'));
+        echo '<section class="card pad mail-compose"><div class="row mail-recipient">'.avatar($u['name'],$id).
+            '<strong>'.profileName($id,$u['name']).'</strong></div>'.form('send').
+            '<input type="hidden" name="recipient" value="'.$id.'">'.input('title','Subject');
         editor('Send message','',false);echo '</section>';
     } elseif ($id) {
         $t=threadFor($id);
         $from=max(1,(int)param('from','1'));
-        titleBar($t['title'],'<a href="?p=inbox&amp;page='.$from.'">'.cxHtml('All messages').'</a>');
+        if (!$refresh) {
+            echo '<a class="mail-back" href="?p=inbox&amp;page='.$from.'">'.icon('next',16).cxHtml('All messages').'</a>';
+            titleBar($t['title'],'<a class="btn soft" href="#message-reply">'.icon('reply',16).cxHtml('Reply').'</a>');
+        }
         $pages=pageCount(value('SELECT COUNT(*) FROM messages WHERE thread=?',[$id]));
+        // Walk the thread index before loading message text or author records.
+        // Keep one lookahead row and preserve imported timestamp ties by ID.
+        $messages=rows('SELECT m.*,u.name username
+            FROM (SELECT id FROM messages WHERE thread=? ORDER BY created,id LIMIT '.(PAGE+1)." OFFSET $offset) selected
+            JOIN messages m ON m.id=selected.id LEFT JOIN users u ON u.id=m.author
+            ORDER BY m.created,m.id",[$id]);
+        discussionStream('inbox',$id,$pages,(int)($messages[min(PAGE,count($messages))-1]['id']??0));
         pagination($pages,'Top');
-        $messages=rows('SELECT m.*,u.name username FROM messages m LEFT JOIN users u ON u.id=m.author WHERE thread=? ORDER BY created,m.id LIMIT '.(PAGE+1)." OFFSET $offset",[$id]);
         // A concurrent reply after the last row we rendered must stay unread.
         if (!$t['viewer_seen'] && ($_SERVER['REQUEST_METHOD']??'')==='GET' && $messages && count($messages)<=PAGE) {
             $last=end($messages);
@@ -569,26 +713,64 @@ function messagesPage(string $route,int $id): void {
                 AND NOT EXISTS (SELECT 1 FROM messages WHERE thread=? AND (created,id)>(?,?))',
                 [$id,$uid,$id,$last['created'],$last['id']]);
         }
-        foreach (array_slice($messages,0,PAGE) as $index=>$m) {
-            echo '<article id="message-'.$m['id'].'" class="card pad post"><div class="row"><b class="grow">'.personLink($m).'</b>'.ago($m['created']).'<a class="muted" href="#message-'.$m['id'].'">#'.($offset+$index+1).'</a></div><div class="body">'.bodyHtml($m['body']).'</div>';
-            attachments('message',$m['id']);
-            echo '<button type="button" class="plain" data-message-quote="'.$m['id'].'">'.cxHtml('Quote').'</button></article>';
+        $visible=array_slice($messages,0,PAGE);
+        ProfileTiles::prepare(array_column($visible,'author'));
+        // The conversation was authorized above. Batch only this page's files,
+        // excluding the extra message fetched to decide the read receipt.
+        $files=attachmentGroups('message',array_column($visible,'id'));
+        foreach ($visible as $index=>$m) {
+            $own=(int)$m['author']===$uid;
+            echo '<article id="message-'.$m['id'].'" class="card pad post mail-message'.($own?' mail-sent':'').'">'.
+                '<div class="row">'.avatar($m['username']??cxText('Guest'),(int)$m['author']).
+                '<div class="grow"><strong>'.personLink($m).'</strong><div class="muted">'.ago($m['created']).'</div></div>'.
+                '<a class="mail-number muted" href="#message-'.$m['id'].'">#'.($offset+$index+1).'</a></div>'.
+                '<div class="body">'.bodyHtml($m['body']).'</div>';
+            renderAttachmentList('message',$files[$m['id']]??[]);
+            echo '<button type="button" class="plain" data-message-quote="'.$m['id'].'">'.icon('quote',16).cxHtml('Quote').'</button></article>';
         }
         pagination($pages);
-        echo '<div class="card pad">'.form('send',$id);editor('Send reply','',false);echo '</div>';
+        echo '</div>';
+        if ($refresh) return;
+        echo '<section id="message-reply" class="card pad mail-compose" tabindex="-1"><h2>'.icon('reply',18).cxHtml('Reply').'</h2>'.form('send',$id);
+        editor('Send reply','',false);echo '</section>';
     } else {
-        titleBar(cxText('Inbox'),'<a class="btn soft" href="?p=members">'.cxHtml('Find a member').'</a>');
-        $pages=pageCount(value('SELECT COUNT(*) FROM participants WHERE user=?',[$uid]));
+        $counts=one('SELECT COUNT(*) total,COUNT(CASE WHEN seen=0 THEN 1 END) unread FROM participants WHERE user=?',[$uid]);
+        $find='<a class="btn primary" href="?p=members">'.icon('search',16).cxHtml('Find a member').'</a>';
+        echo '<div class="bar"><h1>'.cxHtml('Inbox').'</h1>';
+        if ($counts['unread']) echo '<span class="mail-unread">'.number_format($counts['unread']).' '.cxHtml('Unread').'</span>';
+        echo ($counts['total']?$find:'').'</div>';
+        $pages=pageCount((int)$counts['total']);
         pagination($pages,'Top');
-        $list=rows('SELECT t.*,p.seen,(SELECT COUNT(*) FROM messages WHERE thread=t.id) n FROM threads t JOIN participants p ON t.id=p.thread WHERE p.user=? ORDER BY t.updated DESC,t.id DESC LIMIT '.(PAGE+1)." OFFSET $offset",[$uid]);
-        echo '<div class="card list">';
-        if (!$list) echo '<p class="empty">'.cxHtml('Your inbox is empty.').'</p>';
-        foreach (array_slice($list,0,PAGE) as $t) {
+        // Page this participant's threads before looking up counts and names.
+        // Prefer the last other author so our reply doesn't replace their face.
+        $list=rows('SELECT v.*,u.name username FROM (
+            SELECT t.id,t.title,t.updated,t.seen,(SELECT COUNT(*) FROM messages WHERE thread=t.id) n,
+                COALESCE((SELECT author FROM messages WHERE thread=t.id AND author<>? ORDER BY created DESC,id DESC LIMIT 1),
+                    (SELECT author FROM messages WHERE thread=t.id ORDER BY created DESC,id DESC LIMIT 1)) author
+            FROM (SELECT a.id,a.title,a.updated,p.seen FROM threads a JOIN participants p ON a.id=p.thread
+                WHERE p.user=? ORDER BY a.updated DESC,a.id DESC LIMIT '.PAGE." OFFSET $offset) t
+        ) v LEFT JOIN users u ON u.id=v.author ORDER BY v.updated DESC,v.id DESC",[$uid,$uid]);
+        ProfileTiles::prepare(array_column($list,'author'));
+        if (!$list) {
+            echo '<section class="card mail-empty"><span>'.icon('mail',28).'</span><h2>'.cxHtml('Your inbox is empty.').'</h2>'.$find.'</section>';
+        } else {
+            echo '<ul class="card mail-list" aria-label="'.cxHtml('Private messages').'">';
+        }
+        foreach ($list as $t) {
             $url='?p=inbox&amp;id='.$t['id'].'&amp;from='.$page;
             $last=max(1,(int)ceil($t['n']/PAGE));
-            echo '<div class="line row">'.($t['seen']?'':'<span class="badge">'.cxHtml('New').'</span>').'<a class="grow subject" href="'.$url.'">'.esc($t['title']).'</a><span class="tiny">'.icon('mail',16).' '.$t['n'].'</span><a class="muted" href="'.$url.'&amp;page='.$last.'" title="'.cxHtml('Go to the latest page').'">'.ago($t['updated']).' →</a></div>';
+            echo '<li class="mail-thread'.($t['seen']?'':' mail-new').'">'.
+                ($t['n']?avatar($t['username']??cxText('Guest'),(int)$t['author']):'<span class="avatar">'.icon('mail',16).'</span>').
+                '<div class="mail-about"><div class="mail-title">'.($t['seen']?'':'<span class="mail-unread">'.cxHtml('New').'</span>').
+                '<a class="subject" href="'.$url.'">'.(trim($t['title'])===''?cxHtml('Message'):esc($t['title'])).'</a></div>'.
+                ($t['n']?'<div class="mail-author">'.personLink($t).'</div>':'').'</div>'.
+                '<span class="mail-count" title="'.cxHtml('Private messages').'">'.icon('chat',15).
+                '<span class="mail-assist">'.cxHtml('Private messages').' </span>'.number_format($t['n']).'</span>'.
+                '<a class="mail-latest" href="'.$url.'&amp;page='.$last.'" title="'.cxHtml('Go to the latest page').'">'.
+                ago($t['updated']).icon('next',15).'</a></li>';
         }
-        echo '</div>';pagination($pages);
+        if ($list) echo '</ul>';
+        pagination($pages);
     }
     echo '</div>';
 }
@@ -597,17 +779,23 @@ function reviewPage(string $route): void {
     $uid=member();
     $reports=$route==='reports';
     ensure(!$reports || $staff,'Staff only.',403);
-    titleBar(cxText($reports?'Reports':'Notifications'),$reports?'':downloadFollowingLink().actionBtn('read',0,'Mark all read'));
-    $sql=$reports?'SELECT f.post,f.reason,t.title FROM flags f JOIN posts p ON p.id=f.post JOIN topics t ON t.id=p.topic WHERE f.closed=0':
-        "SELECT a.post,a.seen,t.title FROM alerts a JOIN posts p ON p.id=a.post JOIN topics t ON t.id=p.topic WHERE a.user=? AND t.hidden=0 AND p.hidden=0";
+    $manage=!$reports && NotificationControl::options()?
+        '<a class="btn soft" href="?p=settings#addon-notification-control">'.icon('bell',16).' '.cxHtml('Account settings').'</a>':'';
+    titleBar(cxText($reports?'Reports':'Notifications'),$reports?'':$manage.downloadFollowingLink().actionBtn('read',0,'Mark all read'));
+    $columns=$reports?'f.post,f.reason,t.title':
+        'a.post,a.seen,t.title,(SELECT MIN(nc.id) FROM posts nc WHERE nc.topic=t.id) opening_id';
+    $sql=$reports?' FROM flags f JOIN posts p ON p.id=f.post JOIN topics t ON t.id=p.topic WHERE f.closed=0':
+        " FROM alerts a JOIN posts p ON p.id=a.post JOIN topics t ON t.id=p.topic WHERE a.user=? AND t.hidden=0 AND p.hidden=0".
+            NotificationControl::alertFilter(NotificationControl::inApp());
     $sql.=" AND t.board IN ($scope)";
-    $pages=pageCount(value("SELECT COUNT(*) FROM ($sql) AS visible_items",$reports?[]:[$uid]));
+    $pages=pageCount(value("SELECT COUNT(*)".$sql,$reports?[]:[$uid]));
     pagination($pages,'Top');
-    $list=rows($sql." ORDER BY p.id DESC LIMIT ".(PAGE+1)." OFFSET $offset",$reports?[]:[$uid]);
+    $list=rows("SELECT ".$columns.$sql." ORDER BY p.id DESC LIMIT ".(PAGE+1)." OFFSET $offset",$reports?[]:[$uid]);
     echo '<section class="card list">';
     if (!$list) echo '<p class="empty">'.cxHtml('You’re all caught up.').'</p>';
     foreach (array_slice($list,0,PAGE) as $a) {
-        echo '<div class="line row"><div class="grow"><a class="subject" href="?p=jump&amp;id='.$a['post'].'">'.esc($a['title']).'</a><div class="muted">'.esc($a['reason']??cxText('New reply')).'</div></div>';
+        $description=$reports?$a['reason']:cxText($a['post']==$a['opening_id']?'New topic':'New reply');
+        echo '<div class="line row"><div class="grow"><a class="subject" href="?p=jump&amp;id='.$a['post'].'">'.esc($a['title']).'</a><div class="muted">'.esc($description).'</div></div>';
         echo ($reports?actionBtn('resolve',$a['post'],'Resolve reports'):($a['seen']?'':'<span class="badge">'.cxHtml('New').'</span>')).'</div>';
     }
     echo '</section>';pagination($pages);
@@ -622,9 +810,11 @@ function boardEditor(int $id): void {
     <label>Parent<select name="parent"><option value="0">Top level</option><?php foreach ($boards as $f) if ($f['id']!==$id) echo options([$f['id']=>$f['name']],$b['parent']??0);?></select></label>
     <label>Who can read<select name="access"><?=options(['admin'=>'Administrators only','groups'=>'Selected groups','members'=>'All signed-in members','public'=>'Everyone'],$b['access']??'admin')?></select></label>
     <small>Parent restrictions also apply. Review imported permissions before opening a forum.</small>
+    <?php if ($id):?><a href="?p=admin-forums&amp;id=<?=$id?>&amp;edit=permissions">Manage forum permissions</a><?php endif;?>
     <?php $teams=rows('SELECT * FROM teams ORDER BY name');
+    $selected=array_flip(array_column(rows('SELECT team FROM grants WHERE board=?',[$id]),'team'));
     if ($teams):?><details><summary>Selected groups</summary>
-    <?php foreach ($teams as $team) echo '<label class="check"><input type="checkbox" name="teams[]" value="'.$team['id'].'"'.(value('SELECT 1 FROM grants WHERE team=? AND board=?',[$team['id'],$id])?' checked':'').'>'.esc($team['name']).'</label>';?></details><?php endif;?>
+    <?php foreach ($teams as $team) echo '<label class="check"><input type="checkbox" name="teams[]" value="'.$team['id'].'"'.(isset($selected[$team['id']])?' checked':'').'>'.esc($team['name']).'</label>';?></details><?php endif;?>
     <?=box('readonly','Only staff can post',!empty($b['readonly']))?>
     <label>Icon<select name="icon"><?=options(array_combine(ICONS, array_map('ucfirst',ICONS)),$b['icon']??'chat')?></select></label>
     <?=input('position','Display order',(string)($b['position']??0),'number',8)?>

@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.32 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.33 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 Run `php showcase.php --check` to build and validate the [sample forum](SHOWCASE.md) without listening on a port. [DemoSample.php](DemoSample.php) seeds the fictional discussions and [DemoShowcase.php](DemoShowcase.php) adds the project guides and Exchange design. The loopback router and its assets are independent of the production entry point.
 
@@ -53,6 +53,7 @@ Follow the [operator setup](MIGRATION.md#2-import-from-administration) with an i
 - [ImportJobs.php](ImportJobs.php) serializes a single job in `CX_DATA/import-jobs/current.json`. Keep state transitions short under the state lock. The independent worker lock covers the CLI process. Browser submissions enqueue preview or apply, including submissions without JavaScript. Test status polling after reconnecting, queued expiry, replaced tickets and worker recovery before and after commit.
 - [AdminSession.php](AdminSession.php) preserves the internal `imports` and `migration` destinations across an administrator unlock. Verify both routes after expiry, including a stale CSRF token from another tab. After a tab resumes, wake the existing status poll. Respect `Retry-After` for SQLite locks. A reconnect must never replay a preview or apply request.
 - [AdminImports.php](AdminImports.php) checks the empty destination and administrator and stages a private copy. [ImportArchive.php](ImportArchive.php) considers each SQL stream separately. In `auto` mode it requires exactly one matching family and prefix, returning `[prefix, fileCount, family]`. Explicit platform selection returns `[prefix, fileCount]`. A null prefix requests discovery and an empty string forces unprefixed tables. [Backup.php](Backup.php) checks the Invision forums application version. Test ambiguous signatures, missing versions, overlapping prefixes and malformed archives. Never execute the supplied SQL.
+- [ForumTheme.php](ForumTheme.php) converts selected local style values and raster logos for phpBB and MyBB and shares the projection and save logic with [SmfTheme.php](SmfTheme.php). Keep preview and apply tied to the same source files. The full suite runs [ForumThemeTests.php](ForumThemeTests.php) and [AdapterTests.php](AdapterTests.php) for design visibility, local paths, rollback, poll associations and malformed source data. Test active designs on both the forum index and a topic at desktop and phone widths.
 - [ThemeBackup.php](ThemeBackup.php) consumes the same SQL stream and hashes the converted artwork before writing. [Import.php](Import.php) runs the selected design, calendar and feedback projections within the import transaction. Test with `php AdminImportTests.php`, `php FeedbackTests.php`, `php ActiveUsersTests.php` and `php PhpBBLiveTests.php`. Run the full suite before shipping changes.
 - [ImportMediaHints.php](ImportMediaHints.php) extracts selected storage hints from database rows. [ForumRoot.php](ForumRoot.php) compares them and sampled files against operator-approved candidates, including [siblings and exported directory constants](FORUM-ROOT.md#media-outside-the-forum-root). An old host path cannot add filesystem permissions. Never read or execute the source application's PHP. Test missing samples, ties, approval removal and a changed plan between passes. The media configuration and imported records must commit together.
 
@@ -75,6 +76,12 @@ Compare the download submitter ID to the original member ID through the two lega
 Use a calendar fixture with a paged topic, an embedded topic, a missing topic and a YouTube URL. Test permissions as a guest, change the event and check that the old markup stays inactive. Test the player option at preview and apply. A preview must roll back all setting changes.
 
 Use a store menu with a nonstandard category number and compare it with an ordinary category. Only a recognized donation label should map to Donate. The informational page uses approved labels and cannot create an order. Run the content projection, donation, download trends, embed and admin import tests after changes.
+
+## Permissions and administration tests
+
+The forum editor in [ForumPermissions.php](ForumPermissions.php) uses the existing read grants and saves separate action overrides in `forum_permissions`. [Database.php](Database.php) computes them after ancestor checks, falling back to imported posting decisions. Use the same result for the permission analyzer, forms, uploads, media and direct responses. [ForumPermissionsTests.php](ForumPermissionsTests.php) covers stale decisions and secondary groups. [AttachmentRightsTests.php](AttachmentRightsTests.php) covers direct and staged attachments, edits and revocation.
+
+[AdminSearch.php](AdminSearch.php) maps the unlocked administration menu and a small keyword catalog to safe links. Add a stable anchor for a specific control. Never search actual settings, secret values or member data. Run [AdminSearchTests.php](AdminSearchTests.php) through the main suite. [ThemePalette.php](ThemePalette.php) validates numeric style values on the server. Check visual previews, fallback form submission and generated CSS together when changing those controls.
 
 ## Administrator diagnostics and server rules
 
@@ -99,6 +106,8 @@ Start with the [package example](ADDONS.md#build-a-package) and [dispatcher](Add
 
 - Render permitted data only. Escape every label and value and recheck access before looking up a related record. Never assume that a visitor who can see a widget can see every item it references.
 - Use `AddonContext::button()` for member actions. Recheck ownership and permissions for the target in the write transaction. Reserve `get()` and `put()` for small package values. Keep personal information and credentials out of this storage.
+- Use the `member.settings` hook for an account preference. For a form with inputs, call `$ctx->formStart('choose')` with a declared action. The optional second and third arguments set the numeric target and CSS class. The helper returns an empty string for guests. The opening form includes the CSRF token, target, package, operation and revision. Add the controls and a closing `</form>`. Validate submitted values inside the action callback and derive ownership from the signed-in member. See [Member flags](addons/member-flags/addon.php).
+- The reserved settings key `am:<package-id>:<positive-member-id>` holds a small per-member preference. Account erasure removes that member's entries and uninstall removes the package's entries. Keep secrets and contact details out of preferences. For consent-based features, implement revocation and check the current preference again at delivery.
 - Review each release of the PHP and its dependencies. The fingerprint detects changes. A package has the same privileges as the forum process. Test with `CX_ADDONS_OFF=1` and with restricted mode to verify recovery without package callbacks.
 
 The [CLI tools](ADDON-TOOLS.md) can scaffold and validate a package in a development checkout. Use `php console.php addon-create my-community` for a new package and `php console.php addon-validate my-community` after editing it. Build a new archive outside the web root with `php console.php addon-build my-community /private/my-community.zip` and review it with `php console.php addon-inspect /private/my-community.zip`. Enable the PHP tokenizer for code checks and ZIP support for archives. Inspection reads package bytes without running the PHP. See the [implementation](AddonTools.php) and [packaging tests](AddonToolsTests.php).
@@ -106,6 +115,12 @@ The [CLI tools](ADDON-TOOLS.md) can scaffold and validate a package in a develop
 Declare lifecycle callbacks when installing, upgrading or uninstalling package data. Increment the package data schema when the stored format changes, provide an upgrade handler and rehearse restoration. Test publication events, optional pages and scheduled tasks separately. The operator runs `php console.php addon-tasks` to process due work. Make tasks safe to retry and never assume a signed-in browser or access to a member's session.
 
 Invision add-ons cannot run on CommunityEx. The importer does not convert plugin code. Implement equivalent behavior independently against the native API. For data migration, document each source field and target, remap member and group identifiers, preview skipped records and test rollback against a disposable database. Leave unmapped private content inaccessible.
+
+## Trace a topic or conversation update
+
+The page renderer emits a session-bound discussion key and a visible entry ID. The browser checks the current URL using a same-origin GET with an X-CommunityEx-Watch header. The router rechecks the session, deployment profile, board or participant membership and visibility on each request. A quiet poll returns 204. A change returns the destination page number. Loading that page reuses the standard renderer and read tracking, without incrementing topic views or extending session idle time. Keep each response private and uncached.
+
+Run **php EditorTests.php** to check reader isolation, withheld content, activity links, message read status and access revocation. The browser replaces only the reply list and navigation, then emits the `cx:discussion` event to bind quoting and copy actions in the new articles. Copy the server-rendered post link so search parameters and page state stay out of the clipboard. Keep editors and upload queues outside the replaced element.
 
 ## Trace a chat request
 

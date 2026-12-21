@@ -6,6 +6,8 @@ The panel describes the PHP worker serving that request. It never starts a comma
 
 ## What the panel detects
 
+Open **All capability checks** to see every entry, including disabled or unavailable features. Compare the PHP version and interface at the top with the web server you intended to configure. A terminal, another virtual host or a scheduled job can have different settings. “Preload only” describes the restriction on ordinary web requests. “Configuration mismatch” means PHP reports an internal function that is also listed as disabled. Confirm the active configuration with your host. Only the names on this checklist are shown.
+
 | Finding | What to review |
 | --- | --- |
 | `exec`, `system`, `shell_exec`, `passthru` | PHP can expose commands to the host operating system. Review scripts and extensions that call external utilities. |

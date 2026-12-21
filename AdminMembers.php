@@ -169,7 +169,7 @@ function memberAdminPage(int $id): void {
     if (!$items) echo '<p class="empty">'.cxHtml('No accounts match this search. Try a different name, role or status.').'</p>';
     foreach ($items as $u) {
         $href='?p=admin-members&amp;id='.$u['id'].$suffix.($page>1?'&amp;page='.$page:'');
-        echo '<div class="line row">'.avatar($u['name'],$u['id']).
+        echo '<div class="line row admin-member-row">'.avatar($u['name'],$u['id']).
             '<div class="grow"><b>'.profileName((int)$u['id'],$u['name']).'</b> <span class="muted">#'.$u['id'].'</span>'.
             '<div class="muted">'.esc($u['email']?:cxText('No email address')).'</div>'.
             '<small>'.cxHtml(ADMIN_MEMBER_ROLES[$u['role']]).(!$u['listed']?' · '.cxHtml('Unlisted'):'').'</small></div>'.
