@@ -48,20 +48,36 @@ function ago(int $stamp): string {
     };
     return '<time datetime="'.gmdate('c',$stamp).'" title="'.esc(siteDate('Y-m-d H:i e',$stamp)).'">'.$s.'</time>';
 }
+// Request-scoped public profile flags and avatar IDs. Never cache a viewer's
+// access decision or reuse any batch in a CLI job, write or media response.
+final class ProfileTiles {
+    public static array $listed=[],$photos=[];
+    public static function prepare(array $authors): void {
+        if (PHP_SAPI==='cli' || ($_SERVER['REQUEST_METHOD']??'')!=='GET') return;
+        $ids=array_diff_key(array_fill_keys(array_filter(array_map('intval',$authors)),false),self::$listed);
+        if (!$ids) return;
+        foreach (array_chunk(array_keys($ids),256) as $chunk) {
+            $list=implode(',',$chunk);
+            // Look up just these primary keys. Putting the flags in WHERE
+            // can make SQLite scan the activity index for the whole site.
+            foreach (rows("SELECT id,listed,blocked FROM users WHERE id IN ($list)") as $u)
+                $ids[$u['id']]=(int)$u['listed']===1 && (int)$u['blocked']===0;
+            self::$photos+=profileAvatarFiles($chunk)+array_fill_keys($chunk,0);
+        }
+        self::$listed+=$ids;
+    }
+}
 function visibleProfile(int $id): bool {
     global $me,$admin;
-    static $listed=[];
     if ($id<=0) return false;
     if ($admin || $id===($me['id']??0)) return true;
-    // CLI jobs can render multiple viewers and edits in a single process.
-    if (PHP_SAPI==='cli') $listed=[];
-    return $listed[$id]??=(bool)value('SELECT 1 FROM users WHERE id=? AND listed=1 AND blocked=0',[$id]);
+    if (PHP_SAPI==='cli') return (bool)value('SELECT 1 FROM users WHERE id=? AND listed=1 AND blocked=0',[$id]);
+    return ProfileTiles::$listed[$id]??=(bool)value('SELECT 1 FROM users WHERE id=? AND listed=1 AND blocked=0',[$id]);
 }
 function avatar(string $name,int $id=0): string {
-    static $photos=[];
     $image='';
     if ($id && (visibleProfile($id) || importedPortraitVisible($id))) {
-        $photo=$photos[$id]??=profileAvatarFile($id);
+        $photo=PHP_SAPI==='cli'?profileAvatarFile($id):(ProfileTiles::$photos[$id]??=profileAvatarFile($id));
         if ($photo) $image='<img loading="lazy" alt="" src="?p=preview&amp;id='.$photo.'">';
     }
     $initials=mb_substr(trim($name),0,1);
@@ -228,7 +244,7 @@ if ($route==='chat' && chatCalls()) echo '<script src="turn-relay.js?v=1" defer>
 echo '<link rel="stylesheet" href="addons.css?v=1">';
 if (in_array($route,['gallery','album','photo','gallery-review','post-images'],true)) echo '<link rel="stylesheet" href="gallery.css?v=1"><script src="gallery.js?v=1" defer></script>';
 if ($admin && $route==='imports') echo '<script src="import.js?v=4" defer></script>';
-if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css?v=3">';?><script src="app.js?v=10" defer></script><script src="editor.js?v=7" defer></script></head>
+if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css?v=4">';?><script src="app.js?v=10" defer></script><script src="editor.js?v=7" defer></script></head>
 <body><a class="skip" href="#main"><?=cxHtml('Skip to content')?></a>
 <?php themePreviewNotice(); supportBar();?>
 <header><?php if($mast):?>
@@ -285,7 +301,7 @@ function render(string $route,int $id): void {
     $title=match($route) {
         'chat'=>'Chat','chat-admin'=>'Chat settings','addons'=>'Add-ons','addon'=>addonPageTitle(),
         'blocks'=>'Sidebar blocks','languages'=>'Languages',
-        'site-controls'=>'IP blocks & embeds','site-cache'=>'Caching','updates'=>'Software updates','posting-controls'=>'Posting controls',
+        'site-controls'=>'IP blocks & embeds','site-cache'=>'Caching','crawlers'=>'AI crawler preferences','updates'=>'Software updates','posting-controls'=>'Posting controls',
         'rss-import'=>'Import RSS','following-downloads'=>'Following downloads',
         'group-limits'=>'Group limits','permission-analyzer'=>'Permission analyzer','promotions'=>'Group promotions','group-access'=>'Group access',
         'post-images'=>'Post images','submit-download'=>'Submit a download',
@@ -303,7 +319,7 @@ function render(string $route,int $id): void {
         'blogs'=>'Blogs','blog'=>'Blog entry','blog-editor'=>'Write entry','blog-review'=>'Blog review','blog-settings'=>'Blog settings',
         'gallery'=>'Gallery','album'=>galleryAlbum($id)['title'],'photo'=>'Image','gallery-review'=>'Gallery review',
         'admin-forums'=>'Manage forums','admin-audit'=>'Activity log','admin-members'=>'Manage members','admin-downloads'=>'Manage downloads',
-        'imports'=>'Import forums','general'=>'General settings','email'=>'Email settings',
+        'imports'=>'Import forums','setup-guides'=>'Setup guides','general'=>'General settings','email'=>'Email settings',
         'activity'=>'Latest activity','search'=>'Search results','saved'=>'Saved topics','following'=>'Following',
         'members'=>'Members','member'=>'Member profile','admin'=>'Administration','reports'=>'Reports','edit'=>'Edit post',
         'login'=>'Sign in','register'=>'Create an account','settings'=>'Account settings','alerts'=>'Notifications',
@@ -333,6 +349,7 @@ function render(string $route,int $id): void {
         case 'site-controls': siteControlsPage();break;
         case 'updates': UpgradeAdmin::page();break;
         case 'site-cache': siteCachePage();break;
+        case 'crawlers': require_once __DIR__.'/CrawlerPolicy.php';CrawlerPolicy::page();break;
         case 'posting-controls': postingControlsPage();break;
         case 'post-images': postImagesPage();break;
         case 'approvals': ApprovalPolicy::render();break;
@@ -386,6 +403,7 @@ function render(string $route,int $id): void {
             promotionsPage();break;
         case 'group-access': groupAccessPage();break;
         case 'following-downloads': downloadFollowsPage();break;
+        case 'setup-guides': require_once __DIR__.'/AdminSetup.php';adminSetupPage();break;
         case 'general': generalSettingsPage();break;
         case 'email': emailSettingsPage();break;
         case 'events': eventsPage($id);break;

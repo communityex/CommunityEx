@@ -109,3 +109,22 @@
 #sql-progress .tools { flex-wrap: wrap; margin-top: .75rem; }
 #review dd { overflow-wrap: anywhere; margin: .25rem 0 .8rem; }
 #sql-message, #import-phase, #sql-bytes { overflow-wrap: anywhere; }
+
+/* Keep guides usable without scripts and wrap long commands on small screens. */
+.setup-guides nav{display:flex;flex-wrap:wrap;gap:8px}
+.setup-guides nav a{background:var(--soft);border-radius:8px;padding:8px 12px}
+.setup-guides a{font-weight:620;color:var(--accent)}
+.setup-guides a:is(:hover,:focus-visible){text-decoration:underline}
+.setup-guides section{margin-top:24px;scroll-margin-top:16px}
+.setup-guides h2{margin-bottom:10px}
+.setup-guides details{padding-inline:clamp(13px,3cqi,22px)}
+.setup-guides details+details{border-top:1px solid var(--line)}
+.setup-guides summary{padding-block:14px}
+.setup-guides details[open]{padding-bottom:16px}
+.setup-guides details[open] summary{color:var(--accent)}
+.setup-guides :is(ol,ul,p){max-width:78ch}
+.setup-guides :is(ol,ul){margin-top:0;padding-inline-start:1.3em}
+.setup-guides li+li{margin-top:8px}
+.setup-guides details p{margin:0 0 12px}
+.setup-guides details p:last-child{margin-bottom:0;line-height:1.9}
+.setup-guides code{white-space:normal;overflow-wrap:anywhere;background:var(--shade);padding:1px 4px;border-radius:4px}

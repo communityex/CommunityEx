@@ -32,15 +32,20 @@ function importedPortraitVisible(int $id): bool {
     $scope=implode(',',array_map('intval',array_keys($boards)));
     // The same author may appear in many posts. Keep this lookup within
     // one HTTP request and its current board permissions.
-    static $visible=[];
+    static $visible=[], $sourceScope=null;
     $key=$scope.':'.$id;
-    if (PHP_SAPI!=='cli' && isset($visible[$key])) return $visible[$key];
-    return $visible[$key]=(bool)value("SELECT 1 FROM users WHERE id=? AND blocked=0 AND listed=0 AND password IS NULL
+    if ($read && isset($visible[$key])) return $visible[$key];
+    // Decode the imported group definitions once per GET. Each author's
+    // membership, profile and accessible contributions still need checking.
+    $groups=$read?($sourceScope??=importedDirectoryScope()):importedDirectoryScope();
+    $allowed=(bool)value("SELECT 1 FROM users WHERE id=? AND blocked=0 AND listed=0 AND password IS NULL
         AND email IS NOT NULL AND public_stats=1 AND instr(name,'@')=0
         AND EXISTS(SELECT 1 FROM legacy WHERE kind='members' AND local_id=users.id)
         AND EXISTS(SELECT 1 FROM posts p JOIN topics t ON t.id=p.topic WHERE p.author=users.id
             AND p.hidden=0 AND t.hidden=0 AND t.archived=0 AND t.board IN ($scope))
-        AND ".importedDirectoryScope(),[$id]);
+        AND $groups",[$id]);
+    if ($read) $visible[$key]=$allowed;
+    return $allowed;
 }
 
 // Only source groups explicitly present in the original member list can

@@ -1,6 +1,6 @@
 # CommunityEx
 
-**Free, open-source, self-hosted PHP forum software · 0.3.29**
+**Free, open-source, self-hosted PHP forum software · 0.3.30**
 
 [Administrator manual](ADMINISTRATOR.md) · [Developer manual](DEVELOPER.md) · [Try the public demo](https://communityex.org/) · [Download the latest release](https://communityex.org/pages/communityex-download/) · [Languages](#languages) · [Install](#install-communityex) · [Upgrade](UPGRADE.md) · [Import a forum](#import-a-forum) · [Security](SECURITY.md) · [Review and testing](#what-was-reviewed-and-what-worked)
 
@@ -13,6 +13,16 @@ CommunityEx is an independent project inspired by Invision Community. CommunityE
 **Vibe coded with Codex by an experienced developer. Any developer can play.**
 
 The public demo is a shared sandbox with sample content and limited features. Use a new nickname and a unique password. Keep personal information and real backups out of the demo. Each signed-in visitor can attach one JPEG, PNG or WebP image up to 2 MiB per reset. Visitor accounts, images, posts, replies and sessions reset every day at 00:00 UTC.
+
+### Run the demo on your computer
+
+Extract the [release ZIP](https://github.com/communityex/CommunityEx/releases/latest) or clone this repository. From the project folder, run one command with 64-bit PHP 8.3+ and PDO SQLite.
+
+```sh
+php showcase.php
+```
+
+Visit [127.0.0.1:8080](http://127.0.0.1:8080/). Open **Introductions → Welcome to CommunityEx**, try the guides, search Downloads or sign in as **Visitor** with the temporary password printed in your terminal. Each run creates a fresh sample in a separate directory. See [the local demo guide](SHOWCASE.md) for required extensions, reset behavior and differences from the hosted sample.
 
 ## Help test forum imports
 
@@ -51,7 +61,7 @@ Themes and add-ons use different APIs. Theme import transfers supported design d
 | [Chat](CHAT.md) | Member, group and staff rooms, optional direct chats, [voice notes](VOICE-NOTES.md), [one-to-one voice calls](VOICE-CALLS.md), unread counts, replies, reactions, history search, pins, reports, mutes and retention controls |
 | [Add-ons](ADDONS.md) | Install trusted native packages, choose audiences and display order, configure options and manage versions and dependencies |
 | Publishing | Pages, a [custom homepage](#choose-a-homepage), menus, [member blogs and searchable writer directory](BLOGS.md), [clubs](CLUBS.md), events with venue links and [free courses](COURSES.md) |
-| Discovery | [Readable topic URLs, canonical links, RSS feeds and XML sitemap](URLS.md), [feed uploads](RssImport.md) and [scheduled feed refresh](RSS-SCHEDULES.md) |
+| Discovery | [Readable URLs, discussion structured data, AI crawler preferences, RSS and XML sitemaps](URLS.md), [feed uploads](RssImport.md) and [scheduled feed refresh](RSS-SCHEDULES.md) |
 | Media | Galleries, moderated post images, versioned downloads, UTC download rankings, [reviews and comments](FEEDBACK.md) |
 | Store | [Manual orders, Stripe Checkout and Stripe Tax](COMMERCE.md), [PayPal](PAYPAL.md), fixed-term memberships, [recurring Stripe subscriptions](COMMERCE.md#recurring-subscriptions) and [donation campaigns](DONATIONS.md) |
 | Administration | [Eleven interface language options](LANGUAGES.md), [sign-in options](SECURITY.md#sign-in-identifiers), review queues, themes, [sidebar blocks and HTML](BLOCKS.md), [site controls](SITE-CONTROLS.md), member permissions, [group limits](GROUP-LIMITS.md), [publishing limits](PUBLISHING.md) and [moderation](MODERATION.md) |
@@ -109,6 +119,8 @@ For SQLite, accept the default choice in either wizard. If you prefer a database
 
 Extract a release or clone this repository. Open a terminal in the directory containing `console.php`. Run `php -v` and `php -m` to check your PHP installation. Choose one setup method for a **new installation**. Each creates one administrator and starts with registration closed.
 
+**Want a working forum to explore as administrator?** Choose **Include demo content** during setup. You keep the site name and administrator you choose. CommunityEx adds fictional members, 17 topics, 49 posts, events and downloadable templates. GD enables generated profile pictures and gallery art. These records persist and can appear to guests. Leave this choice off for an empty site or a migration. [Compare the demo options](SHOWCASE.md).
+
 ### Guided terminal setup
 
 For a one-time creator login, put its password in `CX_DB_CREATOR_PASSWORD` and optionally set `CX_DB_CREATOR` in the installer process. Clear both after setup. For a server database, supply `CX_DB_PASSWORD` in the process environment before starting. For a remote host, also set `CX_DB_CA` to the absolute path of the trusted CA certificate on the application host. Skip both for SQLite.
@@ -129,7 +141,7 @@ Open [your local installation](http://127.0.0.1:8080/) and sign in.
 
 The scripted install command keeps its existing behavior. Supply an empty database for server engines. Post attachments start in SQL. Use **Administration → File storage** to choose private files for future uploads.
 
-Run `php console.php install EMAIL [NAME] [SITE]` with your own values, omitting the brackets. Quote names containing spaces. Supply passwords through your deployment system's secret store and clear them from the environment after setup. Keep them out of shell arguments and build logs.
+Run `php console.php install EMAIL [NAME] [SITE] [--with-demo]` with your own values, omitting the brackets. Quote names containing spaces. Append `--with-demo` only for sample content. Supply passwords through your deployment system's secret store and clear them from the environment after setup. Keep them out of shell arguments and build logs.
 
 | Environment variable | Purpose or default |
 | --- | --- |
@@ -166,6 +178,8 @@ Keep `CX_DATA` and sessions on private, unsynchronized local storage outside the
 
 Sign in to the forum with an administrator account and select **Administration**. Confirm your current password to open an independent 20-minute administration session. Use **Lock administration** when you finish. You stay signed in as a forum member. You can require email addresses under **Administration → General settings → Sign in with → Email address**.
 
+Open [**Setup guides**](ADMINISTRATOR.md#find-settings-and-setup-guides) on the dashboard or under **Configuration**. Each guide links to the relevant controls and explains any server steps, from friendly URLs and attachment folders to backups, scheduled jobs and upgrades. Service panels identify missing prerequisites for email, CAPTCHA, social sign-in, payments and [TURN calls](TURN.md). Keep private keys and passwords in the server environment.
+
 ## Upgrade an existing installation
 
 **Administration → Configuration → Software updates** shows the installed version and checks for a newer stable release. Hide a notice for your own account, install from GitHub or upload the named release ZIP. The installer verifies the download, prepares recovery files, runs database upgrades and checks core record counts. Only an unlocked administrator who confirms a backup and enters their password can start a web upgrade. Checks never install software automatically.
@@ -174,7 +188,7 @@ Sign in to the forum with an administrator account and select **Administration**
 
 **Back up with the installed release before connecting newer code.** Pause traffic and jobs. For SQLite, run `php console.php backup /private/before.sqlite` with a new private filename. For a server database, use the [native backup and restore tools](UPGRADE.md#server-database-snapshot). Save external media, configuration, keys and the matching code separately. Rehearse a restore. Even the first SQLite connection from a newer release can change the database.
 
-CommunityEx 0.3.29 keeps schema 22 used by 0.3.27 and 0.3.28. The published 0.3.25 and 0.3.26 packages use schema 21. For a manual upgrade, set `CX_DATA` to your existing private directory. From the new release run `php console.php upgrade-existing --backup-confirmed`, then `php console.php check`. Keep the existing database driver and skip the fresh installer and core import. See [Upgrade and rollback](UPGRADE.md) for checks before reopening.
+CommunityEx 0.3.30 keeps schema 22 used by 0.3.27 through 0.3.29. The published 0.3.25 and 0.3.26 packages use schema 21. For a manual upgrade, set `CX_DATA` to your existing private directory. From the new release run `php console.php upgrade-existing --backup-confirmed`, then `php console.php check`. Keep the existing database driver and skip the fresh installer and core import. See [Upgrade and rollback](UPGRADE.md) for checks before reopening.
 
 Schedule `php console.php download-prune` daily for the default 30-day retention. Full-history imports explicitly retain member receipts.
 
@@ -284,13 +298,15 @@ Imported members outside the optional sign-in migration need verified recovery a
 - Under **General settings → Sign in with**, keep email sign-in or allow usernames, alone or alongside email. A username is the member’s display name. Test administrator access before announcing a change. Registration and recovery still use email.
 - Review [avatar and signature settings](PROFILE.md) under **Manage members**. Imported signatures stay private until members choose to publish them.
 - Set search defaults, post lengths and limits on searches, publishing and sign-in attempts under [Search & flood control](SEARCH.md).
-- Check the administrator dashboard for registration applications, reports, privacy requests, orders and other pending reviews. Members can opt into [email updates](NOTIFICATIONS.md) after you configure the sender and schedule the worker.
-- Use [Caching](CACHING.md) to set how often guests see refreshed member totals. The default is off.
+- Check the dashboard for applications, reports, privacy requests and orders. Choose PHP mail or an available SMTP method in [Email settings](MAIL.md). Once the server enables [email updates](NOTIFICATIONS.md), you can pause and resume delivery without changing member preferences.
+- Use [Caching](CACHING.md) to set independent refresh intervals for guest member statistics and public forum totals. Both start off. The same page shows the web PHP OPcache setting and how to check database indexes.
 - Configure [site controls](SITE-CONTROLS.md) and [sidebar blocks](BLOCKS.md). Set a public HTTPS address to publish a sitemap and RSS feeds. Use **Administration → Import RSS** for [feed uploads](RssImport.md). For trusted sources, configure [automatic refresh](RSS-SCHEDULES.md) and schedule `php console.php rss-refresh`.
-- The [store](COMMERCE.md) starts closed. Choose manual orders, Stripe Checkout or [PayPal](PAYPAL.md) for eligible purchases. Configure [recurring plans](COMMERCE.md#recurring-subscriptions) and a [Donate page](DONATIONS.md) separately. Rehearse provider payments and webhook delivery with sandbox credentials.
+- Under **IP blocks & embeds → Advertising** (`?p=site-controls#advertising`), set a public AdSense publisher ID and create a separate [ad slot or sponsor block](BLOCKS.md). The server can override the ID with `CX_ADSENSE_PUBLISHER`. Network advertising still requires trusted consent for each eligible request.
+- Check [TURN requirements](TURN.md) at `?p=chat-admin#call-setup` before choosing a relay. The shared secret stays on the server.
+- The [store](COMMERCE.md) starts closed. Use **Store settings** to check Stripe, [PayPal](PAYPAL.md), sales tax and [subscription](COMMERCE.md#recurring-subscriptions) setup. You can hide the country estimate when the host supplies GeoIP. Manual orders and [donation campaigns](DONATIONS.md) have separate controls. Test checkout and webhook delivery in a sandbox.
 - Configure [email delivery](MAIL.md), registration approval, spam controls and two-step sign-in before admitting members. Choose [Cloudflare Turnstile, Google reCAPTCHA v2 Checkbox or hCaptcha](SECURITY.md#verification-challenges) for registration and optionally for sign-in.
 - Optionally screen new registrations against a [private IP list or a public feed](ABUSE-LISTS.md). Both start off. Checks run locally, with no applicant address sent to the list provider.
-- To offer social registration and sign-in, [prepare provider storage](SOCIAL-LOGIN.md) and configure your own [provider applications](PROVIDERS.md) under **General settings → Social sign-in**. Members can connect existing accounts under **Account settings**. The local password remains available.
+- To offer social registration and sign-in, [prepare provider storage](SOCIAL-LOGIN.md) and enter the public [client or app ID](PROVIDERS.md) under **General settings → Social sign-in**. Members can connect existing accounts under **Account settings**. The local password remains available.
 - In **General settings → Social links and sharing**, choose profile links, sharing buttons and preview cards. Public HTTPS sites can share guest-readable topics, forums, pages and published native blog entries using their configured site address. The controls start off. No third-party widgets are loaded.
 - Members can attach multiple files to topics and replies. [Group limits](GROUP-LIMITS.md) control the file count, size, daily allowance and stored space per member. The default is five files of up to 5 MiB each.
 - Select permitted formats and [upload allowances](STORAGE-BUDGETS.md) under **File storage**. Both interactive installers keep new post attachments in private monthly folders by default. [Choose a location](ADMINISTRATOR.md#choose-where-post-attachments-go) or select database storage. To use a separate writable folder, run `php console.php native-storage posts PATH` and select the alias in Administration.
@@ -304,6 +320,12 @@ In **Pages → Homepage**, choose the forum directory or a published public page
 Under **Administration → Publishing → Blocks**, use [Safe HTML](BLOCKS.md#safe-html) for formatted text and HTTPS links. [Raw HTML](BLOCKS.md#raw-html) displays trusted layouts in a sandboxed frame. Check external images and stylesheets before making a block visible.
 
 ## What was reviewed and what worked
+
+### Reading performance and search controls in 0.3.30
+
+The [caching guide](CACHING.md) explains optional forum totals and guest statistics caches. On one local SQLite test forum with 200,000 posts, median guest activity-page time fell from 107–109 ms to 12–13 ms across two runs. Guest forum index times went from 102–118 ms to 47–54 ms with the new count caches off, and 14 ms with both enabled for 60 seconds. Single-topic timings were mixed. These were warm requests on loopback with PHP 8.5.14 and OPcache. Hosting conditions and workload affect results.
+
+See [search](SEARCH.md) for optional SQLite indexing. The General settings panel offers structured data for eligible public discussions and separate crawler preferences for search and AI training. These controls start off. Review visibility and the generated rules before deploying them.
 
 ### Real forum import checks for 0.3.29
 
@@ -416,6 +438,7 @@ Run these commands in an isolated checkout with PHP cURL, `proc_open` and the ex
 
 ```sh
 php console.php build
+php ShowcaseTests.php
 php tests.php
 php SecurityFlowTests.php
 php AddonTests.php

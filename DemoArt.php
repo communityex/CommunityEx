@@ -83,14 +83,17 @@ function demoPrint(int $index): string {
     return ob_get_clean();
 }
 
-function demoAlbums(): void {
-    require_once __DIR__.'/Gallery.php';
-    if (!galleryGdReady()) return;
-    $collections=[
+function demoArtCollections(): array {
+    return [
         ['Above the tree line','Mountain silhouettes at the edges of the day.',['The last light on the pines','Dawn in the valley','Blue hour on the ridge']],
         ['Tidal waters','Small boats on three different seas.',['Sailing into a turquoise bay','A crimson evening at sea','Crossing the amber strait']],
         ['Distant worlds','An imagined sky from a rocky shore.',['Violet horizon','A ring of ice','Orbit above the green sea']]
     ];
+}
+function demoAlbums(): void {
+    require_once __DIR__.'/Gallery.php';
+    if (!galleryGdReady()) return;
+    $collections=demoArtCollections();
     $albums=[];
     foreach ($collections as [$title,$description]) $albums[]=stageGalleryAlbum($title,$description);
     for ($i=0;$i<9;$i++) {

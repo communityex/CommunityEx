@@ -9,7 +9,9 @@ Members already receive in-app alerts for replies and new topics in followed for
 3. Use a private staging installation and a non-delivering test relay for initial setup. Run `php console.php notification-mail` from the installation directory. This command processes the queue and can send real messages through the configured transport. The regression suite below uses no relay.
 4. Schedule one worker with cron or Task Scheduler, typically every five minutes. Supply absolute paths and use a low-privilege account. Each invocation checks up to 100 eligible accounts, prioritizing verification requests. Check the counts for accepted, failed and skipped submissions. Monitor delayed jobs on large sites. Do not expose this command as a web endpoint.
 
-Removing the switch pauses all jobs. To stop one subscription, the member can still choose **Stop email updates** while delivery is paused. A changed account address, role, suspension state or sign-in version clears that person's verification and preferences.
+Open **Administration → Email settings → Email updates** to review setup. Once the server enables the feature, choose **Pause email updates** to stop new verification messages and digests without clearing subscriptions. The scheduled worker skips delivery while paused. Messages already in progress may still arrive. Registration and imported account activation continue under their own settings.
+
+Choose **Resume email updates** when the sender, delivery method and public HTTPS address are configured and maintenance mode is off. Removing `CX_NOTIFICATION_MAIL` from the server disables the feature and the admin controls. A member can still choose **Stop email updates** when delivery is paused. A changed account address, role, suspension state or sign-in version clears that person's verification and preferences.
 
 ## For members
 

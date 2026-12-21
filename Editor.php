@@ -60,7 +60,11 @@ PATTERN;
 }
 
 function bodyHtml(string $raw,bool $forumPost=false,bool $videosOnly=false,bool $paragraphs=false): string {
-    $lines=explode("\n",str_replace(["\r\n","\r"],"\n",$raw));
+    if (str_contains($raw,"\r")) $raw=str_replace(["\r\n","\r"],"\n",$raw);
+    // Plain posts preserve line breaks. Escape them once when there are no
+    // inline tokens, block markers, code fences or possible embed URLs.
+    if (!$paragraphs && preg_match('%[`\[*_~+:/?]|‵‵‵|^(?:[>#-]|\d{1,6}[.)])%m',$raw)===0) return esc($raw);
+    $lines=explode("\n",$raw);
     $embeds=$forumPost || $videosOnly?new PostEmbeds():null;
     $blocks=[];$code=null;$group='';$items=[];
     $flush=static function() use(&$blocks,&$group,&$items): void {
@@ -70,6 +74,11 @@ function bodyHtml(string $raw,bool $forumPost=false,bool $videosOnly=false,bool 
         $group='';$items=[];
     };
     foreach ($lines as $line) {
+        if ($line==='' && $code===null) {
+            $flush();
+            $blocks[]='';
+            continue;
+        }
         if (preg_match('/^(?:```|‵‵‵)(?:[a-z0-9_+.-]{1,24})?$/iD',trim($line))) {
             $flush();
             if ($code===null) $code=[];

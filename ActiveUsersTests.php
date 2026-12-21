@@ -113,6 +113,32 @@ function activeUsersTests(string $dir): void {
                     check(!str_contains($body,'filter=active') && !str_contains($body,'filter=online') &&
                         !str_contains($body,'Active in 24h'),'Disabled activity hides links and counts');
             }
+            configure('imported_directory','public');
+            configure('imported_portraits','1');
+            add('imports',['source'=>'mysql-backup','version'=>5,'digest'=>str_repeat('b',64),'completed'=>time()]);
+            $thread=add('topics',['board'=>1,'title'=>'Mixed audiences','created'=>1,'updated'=>2]);
+            $writers=[];
+            foreach (['0','1'] as $hidden) {
+                $team=add('teams',['name'=>'Team '.$hidden]);
+                $rules=['g_hide_from_list'=>$hidden,'g_view_board'=>'1'];
+                add('legacy',['kind'=>'groups','source_id'=>(string)$team,'local_id'=>$team,
+                    'original'=>json_encode(['original'=>$rules],JSON_THROW_ON_ERROR)]);
+                $uid=add('users',['name'=>'Imported writer '.$hidden,'email'=>'writer'.$hidden.'@example.test','joined'=>1,'listed'=>0]);
+                $writers[]=$uid;
+                add('legacy',['kind'=>'members','source_id'=>(string)$uid,'local_id'=>$uid,'original'=>'{}']);
+                add('membership',['user'=>$uid,'team'=>$team,'main'=>1]);
+                add('posts',['topic'=>$thread,'author'=>$uid,'body'=>'Shared post','created'=>$uid]);
+            }
+            $topicPage='?p=topic&id='.$thread;
+            $body=$guest->request($topicPage);
+            check(str_contains($body,'href="?p=member&amp;id='.$writers[0].'"') &&
+                !str_contains($body,'href="?p=member&amp;id='.$writers[1].'"'),'Same-page portraits honor individual group membership');
+            $guest->request('?p=member&id='.$writers[0]);
+            $guest->request('?p=member&id='.$writers[1],null,404);
+            query("UPDATE legacy SET original='{}' WHERE kind='groups'");
+            $guest->request('?p=member&id='.$writers[0],null,404);
+            check(!str_contains($guest->request($topicPage),'href="?p=member&amp;id='.$writers[0].'"'),
+                'Concealed imported groups take effect on the next request');
         });
         verifyDatabase();
         echo "Active member visibility, migration history and directory checks passed.\n";

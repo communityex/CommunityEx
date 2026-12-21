@@ -12,6 +12,8 @@ Enter a single phrase in the forum search box. Open **Search options** to narrow
 
 Search terms and starter names appear in the URL and can remain in browser history and server logs. Links reopen the search with the current reader's permissions.
 
+On SQLite 3.43 or later with FTS5, the optional post index also speeds up searches in languages such as Spanish and Japanese. Run `php console.php search-index build` once from the application folder. Existing indexes work without rebuilding. Phrases shorter than three Unicode code points still use standard search. The same forum access rules apply on both paths.
+
 Changing the [interface language](LANGUAGES.md) leaves the original post text and your search phrase unchanged. To configure how public topics appear in external search engines, see [canonical links and the sitemap](URLS.md#search-engines-and-rss).
 
 ## Set search and posting rules

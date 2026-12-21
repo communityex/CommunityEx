@@ -395,9 +395,27 @@ function chatAdminPage(): void {
                 <?=box('voice','Allow voice notes in chat',setting('chat_voice')==='1')?>
                 <small>Recordings use private storage and follow chat retention and upload limits.</small>
                 <?=box('calls','Allow voice calls in direct chats',setting('chat_calls')==='1')?>
-                <label>Call connection<select name="transport"><?=options(CALL_MODES,callMode())?></select></label>
-                <small>The HTTPS relay uses the forum host and may add delay. TURN needs server credentials.
+                <label id="call-setup">Call connection<select name="transport"><?=options(CALL_MODES,callMode())?></select></label>
+                <small>Choose Forum HTTPS relay to use this host without another service. It may add delay.
                     Direct calls can reveal participants’ network addresses and require consent on both sides.</small>
+                <?php $relayReady=turnReady(); ?>
+                <details>
+                    <summary>TURN relay setup · <?=$relayReady?'Configuration valid':'Setup needed for TURN only'?></summary>
+                    <p>For relay-only WebRTC, ask the server operator to set these values in the forum’s PHP environment.
+                        The relay address and shared secret must be managed together.</p>
+                    <ul>
+                        <li><code>CX_TURN_URL</code> · <?=getenv('CX_TURN_URL')?'Set':'Missing'?>.
+                            Use a TURN endpoint such as <code>turns:relay.example.org:5349?transport=tcp</code>.</li>
+                        <li><code>CX_TURN_SECRET</code> · <?=preg_match('/^[!-~]{32,512}$/D',(string)getenv('CX_TURN_SECRET'))?'Format valid':'Missing or invalid'?>.
+                            Use the same random REST secret as the relay, 32 to 512 printable ASCII characters without spaces. Keep it private.</li>
+                        <li><code>CX_TURN_RELAY_IPS</code> · <?=getenv('CX_TURN_RELAY_IPS')?'Set':'Unset'?>.
+                            List up to 16 public relay IPv4 addresses separated by commas. Required for hostnames.
+                            An IPv4 endpoint defaults to its own address.</li>
+                    </ul>
+                    <p>Reload PHP and reopen this page. Once the configuration is valid, select TURN relay only, enable direct chats
+                        and voice calls, then save. Check a call with two members on different networks.
+                        This page checks the settings locally. It cannot confirm connectivity or authentication.</p>
+                </details>
                 <label><?=cxHtml('Seconds between messages')?>
                     <input type="number" min="0" max="300" name="slow" value="<?=(int)$cfg['slow']?>" required>
                     <small><?=cxHtml('Set to zero to turn off slow mode. Flood limits still apply.')?></small>

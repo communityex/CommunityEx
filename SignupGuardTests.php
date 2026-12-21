@@ -241,8 +241,83 @@ function signupGuardHttpTests(): void {
             $guest->action('register',['name'=>'No key','email'=>'no-key@example.test','password'=>bin2hex(random_bytes(18))],503);
             check(value('SELECT count(*) FROM users')===1,'losing credentials closes registration');
         });
+        signupPublicKeysTests($dir,$login,$select);
     } finally {
         $db=null;
         clearTestDir($dir);
     }
+}
+
+// The administrative form can store public widget IDs and the exact
+// hostname. Only the web service supplies the secret used for verification.
+function signupPublicKeysTests(string $dir,array $login,array $select): void {
+    putenv('CX_CHALLENGE_HOSTNAME');
+    putenv('CX_TURNSTILE_SITE_KEY');
+    putenv('CX_RECAPTCHA_SECRET=google-private');
+    putenv('CX_HCAPTCHA_SECRET=human-private');
+    $fields=['captcha_hostname'=>'Forum.Example.Test','captcha_turnstile_site_key'=>'cloud-public',
+        'captcha_recaptcha_site_key'=>'google-public','captcha_hcaptcha_site_key'=>'human-public'];
+    withServer($dir,static function(string $base) use($login,$select,$fields): void {
+        $owner=new TestClient($base);
+        $owner->request('?p=login');
+        $owner->action('login',$login);
+        $panel=$owner->request('?p=guard');
+        foreach (array_keys($fields) as $name) check(str_contains($panel,'name="'.$name.'"'),'public challenge field '.$name);
+        foreach (['CX_TURNSTILE_SECRET','CX_RECAPTCHA_SECRET','CX_HCAPTCHA_SECRET','How to connect and test a provider'] as $name)
+            check(str_contains($panel,$name),'challenge setup help '.$name);
+        foreach (['https://forum.example.test','forum.example.test:443','forum.example.test.','*.example.test','forum.example.test/path',
+            'forum.example.test'.chr(0)] as $bad)
+            $owner->action('guard',['captcha_hostname'=>$bad]+$fields+$select,422);
+        foreach (['<script>','with space',str_repeat('x',257),'1x'.str_repeat('0',20).'AA','google-private'] as $bad)
+            $owner->action('guard',['captcha_hcaptcha_site_key'=>$bad]+$fields+$select,422);
+        check(setting('captcha_hostname')==='' && setting('captcha_turnstile_site_key')==='','invalid public settings roll back together');
+        $guest=new TestClient($base);
+        $guest->request('?p=login');
+        $guest->action('guard',$fields+$select,403);
+        $owner->action('guard',['captcha_mode'=>'turnstile','captcha_turnstile_secret'=>'forged-secret']+$fields+$select);
+        check(setting('captcha_hostname')==='forum.example.test','normalized and saved public challenge hostname');
+        $panel=$owner->request('?p=guard');
+        check(str_contains($panel,'value="cloud-public"') && str_contains($panel,'value="forum.example.test"'),'saved public settings visible');
+        $registration=$guest->request('?p=register');
+        check(str_contains($registration,'data-sitekey="cloud-public"') && str_contains($guest->headers,'challenges.cloudflare.com'),'admin site key activates Turnstile');
+        $owner->action('guard',['captcha_mode'=>'turnstile','captcha_hostname'=>'']+$select,422);
+        check(setting('captcha_hostname')==='forum.example.test','cannot clear a required active field');
+        $owner->action('guard',['captcha_mode'=>'hcaptcha']+$select);
+        check(str_contains($guest->request('?p=register'),'data-sitekey="human-public"'),'admin hCaptcha site key');
+        $owner->action('guard',$select);
+        check(str_contains($guest->request('?p=register'),'data-sitekey="google-public"'),'admin Google site key');
+        $stored=json_encode(rows('SELECT * FROM settings'));
+        foreach (['google-private','cloud-private','human-private','forged-secret'] as $secret)
+            check(!str_contains($panel.$registration.$stored,$secret),'no CAPTCHA secrets in forms or settings');
+    });
+    $token=['g-recaptcha-response'=>'synthetic-token'];
+    SignupGuard::verify('register',$token,static function(string $url,string $body): array {
+        check($url==='https://www.google.com/recaptcha/api/siteverify' && $body==='secret=google-private&response=synthetic-token',
+            'the server controls endpoint and secret');
+        return [200,'{"success":true,"hostname":"forum.example.test"}'];
+    });
+    rejects(fn()=>SignupGuard::verify('register',$token,fn()=>[200,'{"success":true,"hostname":"wrong.example.test"}']),'failed');
+    putenv('CX_CHALLENGE_HOSTNAME=server.example.test');
+    putenv('CX_RECAPTCHA_SITE_KEY=server-public');
+    withServer($dir,static function(string $base) use($login,$select): void {
+        $owner=new TestClient($base);
+        $owner->request('?p=login');
+        $owner->action('login',$login);
+        $panel=$owner->request('?p=guard');
+        check(!str_contains($panel,'name="captcha_hostname"') && !str_contains($panel,'name="captcha_recaptcha_site_key"')
+            && str_contains($panel,'CX_CHALLENGE_HOSTNAME') && str_contains($panel,'CX_RECAPTCHA_SITE_KEY'),'server-overridden public values are read only');
+        $owner->action('guard',['captcha_hostname'=>'changed.example.test','captcha_recaptcha_site_key'=>'changed-public']+$select);
+        check(setting('captcha_hostname')==='forum.example.test' && setting('captcha_recaptcha_site_key')==='google-public','forged field cannot replace server settings');
+        $guest=new TestClient($base);
+        check(str_contains($guest->request('?p=register'),'data-sitekey="server-public"'),'server public key takes precedence');
+    });
+    rejects(fn()=>SignupGuard::verify('register',$token,fn()=>[200,'{"success":true,"hostname":"forum.example.test"}']),'failed');
+    putenv('CX_RECAPTCHA_SITE_KEY');
+    putenv('CX_RECAPTCHA_SECRET');
+    putenv('CX_CAPTCHA_MODE=recaptcha');
+    putenv('CX_CHALLENGE_SITE_KEY');
+    putenv('CX_CHALLENGE_SECRET=legacy-secret');
+    check(SignupGuard::mode('register')==='unavailable','a partial pinned legacy pair cannot borrow a stored public key');
+    putenv('CX_CHALLENGE_SITE_KEY=legacy-public');
+    check(str_contains(challengeMarkup('register'),'data-sitekey="legacy-public"'),'complete pinned legacy pair still works');
 }

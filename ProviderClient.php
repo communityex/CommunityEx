@@ -24,34 +24,67 @@ final class ProviderClient {
     private const UNAVAILABLE='This sign-in service is unavailable. Try again or use your forum password.';
     private const FAILED='Could not complete sign-in. Start again or use your forum password.';
 
-    private static function config(string $provider): array {
-        if (!isset(self::NAMES[$provider])) return [];
+    private static function credentials(string $provider,?string $candidate=null): array {
+        global $db;
         $key='CX_OAUTH_'.strtoupper($provider).'_';
-        $id=getenv($key.'ID');
-        $secret=getenv($key.'SECRET');
-        if (!is_string($id) || !preg_match('/^[A-Za-z0-9_.-]{1,256}$/D',$id)
-            || !is_string($secret) || !preg_match('/^[!-~]{1,512}$/D',$secret)) return [];
-        return ['client_id'=>$id,'client_secret'=>$secret];
+        $serverId=getenv($key.'ID');
+        // Even an empty server override locks the setting and fails closed.
+        $id=$serverId!==false?$serverId:($candidate??($db instanceof PDO?setting('social_'.$provider.'_id'):''));
+        $secret=(string)getenv($key.'SECRET');
+        $validId=(bool)preg_match('/^[A-Za-z0-9_.-]{1,256}$/D',$id);
+        // Keep server-managed IDs compatible. Reject common mistakes such as
+        // pasting a client secret or access token into a browser-visible field.
+        if ($serverId===false) $validId=$validId && match($provider) {
+            'google'=>str_ends_with($id,'.apps.googleusercontent.com'),
+            'facebook'=>(bool)preg_match('/^[1-9][0-9]{0,31}$/D',$id),
+            'github'=>!preg_match('/^(?:gh[a-z]_|github_pat_|[a-f0-9]{40}$)/iD',$id)
+        };
+        $validSecret=(bool)preg_match('/^[!-~]{1,512}$/D',$secret);
+        $validId=$validId && !hash_equals($secret,$id);
+        return [
+            'locked'=>$serverId!==false,
+            'id'=>$id===''?'missing':($validId?'ready':'invalid'),
+            'secret'=>$secret===''?'missing':($validSecret?'ready':'invalid'),
+            'transport'=>function_exists('curl_init') && function_exists('curl_exec')
+                && function_exists('curl_setopt_array') && function_exists('curl_getinfo'),
+            'credentials'=>$validId && $validSecret?['client_id'=>$id,'client_secret'=>$secret]:[]
+        ];
+    }
+
+    public static function status(string $provider,?string $candidate=null): array {
+        if (!isset(self::NAMES[$provider])) return [];
+        $info=self::credentials($provider,$candidate);
+        unset($info['credentials']);
+        return $info;
     }
 
     public static function ready(string $provider): bool {
-        return self::config($provider) && function_exists('curl_init') && function_exists('curl_exec')
-            && function_exists('curl_setopt_array') && function_exists('curl_getinfo');
+        if (!isset(self::NAMES[$provider])) return false;
+        $info=self::credentials($provider);
+        return $info['credentials'] && $info['transport'];
+    }
+
+    private static function fingerprint(string $provider,string $id): string {
+        // An app change requires fresh links. Secret rotation on the same app does not.
+        return hash('sha256',$provider."\0".$id);
     }
 
     public static function clientKey(string $provider): string {
-        $config=self::config($provider);
+        $config=isset(self::NAMES[$provider])?self::credentials($provider)['credentials']:[];
         if (!$config) throw new Problem(self::UNAVAILABLE,503);
-        // An app change requires fresh links. Secret rotation on the same app does not.
-        return hash('sha256',$provider."\0".$config['client_id']);
+        return self::fingerprint($provider,$config['client_id']);
     }
 
     private static function valid(bool $ok): void {
         if (!$ok) throw new Problem(self::FAILED,403);
     }
 
-    private static function checkFlow(string $provider,string $redirect,#[SensitiveParameter] string $verifier): void {
-        if (!self::ready($provider)) throw new Problem(self::UNAVAILABLE,503);
+    private static function checkFlow(string $provider,string $redirect,#[SensitiveParameter] string $verifier,?string $client): array {
+        if (!isset(self::NAMES[$provider])) throw new Problem(self::UNAVAILABLE,503);
+        $info=self::credentials($provider);
+        if (!$info['credentials'] || !$info['transport']) throw new Problem(self::UNAVAILABLE,503);
+        // Use the exact credentials checked here, even if an admin saves a new ID during the request.
+        if ($client!==null) self::valid(hash_equals(self::fingerprint($provider,$info['credentials']['client_id']),$client));
         $suffix='?p=oauth-return&provider='.$provider;
         self::valid(str_ends_with($redirect,$suffix) && strlen($redirect)<=560
             && (bool)preg_match('~^https://([a-z0-9.-]+)(?::([1-9][0-9]{0,4}))?/(?:[a-z0-9_-][a-z0-9_.-]*/)*$~iD',
@@ -60,6 +93,7 @@ final class ProviderClient {
             && (bool)preg_match('/\.[a-z][a-z0-9-]+$/iD',$base[1])
             && !preg_match('/\.(localhost|local|internal)$/iD',$base[1])
             && (int)($base[2]??0)<=65535 && (bool)preg_match('/^[a-f0-9]{64}$/D',$verifier));
+        return $info['credentials'];
     }
 
     private static function params(#[SensitiveParameter] array $data): string {
@@ -67,10 +101,10 @@ final class ProviderClient {
     }
 
     public static function authorize(string $provider,string $redirect,#[SensitiveParameter] string $state,
-        #[SensitiveParameter] string $verifier): string {
-        self::checkFlow($provider,$redirect,$verifier);
+        #[SensitiveParameter] string $verifier,?string $client=null): string {
+        $config=self::checkFlow($provider,$redirect,$verifier,$client);
         self::valid((bool)preg_match('/^[a-f0-9]{64}$/D',$state) && $state!==$verifier);
-        $data=['client_id'=>self::config($provider)['client_id'],'redirect_uri'=>$redirect,
+        $data=['client_id'=>$config['client_id'],'redirect_uri'=>$redirect,
             'response_type'=>'code','state'=>$state];
         if ($provider==='google') $data['scope']='openid email';
         if ($provider==='facebook') $data['scope']='email';
@@ -128,10 +162,9 @@ final class ProviderClient {
     // All service endpoints are fixed. Only the token obtained from exchanging
     // this code is accepted, never a browser-supplied access token or ID token.
     private static function exchange(string $provider,string $redirect,#[SensitiveParameter] string $code,
-        #[SensitiveParameter] string $verifier,Closure $request): array {
-        self::checkFlow($provider,$redirect,$verifier);
+        #[SensitiveParameter] string $verifier,Closure $request,?string $client=null): array {
+        $config=self::checkFlow($provider,$redirect,$verifier,$client);
         self::valid((bool)preg_match('/^[!-~]{1,4096}$/D',$code));
-        $config=self::config($provider);
         $form=$config+['code'=>$code,'redirect_uri'=>$redirect];
         if ($provider!=='facebook') $form['code_verifier']=$verifier;
         if ($provider==='google') $form['grant_type']='authorization_code';
@@ -166,9 +199,9 @@ final class ProviderClient {
     }
 
     public static function identity(string $provider,string $redirect,#[SensitiveParameter] string $code,
-        #[SensitiveParameter] string $verifier): array {
+        #[SensitiveParameter] string $verifier,?string $client=null): array {
         try {
-            return self::exchange($provider,$redirect,$code,$verifier,self::request(...));
+            return self::exchange($provider,$redirect,$code,$verifier,self::request(...),$client);
         } catch (Problem $error) {
             throw $error;
         } catch (Throwable) {

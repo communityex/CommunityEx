@@ -34,31 +34,61 @@ final class SignupGuard {
         $forced=(string)getenv('CX_CHALLENGE_LOGIN');
         return ($forced!==''?$forced:self::preference('challenge_login','0'))==='1';
     }
-    private static function credentials(string $mode): array {
+    // A missing public setting can come from the administrator. The secret
+    // always comes from the web service, never from the browser or database.
+    private static function serverKeys(string $mode): array {
         $prefix='CX_'.strtoupper($mode);
         $key=getenv($prefix.'_SITE_KEY');
         $secret=getenv($prefix.'_SECRET');
         // The original shared pair is safe only for an operator-pinned provider.
         // Never let an admin selection send provider A's secret to provider B.
-        if ($key===false && $secret===false && getenv('CX_CAPTCHA_MODE')===$mode) {
-            $key=getenv('CX_CHALLENGE_SITE_KEY');
-            $secret=getenv('CX_CHALLENGE_SECRET');
+        if ($key===false && $secret===false && getenv('CX_CAPTCHA_MODE')===$mode &&
+            (getenv('CX_CHALLENGE_SITE_KEY')!==false || getenv('CX_CHALLENGE_SECRET')!==false)) {
+            return [(string)getenv('CX_CHALLENGE_SITE_KEY'),(string)getenv('CX_CHALLENGE_SECRET'),'CX_CHALLENGE'];
         }
-        return [(string)$key,(string)$secret];
+        return [$key,(string)$secret,$prefix];
+    }
+    private static function credentials(string $mode): array {
+        [$key,$secret]=self::serverKeys($mode);
+        return [$key===false?self::preference('captcha_'.$mode.'_site_key',''):$key,$secret];
+    }
+    private static function hostname(): string {
+        $host=getenv('CX_CHALLENGE_HOSTNAME');
+        return $host===false?self::preference('captcha_hostname',''):$host;
+    }
+    // Catch a private key pasted into a public field. These values could
+    // otherwise appear in a database backup or the public widget markup.
+    private static function knownSecret(#[SensitiveParameter] string $value): bool {
+        foreach (['CHALLENGE','TURNSTILE','HCAPTCHA','RECAPTCHA'] as $key) {
+            $secret=getenv('CX_'.$key.'_SECRET');
+            if ($secret!==false && $secret!=='' && hash_equals($secret,$value)) return true;
+        }
+        return false;
+    }
+    private static function validHostname(string $host): bool {
+        return $host!=='' && strlen($host)<=253 && !str_ends_with($host,'.')
+            && filter_var($host,FILTER_VALIDATE_DOMAIN,FILTER_FLAG_HOSTNAME)!==false && !self::knownSecret($host);
+    }
+    private static function validKey(string $key): bool {
+        // Published test keys must never open registration.
+        return preg_match('/^[A-Za-z0-9_-]{1,256}$/D',$key) && !self::knownSecret($key)
+            && !preg_match('/^(?:[123]x0{20}[A-Z]{2}|[123]0000000-ffff-ffff-ffff-0{11}[123]|6LeIxAcTAAAAA[A-Za-z0-9_-]+)$/iD',$key);
     }
     public static function siteKey(string $mode): string {
         return isset(self::VERIFY[$mode])?self::credentials($mode)[0]:'';
     }
+    private static function serverIssue(string $mode): string {
+        if (!function_exists('curl_init') || !function_exists('curl_exec')) return 'Enable PHP cURL on the web server.';
+        [, $secret,$prefix]=self::serverKeys($mode);
+        if (!preg_match('/^[!-~]{1,4096}$/D',$secret) ||
+            preg_match('/^(?:[123]x0{31}AA|0x0{40}|6LeIxAcTAAAAA[!-~]+)$/iD',$secret))
+            return 'Set a production secret in '.$prefix.'_SECRET.';
+        return '';
+    }
     private static function ready(string $mode): bool {
-        if (!isset(self::VERIFY[$mode]) || !function_exists('curl_init') || !function_exists('curl_exec')) return false;
-        [$key,$secret]=self::credentials($mode);
-        if (!preg_match('/^[A-Za-z0-9_-]{1,256}$/D',$key) || !preg_match('/^[!-~]{1,4096}$/D',$secret)) return false;
-        // Published integration-test credentials must never open registration.
-        if (preg_match('/^(?:[123]x0{20}[A-Z]{2}|[123]0000000-ffff-ffff-ffff-0{11}[123]|6LeIxAcTAAAAA[A-Za-z0-9_-]+)$/iD',$key)
-            || preg_match('/^(?:[123]x0{31}AA|0x0{40}|6LeIxAcTAAAAA[!-~]+)$/iD',$secret)) return false;
-        if ($mode==='hcaptcha') return true;
-        $hostname=(string)getenv('CX_CHALLENGE_HOSTNAME');
-        return !str_ends_with($hostname,'.') && filter_var($hostname,FILTER_VALIDATE_DOMAIN,FILTER_FLAG_HOSTNAME)!==false;
+        return isset(self::VERIFY[$mode]) && self::serverIssue($mode)===''
+            && self::validKey(self::siteKey($mode))
+            && ($mode==='hcaptcha' || self::validHostname(self::hostname()));
     }
     public static function mode(string $action): string {
         if ($action!=='register' && !($action==='login' && self::loginEnabled())) return 'off';
@@ -79,16 +109,46 @@ final class SignupGuard {
         if (!isset(self::LABELS[$mode])) echo '<option selected disabled>Unknown provider</option>';
         foreach (self::LABELS as $value=>$name) {
             $ready=!isset(self::VERIFY[$value]) || self::ready($value);
-            echo '<option value="'.$value.'"'.($value===$mode?' selected':'').(!$ready && $value!==$mode?' disabled':'').'>'.$name.
-                ($ready?'':' (needs server configuration)').'</option>';
+            $blocked=!$ready && self::serverIssue($value)!=='';
+            echo '<option value="'.$value.'"'.($value===$mode?' selected':'').($blocked && $value!==$mode?' disabled':'').'>'.$name.
+                ($ready?'':' (see setup below)').'</option>';
         }
         echo '</select></label>';
         if ($providerLocked) echo '<small>The server sets the registration challenge through CX_CAPTCHA_MODE.</small>';
         echo '<label><input type="checkbox" name="challenge_login" value="1"'.(self::loginEnabled()?' checked':'').
             ($loginLocked?' disabled':'').'> Also require a challenge at sign-in</label>';
         if ($loginLocked) echo '<small>The server sets sign-in verification through CX_CHALLENGE_LOGIN.</small>';
-        echo '<small>Automatic allows a local preview in the built-in PHP server. On other sites, select a configured provider to accept sign-ups or choose Off.</small>'.
-            '<small>Set the provider’s site key and secret on the server. Cloudflare and Google also require CX_CHALLENGE_HOSTNAME. Test in a private browser window before enabling sign-in verification.</small></fieldset>';
+        echo '<small>Automatic allows a local preview in the built-in PHP server. On other sites, select a configured provider to accept sign-ups or choose Off.</small>';
+        echo '<h3>Set up a verification provider</h3>'.
+            '<small>Enter public site keys only. Keep private secrets in the web service environment. Server values override saved settings.</small>';
+        if (getenv('CX_CHALLENGE_HOSTNAME')===false) {
+            $host=self::hostname();
+            echo '<label>Forum hostname for Turnstile and reCAPTCHA<input name="captcha_hostname" autocomplete="off" spellcheck="false" maxlength="253" placeholder="forum.example.org" value="'.esc(self::validHostname($host)?$host:'').'"></label>'.
+                '<small>Use the exact public hostname without a protocol, port, path or wildcard.</small>';
+        } else {
+            echo '<small>The server sets the forum hostname through <code>CX_CHALLENGE_HOSTNAME</code>. '.
+                (self::validHostname(self::hostname())?'':'Enter a valid hostname there.').'</small>';
+        }
+        foreach (self::VERIFY as $value=>$_) {
+            [$serverKey,,$prefix]=self::serverKeys($value);
+            $issue=self::serverIssue($value);
+            $key=self::siteKey($value);
+            $ready=self::ready($value);
+            echo '<details class="stack"'.($value===$mode && !$ready?' open':'').'><summary>'.self::LABELS[$value].
+                ' · '.($ready?'Local checks passed':'Setup needed').'</summary>';
+            if ($serverKey===false) {
+                echo '<label>Public site key for '.self::LABELS[$value].'<input name="captcha_'.$value.'_site_key" autocomplete="off" spellcheck="false" maxlength="256" value="'.esc(self::validKey($key)?$key:'').'"></label>';
+            } else echo '<small>The server sets the public key through <code>'.$prefix.'_SITE_KEY</code>.</small>';
+            if (!self::validKey($key)) echo '<small>Supply a valid production site key.</small>';
+            if ($value!=='hcaptcha' && !self::validHostname(self::hostname())) echo '<small>The forum hostname is missing or invalid.</small>';
+            echo '<small>Private key · <code>'.$prefix.'_SECRET</code> · '.($issue!==''?$issue:'Present on server').'</small></details>';
+        }
+        echo '<details class="stack"><summary>How to connect and test a provider</summary><ol>'.
+            '<li>Create a widget for your forum domain with the chosen provider. For Google, select a v2 website checkbox and its matching SiteVerify secret.</li>'.
+            '<li>In your hosting panel, set the secret variable shown above in the PHP web service environment. Keep it out of public files and this form. Enable PHP cURL and HTTPS, then reload the PHP workers. Ask your host for help if these controls are unavailable.</li>'.
+            '<li>Enter the public key and any required hostname, select the provider above and choose Save safeguards. The local checks verify format only.</li>'.
+            '<li>Keep this session open. Test a new registration in a private browser window before requiring a challenge at sign-in. If sign-in fails, clear the sign-in checkbox here, save and retest.</li>'.
+            '</ol><small>The browser contacts the selected provider. Review your privacy notice. See Verification challenges in SECURITY.md for deployment and recovery instructions.</small></details></fieldset>';
     }
     public static function adminSave(): void {
         global $admin;
@@ -100,10 +160,31 @@ final class SignupGuard {
         $mode=$providerLocked?$current:($_POST['captcha_mode']??null);
         ensure($providerLocked || (is_string($mode) && isset(self::LABELS[$mode])),'Choose a verification provider.');
         $login=$loginLocked?self::loginEnabled():isset($_POST['challenge_login']);
+        // registrationAdmin runs inside the normal settings transaction.
+        // Ignore missing fields on older forms and reject any invalid new
+        // values before persisting the selected provider.
+        $wasReady=self::ready($current);
+        $fields=[];
+        if (getenv('CX_CHALLENGE_HOSTNAME')===false) $fields['captcha_hostname']='';
+        foreach (self::VERIFY as $value=>$_) {
+            if (self::serverKeys($value)[0]===false) $fields['captcha_'.$value.'_site_key']=$value;
+        }
+        foreach ($fields as $name=>$value) {
+            if (!array_key_exists($name,$_POST)) continue;
+            $input=$_POST[$name];
+            ensure(is_string($input) && !preg_match('/[\x00-\x1f\x7f]/',$input),'Enter plain text for verification settings.');
+            $input=trim($input);
+            if ($value==='') {
+                ensure($input==='' || self::validHostname($input),'Enter a hostname without a protocol, port, path or wildcard.');
+                $input=strtolower($input);
+            } else ensure($input==='' || self::validKey($input),'Enter a valid production site key for '.self::LABELS[$value].'.');
+            if ($input!==self::preference($name,'')) configure($name,$input);
+        }
         // A missing key must not prevent saving other safeguards or turning
         // off login challenges. The unavailable challenge still fails closed.
         $ready=self::ready($mode);
-        ensure($mode===$current || !isset(self::VERIFY[$mode]) || $ready,'Configure the selected provider on the server before saving.');
+        ensure(($mode===$current && !$wasReady) || !isset(self::VERIFY[$mode]) || $ready,
+            'Complete the selected provider’s setup under Verification challenge or switch providers first.');
         ensure(!$login || $ready || ($loginLocked && $mode===$current),
             'Choose a configured provider for sign-in verification.');
         if (!$providerLocked) configure('captcha_mode',$mode);
@@ -158,7 +239,7 @@ final class SignupGuard {
         $ok=$result['success'] && (!array_key_exists('error-codes',$result) || $result['error-codes']===[]);
         if ($mode!=='hcaptcha') {
             $ok=$ok && is_string($result['hostname']??null)
-                && strcasecmp($result['hostname'],getenv('CX_CHALLENGE_HOSTNAME'))===0;
+                && strcasecmp($result['hostname'],self::hostname())===0;
         }
         if ($mode==='turnstile') $ok=$ok && ($result['action']??null)===$action;
         // A score from a v3 key is not proof that a v2 checkbox was solved.

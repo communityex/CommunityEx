@@ -31,12 +31,15 @@ final class SocialLogin {
     private static function address(string $key): string {
         return seoSiteUrl().'?p=oauth-return&provider='.$key;
     }
+    private static function limited(): bool {
+        return defined('HOSTED_GAME') || getenv('CX_LOCAL_ONLY')==='1' || Assurance::restricted()
+            || !empty($_SERVER['PHP_AUTH_USER']) || !empty($_SERVER['REMOTE_USER']);
+    }
     private static function available(): array {
         global $secure;
-        if (!$secure || defined('HOSTED_GAME') || getenv('CX_LOCAL_ONLY')==='1' ||
-            Assurance::restricted() || maintenanceActive() || !self::installed()) return [];
+        if (!$secure || self::limited() || maintenanceActive() || !self::installed()) return [];
         $base=seoSiteUrl();
-        if (!$base || !empty($_SERVER['PHP_AUTH_USER']) || !empty($_SERVER['REMOTE_USER'])) return [];
+        if (!$base) return [];
         $host=parse_url($base,PHP_URL_HOST);
         $port=parse_url($base,PHP_URL_PORT);
         $expected=$host.($port?':'.$port:'');
@@ -50,33 +53,84 @@ final class SocialLogin {
         ensure(isset(self::available()[$key]),self::DENIED,403);
     }
 
+    private static function linked(string $key): bool {
+        // Pending registrations reserve their identities until removed too.
+        return (bool)value('SELECT 1 FROM social_accounts WHERE provider=? LIMIT 1',[$key]);
+    }
+
     public static function admin(): void {
         $installed=self::installed();
         $active=self::enabled();
+        $url=seoSiteUrl();
         echo '<section class="card pad stack" id="social-sign-in"><h2>Social sign-in</h2>';
         echo '<p>Members can register with a provider or connect one from Account settings. The community password remains available for recovery and administration.</p>';
-        if (!$installed) echo '<p>Back up your database, then run <code>php console.php social-setup</code> from the installation folder. Configure credentials outside the web root. See SOCIAL-LOGIN.md.</p>';
-        if (!seoSiteUrl()) echo '<p>Save the public HTTPS site address first to see the exact callback addresses.</p>';
+        if (self::limited()) {
+            echo '<p>Social sign-in is unavailable on local-only, restricted or password-protected installations. Configure providers on the public HTTPS installation. See SOCIAL-LOGIN.md.</p></section>';
+            return;
+        }
+        if (!$installed) echo '<p>Back up your database, then run <code>php console.php social-setup</code> from the installation folder and refresh this page to unlock the settings.</p>';
+        if (!$url) echo '<p>Save the public HTTPS site address above to see the exact callback addresses.</p>';
+        if (maintenanceActive()) echo '<p>Sign-in through providers is paused during maintenance.</p>';
+        echo '<p>Enter only public client IDs here. Keep secrets in the PHP service environment. Server IDs override saved IDs.</p>';
         if ($installed) echo '<input type="hidden" name="oauth_form" value="1">';
         foreach (ProviderClient::NAMES as $key=>$label) {
-            $ready=ProviderClient::ready($key);
+            $status=ProviderClient::status($key);
+            $prefix='CX_OAUTH_'.strtoupper($key).'_';
             $on=isset($active[$key]);
-            $disabled=!$installed || (!$on && (!$ready || !seoSiteUrl()));
-            echo '<div><label class="check"><input type="checkbox" name="oauth_'.$key.'"'.($on?' checked':'').($disabled?' disabled':'').'>'.esc($label).'</label>'.
-                '<small>'.($ready?'Credentials configured':'Credentials missing').'</small>';
-            if (seoSiteUrl()) echo '<p><code>'.esc(self::address($key)).'</code></p>';
-            echo '</div>';
+            $linked=$installed && self::linked($key);
+            $editable=$installed && !$status['locked'] && !$linked && !$on;
+            $ready=$url && $status['transport'] && $status['secret']==='ready';
+            $disabled=!$installed || (!$on && (!$ready || (!$editable && $status['id']!=='ready')));
+            echo '<fieldset class="stack"><legend>'.esc($label).'</legend>'.
+                '<label class="check"><input type="checkbox" name="oauth_'.$key.'"'.($on?' checked':'').($disabled?' disabled':'').'>Enable '.esc($label).' sign-in</label>';
+            if ($url) echo '<small>Callback URL</small><code>'.esc(self::address($key)).'</code>';
+            if ($editable) {
+                $id=$status['id']==='ready'?setting('social_'.$key.'_id'):'';
+                echo '<label>'.esc($label).($key==='facebook'?' public app ID':' public client ID').
+                    '<input name="oauth_'.$key.'_id" value="'.esc($id).'" maxlength="256" autocomplete="off" spellcheck="false"></label>';
+            }
+            echo '<small>Public ID · '.($status['locked']?'Server setting <code>'.$prefix.'ID</code> · ':'').$status['id'].'</small>'.
+                '<small>Private secret · <code>'.$prefix.'SECRET</code> · '.$status['secret'].'</small>';
+            if (!$status['transport']) echo '<small>Enable the PHP cURL extension in the web service.</small>';
+            if ($linked) echo '<small>The ID is locked while members or pending signups are linked. Keep the original ID when rotating the secret. Restore missing IDs through <code>'.$prefix.'ID</code>.</small>';
+            elseif ($on && !$status['locked']) echo '<small>To change the ID, disable this provider and save first.</small>';
+            echo '</fieldset>';
         }
-        echo '<p>Use a separate client for each installation. Existing account emails never grant access automatically. Local-only, restricted and maintenance modes suppress provider sign-in.</p></section>';
+        echo '<details class="stack"><summary>How to connect and test a provider</summary><ol>'.
+            '<li>Create a Google web client, Facebook Login app or GitHub OAuth app for this installation. Register the matching callback URL above, including the query string.</li>'.
+            '<li>Ask your host to set the private secret variable shown above in the PHP web service environment and reload PHP. Ensure PHP cURL can reach the provider over HTTPS.</li>'.
+            '<li>Refresh this page, enter the public ID, enable the provider and save. These checks verify local settings only.</li>'.
+            '<li>Keep your admin session open. In a private window, sign in with a community password, connect a test account in Account settings, sign out and try the provider. Disable the provider here if needed.</li>'.
+            '</ol><small>Matching emails never grant access automatically. See SOCIAL-LOGIN.md and PROVIDERS.md in the installation folder.</small></details></section>';
     }
-    public static function selections(string $url): string {
+    public static function settings(string $url): array {
+        global $admin;
+        ensure($admin && !self::limited(),'Social sign-in settings are unavailable.',403);
         ensure(self::installed(),'Run social-setup before enabling provider sign-in.',403);
-        $selected=[];
-        foreach (ProviderClient::NAMES as $key=>$name) if (isset($_POST['oauth_'.$key])) {
-            ensure($url!=='' && ProviderClient::ready($key),'Set the HTTPS site address and credentials for '.$name.' first.');
+        $active=self::enabled();
+        $values=$selected=[];
+        foreach (ProviderClient::NAMES as $key=>$name) {
+            $input='oauth_'.$key.'_id';
+            $id=isset($_POST[$input])?field($input,256,false):null;
+            $status=ProviderClient::status($key,$id);
+            if ($id!==null) {
+                ensure(!$status['locked'] && !isset($active[$key]) && !self::linked($key),
+                    $name.' client ID is locked. Refresh General settings to see why.',403);
+                ensure($status['id']!=='invalid','Enter a valid public '.$name.' application ID.');
+                $values['social_'.$key.'_id']=$id;
+            }
+            if (!isset($_POST['oauth_'.$key])) continue;
+            // An outage should not disable an active provider or prevent saving unrelated settings.
+            if (!isset($active[$key]) || $url!==seoSiteUrl()) {
+                ensure($url!=='','Set the public HTTPS site address before enabling '.$name.'.');
+                ensure($status['id']==='ready','Enter the public '.$name.' application ID.');
+                ensure($status['secret']==='ready','Set CX_OAUTH_'.strtoupper($key).'_SECRET in the PHP web service environment for '.$name.'.');
+                ensure($status['transport'],'Enable PHP cURL before enabling '.$name.'.');
+            }
             $selected[]=$key;
         }
-        return implode(',',$selected);
+        $values['social_providers']=implode(',',$selected);
+        return $values;
     }
 
     public static function choices(bool $new,int $download=0): void {
@@ -158,7 +212,7 @@ final class SocialLogin {
         $flow=$_SESSION['oauth']??[];
         self::checkFlow($flow);
         $key=$flow['provider'];
-        $url=ProviderClient::authorize($key,$flow['redirect'],$flow['state'],$flow['verifier']);
+        $url=ProviderClient::authorize($key,$flow['redirect'],$flow['state'],$flow['verifier'],$flow['client']);
         // Navigate from a fresh GET so the site's form-action policy stays
         // same-origin. The authorization address never comes from the browser.
         header('Referrer-Policy: no-referrer');
@@ -184,7 +238,7 @@ final class SocialLogin {
             && hash_equals($flow['state'],$_GET['state']) && is_string($code) && strlen($code)<=4096
             && preg_match('/^[!-~]+$/D',$code),self::DENIED,403);
         // Network I/O happens before starting any database transaction.
-        try {$account=ProviderClient::identity($key,$flow['redirect'],$code,$flow['verifier']);}
+        try {$account=ProviderClient::identity($key,$flow['redirect'],$code,$flow['verifier'],$flow['client']);}
         catch (Throwable) {throw new Problem(self::DENIED,403);}
         ensure(is_string($account['subject']??null) && $account['subject']!=='' && strlen($account['subject'])<=255,self::DENIED,403);
         $hash=hash('sha256',$key."\0".$flow['client']."\0".$account['subject']);

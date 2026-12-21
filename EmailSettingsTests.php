@@ -11,7 +11,8 @@ function emailSettingsTests(string $dir): void {
     $saved=$db??null;
     $env=[];
     foreach (['CX_DATA','CX_HTTPS','CX_LOCAL_ONLY','CX_MAIL_FROM','CX_MAIL_TRANSPORT','CX_SMTP_HOST','CX_SMTP_PORT',
-        'CX_SMTP_USERNAME','CX_SMTP_PASSWORD','CX_IMPORT_ACTIVATION','CX_ACTIVATION_REVIEW_GROUPS','CX_CAPTCHA_MODE','CX_CHALLENGE_LOGIN'] as $key) {
+        'CX_SMTP_USERNAME','CX_SMTP_PASSWORD','CX_IMPORT_ACTIVATION','CX_ACTIVATION_REVIEW_GROUPS','CX_CAPTCHA_MODE','CX_CHALLENGE_LOGIN',
+        'CX_NOTIFICATION_MAIL','CX_SECURITY_PROFILE'] as $key) {
         $env[$key]=getenv($key);
         putenv($key);
     }
@@ -45,7 +46,16 @@ function emailSettingsTests(string $dir): void {
             check(str_contains($admin->request('?p=admin'),'?p=email'),'administration links to email settings');
             $initial=$admin->request('?p=email');
             check(str_contains($initial,'Sender missing') && !str_contains($initial,'value="test-email"'),'mail unavailable until configured');
+            check(str_contains($initial,'id="mail-transport"') && str_contains($initial,'CX_SMTP_HOST') &&
+                str_contains($initial,'CX_SMTP_PORT') && !str_contains($initial,'name="mail_transport"'),'locked relay with setup guidance');
+            check(str_contains($initial,'id="mail-updates"') && str_contains($initial,'CX_NOTIFICATION_MAIL=1') &&
+                str_contains($initial,'php console.php notification-mail') && !str_contains($initial,'name="mail_updates"'),'notification opt-in instructions');
+            check(str_contains($initial,'id="mail-activation"') && str_contains($initial,'php console.php activation-mail') &&
+                str_contains($initial,'?p=general') && str_contains($initial,'?p=guard'),'account setup routes');
             $admin->request('',['csrf'=>$guest->csrf,'action'=>'email-settings']+$fields,403);
+            $admin->action('email-settings',$fields+['mail_transport'=>'php'],409);
+            $admin->action('email-settings',['mail_updates'=>'resume'],409);
+            check(setting('mail_transport')==='' && setting('notification_mail_paused')==='','no operator override via form');
             foreach (['two@example.test,other@example.test',"invalid\r\nx",'not-an-address'] as $bad)
                 $admin->action('email-settings',['mail_from'=>$bad]+$fields,422);
             $admin->action('email-settings',['mail_name'=>"Team\nList"]+$fields,422);
@@ -78,7 +88,7 @@ function emailSettingsTests(string $dir): void {
 }
 
 function emailSettingsFixture(): void {
-    global $admin,$mailbox,$smtpCalls;
+    global $admin,$mailbox,$smtpCalls,$me;
     $admin=true;
     $_SESSION=['uid'=>1,'version'=>1,'csrf'=>bin2hex(random_bytes(32))];
     $mailbox=[];
@@ -114,18 +124,50 @@ function emailSettingsFixture(): void {
         check($message[0]==='admin@example.test' && $message[1]==='CommunityEx delivery test' && !str_contains($message[2],'ignored'),'test bound to signed-in admin');
     rejects(fn()=>deliverCommunityEmail('test@example.test',"Two\nlines",'Text'),'subject');
     rejects(fn()=>deliverCommunityEmail('two@example.test,a@example.test','Test','Text'),'one valid');
+    $me=one('SELECT * FROM users WHERE id=1');
+    $page=static function():string {
+        ob_start();
+        try {emailSettingsPage();return ob_get_contents();}
+        finally {ob_end_clean();}
+    };
+    $save=static function($transport) {
+        $_POST=['mail_name'=>'Team','mail_from'=>'owner@example.test','mail_transport'=>$transport];
+        saveEmailSettings(1);
+    };
+    putenv('CX_MAIL_TRANSPORT');
+    check(mailTransport()==='php' && str_contains($page(),'name="mail_transport"'),'transport selector defaults to PHP');
+    rejects(fn()=>$save('ftp'),'supported mail');
+    rejects(fn()=>$save(['php']),'Invalid or oversized');
+    rejects(fn()=>$save('starttls'),mailTransportIssue('starttls'));
+    check(setting('mail_transport')==='' && setting('mail_name')==='Équipe','invalid transport leaves sender unchanged');
+    putenv('CX_SECURITY_PROFILE=restricted');
+    check(!str_contains($page(),'name="mail_transport"') && !str_contains($page(),'value="test-email"'),'restricted mode locks method and test');
+    rejects(fn()=>$save('php'),'server controls');
+    putenv('CX_SECURITY_PROFILE=standard');
+    $save('php');
+    check(setting('mail_transport')==='php' && mailTransport()==='php','PHP selection saved');
     putenv('CX_MAIL_TRANSPORT=starttls');
-    putenv('CX_SMTP_HOST=relay.example.test');
+    putenv('CX_SMTP_HOST=private-relay.example.test');
     if (mailTransportIssue()==='') {
         $secret=bin2hex(random_bytes(20));
         putenv('CX_SMTP_USERNAME=fixture');
         check(!siteMailReady(),'incomplete relay credentials refused');
         putenv('CX_SMTP_PASSWORD='.$secret);
+        putenv('CX_MAIL_TRANSPORT');
+        $save('smtps');
+        $html=$page();
+        check(mailTransport()==='smtps' && mailRelayPort()===465 && str_contains($html,'value="smtps" selected'),'SMTP selection works without an override');
+        check(!str_contains($html,$secret) && !str_contains($html,'private-relay.example.test') && !str_contains($html,'fixture'),'private relay details excluded from page');
+        check($smtpCalls===0 && count($mailbox)===5,'rendering and changing methods do not send');
+        putenv('CX_MAIL_TRANSPORT=starttls');
+        check(mailTransport()==='starttls' && mailRelayPort()===587,'operator method takes priority');
+        rejects(fn()=>$save('php'),'server controls');
+        check(setting('mail_transport')==='smtps','override protects saved selection');
         foreach (['starttls'=>['smtp',587],'smtps'=>['smtps',465]] as $transport=>[$protocol,$port]) {
             putenv('CX_MAIL_TRANSPORT='.$transport);
             check(siteMailReady(),'local TLS checks');
             $options=smtpMailOptions('recipient@example.test','Test','Original text',siteSender());
-            check($options[CURLOPT_URL]===$protocol.'://relay.example.test:'.$port && $options[CURLOPT_PROTOCOLS_STR]===$protocol,'fixed relay protocol and port');
+            check($options[CURLOPT_URL]===$protocol.'://private-relay.example.test:'.$port && $options[CURLOPT_PROTOCOLS_STR]===$protocol,'fixed relay protocol and port');
             check($options[CURLOPT_USE_SSL]===CURLUSESSL_ALL && $options[CURLOPT_SSL_VERIFYPEER] && $options[CURLOPT_SSL_VERIFYHOST]===2 && !$options[CURLOPT_FOLLOWLOCATION],'TLS and hostname verification');
             $wire='';
             $read=$options[CURLOPT_READFUNCTION];
@@ -135,10 +177,10 @@ function emailSettingsFixture(): void {
         }
         check($smtpCalls===2 && count($mailbox)===5,'two stubbed relay calls and no PHP fallback');
         putenv('CX_SMTP_PORT=99999');
-        check(!siteMailReady(),'port validation');
+        check(!siteMailReady() && str_contains(mailTransportIssue(),'CX_SMTP_PORT'),'port validation');
         putenv('CX_SMTP_PORT=465');
         putenv('CX_SMTP_HOST=https://example.test');
-        check(!siteMailReady(),'relay hostname required');
+        check(!siteMailReady() && str_contains(mailTransportIssue(),'CX_SMTP_HOST'),'relay hostname required');
         check(!str_contains(json_encode(rows('SELECT * FROM settings')),$secret),'credentials absent from private settings');
     }
     check(!str_contains(json_encode(rows('SELECT * FROM audit')),'@'),'addresses absent from audit events');
@@ -157,6 +199,7 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         }
         require_once __DIR__.'/Actions.php';
         require_once __DIR__.'/Accounts.php';
+        require_once __DIR__.'/Views.php';
         $db=connect();
         emailSettingsFixture();
         echo "PASS $checks mail checks.\n";

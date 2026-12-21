@@ -2,6 +2,24 @@
 declare(strict_types=1);
 require_once __DIR__.'/Seo.php';
 
+// Most topics need no historical layout repair. Only load the importer for
+// visible posts with a legacy indentation marker or a trailing article link.
+function importedLayouts(array $posts,array $boards): array {
+    $candidate=[];
+    foreach ($posts as $p) {
+        $body=$p['body'];
+        // Check just the last three line breaks before a tab. Matching a run
+        // of arbitrary length from every newline made long blank runs costly.
+        if ((str_contains($body,"\t") && preg_match('~\n\n\t|(?:\r?\n){3}\t~',$body)) ||
+            (str_contains($body,'View the full article') && preg_match('~(?:^|\n)View the full article\s*$~',$body))) {
+            $candidate[$p['id']]=$body;
+        }
+    }
+    if (!$candidate) return [];
+    require_once __DIR__.'/Import.php';
+    return resolveImportedLayouts($candidate,$boards);
+}
+
 /** Resolve only standalone URLs handed to us by the block parser. No posted
  * URL is requested by PHP. Topic cards use the current reader's board access. */
 final class PostEmbeds {

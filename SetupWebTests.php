@@ -2,6 +2,7 @@
 declare(strict_types=1);
 if (PHP_SAPI!=='cli') {http_response_code(404);exit;}
 require_once __DIR__.'/SetupWeb.php';
+require_once __DIR__.'/InstallerTests.php';
 
 // All key material is generated inside the test and kept out of test output.
 // The setup route runs via the normal Forum.php request and session bootstrap.
@@ -114,12 +115,21 @@ function setupWebTests(string $dir): void {
             $fields=['email'=>'Owner@Example.test','name'=>'Workshop Owner','title'=>'Workshop & notes','password'=>$password,
                 'confirm'=>$password,'db_driver'=>'sqlite'];
             $form=$user->request('?p=setup');
+            check(str_contains($form,'Include demo content')
+                && preg_match('/<input\b[^>]*\bname="with_demo"[^>]*>/i',$form,$option)
+                && str_contains($option[0],'type="checkbox"') && str_contains($option[0],'value="1"')
+                && !preg_match('/\bchecked\b/i',$option[0]),
+                'the browser demo option is visible and off by default');
             check(str_contains($form,'name="attachment_store"') && str_contains($form,'value="@private" selected')
                 && str_contains($form,'value="database"') && str_contains($form,'CX_DATA/attachments')
                 && str_contains($form,'CX_ATTACHMENT_DIR') && str_contains($form,'CX_PROTECTED_WEB=1')
                 && !str_contains($form,'value="protected-web"'),'browser defaults to private files with operator instructions');
             $post($user,'setup-owner',['csrf'=>$other->csrf]+$fields,403);
             $post($user,'setup-owner',['db_driver[0]'=>'sqlite']+array_diff_key($fields,['db_driver'=>null]),422);
+            foreach ([['with_demo'=>'unexpected'],['with_demo[0]'=>'1']] as $invalid) {
+                $post($user,'setup-owner',$invalid+$fields,422);
+                check(!DatabaseConfig::installed($root),'invalid demo choices cannot publish an installation');
+            }
             $missing=$post($user,'setup-owner',['db_driver'=>'mysql','db_password'=>'']+$fields,422);
             check(str_contains($missing,'Enter the database password') && !str_contains($missing,$dbSecret),
                 'browser wizard never supplies the environment password for a submitted server');
@@ -232,13 +242,25 @@ function setupWebTests(string $dir): void {
             $user->request('?p=setup');
             $fields=['email'=>'owner@example.test','name'=>'Site Owner','title'=>'SQL files','password'=>$password,
                 'confirm'=>$password,'db_driver'=>'sqlite','attachment_store'=>'database'];
+            $fields=['with_demo'=>'1','name'=>'CommunityEx']+$fields;
             $retry=$post($user,'setup-owner',['confirm'=>'wrong']+$fields,422);
             check(str_contains($retry,'value="database" selected'),'retain explicit attachment choice on retry');
+            check(preg_match('/<input\b[^>]*\bname="with_demo"[^>]*>/i',$retry,$option)
+                && preg_match('/\bchecked\b/i',$option[0]),'retain the demo choice after validation fails');
             $post($user,'setup-owner',$fields);
             $db=connect();
+            checkInstalledDemo($db,'SQL files','CommunityEx','database',$password);
             check(setting('attachment_store')==='database' && !file_exists($root.'/attachments'),
                 'explicit database choice during browser setup leaves no private attachment directory');
             $db=null;
+            $success=$user->request($user->location);
+            check(str_contains($success,'Explore your forum') && str_contains($success,'href="?p=admin"')
+                && !str_contains($success,'?p=imports'),'demo confirmation links to the populated site and administration');
+            check(str_contains($user->request(),'Welcome to CommunityEx'),'owner sees seeded discussions after setup');
+            $user->action('logout');
+            $user->request('?p=login');
+            $user->action('login',['email'=>'owner@example.test','password'=>$password]);
+            $user->unlockAdmin($password);
         });
 
         // Check shared CLI publication against an expired browser setup, a

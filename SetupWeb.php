@@ -183,7 +183,7 @@ final class CommunitySetup {
     }
 
     private static function publish(string $email,string $name,string $title,#[SensitiveParameter] string $password,
-        #[SensitiveParameter] array $config,string $store): array {
+        #[SensitiveParameter] array $config,string $store,bool $withDemo=false): array {
         global $db;
         ensure(!isset($db),'Setup requires a new database connection.',409);
         $title=trim($title);
@@ -195,7 +195,7 @@ final class CommunitySetup {
         $hash=passwordFor($password);
         self::checkStore($store);
         $owner=null;
-        DatabaseConfig::install($config,static function(PDO $connection) use($title,$name,$email,$hash,$store,&$owner): void {
+        DatabaseConfig::install($config,static function(PDO $connection) use($title,$name,$email,$hash,$store,$withDemo,&$owner): void {
             global $db;
             // The database publisher controls the transaction. Release our
             // reference before the publisher closes and moves a SQLite file.
@@ -206,6 +206,10 @@ final class CommunitySetup {
                 configure('registration','closed');
                 selectNativeStorage($store);
                 $id=add('users',['name'=>$name,'email'=>$email,'password'=>$hash,'role'=>'admin','joined'=>time()]);
+                if ($withDemo) {
+                    require_once __DIR__.'/DemoSample.php';
+                    demoSample($db,true);
+                }
                 verifyDatabase();
                 $owner=one('SELECT id,version FROM users WHERE id=?',[$id]);
                 ensure($owner,'Unable to verify the new administrator.',503);
@@ -217,9 +221,9 @@ final class CommunitySetup {
     }
 
     public static function cli(string $email,string $name,string $title,#[SensitiveParameter] string $password,
-        #[SensitiveParameter] ?array $config=null,string $store='database'): void {
+        #[SensitiveParameter] ?array $config=null,string $store='database',bool $withDemo=false): void {
         ensure(PHP_SAPI==='cli',self::OFF,404);
-        self::locked(true,static function() use($email,$name,$title,$password,$config,$store): void {
+        self::locked(true,static function() use($email,$name,$title,$password,$config,$store,$withDemo): void {
             // Only a trusted CLI caller may supply a filesystem path. Persist
             // the server mapping separately and keep just its alias in SQL.
             if ($store!==NATIVE_PRIVATE && $store!=='database' && $store!=='protected-web' && !nativeAlias($store)) {
@@ -228,7 +232,7 @@ final class CommunitySetup {
                 approveNativeStorage($alias,$store);
                 $store=$alias;
             }
-            self::publish($email,$name,$title,$password,$config??DatabaseConfig::defaults(),$store);
+            self::publish($email,$name,$title,$password,$config??DatabaseConfig::defaults(),$store,$withDemo);
         });
     }
 
@@ -264,7 +268,10 @@ final class CommunitySetup {
             $password=secretField('password');
             ensure(hash_equals($password,secretField('confirm')),'The passwords do not match.');
             $store=array_key_exists('attachment_store',$_POST)?field('attachment_store',32):NATIVE_PRIVATE;
-            $owner=self::publish(field('email',254),field('name',40),field('title',60),$password,self::browserDatabase(),$store);
+            $choice=$_POST['with_demo']??'0';
+            ensure(in_array($choice,['0','1'],true),'Choose whether to include demo content.');
+            $withDemo=$choice==='1';
+            $owner=self::publish(field('email',254),field('name',40),field('title',60),$password,self::browserDatabase(),$store,$withDemo);
         } catch (Problem $e) {
             if ($e->getCode()!==422) throw $e;
             http_response_code(422);
@@ -272,6 +279,7 @@ final class CommunitySetup {
         }
         sessionFor($owner);
         $_SESSION['setup_done']=time()+120;
+        $_SESSION['setup_with_demo']=$withDemo;
         return [0,''];
     }
 
@@ -287,8 +295,9 @@ final class CommunitySetup {
                 'Form expired. Reload and try again.',403);
         }
         if ($method==='GET' && !empty($_SESSION['uid']) && ($_SESSION['setup_done']??0)>time() && DatabaseConfig::installed(dataDir())) {
-            unset($_SESSION['setup_done']);
-            self::render(3,'');
+            $withDemo=$_SESSION['setup_with_demo']??false;
+            unset($_SESSION['setup_done'],$_SESSION['setup_with_demo']);
+            self::render(3,'',$withDemo);
             exit;
         }
         [$step,$error]=self::locked(false,self::dispatch(...));
@@ -297,7 +306,7 @@ final class CommunitySetup {
         exit;
     }
 
-    private static function render(int $step,string $error): void {
+    private static function render(int $step,string $error,bool $withDemo=false): void {
         $heading=[1=>'Connect your server',2=>'Create your community',3=>'Your community is ready'][$step];
         $driver=$step===2?($_POST['db_driver']??DatabaseConfig::driver()):null;
         if (!in_array($driver,['sqlite','mysql','mariadb','pgsql'],true)) $driver=DatabaseConfig::DEFAULT_DRIVER;
@@ -314,8 +323,13 @@ final class CommunitySetup {
 <?php if ($step===3):?>
 <h2>Choose your next step</h2>
 <p>You’re signed in as the owner. Registration is closed, and the installer has been disabled.</p>
+<?php if ($withDemo):?>
+<p>Your sample forums, discussions and files are ready. They stay on this site until you remove them. Review the public content before inviting members.</p>
+<div class="tools"><a class="btn primary" href="./">Explore your forum</a><a class="btn soft" href="?p=admin">Administration</a></div>
+<?php else:?>
 <p>If you’re moving a community, import your backup before adding forums or members. For a new site, start with your first discussion forum.</p>
 <div class="tools"><a class="btn primary" href="?p=imports">Import forums</a><a class="btn soft" href="?p=admin#form">Create a forum</a></div>
+<?php endif;?>
 <p><a class="more" href="?p=settings">Set up two-step sign-in</a> before inviting your members.</p>
 <?php else:?>
 <form class="stack" method="post" action="?p=setup">
@@ -385,6 +399,10 @@ Verify that the web server denies direct access to attachments.</small>
 <label>Password<input name="password" type="password" autocomplete="new-password" minlength="15" maxlength="512" required aria-describedby="requirements"></label>
 <small id="requirements">Use a unique passphrase with at least 15 characters and no more than 512 bytes.</small>
 <label>Confirm password<input name="confirm" type="password" autocomplete="new-password" minlength="15" maxlength="512" required></label>
+<label class="check"><input type="checkbox" name="with_demo" value="1" aria-describedby="demo-help"<?=($_POST['with_demo']??null)==='1'?' checked':''?>>Include demo content</label>
+<small id="demo-help">Add public forums, fictional profiles, posts, events and sample files. They stay on your site until you remove them.
+Your site name and administrator account stay as entered. Registration stays closed and the sample members cannot sign in.
+Leave this unchecked for a blank forum or to import an existing community.</small>
 <button class="primary">Install CommunityEx</button>
 <?php endif;?></form>
 <?php endif;?></section></main>
@@ -396,8 +414,8 @@ function issueSetupKey(): string {
     return CommunitySetup::issue();
 }
 function createDatabaseForSetup(string $email,string $name,string $title,#[SensitiveParameter] string $password,
-    #[SensitiveParameter] ?array $config=null,string $store='database'): void {
-    CommunitySetup::cli($email,$name,$title,$password,$config,$store);
+    #[SensitiveParameter] ?array $config=null,string $store='database',bool $withDemo=false): void {
+    CommunitySetup::cli($email,$name,$title,$password,$config,$store,$withDemo);
 }
 function setupWeb(): never {
     CommunitySetup::web();

@@ -5,7 +5,6 @@ require_once __DIR__.'/UpgradeEngine.php';
 UpgradeEngine::guard();
 require __DIR__.'/Database.php';
 require_once __DIR__.'/AdminSession.php';
-require_once __DIR__.'/UpgradeAdmin.php';
 require_once __DIR__.'/SimilarTopics.php';
 require_once __DIR__.'/UploadChunks.php';
 require_once __DIR__.'/Traffic.php';
@@ -19,7 +18,6 @@ require __DIR__.'/Media.php';
 require __DIR__.'/Views.php';
 require __DIR__.'/Appearance.php';
 require_once __DIR__.'/Themes.php';
-require_once __DIR__.'/AdminImports.php';
 require_once __DIR__.'/RssSchedules.php';
 require_once __DIR__.'/DownloadFollows.php';
 require_once __DIR__.'/GroupLimits.php';
@@ -67,6 +65,14 @@ ini_set('session.use_strict_mode','1');
 ini_set('session.use_only_cookies','1');
 ini_set('session.use_trans_sid','0');
 $secure=(!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS']!=='off') || getenv('CX_HTTPS')==='1';
+$loopback=PHP_SAPI==='cli-server' && in_array($_SERVER['REMOTE_ADDR'],['127.0.0.1','::1'],true)
+    && preg_match('/^(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?$/iD',$_SERVER['HTTP_HOST']??'');
+// Reject an untrusted origin before creating any session files or cookies.
+if (!$loopback && (!$secure || getenv('CX_LOCAL_ONLY')==='1')) {
+    http_response_code(403);
+    header('X-Robots-Tag: noindex, nofollow');
+    exit(getenv('CX_LOCAL_ONLY')==='1'?'This installation is local only.':'HTTPS is required.');
+}
 // Cookies are shared across localhost ports. Keep parallel local installations independent.
 $localCookie=PHP_SAPI==='cli-server' && getenv('CX_LOCAL_ONLY')==='1' ? (string)getenv('CX_LOCAL_COOKIE') : '';
 // Give sibling installations separate session names. Only the server-side
@@ -80,7 +86,8 @@ if ($sessionScope!=='' && !preg_match('/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$/D',$ses
 $cookiePath=$sessionScope!==''?FriendlyUrls::installationPath($_SERVER):'/';
 $cookieName=$sessionScope!==''?'__Secure-'.$sessionScope:'__Host-communityex';
 session_name($secure?$cookieName:(preg_match('/^communityex[A-Za-z0-9]{1,24}$/D',$localCookie)?$localCookie:'communityex'));
-session_set_cookie_params(['path'=>$cookiePath,'secure'=>$secure,'httponly'=>true,'samesite'=>'Lax']);
+ini_set('session.use_cookies','1');
+session_set_cookie_params(['lifetime'=>0,'domain'=>'','path'=>$cookiePath,'secure'=>$secure,'httponly'=>true,'samesite'=>'Lax']);
 $sessions=dataDir().'/sessions';
 if (!is_dir($sessions) && !@mkdir($sessions,0700) && !is_dir($sessions)) {
     http_response_code(503); exit('Private session storage unavailable. Run the installer first.');
@@ -152,7 +159,7 @@ function post(int $id,bool $writing=false): array {
     return $p;
 }
 function threadFor(int $id): array {
-    $row=one('SELECT t.* FROM threads t JOIN participants p ON p.thread=t.id WHERE t.id=? AND p.user=?',[$id,member()]);
+    $row=one('SELECT t.*,p.seen viewer_seen FROM threads t JOIN participants p ON p.thread=t.id WHERE t.id=? AND p.user=?',[$id,member()]);
     ensure($row,'Conversation not found.',404);
     return $row;
 }
@@ -222,10 +229,6 @@ function download(int $id): never {
 
 ob_start();
 try {
-    $loopback=PHP_SAPI==='cli-server' && in_array($_SERVER['REMOTE_ADDR'],['127.0.0.1','::1'],true)
-        && preg_match('/^(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?$/iD',$_SERVER['HTTP_HOST']??'');
-    ensure($secure || $loopback,'HTTPS is required.',403);
-    if (getenv('CX_LOCAL_ONLY')==='1') ensure($loopback,'This installation is local only.',403);
     Assurance::startup($secure);
     $requestPath=FriendlyUrls::requestPath($_SERVER);
     $importPoll=$importPoll && $requestPath==='';
@@ -253,6 +256,12 @@ try {
     FriendlyUrls::dispatch($requestPath,$friendly);
     ReadableUrls::start($friendly && !Assurance::restricted() && !maintenanceActive());
     refreshViewer();
+    // Import and update screens have no role in an ordinary page request.
+    if (AdminSession::eligible() || in_array($_GET['p']??'',['updates','imports'],true)
+        || (is_string($_POST['action']??null) && preg_match('/^(?:update|import)-/',$_POST['action']))) {
+        require_once __DIR__.'/AdminImports.php';
+        require_once __DIR__.'/UpgradeAdmin.php';
+    }
     if ($requestPath==='forums/' && !$friendly && $admin) $_SESSION['notice']??='Friendly URL check passed.';
     $route=param('p','home');
     // Provider selection is available only after connecting and routing.
@@ -360,6 +369,8 @@ try {
             enforcePublishingLimits($action,$target);
             $actor=member();
             $next=change($action,$target);
+            if (in_array($action,['create','reply','edit','move','hidden','moderate','delete-topic','delete-reply','approve-post','decline-post'],true))
+                ForumCounts::invalidate();
             if (!in_array($action,['chat-read','chat-typing'],true)) Assurance::event($action,$actor,$target);
             return $next;
         });
@@ -371,6 +382,10 @@ try {
         redirectTo($dest);
     }
     ensure(in_array($_SERVER['REQUEST_METHOD'],['GET','HEAD'],true),'Method not allowed.',405);
+    if ($route==='crawlers' && array_key_exists('download',$_GET)) {
+        require_once __DIR__.'/CrawlerPolicy.php';
+        CrawlerPolicy::download();
+    }
     if ($route==='general' && array_key_exists('routing',$_GET)) {
         // Keep downloads behind the same admin unlock and access gates as the form.
         require_once __DIR__.'/RoutingDownloads.php';
@@ -416,6 +431,8 @@ try {
     if ($route==='jump') redirectTo(postUrl($id));
     header('Content-Language: '.cxLocale());
     touchOnlineGuest();
+    if ($_SERVER['REQUEST_METHOD']==='GET' && in_array($route,['home','board','topic','activity','members','member','downloads'],true))
+        primeDisplaySettings();
     render($route,$id);
 } catch (Throwable $e) {
     ob_clean();

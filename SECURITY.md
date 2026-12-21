@@ -1,6 +1,6 @@
 # Security and deployment
 
-CommunityEx 0.3.29 uses schema 22. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
+CommunityEx 0.3.30 uses schema 22. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
 
 ## Deployment boundaries
 
@@ -46,6 +46,8 @@ Search URLs can contain phrases and display names. Review the retention of brows
 
 Administration requires a separate password confirmation after normal sign-in, including any configured second factor. The 20-minute grant is tied to the account and its current sign-in version. Locking administration leaves the forum session open and replaces the session ID and form token. Use Sign out on shared devices. See the [administrator manual](ADMINISTRATOR.md).
 
+**Configuration → [Setup guides](ADMINISTRATOR.md#find-settings-and-setup-guides)** describes operator requirements for locked controls. The web and scheduled PHP processes can have different environments. Supply only what each needs, reload the affected service and check the relevant control again. Keep secret values out of form fields, command history, screenshots and support requests. Readiness checks inspect local configuration. Test actual provider delivery and callbacks separately.
+
 Run `php console.php setup` privately or use `php console.php setup-web` on a fresh private directory for browser installation. The browser key expires after 30 minutes. Keep it out of URLs, shared logs and chat. Restrict access to the setup page. Browser setup is unavailable under the restricted profile.
 
 Keep registration closed on an empty private installation. Use the [import worker](MIGRATION.md#start-the-import-worker) under the same unprivileged account and environment as the web service. Limit write access to the private inbox, staging and job folders to this account and trusted operators. Keep them outside web and synced directories. Database backups may contain private messages, identifiers and password hashes. Verify provenance and checksums before applying. Approve only dedicated [read-only media roots](FORUM-ROOT.md) and restrict changes to the approval list to operators.
@@ -62,6 +64,8 @@ Use **Administration → Configuration → Add-ons** to install, configure and e
 
 ### Member chat
 
+Review call diagnostics under **Chat** at `?p=chat-admin#call-setup`. Keep the [TURN](TURN.md) shared secret in the web service environment and configure only approved relay addresses. TURN-only calls fail closed if the relay is unavailable. Direct connections can disclose network addresses to the other participant. The forum HTTPS relay processes the audio on your server. Explain the selected mode to participants before enabling calls.
+
 [Chat](CHAT.md) and direct conversations start disabled. Members need a current sign-in for pages, history, polls and changes. Keep these responses out of shared caches. Avoid logging query strings, which can include search terms. Include chat polling in your traffic budget and check that a background tab cannot prolong a session. Review the roster with online visibility turned off and with a member who has opted out of public statistics.
 
 A group room grants current members access to retained history. Unlocked administrators can access all shared rooms. A moderator needs membership to enter a group room. Direct chat access is limited to the two eligible participants in the application. Database and backup operators can still read stored messages. Inform members that chat lacks end-to-end encryption. A direct block hides the conversation from both people and can be reversed.
@@ -74,12 +78,16 @@ Choose a retention window under **Administration → Community → Chat** and sc
 - Under **Pages → Homepage**, use a published public page with content. Check its links as a guest. Restricting or unpublishing the selected page restores the forum directory.
 - Prefer [Safe HTML](BLOCKS.md#safe-html) for sidebar formatting. [Raw HTML](BLOCKS.md#raw-html) uses a sandboxed frame and is unavailable in restricted mode. External images and stylesheets can still contact third parties. Review all resource URLs and test with an administrator-only audience before widening access.
 - Review [RSS uploads](RssImport.md) before publishing. Keep `CX_DATA/rss-sources.json` writable only by trusted operators. [Scheduled feeds](RSS-SCHEDULES.md) publish as the subscribing administrator without individual review. Restrict job network access and stop subscriptions if a source or its audience changes.
-- Optional YouTube players contact the provider after a reader requests playback. [Network advertising](BLOCKS.md) requires trusted per-request consent. Never set `CX_ADS_CONSENT=granted` site-wide or derive the signal directly from a request header. Keep any shared page cache from replaying consented responses. Restricted mode suppresses both features.
+- Optional YouTube players contact the provider after a reader requests playback. Restricted mode suppresses these players and network advertising.
+- Set the public [AdSense](BLOCKS.md) publisher ID under **IP blocks & embeds → Advertising** at `?p=site-controls#advertising`. A server value in `CX_ADSENSE_PUBLISHER` overrides the saved ID. Empty or invalid overrides keep network ads off. The public ID and slot settings cannot grant permission to load ads.
+- Require a trusted server-side consent integration to set `CX_ADS_CONSENT=granted` only for verified individual requests. Remove the signal on withdrawal. Never set it site-wide or derive it directly from a browser header or cookie. Keep shared caches from replaying consented responses. Check that signed-in sessions, Global Privacy Control, Do Not Track and requests without verified consent suppress ads.
 - Review moderation and retention before [deleting a discussion](SITE-CONTROLS.md#moderation-and-deletion). Hiding an attachment preserves the original. Neither hiding nor deleting a post recalls downloaded copies, quotes or backups.
 
 ### Hosted payments
 
 The store and external payments start disabled. Follow the [Stripe](COMMERCE.md#optional-stripe-checkout) and [PayPal](PAYPAL.md) guides to configure separate sandbox credentials and fixed HTTPS base addresses. Keep secrets and webhook configuration in a protected server environment. Exclude keys, access tokens, payment links, query strings and payloads from logs, analytics, source control and backups of application code. Disable live credentials on clones.
+
+**Store settings → Hosted payments** reports local prerequisites and the presence of provider variables. It cannot authenticate provider credentials or verify that events reach the site. If you enable `CX_COMMERCE_GEOIP=1`, use a trusted server module to populate `GEOIP_COUNTRY_CODE` after resolving trusted proxies. The cart estimate is optional and does not determine the tax charged.
 
 Preserve the raw POST body and provider headers at `?p=stripe-webhook` and `?p=paypal-webhook`. Keep the clock synchronized. A browser return never marks an order paid. Stripe requires a signed event. PayPal buyers approve with the provider and confirm the payment in CommunityEx. Investigate failed delivery, check the receiving account and reconcile currency, tax, total and payment reference with the provider before fulfillment. Automated tests simulate provider responses and establish no live payment or tax outcome.
 
@@ -135,21 +143,21 @@ Use **Administration → Configuration → Registration & spam** to choose the C
 
 #### Prepare the provider
 
-Enable PHP cURL, use HTTPS, restrict each site key to the intended domain and supply the matching pair through the web service environment. Keep the secret out of browser forms, source files, command lines and logs. The site key is public. Restart or reload the relevant PHP workers after changing their environment.
+Enable PHP cURL, use HTTPS and restrict each site key to the intended domain. Set the private secret in the web service environment. Enter the public site key in **Registration & spam → Verification challenge** or supply it on the server. Keep the secret out of browser forms, source files, command lines and logs. Reload the affected PHP workers after environment changes.
 
 | Admin choice | `CX_CAPTCHA_MODE` | Site key and secret | Additional configuration |
 | --- | --- | --- | --- |
-| [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/get-started/widget-management/dashboard/) | `turnstile` | `CX_TURNSTILE_SITE_KEY` and `CX_TURNSTILE_SECRET` | Set `CX_CHALLENGE_HOSTNAME`. The verifier checks both hostname and action. |
-| [Google reCAPTCHA v2 Checkbox](https://docs.cloud.google.com/recaptcha/docs/create-key-website) | `recaptcha` | `CX_RECAPTCHA_SITE_KEY` and `CX_RECAPTCHA_SECRET` | Set `CX_CHALLENGE_HOSTNAME`. Select a website checkbox key and its matching legacy secret for [SiteVerify](https://docs.cloud.google.com/recaptcha/docs/verify). |
+| [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/get-started/widget-management/dashboard/) | `turnstile` | `CX_TURNSTILE_SITE_KEY` and `CX_TURNSTILE_SECRET` | Set the forum hostname. The verifier checks both hostname and action. |
+| [Google reCAPTCHA v2 Checkbox](https://docs.cloud.google.com/recaptcha/docs/create-key-website) | `recaptcha` | `CX_RECAPTCHA_SITE_KEY` and `CX_RECAPTCHA_SECRET` | Set the forum hostname. Select a website checkbox key and its matching legacy secret for [SiteVerify](https://docs.cloud.google.com/recaptcha/docs/verify). |
 | [hCaptcha](https://docs.hcaptcha.com/) | `hcaptcha` | `CX_HCAPTCHA_SITE_KEY` and `CX_HCAPTCHA_SECRET` | The verifier sends the expected site key with the token. |
 
-For Turnstile and Google, set `CX_CHALLENGE_HOSTNAME` to the exact public hostname, such as `forum.example.org`, without a scheme, port, path or wildcard. Use separate credentials for each provider and each environment. CommunityEx rejects known public test keys.
+For Turnstile and Google, enter the exact public hostname, such as `forum.example.org`, without a scheme, port, path or wildcard. The provider’s site key variable and `CX_CHALLENGE_HOSTNAME` each override and lock the corresponding field when set. Remove the override to use the saved value. Use separate credentials for each provider and environment. CommunityEx rejects known public test keys.
 
 #### Decide who controls the setting
 
 - Leave `CX_CAPTCHA_MODE` unset to let an administrator select a provider. A nonempty server value overrides this selection. Use one of the provider values above or `off`. Check the effective status after saving.
 - Leave `CX_CHALLENGE_LOGIN` unset to use the administration checkbox. Set it to `1` to require the configured challenge at member login or `0` to restrict it to registration.
-- Existing deployments can continue using `CX_CHALLENGE_SITE_KEY` and `CX_CHALLENGE_SECRET` when `CX_CAPTCHA_MODE` explicitly names the provider and both provider-specific variables are absent. Supply both values together. A partial provider-specific pair prevents verification.
+- Existing deployments can continue using `CX_CHALLENGE_SITE_KEY` and `CX_CHALLENGE_SECRET` when `CX_CAPTCHA_MODE` explicitly names the provider and both provider-specific variables are absent. Supply both legacy values together. For provider-specific setup, the private secret always comes from the server and the site key can come from the panel.
 - By default the server omits the applicant’s address from its verification request. `CX_CHALLENGE_SEND_IP=1` adds it when available. Review [trusted proxy settings](#tls-and-reverse-proxies) first. The browser still connects to the selected widget provider. Account for third-party scripts and data transfers in the privacy notice.
 
 To transfer provider selection to Administration, keep a working administrator session open. Set the matching provider-specific pair and verify it with the server override still active. Pause registration during the change. Remove `CX_CAPTCHA_MODE`, reload PHP, then select the provider in Administration and choose **Save safeguards**. Check the displayed status and test sign-in before reopening registration. Keep the previous configuration available for rollback.
@@ -170,7 +178,9 @@ Imports omit sessions. By default they also omit password hashes and staff grant
 
 Run `php console.php groups` to find local group IDs. Use `php console.php new-group NAME`, `php console.php group USER_ID GROUP_ID` and `php console.php revoke USER_ID GROUP_ID` to manage membership. A group does not confer a staff role. Review every ancestor before changing a forum audience. Private conversations require participant access. Historical moderation cases remain [administrator-only](MODERATION.md).
 
-The administrator dashboard shows pending work, including deletion requests, reports and registration applications. Review these queues directly even if email is enabled. [Optional email updates](NOTIFICATIONS.md) require separate opt-in and mailbox verification. Messages contain generic prompts and site links. The mail transport receives recipient addresses. Review log access, retention and queued preferences after a restore. Restricted and maintenance modes pause notification delivery.
+The administrator dashboard shows pending work, including deletion requests, reports and registration applications. Review these queues directly even if email is enabled. [Optional email updates](NOTIFICATIONS.md) require separate opt-in and mailbox verification. Messages contain generic prompts and site links. The mail transport receives recipient addresses. Review log access, retention and queued preferences after a restore.
+
+Use `CX_MAIL_TRANSPORT` to enforce a delivery method or leave it unset to let an unlocked administrator choose an available method under [Email settings](MAIL.md). Keep relay hosts, ports and credentials in private server settings. The operator must enable `CX_NOTIFICATION_MAIL=1` for both web and worker processes before administrators can pause or resume updates. A pause preserves member choices and can leave messages already in transit. Registration and imported activation run separately. Restricted and maintenance modes pause notification delivery.
 
 ### Profile content
 
@@ -216,6 +226,8 @@ Please keep vulnerability reports and reproduction details private. Use the repo
 ## Optional sign-in providers
 
 [Social sign-in](SOCIAL-LOGIN.md) is off by default. Register distinct callback URLs, use strict HTTPS, suppress callback query strings in logs, and restrict the PHP environment and outbound access. Review consent, retention and account recovery. Revoke the application at the provider if it is compromised. Keep an independent password login for administrators.
+
+Only public client or app IDs belong in **General settings → Social sign-in**. Supply the matching secrets in the PHP service environment. A server ID overrides the saved ID. The form locks IDs for enabled providers, linked accounts and pending applications. Preserve the original ID when rotating a secret. Changing the client ID changes which provider identities can sign in.
 
 ## Software update access
 

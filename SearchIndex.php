@@ -46,8 +46,14 @@ final class SearchIndex {
     }
     public static function phrase(string $q): ?string {
         global $db;
-        if (strlen($q)<3 || !preg_match('/^[\x20-\x7e]+$/D',$q) || !self::available($db))return null;
+        // FTS5 trigrams count Unicode code points, not UTF-8 bytes. Its
+        // tokenizer merges U+FFFD through U+FFFF, so use literal SQL for those.
+        if (!preg_match('/\A[^\p{Cc}\x{FFFD}-\x{FFFF}]{3,150}\z/u',$q) || !self::available($db))return null;
+        // Fold non-ASCII input with the same database function used by the
+        // index triggers. SQLite installations can override lower().
+        $folded=mb_check_encoding($q,'ASCII')?strtolower($q):(string)value('SELECT lower(?)',[$q]);
+        if (mb_strlen($folded,'UTF-8')<3)return null;
         // FTS syntax is never accepted from the search field.
-        return '"'.str_replace('"','""',strtolower($q)).'"';
+        return '"'.str_replace('"','""',$folded).'"';
     }
 }

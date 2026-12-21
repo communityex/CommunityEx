@@ -1,8 +1,20 @@
 # Caching
 
-Use **Administration → Caching** to set the refresh interval for **Member Statistics** in the sidebar. The default is **Off**. Choose 30 seconds, one minute, five minutes or 15 minutes. Start with one minute and check how quickly you need the counts to reflect changes.
+Use **Administration → Configuration → Caching** to set separate intervals for guest member statistics and public forum totals. Both default to **Off**. Choose 30 seconds, one minute, five minutes or 15 minutes. Start with one minute and check how quickly you need the counts to reflect changes.
 
-## What is stored
+## Web PHP and database indexes
+
+The Caching page reports the serving PHP process’s OPcache configuration. If unavailable, ask the host to enable the extension once for web PHP. Keep timestamp validation enabled and use your host’s supported deployment process. A CLI check may read a different configuration. Do not expose a PHP diagnostic page or use a public cache reset endpoint.
+
+Fresh installations create member activity and download author indexes. On an existing site, point the CLI at the same private data directory and run `php console.php performance-indexes` to see the plan. Verify a database backup, check available disk space and choose a maintenance window. Creating indexes can block writes. Run `php console.php performance-indexes --apply`, then repeat the read-only check. Both indexes should report ready. No new application privileges are needed for normal browsing.
+
+## Public forum counts
+
+The forum index reuses only public board numbers and topic and post totals, with a timestamp and revision in `forum-counts.json` under the private data folder. It checks the set of public boards on every page. A signed-in member may reuse those public totals. Private counts, latest posts, access checks and staff views remain live. Normal posting and moderation changes invalidate the totals. Background jobs and direct database edits may take the selected interval to appear.
+
+Both files can be discarded. Clearing the cache invalidates both snapshots and keeps the intervals. Maintenance and restricted mode bypass both caches.
+
+## Guest member statistics
 
 Only guest GET requests that render this block can reuse its two totals. The database query counts listed, unblocked accounts that participate in public statistics and how many were active in the last 24 hours. A change to eligibility or activity may take up to the configured interval to affect the totals.
 

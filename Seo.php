@@ -108,7 +108,7 @@ function seoPublicDocument(string $route,int $id,int $page,?array $homepage=null
         $board=$boards[$id];
         if ($page>1 && ($board['kind']==='category' ||
             !value('SELECT 1 FROM topics WHERE board=? AND hidden=0 LIMIT 1 OFFSET ?',[$id,($page-1)*PAGE]))) return null;
-        return [(string)$id,$page,trim($board['description'])!==''?$board['description']:$board['name']];
+        return [(string)$id,$page,trim($board['description'])!==''?$board['description']:$board['name'],[$boards,$id,$board['name']]];
     }
     $now=time();
     $topic=one('SELECT board,title FROM topics WHERE id=? AND hidden=0 AND created<=?',[$id,$now]);
@@ -116,7 +116,7 @@ function seoPublicDocument(string $route,int $id,int $page,?array $homepage=null
     $text=value('SELECT substr(body,1,1800) FROM posts WHERE topic=? AND hidden=0 AND created<=?
         ORDER BY created,id LIMIT 1 OFFSET ?',[$id,$now,($page-1)*postsPerPage()]);
     if ($text===false) return null;
-    return [(string)$id,$page,trim($text)!==''?$text:$topic['title']];
+    return [(string)$id,$page,trim($text)!==''?$text:$topic['title'],[$boards,(int)$topic['board'],$topic['title']]];
 }
 
 function seoHead(string $route,int $id,int $page,?array $homepage=null,string $title=''): string {
@@ -136,15 +136,25 @@ function seoHead(string $route,int $id,int $page,?array $homepage=null,string $t
             if (($description=setting('seo_description'))!=='') $body=$description;
         }
     }
+    $snippets=setting('seo_snippets','default');
+    $directive=match($snippets) {
+        'default'=>'','full'=>'max-snippet:-1, max-image-preview:large',
+        'short'=>'max-snippet:160',default=>'nosnippet'
+    };
+    if ($directive!=='') echo '<meta name="robots" content="'.$directive.'">';
     $base=seoSiteUrl();
     if ($base!=='') {
         $address=seoLocation($base,setting('friendly_urls')==='1',$canonical,$key,$number);
+        if (setting('seo_structured','off')!=='off') {
+            require_once __DIR__.'/StructuredSeo.php';
+            StructuredSeo::render($base,$address,$canonical,$id,$number,$doc,(bool)$homepage,$snippets);
+        }
         echo '<link rel="canonical" href="'.esc($address).'">';
         if ($route==='board')
             echo '<link rel="alternate" type="application/rss+xml" title="Latest topics in this forum" href="'.esc($base.'?p=rss&board='.$id).'">';
         echo '<link rel="alternate" type="application/rss+xml" title="Latest public topics" href="'.esc($base.'?p=rss').'">';
     }
-    $summary=($base!=='' || in_array($canonical,['home','forums'],true))?seoSummary($body):'';
+    $summary=$directive!=='nosnippet' && ($base!=='' || in_array($canonical,['home','forums'],true))?seoSummary($body):'';
     if ($summary!=='') echo '<meta name="description" content="'.esc($summary).'">';
     return SocialLinks::display($route,$address??'',$title,$summary);
 }
@@ -248,7 +258,7 @@ final class SocialLinks {
         </section><?php
     }
 
-    private static function publicSite(): bool {
+    public static function publicSite(): bool {
         return !defined('HOSTED_GAME') && getenv('CX_LOCAL_ONLY')!=='1' && !getenv('REMOTE_USER')
             && empty($_SERVER['REMOTE_USER']) && empty($_SERVER['AUTH_TYPE']) && !isset($_SERVER['PHP_AUTH_USER'])
             && empty($_SERVER['HTTP_AUTHORIZATION']) && empty($_SERVER['REDIRECT_HTTP_AUTHORIZATION'])

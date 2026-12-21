@@ -1,5 +1,7 @@
 # Sign in with Google, Facebook or GitHub
 
+You can enter public application IDs in **General settings** before enabling a provider. A server-supplied ID takes precedence. Existing links and pending signups protect the current identity configuration. Set the matching client secret privately on the server and check the callback address in the setup panel.
+
 Use a separate application for each provider and each environment. These integrations are optional. A forum password remains available. Sharing buttons and social profile links do not enable sign-in.
 
 ## Before you enable a provider

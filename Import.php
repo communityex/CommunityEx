@@ -179,12 +179,7 @@ function importedPostText(string $html,bool $videos=true): string {
 
 // Reconcile only the visible posts on this page. Original HTML never reaches
 // the browser. Edits, removed text and posts without an exact match win.
-function importedLayouts(array $posts,array $boards): array {
-    $candidate=[];
-    foreach ($posts as $p) {
-        if (preg_match('~(?:\r?\n){3,}\t|\n\n\t|(?:^|\n)View the full article\s*$~',$p['body'])) $candidate[$p['id']]=$p['body'];
-    }
-    if (!$candidate) return [];
+function resolveImportedLayouts(array $candidate,array $boards): array {
     $slots=implode(',',array_fill(0,count($candidate),'?'));
     $out=[];$targets=[];
     foreach (rows("SELECT local_id,original FROM legacy WHERE kind='posts' AND local_id IN ($slots)",array_keys($candidate)) as $r) {

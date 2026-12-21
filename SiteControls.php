@@ -63,9 +63,43 @@ function controlAction(string $action,int $id): string {
     } elseif ($action==='embed-settings') {
         foreach(['embed_forum','embed_youtube'] as $key)configure($key,isset($_POST[$key])?'1':'0');
         audit($uid,'Updated embedded content settings');
+    } elseif ($action==='ads-settings') {
+        ensure(adSenseAvailable(),'Network advertising is unavailable on this installation.',403);
+        ensure(getenv('CX_ADSENSE_PUBLISHER')===false,'The server controls the AdSense publisher ID.',403);
+        $publisher=$_POST['adsense_publisher']??null;
+        ensure(is_string($publisher) && ($publisher==='' || adSensePublisherValid($publisher)),
+            'Enter ca-pub- followed by exactly 16 digits or clear the publisher ID.');
+        if ($publisher!==setting('adsense_publisher')) {
+            configure('adsense_publisher',$publisher);
+            audit($uid,$publisher===''?'Cleared AdSense publisher ID':'Updated AdSense publisher ID');
+        }
     } else throw new Problem('Unknown setting.',400);
     $_SESSION['notice']='Settings saved.';
-    return '?p=site-controls';
+    return $action==='ads-settings'?'?p=site-controls#advertising':'?p=site-controls';
+}
+
+function advertisingSettings(): void {
+    echo '<section class="card pad stack" id="advertising"><h2>Advertising</h2>'.
+        '<p>For a direct promotion, <a href="?p=blocks&amp;add=sponsor">create a sponsor block</a>. Google AdSense is optional.</p>';
+    if (!adSenseAvailable()) {
+        echo '<p>Network advertising is unavailable on restricted installations and hosted demos.</p></section>';
+        return;
+    }
+    $publisher=adSensePublisher();
+    $valid=adSensePublisherValid($publisher);
+    if (getenv('CX_ADSENSE_PUBLISHER')!==false) {
+        echo '<p>The server sets the publisher ID through <code>CX_ADSENSE_PUBLISHER</code>. '.
+            ($valid?'Its format is valid.':'It is empty or invalid, so AdSense is off. Update it in the PHP web service environment.').'</p>';
+    } else {
+        echo form('ads-settings',0,'stack').
+            '<label>Google AdSense publisher ID<input name="adsense_publisher" maxlength="23" autocomplete="off" spellcheck="false" pattern="ca-pub-[0-9]{16}" value="'.esc($valid?$publisher:'').'"></label>'.
+            '<small>Enter <code>ca-pub-</code> followed by exactly 16 digits. This public ID appears in eligible ads. Clear it to turn off AdSense without deleting your slots.</small>'.
+            '<button class="primary">Save advertising settings</button></form>';
+    }
+    echo '<p><a href="?p=blocks&amp;add=adsense">Add an AdSense slot</a> with its separate 10-digit slot ID. Choose a placement and enable it after testing consent.</p>'.
+        '<details><summary>Set up consent and check where ads appear</summary>'.
+        '<p>Ask your host to connect a trusted consent manager. The server must set <code>CX_ADS_CONSENT=granted</code> only for each request with verified permission. Remove it on withdrawal. Never set it globally, copy a browser header or share cached pages between visitors.</p>'.
+        '<p>Test while signed out on the HTTPS home page or a public forum listing. Ads require a GET request and an active slot. Signed-in visits, Global Privacy Control and Do Not Track suppress ads. See BLOCKS.md for details.</p></details></section>';
 }
 
 function siteControlsPage(): void {
@@ -88,5 +122,7 @@ function siteControlsPage(): void {
     echo '</section><section class="card pad"><h2>Embedded content</h2>'.form('embed-settings',0,'stack');
     echo box('embed_forum','Show accessible forum topic links as cards',setting('embed_forum','1')==='1');
     echo box('embed_youtube','Offer click-to-load YouTube videos',setting('embed_youtube','0')==='1');
-    echo '<p class="muted">Applies to links on their own line in forum posts. External players stay disabled in restricted mode. Use the public site address in General settings to match full forum links.</p><button class="primary">Save embed settings</button></form></section></div>';
+    echo '<p class="muted">Applies to links on their own line in forum posts. External players stay disabled in restricted mode. Use the public site address in General settings to match full forum links.</p><button class="primary">Save embed settings</button></form></section>';
+    advertisingSettings();
+    echo '</div>';
 }

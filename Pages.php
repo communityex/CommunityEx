@@ -30,11 +30,18 @@ function boardList(?int $parent=null): void {
         unset($groups[0]);
         $groups[0]=$loose;
     }
-    // Count each visible topic once. The (topic,hidden) index answers the
-    // post counts without expanding all replies and sorting away duplicate topics.
-    $counts=array_column(rows("SELECT t.board,count(*) topics,
-        sum((SELECT count(*) FROM posts p WHERE p.topic=t.id AND p.hidden=0)) posts
-        FROM topics t WHERE t.hidden=0 AND t.board IN ($scope) GROUP BY t.board"),null,'board');
+    // Work only on rows displayed at this level of the directory. Keep the
+    // latest author and topic live even when public counts are cached.
+    $ids=[];
+    foreach ($groups as $items) foreach ($items as $item) $ids[]=(int)$item['id'];
+    $counts=ForumCounts::forRows($ids,$parent===null);
+    $visible=implode(',',$ids)?:'0';
+    $latest=array_column(rows("SELECT b.id board,p.id,p.author,p.guest,p.created,u.name username,t.title
+        FROM boards b JOIN topics t ON t.id=(SELECT x.id FROM topics x WHERE x.board=b.id AND x.hidden=0
+            AND EXISTS(SELECT 1 FROM posts WHERE topic=x.id AND hidden=0) ORDER BY x.updated DESC,x.id DESC LIMIT 1)
+        JOIN posts p ON p.id=(SELECT m.id FROM posts m WHERE m.topic=t.id AND m.hidden=0 ORDER BY m.created DESC,m.id DESC LIMIT 1)
+        LEFT JOIN users u ON u.id=p.author WHERE b.id IN ($visible)"),null,'board');
+    ProfileTiles::prepare(array_column($latest,'author'));
     foreach ($groups as $key=>$items) {
         $group=$boards[$key]??null;
         ?><section class="card boards"><div class="sectiontitle"><h2><?=$group?'<a href="?p=board&amp;id='.$key.'">'.esc($group['name']).'</a>':cxHtml('Forums')?></h2>
@@ -42,9 +49,7 @@ function boardList(?int $parent=null): void {
         <?php if (!$items) echo '<p class="empty">'.cxHtml('No forums here yet.').'</p>';
         foreach ($items as $b):
             $id=$b['id'];
-            $last=one('SELECT p.id,p.author,p.guest,p.created,u.name username,t.title FROM topics t JOIN posts p ON p.topic=t.id LEFT JOIN users u ON u.id=p.author
-                WHERE t.id=(SELECT id FROM topics WHERE board=? AND hidden=0 AND EXISTS(SELECT 1 FROM posts WHERE topic=topics.id AND hidden=0) ORDER BY updated DESC,id DESC LIMIT 1)
-                AND p.hidden=0 ORDER BY p.created DESC,p.id DESC LIMIT 1',[$id]);
+            $last=$latest[$id]??null;
             $href=($b['kind']==='redirect' && str_starts_with($b['destination']??'','https://'))?$b['destination']:'?p=board&id='.$id;
             ?><div class="boardrow">
             <div class="row boardmain"><span class="tile i<?=array_search($b['icon'],ICONS,true)?>"><?=icon($b['icon'],22)?></span>
@@ -168,8 +173,15 @@ function topicsPage(string $route,int $id,string $title): void {
     $pages=pageCount($total);
     $listOffset=isset($matches)?0:$offset;
     pagination($pages,'Top');
+    // Restrict the ordered list first. Joining users and counting replies for
+    // discarded activity rows is expensive on large multi-board forums.
+    $index=$route==='activity' && param('filter')==='' && count($boards)>5 && !isServerDb($GLOBALS['db'])
+        && value("SELECT 1 FROM sqlite_master WHERE type='index' AND name='latest' AND tbl_name='topics'")
+        ?' INDEXED BY latest':'';
     $list=rows("SELECT t.*,u.name username,(SELECT COUNT(*) FROM posts p WHERE p.topic=t.id AND p.hidden=0) n
-        FROM topics t LEFT JOIN users u ON u.id=t.author WHERE $cond ORDER BY $order LIMIT ".(PAGE+1)." OFFSET $listOffset",$params);
+        FROM (SELECT t.* FROM topics t$index WHERE $cond ORDER BY $order LIMIT ".(PAGE+1)." OFFSET $listOffset) t
+        LEFT JOIN users u ON u.id=t.author ORDER BY $order",$params);
+    ProfileTiles::prepare(array_column(array_slice($list,0,PAGE),'author'));
     echo '<section class="card list">';
     if (!$list) echo '<p class="empty">'.cxHtml('No topics found.').'</p>';
     foreach (array_slice($list,0,PAGE) as $t):
@@ -252,6 +264,7 @@ function discussion(int $id): void {
         LEFT JOIN profile_identity pi ON pi.member=u.id AND u.listed=1 AND u.blocked=0 AND pi.signature_visible=1
         WHERE p.topic=?'.($staff?'':' AND p.hidden=0').' ORDER BY p.created,p.id LIMIT '.($size+1)." OFFSET $offset",[$id]);
     $visible=array_slice($list,0,$size);
+    ProfileTiles::prepare(array_column($visible,'author'));
     $ids=array_column($visible,'id');
     if (($_SERVER['REQUEST_METHOD']??'')==='GET') {
         if ($page===1) query('UPDATE topics SET views=views+1 WHERE id=?',[$id]);
@@ -259,7 +272,6 @@ function discussion(int $id): void {
     }
     // Only fetch metadata for visible posts, excluding the pagination lookahead.
     $files=attachmentGroups('post',$ids);
-    require_once __DIR__.'/Import.php';
     $layouts=importedLayouts($visible,$boards);
     $reactions=$reacted=[];
     if ($ids) {
@@ -457,7 +469,8 @@ function peoplePage(string $route,int $id): void {
         titleBar(cxText(match($filter){'online'=>'Online members','active'=>'Active in 24h','staff'=>'Staff directory',default=>'Members'}),$links);
         if ($activity) onlinePanel(directory:true);
         echo '<form class="row filters"><input name="p" value="members" type="hidden"><input type="hidden" name="filter" value="'.esc($filter).'"><input type="search" name="q" aria-label="'.cxHtml('Find a member').'" placeholder="'.cxHtml('Find a member').'" value="'.esc($q).'"><button class="primary">'.cxHtml('Find').'</button></form>';
-        $where='instr(lower(name),lower(?))';
+        $where=$q===''?'1=1':'instr(lower(name),lower(?))';
+        $args=$q===''?[]:[$q];
         if ($activity) $where.=' AND '.visibleActivityScope(time(),$filter==='active');
         elseif (!$admin) {
             $mode=importedDirectoryPolicy();
@@ -469,13 +482,14 @@ function peoplePage(string $route,int $id): void {
         }
         if ($filter==='staff') $where.=" AND role IN ('admin','moderator')";
         $order=$activity?'seen DESC,id DESC':'name';
-        $count=(int)value("SELECT COUNT(*) FROM users WHERE $where",[$q]);
+        $count=(int)value("SELECT COUNT(*) FROM users WHERE $where",$args);
         $pages=pageCount($count);
         echo '<div class="row tools muted"><span>'.cxHtml('Members').' · '.number_format($count).'</span>';
         if (!$activity && ($me['role']??'')==='admin') echo '<a href="?p=admin-members">'.cxHtml('Manage members').'</a>';
         echo '</div>';
         pagination($pages,'Top');
-        $members=rows("SELECT id,name,joined,listed,role,blocked,public_stats FROM users WHERE $where ORDER BY $order LIMIT ".(PAGE+1)." OFFSET $offset",[$q]);
+        $members=rows("SELECT id,name,joined,listed,role,blocked,public_stats FROM users WHERE $where ORDER BY $order LIMIT ".(PAGE+1)." OFFSET $offset",$args);
+        ProfileTiles::prepare(array_column(array_slice($members,0,PAGE),'id'));
         echo '<section class="card list">';
         if (!$members) echo '<p class="empty">'.cxHtml('No members found.').'</p>';
         foreach (array_slice($members,0,PAGE) as $u) {
@@ -508,7 +522,13 @@ function messagesPage(string $route,int $id): void {
         $pages=pageCount(value('SELECT COUNT(*) FROM messages WHERE thread=?',[$id]));
         pagination($pages,'Top');
         $messages=rows('SELECT m.*,u.name username FROM messages m LEFT JOIN users u ON u.id=m.author WHERE thread=? ORDER BY created,m.id LIMIT '.(PAGE+1)." OFFSET $offset",[$id]);
-        if (($_SERVER['REQUEST_METHOD']??'')==='GET' && count($messages)<=PAGE) query('UPDATE participants SET seen=1 WHERE thread=? AND user=?',[$id,$uid]);
+        // A concurrent reply after the last row we rendered must stay unread.
+        if (!$t['viewer_seen'] && ($_SERVER['REQUEST_METHOD']??'')==='GET' && $messages && count($messages)<=PAGE) {
+            $last=end($messages);
+            query('UPDATE participants SET seen=1 WHERE thread=? AND user=? AND seen=0
+                AND NOT EXISTS (SELECT 1 FROM messages WHERE thread=? AND (created,id)>(?,?))',
+                [$id,$uid,$id,$last['created'],$last['id']]);
+        }
         foreach (array_slice($messages,0,PAGE) as $index=>$m) {
             echo '<article id="message-'.$m['id'].'" class="card pad post"><div class="row"><b class="grow">'.personLink($m).'</b>'.ago($m['created']).'<a class="muted" href="#message-'.$m['id'].'">#'.($offset+$index+1).'</a></div><div class="body">'.bodyHtml($m['body']).'</div>';
             attachments('message',$m['id']);

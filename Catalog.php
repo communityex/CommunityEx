@@ -254,15 +254,17 @@ function catalogPage(int $id): void {
     }
     ensure(!$cat || isset($collections[$cat]),'Category unavailable.',404);
     $q=param('q');
-    $params=[$q];
-    $cond="collection IN ($scope) AND instr(lower(title),lower(?))";
+    // Let ordinary browsing use the catalog index without case-folding
+    // every title. A selected category has already passed the scope check.
+    $cond=$cat?'collection=?':"collection IN ($scope)";
+    $params=$cat?[$cat]:[];
     if (!$admin) $cond.=' AND hidden=0 AND paid=0';
-    if ($cat) {$cond.=' AND collection=?';$params[]=$cat;}
+    if ($q!=='') {$cond.=' AND instr(lower(title),lower(?))';$params[]=$q;}
     titleBar($collections[$cat]['name']??cxText('Downloads'),MemberPackages::link($collections).downloadFollowingLink($collections));
     echo '<form class="row filters"><input type="hidden" name="p" value="downloads"><select aria-label="'.cxHtml('Category').'" name="category">'.options([0=>cxText('All categories')]+array_column($collections,'name','id'),$cat).'</select><input type="search" placeholder="'.cxHtml('Find a download').'" aria-label="'.cxHtml('Find a download').'" name="q" value="'.esc($q).'"><button class="primary">'.cxHtml('Filter').'</button></form>';
     $pages=pageCount(value("SELECT COUNT(*) FROM downloads WHERE $cond",$params));
     pagination($pages,'Top');
-    $list=rows("SELECT id,title,collection,version,updated,hits,views,hidden,paid FROM downloads WHERE $cond ORDER BY updated DESC,id DESC LIMIT ".(PAGE+1)." OFFSET $offset",$params);
+    $list=rows("SELECT id,title,collection,version,updated,hits,views,hidden,paid FROM downloads WHERE $cond ORDER BY updated DESC,id DESC LIMIT ".PAGE." OFFSET $offset",$params);
     $ratings=[];
     $visible=array_column(array_filter($list,static fn($d)=>!$d['hidden'] && !$d['paid']),'id');
     if ($visible) {
@@ -271,9 +273,8 @@ function catalogPage(int $id): void {
     }
     echo '<div class="card list">';
     if (!$list) echo '<p class="empty">'.cxHtml('No downloads found.').'</p>';
-    $pageItems=array_slice($list,0,PAGE);
-    $bylines=downloadBylines($pageItems);
-    foreach($pageItems as $d) {
+    $bylines=downloadBylines($list);
+    foreach($list as $d) {
         echo '<div class="line row download-row"><span class="tile">'.icon('layers').'</span><div class="grow"><b><a class="file-title" href="?p=downloads&amp;id='.$d['id'].'">'.esc($d['title']).'</a></b> '.esc($d['version']);
         if (isset($ratings[$d['id']])) echo ' <span class="badge">★ '.number_format((float)$ratings[$d['id']],1).'/5</span>';
         if ($d['hidden'] || $d['paid']) echo '<span class="badge">'.cxHtml('Restricted').'</span>';

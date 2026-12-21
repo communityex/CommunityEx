@@ -11,7 +11,7 @@ function commerceCountry(array $server): ?string {
 }
 function commerceLocationNotice(): void {
     $country=commerceCountry($_SERVER);
-    if (!$country) return;
+    if (!$country || setting('commerce_country_hint','show')!=='show') return;
     $name=class_exists(Locale::class)?Locale::getDisplayRegion('en_'.$country,cxLocale()):$country;
     echo '<p class="muted">'.cxHtml('Estimated country from your connection').' · '.esc($name?:$country).
         '. '.cxHtml('Check your billing country at checkout. Your IP address does not determine the tax charged.').'</p>';

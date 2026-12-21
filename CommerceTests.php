@@ -55,7 +55,9 @@ function commerceTests(string $dir): void {
     $previous=$db??null;
     $site=$dir.'/store-qa';
     $old=[];
-    foreach (['CX_DATA','CX_HTTPS','CX_LOCAL_ONLY','CX_CAPTCHA_MODE','CX_CHALLENGE_LOGIN'] as $key) {
+    foreach (['CX_DATA','CX_HTTPS','CX_LOCAL_ONLY','CX_CAPTCHA_MODE','CX_CHALLENGE_LOGIN','CX_COMMERCE_GEOIP',
+        'CX_STRIPE_MODE','CX_STRIPE_SECRET','CX_STRIPE_BASE','CX_STRIPE_WEBHOOK','CX_STRIPE_TAX','CX_STRIPE_BILLING',
+        'CX_PAYPAL_MODE','CX_PAYPAL_SECRET','CX_PAYPAL_BASE','CX_PAYPAL_CLIENT','CX_PAYPAL_MERCHANT','CX_PAYPAL_WEBHOOK'] as $key) {
         $old[$key]=getenv($key);
         putenv($key);
     }
@@ -76,6 +78,32 @@ function commerceTests(string $dir): void {
         $collection=add('collections',['name'=>'Original files','access'=>'public']);
         $paid=add('downloads',['collection'=>$collection,'title'=>'Paid item','description'=>'Test','created'=>1,'updated'=>1,'paid'=>1]);
         $file=add('files',['download'=>$paid,'name'=>'private.txt','bytes'=>15]);
+        // Incomplete configuration must provide guidance without exposing even malformed secrets.
+        putenv('CX_STRIPE_MODE=test');
+        putenv('CX_STRIPE_SECRET=invalid-secret-marker');
+        putenv('CX_PAYPAL_CLIENT=private-client-marker');
+        putenv('CX_PAYPAL_BASE=https://private-install.example.test');
+        putenv('CX_STRIPE_TAX=exclusive');
+        withServer($site,static function(string $base) use ($password) {
+            $owner=new TestClient($base);
+            $owner->request('?p=login');
+            $owner->action('login',['email'=>'owner@example.test','password'=>$password]);
+            $html=$owner->request('?p=commerce-admin');
+            foreach (['CX_STRIPE_WEBHOOK','CX_PAYPAL_MERCHANT','CX_COMMERCE_GEOIP','CX_STRIPE_BILLING',
+                'Exclusive Stripe Tax prevents new PayPal checkouts','/?p=paypal-webhook','/?p=stripe-webhook'] as $text)
+                check(str_contains($html,$text),'admin setup explains '.$text);
+            foreach (['invalid-secret-marker','private-client-marker','private-install.example.test','name="country_hint"'] as $marker)
+                check(!str_contains($html,$marker),'no credential, private URL or locked control');
+            $owner->action('commerce-settings',['access'=>'public','country_hint'=>'show'],409);
+            check(setting('commerce_access','hidden')==='hidden' && setting('commerce_country_hint')==='','server gate blocks stale changes');
+            $plans=$owner->request('?p=commerce-plans');
+            check(str_contains($plans,'#subscription-setup') && !str_contains($plans,'name="enabled"'),'closed billing gives a setup link');
+            configure('billing_enabled','1');
+            check(str_contains($owner->request('?p=commerce-plans'),'name="enabled"'),'can close enrollment during an outage');
+            configure('billing_enabled','0');
+        });
+        foreach (['CX_STRIPE_MODE','CX_STRIPE_SECRET','CX_PAYPAL_CLIENT','CX_PAYPAL_BASE','CX_STRIPE_TAX'] as $key) putenv($key);
+        putenv('CX_COMMERCE_GEOIP=1');
         withServer($site,static function(string $base) use ($password,$paid,$file) {
             $login=static function(string $name) use ($base,$password): TestClient {
                 $user=new TestClient($base);
@@ -109,7 +137,10 @@ function commerceTests(string $dir): void {
             $public=['access'=>'public'];
             $guest->request('?p=shop',null,404);
             $buyer->request('?p=shop',null,404);
-            $admin->request('?p=commerce-admin');
+            check(str_contains($admin->request('?p=commerce-admin'),'name="country_hint"'),'server allows the country display control');
+            $admin->action('commerce-settings',['access'=>'hidden','country_hint'=>'unknown'],422);
+            $admin->action('commerce-settings',['access'=>'hidden','country_hint'=>'hide']);
+            check(setting('commerce_country_hint')==='hide','cart country preference saved');
             $admin->request('?p=commerce-products&edit=new');
             check(str_contains($admin->request('?p=commerce-products&id=1'),'GBP 12.34'),'draft shows reference prices');
             foreach ([$guest,$buyer,$mod] as $unauthorized) {
@@ -120,6 +151,9 @@ function commerceTests(string $dir): void {
             }
             $admin->request('',['action'=>'commerce-settings','csrf'=>$buyer->csrf]+$public,403);
             $admin->action('commerce-settings',['access'=>'members']);
+            check(setting('commerce_country_hint')==='hide','older store form retains country preference');
+            $admin->action('commerce-settings',['access'=>'members','country_hint'=>'show']);
+            check(setting('commerce_country_hint')==='show','administrator can restore cart estimates');
             $guest->request('?p=shop',null,404);
             $buyer->request('?p=shop');
             $admin->action('commerce-settings',$public);

@@ -1,6 +1,8 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.29 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.30 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+
+Run `php showcase.php --check` to build and validate the [sample forum](SHOWCASE.md) without listening on a port. [DemoSample.php](DemoSample.php) seeds the fictional discussions and [DemoShowcase.php](DemoShowcase.php) adds the project guides and Exchange design. The loopback router and its assets are independent of the production entry point.
 
 When changing [interface translations](LANGUAGES.md), keep catalog columns aligned with `UiLanguage::NAMES` and preserve interpolation tokens. Run `php tests.php` to check each picker choice, regional matching, translated editor labels and the unchanged member content. The regional identifier `pt-BR` must survive both the cookie and the HTML language attribute.
 
@@ -62,7 +64,7 @@ Include the [single-root cases](ForumRootTests.php) alongside [transfer](ImportU
 
 Exercise [themes](SmfThemeTests.php), [downloads](SmfDownloadsTests.php), [gallery](SmfGalleryTests.php) and [SimplePortal](SmfPagesTests.php) with synthetic files. Convert static design attributes only. Sanitized lists with verified guest access appear at the bottom automatically. Keep other portal content, albums and download categories private. [SmfLegacyLogin.php](SmfLegacyLogin.php) is a local-only 2.0.19 helper outside the web importer. Use the [operator bridge](PASSWORD-IMPORT.md) for supported 2.1 credentials.
 
-Run `php tests.php` for the [search-index checks](SearchIndexTests.php). Compare indexed results with standard search, including hidden posts and restricted boards. Short or non-ASCII searches use the fallback. For `mirror-image`, [LinkedImages.php](LinkedImages.php) maps the exact URL to a verified local copy. Test checksum rejection and access after a post is hidden or its link removed.
+Run `php tests.php` for the [search-index checks](SearchIndexTests.php). Compare indexed results with standard search, including hidden posts and restricted boards. SQLite can index Unicode searches from three code points. Shorter searches use the fallback. For `mirror-image`, [LinkedImages.php](LinkedImages.php) maps the exact URL to a verified local copy. Test checksum rejection and access after a post is hidden or its link removed.
 
 ### Verify import rendering
 
@@ -75,6 +77,17 @@ Use a calendar fixture with a paged topic, an embedded topic, a missing topic an
 Use a store menu with a nonstandard category number and compare it with an ordinary category. Only a recognized donation label should map to Donate. The informational page uses approved labels and cannot create an order. Run the content projection, donation, download trends, embed and admin import tests after changes.
 
 ## Administrator diagnostics and server rules
+
+[Setup guides](AdminSetup.php) at `?p=setup-guides` is a read-only index. [Administration.php](Administration.php) registers the route in Configuration and links it from the dashboard. [AdminSession.php](AdminSession.php) permits the exact destination after password confirmation. [Views.php](Views.php) dispatches it. Keep the administrator check in the page handler and link only to internal settings pages. Avoid reading credentials, running a worker or contacting a provider while rendering help. Run `php AdminSetupTests.php` to check the menu, links, privilege boundaries and grant expiry with a read-only fixture.
+
+Keep setup checks consistent with the code that uses the setting. Validate administrative changes on the server even if the input was hidden or disabled. Respect environment overrides and reject invalid submissions before changing saved values. Test with synthetic secrets and verify they never appear in HTML, audit events or saved settings.
+
+| Feature | Where to follow the setting | What to verify |
+| --- | --- | --- |
+| Delivery and notifications | [EmailSettings.php](EmailSettings.php) and [NotificationMail.php](NotificationMail.php) | An explicit `CX_MAIL_TRANSPORT` overrides the saved method. Relay addresses and credentials stay server-controlled. The worker checks its opt-in and the administrator pause before claiming work. Exercise [delivery](EmailSettingsTests.php) and [opt-in](NotificationMailTests.php) with simulated transports. |
+| Advertising | [SiteControls.php](SiteControls.php) at `?p=site-controls#advertising` and [Ads.php](Ads.php) | The saved public publisher ID is used only when `CX_ADSENSE_PUBLISHER` is unset. Invalid overrides disable network ads. Retain the trusted per-request consent check, guest audience and privacy signals. Run [site control tests](SiteControlsTests.php). |
+| Calls | [ChatViews.php](ChatViews.php) at `?p=chat-admin#call-setup` and [TurnRelay.php](TurnRelay.php) | Show missing requirements without disclosing the relay secret. [Relay tests](TurnRelayTests.php) should cover invalid configuration and rejection of unapproved candidates. Verify connectivity separately. |
+| Commerce | [Commerce.php](Commerce.php), [CommerceLocation.php](CommerceLocation.php) and [Subscriptions.php](Subscriptions.php) | Report local capability and configuration status without disclosing provider values. Keep the cart country hint conditional on `CX_COMMERCE_GEOIP=1` and independent of checkout tax. Run [commerce tests](CommerceTests.php). |
 
 Keep [PHP capability checks](PhpSafety.php) read-only and limited to an unlocked administrator session. The report describes the PHP process handling the web request. A separate CLI process can load a different configuration. Never include credentials, environment dumps or private filesystem paths in alerts.
 
@@ -131,7 +144,7 @@ The database integration suite compares GET and HEAD using signed-in and guest s
 
 ## Verification challenges
 
-Trace the [CAPTCHA policy](SECURITY.md#verification-challenges) through [SignupGuard.php](SignupGuard.php), [Forum.php](Forum.php) and [Pages.php](Pages.php). Use the same effective provider for the rendered widget, route-specific Content Security Policy and server verification. Resolve the configuration before constructing those headers. Keep provider credentials in the service environment and select verification endpoints from a fixed allowlist. A submitted field must never select the provider or destination.
+Trace the [CAPTCHA policy](SECURITY.md#verification-challenges) through [SignupGuard.php](SignupGuard.php), [Forum.php](Forum.php) and [Pages.php](Pages.php). Allow unlocked administrators to supply public site keys and the expected hostname where the server has no override. Keep private keys in the service environment. Resolve the same effective provider for the rendered widget, route-specific Content Security Policy and server verification. Use fixed verification endpoints. A visitor’s form may supply a response token only.
 
 Keep [SignupGuardTests.php](SignupGuardTests.php) independent of live credentials. Use simulated verification responses to test each provider. Cover configuration precedence, incomplete key pairs, hostname mismatches, wrong Turnstile actions, rejected and expired tokens, malformed responses and provider outages. Test registration separately from optional member login and confirm that administrator unlock still requires its own password.
 
@@ -250,9 +263,15 @@ Run the HTTP cases in `MysqlTests.php` on each engine. Verify successful topics 
 
 See [Seo.php](Seo.php) and [SeoTests.php](SeoTests.php). Keep preview metadata and sharing links behind the same guest visibility checks. Derive links from the configured HTTPS site address. A member session, request host or private upload must never supply a preview URL. Test a public installation with sharing on, then restrict the source and verify that both links and metadata disappear.
 
+[StructuredSeoTests.php](StructuredSeoTests.php) exercises the rendered JSON-LD, snippet limits, public ancestors and private crawler downloads. [CrawlerPolicyTests.php](CrawlerPolicyTests.php) covers subdirectory rules. Keep user text out of executable JavaScript and always escape script delimiters in JSON-LD.
+
+Keep presentation lookups scoped to a single read request. Bypass the [forum totals cache](ForumCounts.php) for restricted rows and invalidate it within the transaction when changing topic or post visibility. Run `php SiteCacheTests.php`, `php PerformanceIndexTests.php` and `php SessionPolicyTests.php` after changes. Measure guest and member requests separately, including uncached reads.
+
 ## Optional sign-in providers
 
 [SocialLogin.php](SocialLogin.php) binds the browser session, flow purpose, current account version and provider to a single-use callback. [ProviderClient.php](ProviderClient.php) uses fixed HTTPS endpoints. The application keys identities to the provider, client ID and subject. Never substitute an email match. Keep network requests outside database transactions. Pending associations use foreign keys and move into the new member account within the activation transaction.
+
+The General settings form submits public client or app IDs through `SocialLogin::settings()`. An operator-supplied ID takes precedence. Prevent editing an enabled provider’s ID or changing it while any linked account or pending application depends on it. Preserve the original ID on secret rotation. Use `ProviderClient::status()` for public setup diagnostics and keep the private secret in the PHP service environment.
 
 Run `php ProviderClientTests.php` and `php SocialLoginTests.php` against the release sources. Both use offline fixtures. Run the four database checks and the [provider sandbox checklist](SOCIAL-LOGIN.md) before deployment.
 

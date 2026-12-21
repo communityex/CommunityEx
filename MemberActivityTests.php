@@ -196,6 +196,35 @@ try {
     configure('status_enabled','0');
     query('UPDATE gallery_albums SET archived=1');
     check(memberTimeline(2)['totals']['other']===2,'Disabled updates and archived photos disappear from totals');
+    // Equal timestamps are common after imports. Preserve the opener's ID order
+    // even when it belongs to another member or is later hidden by staff.
+    $thread=add('topics',$stamp+['title'=>'Shared timestamp','board'=>$open]);
+    $first=add('posts',['topic'=>$thread,'author'=>3,'created'=>$date,'body'=>'Original opener']);
+    $reply=add('posts',['topic'=>$thread,'author'=>4,'created'=>$date,'body'=>'A reply']);
+    add('posts',['topic'=>$thread,'author'=>4,'created'=>$date,'body'=>'Second reply']);
+    asVisitor();
+    check(memberTimeline(3,true)['totals']===['all'=>1,'topics'=>1,'replies'=>0] &&
+        memberTimeline(4,true)['totals']===['all'=>2,'topics'=>0,'replies'=>2],'First post wins a timestamp tie');
+    query('UPDATE posts SET hidden=1 WHERE id=?',[$first]);
+    check(memberTimeline(3,true)['totals']['all']===0 && memberTimeline(4,true)['totals']['replies']===2,
+        'Hiding the opener leaves replies classified correctly');
+    query('UPDATE posts SET created=? WHERE id=?',[$date-1,$reply]);
+    check(memberTimeline(4,true)['totals']===['all'=>2,'topics'=>1,'replies'=>1],'Time takes precedence over post ID');
+    $restricted=add('collections',['name'=>'Private','access'=>'admin']);
+    foreach ([$collection,$restricted] as $category) {
+        add('downloads',$stamp+['collection'=>$category,'title'=>'Item 0 from '.$category,'description'=>'Example']);
+    }
+    $route='downloads';
+    $_GET=['p'=>'downloads','category'=>(string)$collection,'q'=>'0'];
+    $results=capturedPage(fn()=>catalogPage(0));
+    check(str_contains($results,'Item 0 from '.$collection) && !str_contains($results,'Visible file')
+        && !str_contains($results,'Item 0 from '.$restricted),'Literal zero narrows a selected download category');
+    $_GET['q']='';
+    $results=capturedPage(fn()=>catalogPage(0));
+    check(str_contains($results,'Visible file') && !str_contains($results,'Concealed file')
+        && !str_contains($results,'Item 0 from '.$restricted),'Blank filter retains the listing audience');
+    $_GET['category']=(string)$restricted;
+    rejects(fn()=>catalogPage(0),'Category unavailable');
     $account=one('SELECT * FROM users WHERE id=2');
     sessionFor($account);
     check(value('SELECT last_login FROM users WHERE id=2')===$login,'Session refresh preserves time');

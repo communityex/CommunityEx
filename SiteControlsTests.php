@@ -74,6 +74,18 @@ function siteControlsTests(string $dir): void {
         $ad=adSenseSlot('1234567890').adSenseSlot('1234567891');
         check(substr_count($ad,'adsbygoogle.js')===1 && substr_count($ad,'nonce="'.$adNonce.'"')===3,
             'two guest placements share one loader and a request nonce');
+        $saved='ca-pub-0000000000000012';
+        configure('adsense_publisher',$saved);
+        check(str_contains(adSenseSlot('1234567890'),'data-ad-client="'.$publisher.'"'),'server ID takes priority');
+        putenv('CX_ADSENSE_PUBLISHER=invalid');
+        check(adSenseSlot('1234567890')==='','invalid override cannot fall back to a saved publisher');
+        putenv('CX_ADSENSE_PUBLISHER');
+        check(str_contains(adSenseSlot('1234567890'),'data-ad-client="'.$saved.'"'),'eligible slot uses saved publisher ID');
+        unset($_SERVER['CX_ADS_CONSENT']);
+        $_SERVER['HTTP_CX_ADS_CONSENT']='granted';
+        check(adSenseSlot('1234567890')==='','saved publisher never trusts a browser consent header');
+        configure('adsense_publisher','');
+        putenv('CX_ADSENSE_PUBLISHER='.$publisher);
         $_SERVER=$previous[5];
 
         $venue='Hall <East> & Park #2';
@@ -105,7 +117,7 @@ $_SERVER['CX_ADS_CONSENT']='granted';
 $_SERVER['GEOIP_COUNTRY_CODE']='CA';
 require $_SERVER['DOCUMENT_ROOT'].'/index.php';
 PHP);
-            withServer($site,static function(string $base) use($password,$venue) {
+            withServer($site,static function(string $base) use($password,$venue,$publisher,$saved) {
                 $guest=new TestClient($base);
                 $home=$guest->request();
                 check(str_contains($home,'adsbygoogle.js') && preg_match('/nonce="([^"]+)"/',$home,$m)
@@ -122,8 +134,15 @@ PHP);
                 check(!str_contains($member->request(),'adsbygoogle.js') &&
                     str_contains($member->request('?p=cart'),'Estimated country'),'member pages avoid ads and cart shows country notice');
                 $member->request('?p=site-controls',null,403);
-                foreach (['ip-add','ip-remove','embed-settings'] as $action) $member->action($action,[],403);
-                $admin->request('?p=site-controls');
+                foreach (['ip-add','ip-remove','embed-settings','ads-settings'] as $action) $member->action($action,[],403);
+                $panel=$admin->request('?p=site-controls');
+                check(str_contains($panel,'id="advertising"') && str_contains($panel,'CX_ADSENSE_PUBLISHER')
+                    && !str_contains($panel,$publisher) && !str_contains($panel,'name="adsense_publisher"'),
+                    'server-managed ID is hidden and locked in administration');
+                $admin->action('ads-settings',['adsense_publisher'=>$saved],403);
+                check(setting('adsense_publisher')==='','server-managed ID cannot be shadowed by a forged form');
+                check(str_contains($admin->request('?p=blocks&add=adsense'),'?p=site-controls#advertising'),
+                    'slot editor links directly to publisher settings');
                 $rule=['network'=>'192.0.2.0/24','duration'=>'1','reason'=>'Test <rule>','confirm_block'=>'on'];
                 foreach (['127.0.0.1','127.0.0.0/8','192.0.2.3/24'] as $bad)
                     $admin->action('ip-add',['network'=>$bad]+$rule,422);
@@ -153,6 +172,32 @@ PHP);
                 $guest->request('?p=login');
                 $admin->request('?p=site-controls');
             },$router);
+            putenv('CX_ADSENSE_PUBLISHER');
+            // This second server has no consent integration at all.
+            withServer($site,static function(string $base) use($password,$saved) {
+                $admin=new TestClient($base,false);
+                $admin->request('?p=login');
+                $admin->action('login',['email'=>'owner@example.test','password'=>$password]);
+                $admin->request('?p=settings');
+                $admin->action('ads-settings',['adsense_publisher'=>$saved],403);
+                $admin->unlockAdmin($password);
+                $panel=$admin->request('?p=site-controls');
+                check(str_contains($panel,'name="adsense_publisher"') && str_contains($panel,'CX_ADS_CONSENT=granted'),
+                    'unmanaged ID is editable and consent instructions are included');
+                $admin->request('',['action'=>'ads-settings','adsense_publisher'=>$saved,'csrf'=>'bad'],403);
+                $admin->action('ads-settings',[],422);
+                foreach (['bad','ca-pub-123456789012345','ca-pub-12345678901234567','ca-pub-123456789012345a',
+                    $saved."\n",' '.$saved,$saved.'">'] as $bad) $admin->action('ads-settings',['adsense_publisher'=>$bad],422);
+                check(setting('adsense_publisher')==='','invalid or missing input cannot set the ID');
+                $admin->action('ads-settings',['adsense_publisher'=>$saved,'CX_ADS_CONSENT'=>'granted']);
+                check($admin->location==='?p=site-controls#advertising' && setting('adsense_publisher')===$saved &&
+                    str_contains($admin->request('?p=site-controls'),'value="'.$saved.'"'),'publisher round trip retains leading zeros');
+                check(setting('embed_youtube')==='1' && setting('embed_forum')==='0','ad settings do not overwrite embed choices');
+                check(!str_contains((new TestClient($base))->request(),'adsbygoogle.js'),'a form cannot manufacture guest consent');
+                $admin->action('ads-settings',['adsense_publisher'=>'']);
+                check(setting('adsense_publisher')==='' && value("SELECT count(*) FROM audit WHERE event LIKE '%AdSense publisher ID'")==2
+                    && !value('SELECT 1 FROM audit WHERE event LIKE ?',['%'.$saved.'%']),'clearing disables ads and audits omit ID values');
+            });
         }
         verifyDatabase();
         echo "Site controls, IP ranges, ads, location hints, event maps and sample art passed.\n";

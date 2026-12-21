@@ -5,20 +5,24 @@ CommunityEx uses one sender for registration confirmation, imported account acti
 ## Choose a sender
 
 1. Open **Administration → Email settings**.
-2. Enter one email address authorized by your mail service and an optional display name. Save the settings.
+2. Enter one email address authorized by your mail service and an optional display name. Choose an available **Delivery method** and save the settings.
 3. Review **Mail readiness**. These local checks do not contact a relay or confirm inbox delivery.
 
-The server environment variable `CX_MAIL_FROM` overrides the saved address. While set, only the display name can be changed in Administration. An invalid override disables delivery. Remove the override to return to the saved address.
+The server environment variable `CX_MAIL_FROM` overrides the saved address. You can still change the display name. An invalid override disables delivery. Remove the override to return to the saved address.
 
 If registration already requires email confirmation, switch to administrator approval before clearing the sender.
 
 ## Choose a transport
 
+CommunityEx starts with PHP mail. In **Administration → Email settings → Delivery method**, choose PHP mail, SMTP with STARTTLS or SMTP over TLS. Expand **How to set up PHP mail or an SMTP relay** for a local check of each option. Fix any missing prerequisites on the server, reload the page and save your choice. These checks never contact the relay.
+
+An explicit `CX_MAIL_TRANSPORT` locks the method for the process where it is set. Remove the override from both web and scheduled jobs to use the saved choice again. Restricted installations and hosted demos disable method changes and test messages.
+
 Keep server settings in the hosting control panel or service manager. Apply the same settings to web workers and any scheduled activation and notification workers. Restart those processes after environment changes. Keep credentials out of source control, the public directory, command history and diagnostic output.
 
 | Environment variable | Purpose |
 | --- | --- |
-| `CX_MAIL_TRANSPORT` | Omit for PHP mail, or choose `php`, `starttls` or `smtps`. |
+| `CX_MAIL_TRANSPORT` | Omit to use the saved method. Set `php`, `starttls` or `smtps` to enforce a method. |
 | `CX_MAIL_FROM` | Optional server override for one sender mailbox. |
 | `CX_SMTP_HOST` | SMTP relay hostname only, such as `relay.example.test`. Omit the URL scheme, path and port. |
 | `CX_SMTP_PORT` | Optional port from 1 to 65535. Defaults to 587 for STARTTLS and 465 for implicit TLS. |
@@ -45,7 +49,7 @@ After verifying delivery, open **Administration → Registration & spam** to sel
 
 Configure the public HTTPS address in **General settings** and follow the [notification setup guide](NOTIFICATIONS.md). Put `CX_NOTIFICATION_MAIL=1` in both web and CLI environments only when ready. Members choose their own subscriptions under **Account settings → Email updates** and verify their mailbox. Administrators can also choose alerts for their review queues.
 
-Schedule `php console.php notification-mail` separately from imported account activation. One worker every five minutes is a starting point. Each run processes up to 100 eligible accounts and can send real verification codes and digests. Removing the switch pauses these jobs. It leaves registration confirmation and imported account activation under their own controls.
+Schedule `php console.php notification-mail` separately from imported account activation. One worker every five minutes is a starting point. Each run processes up to 100 eligible accounts and can send real verification codes and digests. Use **Administration → Email settings → Email updates** to pause or resume these jobs without changing member choices. Removing the server switch disables the feature. Registration confirmation and imported account activation have separate controls.
 
 ## Offline tests
 

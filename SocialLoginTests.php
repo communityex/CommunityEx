@@ -24,14 +24,14 @@ function socialFixture(string $dir): void {
         $file=__DIR__.'/'.$name;
         socialPrep(is_file($file) && !is_link($file) && copy($file,$dir.'/'.$name),'copy fixture source '.$name);
     }
-    $standIn=<<<'PROVIDER'
-<?php
-declare(strict_types=1);
-final class ProviderClient {
-    public const NAMES=['google'=>'Google','facebook'=>'Facebook','github'=>'GitHub'];
-    public static function ready(string $provider): bool {return isset(self::NAMES[$provider]);}
-    public static function clientKey(string $provider): string {return hash('sha256','fixture-'.$provider);}
-    public static function authorize(string $provider,string $redirect,string $state,string $verifier): string {
+    // Exercise real configuration and account binding. Replace everything
+    // from browser authorization onward so no provider request is possible.
+    $source=file_get_contents(__DIR__.'/ProviderClient.php');
+    $start=strpos($source,'    public static function authorize(');
+    socialPrep($start!==false,'find authorization boundary');
+    $standIn=substr($source,0,$start).<<<'PROVIDER'
+    public static function authorize(string $provider,string $redirect,string $state,string $verifier,string $client): string {
+        self::checkFlow($provider,$redirect,$verifier,$client);
         ensure($redirect==='https://forum.example.test/?p=oauth-return&provider='.$provider,'Unexpected callback.',403);
         ensure(preg_match('/^[a-f0-9]{64}$/D',$state) && preg_match('/^[a-f0-9]{64}$/D',$verifier) && $state!==$verifier,
             'Missing request binding.',403);
@@ -39,7 +39,8 @@ final class ProviderClient {
         // callback are used at both steps, without sending anything externally.
         return 'https://provider.example.test/authorize?state='.$state.'&ticket='.hash('sha256',$redirect.$verifier);
     }
-    public static function identity(string $provider,string $redirect,string $code,string $verifier): array {
+    public static function identity(string $provider,string $redirect,string $code,string $verifier,string $client): array {
+        self::checkFlow($provider,$redirect,$verifier,$client);
         $parts=explode('-',$code);
         ensure(count($parts)===2 && ctype_digit($parts[0]) && hash_equals(hash('sha256',$redirect.$verifier),$parts[1]),
             'Unexpected provider code.',403);
@@ -50,6 +51,7 @@ final class ProviderClient {
     }
 }
 PROVIDER;
+    socialPrep(!str_contains($standIn,'curl_exec('),'exclude provider transport');
     socialPrep(file_put_contents($dir.'/ProviderClient.php',$standIn)===strlen($standIn),'install offline fixture');
     socialPrep(mkdir($dir.'/private',0700),'create private fixture');
     putenv('CX_DATA='.$dir.'/private');
@@ -138,6 +140,51 @@ final class SocialBrowser {
         try {$run();}
         finally {session_write_close();}
     }
+}
+
+function socialSetupReview(string $origin,string $pass): void {
+    $form=['zone'=>'UTC','posts_per_page'=>'20','online_minutes'=>'15','oauth_form'=>'1'];
+    $google='1234-fixture.apps.googleusercontent.com';
+    $github='Ov23FixtureClient123';
+    $admin=new SocialBrowser($origin);
+    $admin->get('?p=login');
+    $admin->post('login',['email'=>'admin@example.test','password'=>$pass]);
+    $admin->get('?p=admin');
+    $admin->post('general-settings',$form+['oauth_google_id'=>$google],403);
+    $admin->post('admin-unlock',['password'=>$pass]);
+    $panel=$admin->get('?p=general');
+    check(str_contains($panel,'name="oauth_google_id"') && str_contains($panel,'name="oauth_github_id"')
+        && str_contains($panel,'CX_OAUTH_GITHUB_SECRET</code> · missing'),'editable IDs and specific missing credential');
+    check(!str_contains($panel,'name="oauth_facebook_id"') && str_contains($panel,'CX_OAUTH_FACEBOOK_ID')
+        && !str_contains($panel,getenv('CX_OAUTH_FACEBOOK_ID')) && !str_contains($panel,'fixture-secret-'),'server values hidden');
+    $admin->post('general-settings',$form+['oauth_facebook_id'=>'99999'],403);
+    foreach (['<bad>',str_repeat('a',257),'private-string'] as $bad)
+        $admin->post('general-settings',$form+['oauth_google_id'=>$bad],422);
+    foreach (['ghp_secret',str_repeat('a',40)] as $bad)
+        $admin->post('general-settings',$form+['oauth_github_id'=>$bad],422);
+    $admin->post('general-settings',$form+['oauth_google'=>'on'],422);
+    $admin->post('general-settings',$form+['oauth_google'=>'on','oauth_google_id'=>$google,'seo_url'=>''],422);
+    $admin->post('general-settings',$form+['oauth_google_id'=>$google,'oauth_github_id'=>$github,'oauth_github'=>'on'],422);
+    check(!setting('social_google_id') && !setting('social_github_id') && !setting('social_facebook_id')
+        && !setting('social_providers'),'failed setup cannot save partial configuration');
+    $admin->post('general-settings',$form+['oauth_google_id'=>$google,'oauth_google'=>'on','oauth_github_id'=>$github]);
+    check(setting('social_google_id')===$google && setting('social_github_id')===$github && setting('social_providers')==='google',
+        'can enable a new ID and stage another before its secret is set');
+    check(!value("SELECT 1 FROM settings WHERE value LIKE '%fixture-secret-%'") &&
+        !value("SELECT 1 FROM audit WHERE event LIKE '%fixture-secret-%' OR event LIKE '%fixture.apps.googleusercontent.com%'"),
+        'logs and settings do not record secrets and audits omit ID values');
+    $panel=$admin->get('?p=general');
+    check(!str_contains($panel,'name="oauth_google_id"') && str_contains($panel,'name="oauth_github_id" value="'.$github.'"'),
+        'active IDs locked and staged IDs editable');
+    $admin->post('general-settings',$form+['oauth_google_id'=>''],403);
+    check(setting('social_providers')==='google','a stale submission cannot disable or change an active provider');
+    $visitor=new SocialBrowser($origin);
+    $oldFlow=$visitor->start('google');
+    $admin->post('general-settings',$form);
+    $admin->post('general-settings',$form+['oauth_google_id'=>'5678-other.apps.googleusercontent.com','oauth_google'=>'on']);
+    $visitor->finish($oldFlow,100,403);
+    $admin->post('general-settings',$form);
+    query('DELETE FROM limits');
 }
 
 function socialBoundaries(string $origin): void {
@@ -283,6 +330,9 @@ function socialReview(string $origin,string $pass): void {
     $visitor->post('general-settings',$form,403);
     $admin->post('general-settings',$form);
     check(!str_contains($visitor->get('?p=register'),'social-register'),'disabled provider registration hidden');
+    $admin->post('general-settings',$form+['oauth_google_id'=>'replacement.apps.googleusercontent.com'],403);
+    check(setting('social_google_id')==='5678-other.apps.googleusercontent.com' &&
+        !str_contains($admin->get('?p=general'),'name="oauth_google_id"'),'member links protect the ID even while disabled');
     $admin->post('general-settings',$form+['oauth_google'=>'on','oauth_facebook'=>'on','oauth_github'=>'on']);
     check(setting('social_providers')==='google,facebook,github','provider controls restored');
     $pending=new SocialBrowser($origin);
@@ -294,12 +344,23 @@ function socialReview(string $origin,string $pass): void {
         $request=value("SELECT id FROM registration_requests WHERE name='Applicant'");
         check($request && value("SELECT 1 FROM social_accounts WHERE request_id=? AND owner_id IS NULL",[$request]),
             'pending registration holds a reserved identity');
+        if (!$i) {
+            $admin->post('general-settings',$form+['oauth_google'=>'on']);
+            $admin->post('general-settings',$form+['oauth_facebook_id'=>'90210'],403);
+            check(!str_contains($admin->get('?p=general'),'name="oauth_facebook_id"'),'pending registrations lock the app ID');
+            $admin->post('general-settings',$form+['oauth_google'=>'on','oauth_facebook'=>'on','oauth_github'=>'on']);
+        }
         $pending->finish($pending->start('facebook'),$subject,403);
         $page=$admin->get('?p=guard');
         check((bool)preg_match('/name="review_key" value="([0-9a-f]{64})"/',$page,$review),'administrator approval form');
         $admin->post($action,['id'=>$request,'review_key'=>$review[1]]);
         check(!value("SELECT 1 FROM social_accounts WHERE request_id IS NOT NULL"),'no pending mapping after review');
-        if (!$i) check(!value("SELECT 1 FROM social_accounts WHERE provider='facebook'"),'rejection releases the reserved identity');
+        if (!$i) {
+            check(!value("SELECT 1 FROM social_accounts WHERE provider='facebook'"),'rejection releases the reserved identity');
+            $admin->post('general-settings',$form+['oauth_google'=>'on']);
+            check(str_contains($admin->get('?p=general'),'name="oauth_facebook_id"'),'ID unlocked after last reservation is removed');
+            $admin->post('general-settings',$form+['oauth_facebook_id'=>'90210','oauth_google'=>'on','oauth_facebook'=>'on','oauth_github'=>'on']);
+        }
     }
     $pending->finish($pending->start('facebook'),200,403);
     $pending->finish($pending->start('facebook',download:'73'),201);
@@ -369,6 +430,44 @@ try {
     foreach ([73=>'Member handbook',74=>'Hidden handbook'] as $id=>$title)
         add('downloads',['id'=>$id,'title'=>$title,'collection'=>$category,'description'=>'Offline fixture',
             'created'=>1,'updated'=>1,'hidden'=>(int)($id===74)]);
+    putenv('CX_OAUTH_FACEBOOK_ID=309857124012');
+    putenv('CX_OAUTH_FACEBOOK_SECRET=fixture-secret-facebook');
+    putenv('CX_OAUTH_GOOGLE_SECRET=fixture-secret-google');
+    withServer($root,static fn(string $origin)=>socialSetupReview($origin,$pass));
+    $bound=ProviderClient::clientKey('google');
+    check($bound===hash('sha256',"google\0".setting('social_google_id')),'client fingerprint uses the saved public ID');
+    putenv('CX_OAUTH_GOOGLE_ID=invalid id');
+    check(!ProviderClient::ready('google'),'invalid server override cannot fall back to a stored client');
+    putenv('CX_OAUTH_GOOGLE_ID=other-server.apps.googleusercontent.com');
+    check(ProviderClient::clientKey('google')!==$bound,'server ID takes precedence');
+    try {
+        ProviderClient::authorize('google','https://forum.example.test/?p=oauth-return&provider=google',
+            bin2hex(random_bytes(32)),bin2hex(random_bytes(32)),$bound);
+        check(false,'an obsolete app cannot be used for a provider request');
+    } catch (Problem $error) {
+        check($error->getCode()===403,'the credentials used for the request must still match the pending application');
+    }
+    putenv('CX_OAUTH_GOOGLE_ID');
+    putenv('CX_OAUTH_GOOGLE_SECRET=fixture-secret-rotated');
+    check(ProviderClient::clientKey('google')===$bound,'secret rotation leaves database-configured bindings intact');
+    putenv('CX_OAUTH_GITHUB_SECRET=fixture-secret-github');
+    putenv('CX_OAUTH_FACEBOOK_ID');
+    configure('social_facebook_id','309857124012');
+    $admin=true;
+    foreach (['CX_LOCAL_ONLY=1','CX_SECURITY_PROFILE=restricted'] as $mode) {
+        putenv($mode);
+        ob_start();
+        SocialLogin::admin();
+        check(!str_contains(ob_get_clean(),'name="oauth_form"'),'limited installations hide provider controls');
+        try {
+            SocialLogin::settings(seoSiteUrl());
+            check(false,'limited mode must reject settings changes');
+        } catch (Problem $error) {
+            check($error->getCode()===403,'limited mode rejects provider changes');
+        }
+        putenv(explode('=',$mode)[0]);
+    }
+    $admin=false;
     withServer($root,static function(string $origin) use ($pass): void {
         socialBoundaries($origin);
         $uid=socialRegistration($origin,$pass);

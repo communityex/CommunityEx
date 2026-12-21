@@ -14,7 +14,8 @@ function notificationMailTests(string $dir): void {
     $site=$dir.'/mail-updates-'.bin2hex(random_bytes(8));
     ensure(mkdir($site,0700),'Cannot create notification fixture.');
     $env=[];
-    foreach (['CX_DATA'=>$site,'CX_SECURITY_PROFILE'=>'standard','CX_AUDIT_KEY'=>null,'CX_NOTIFICATION_MAIL'=>null] as $k=>$v) {
+    foreach (['CX_DATA'=>$site,'CX_SECURITY_PROFILE'=>'standard','CX_AUDIT_KEY'=>null,'CX_NOTIFICATION_MAIL'=>null,
+        'CX_MAIL_TRANSPORT'=>'php','CX_MAIL_FROM'=>'sender@example.test'] as $k=>$v) {
         $env[$k]=getenv($k);
         putenv($v===null?$k:$k.'='.$v);
     }
@@ -34,6 +35,13 @@ function notificationMailTests(string $dir): void {
             ob_start();
             try {notificationMailControls();return ob_get_contents();}
             finally {ob_end_clean();}
+        };
+        $toggle=static function(string $choice,int $actor=1) {
+            global $admin,$me;
+            $me=one('SELECT * FROM users WHERE id=?',[$actor]);
+            $admin=$me['role']==='admin';
+            $_POST=['mail_updates'=>$choice];
+            return atomic(fn()=>saveEmailSettings($actor));
         };
         $mail=[];
         $capture=static function($to,$subject,$body) use(&$mail): bool {
@@ -59,9 +67,16 @@ function notificationMailTests(string $dir): void {
 
         rejects(fn()=>$worker(),'disabled');
         rejects(fn()=>$act(2,'save',['topics'=>1]),'unavailable');
+        rejects(fn()=>$toggle('resume'),'server controls');
         putenv('CX_NOTIFICATION_MAIL=1');
         rejects(fn()=>$worker(),'HTTPS');
+        rejects(fn()=>$toggle('resume'),'HTTPS');
         configure('seo_url','https://forum.example.test/community/');
+        rejects(fn()=>$toggle('pause',2),'Administrator');
+        rejects(fn()=>$toggle('reset'),'pause or resume');
+        putenv('CX_SECURITY_PROFILE=restricted');
+        rejects(fn()=>$toggle('resume'),'server controls');
+        putenv('CX_SECURITY_PROFILE=standard');
         rejects(fn()=>$act(5,'save',['staff'=>1]),'Administrator');
         rejects(fn()=>$act(2,'save',[]),'Choose');
         check(!str_contains($render(),'name="staff"') && str_contains($render(),'Send a verification code'),'ordinary member sees no admin preference');
@@ -101,6 +116,23 @@ function notificationMailTests(string $dir): void {
         $code=$codeFor(2,['topics'=>1,'boards'=>1,'downloads'=>1]);
         $act(2,'confirm',['code'=>$code]);
         check($state(2)['state']==='active' && $state(2)['digest']===null,'email updates require confirmation');
+        $previous=$state(2);
+        check($toggle('pause')==='?p=email#mail-updates' && !notificationMailEnabled(),'admin pause takes effect');
+        $pauseResult=$worker();
+        check($pauseResult['paused']===true && $pauseResult['checked']===0 && $state(2)===$previous,'scheduled job pauses without consuming consent');
+        check(!atomic(fn()=>notificationMailClaim(2,null)),'pause blocks already selected jobs');
+        rejects(fn()=>$act(2,'save',['topics'=>1]),'unavailable');
+        check(str_contains($render(),'notification-stop'),'paused users can still unsubscribe');
+        configure('maintenance','1');
+        rejects(fn()=>$toggle('resume'),'maintenance');
+        configure('maintenance','0');
+        if (function_exists('mail')) {
+            check($toggle('resume')==='?p=email#mail-updates' && notificationMailEnabled(),'authorized resume restores worker');
+        } else {
+            rejects(fn()=>$toggle('resume'),'sender');
+            configure('notification_mail_paused','0');
+        }
+        check($state(2)===$previous,'notification choices survive a pause');
         rejects(fn()=>$act(2,'confirm',['code'=>$code]),'new verification');
         check($worker()['sent']===0,'events before confirmation are excluded');
         $reset();$post($topic);$post();$edit();$edit();

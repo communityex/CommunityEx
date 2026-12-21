@@ -176,6 +176,80 @@ final class DatabaseConfig {
         }
     }
 
+    // Only application constants enter DDL. Keep the download visibility
+    // predicates in the index so profile counts need not read descriptions.
+    private const PERFORMANCE_INDEXES=[
+        'cx_users_activity'=>['users','listed,blocked,public_stats,seen DESC,id DESC'],
+        'cx_downloads_author'=>['downloads','author,hidden,paid,collection,created,id']
+    ];
+
+    /** Ordered keys of usable, full-table B-trees. Keep expression positions. */
+    private static function indexKeys(PDO $db,string $table): array {
+        if (isMysql($db)) {
+            $maria=stripos($db->getAttribute(PDO::ATTR_SERVER_VERSION),'mariadb')!==false;
+            $sql="SELECT index_name,column_name,collation='D' FROM information_schema.statistics
+                WHERE table_schema=DATABASE() AND table_name=? AND index_type='BTREE' AND ".
+                ($maria?"ignored='NO'":"is_visible='YES'")." ORDER BY index_name,seq_in_index";
+        } elseif (isPgsql($db)) {
+            $sql="SELECT c.relname,a.attname,(i.indoption[k.n] & 1)
+                FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_am m ON m.oid=c.relam
+                CROSS JOIN LATERAL generate_series(0,i.indnkeyatts-1) k(n)
+                LEFT JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=i.indkey[k.n]
+                WHERE i.indrelid=to_regclass(?) AND m.amname='btree' AND i.indisvalid AND i.indpred IS NULL
+                ORDER BY c.relname,k.n";
+            $table='public.'.$table;
+        } else {
+            $sql='SELECT i.name,k.name,k."desc" FROM pragma_index_list(?) i JOIN pragma_index_xinfo(i.name) k
+                WHERE i.partial=0 AND k."key"=1 ORDER BY i.name,k.seqno';
+        }
+        $st=$db->prepare($sql);
+        $st->execute([$table]);
+        $indexes=[];
+        foreach ($st->fetchAll(PDO::FETCH_NUM) as [$name,$column,$desc]) {
+            $indexes[$name]['columns'][]=$column;
+            $indexes[$name]['desc'][]=(bool)$desc;
+        }
+        return $indexes;
+    }
+
+    /** New installations and explicit CLI maintenance only. Never drop a DBA's index. */
+    public static function performanceIndexes(PDO $db,bool $apply=false): array {
+        $result=$missing=[];
+        foreach (self::PERFORMANCE_INDEXES as $name=>[$table,$columns]) {
+            $prefix=explode(',',str_replace(' DESC','',$columns));
+            $indexes=self::indexKeys($db,$table);
+            foreach ($indexes as $index) {
+                if (array_slice($index['columns'],0,count($prefix))!==$prefix) continue;
+                // The two suffixes for the online panel can also be scanned
+                // backwards together. The timeline uses equality predicates.
+                if ($table==='users' && $index['desc'][3]!==$index['desc'][4]) continue;
+                $result[$name]='ready';
+                continue 2;
+            }
+            ensure(!isset($indexes[$name]),"Index $name has a different definition. Ask the database administrator to review it.");
+            $missing[$name]="CREATE INDEX $name ON $table($columns)";
+            $result[$name]='planned';
+        }
+        if (!$apply || !$missing) return $result;
+        // SQLite and PostgreSQL can join an install transaction. MySQL DDL
+        // commits implicitly, so never run it inside an application transaction.
+        $mysql=isMysql($db);
+        ensure(!$mysql || !$db->inTransaction(),'Run index maintenance outside a transaction.');
+        $own=!$mysql && !$db->inTransaction();
+        if ($own) $db->beginTransaction();
+        try {
+            foreach ($missing as $name=>$sql) {
+                $db->exec($sql);
+                $result[$name]='created';
+            }
+            if ($own) $db->commit();
+        } catch (Throwable $error) {
+            if ($own && $db->inTransaction()) $db->rollBack();
+            throw $error;
+        }
+        return $result;
+    }
+
     private static function migrate21(PDO $db,string $site): void {
         // MySQL commits CREATE TABLE implicitly. Keep the actual import and
         // version update together so a failed conversion never appears ready.
@@ -324,6 +398,7 @@ final class DatabaseConfig {
         try {
             foreach(preg_split('/^-- cx-statement\s*$/m',$schema) as $sql)if(trim($sql)!=='')$db->exec($sql);
             self::installReplyLinks($db,false);
+            self::performanceIndexes($db,true);
             $db->exec('CREATE TABLE cx_install (id INTEGER PRIMARY KEY, site VARCHAR(32) NOT NULL, schema_version INTEGER NOT NULL)'.($pg?'':' ENGINE=InnoDB'));
             $db->prepare('INSERT INTO cx_install(id,site,schema_version) VALUES(1,?,?)')->execute([$site,DATABASE_SCHEMA_VERSION]);
             if ($pg) $db->commit();

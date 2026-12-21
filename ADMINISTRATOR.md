@@ -1,6 +1,10 @@
-# CommunityEx 0.3.29 administrator guide
+# CommunityEx 0.3.30 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
+
+For a quick tour, run `php showcase.php` from the release directory on your own computer. The [local demo](SHOWCASE.md) provides a temporary member login and fictional discussions. To explore administrator tools, use the normal installer with a separate empty data directory and your own administrator account.
+
+On a new practice site, select **Include demo content** during installation to exercise these tools using fictional members, sample files, events and posts. This keeps your chosen administrator and title. Sample content is visible to guests and persists. Registration starts closed. Leave the option off for migrations and empty production forums.
 
 ## Open and lock Administration
 
@@ -10,6 +14,30 @@
 4. Choose **Lock administration** when finished. This keeps your forum session active. **Sign out** before leaving a shared device.
 
 The administrator controls community settings in the browser. The server operator manages PHP, private files, service credentials, scheduled commands and recovery. Run commands from the directory containing `console.php`. Set the same absolute `CX_DATA` directory for the web server, console and jobs.
+
+## Find settings and setup guides
+
+Open **Setup guides** on the dashboard or under **Configuration**. At your forum root, `?p=setup-guides` opens the same index after administrator sign-in. Expand a task to see the instructions and links to its controls. The four groups cover server basics, community settings, connected services, and imports and upkeep.
+
+If a feature needs server setup, give the operator the names of the missing variables. Use the hosting panel or service manager to set them for this site's PHP service and for any job that needs them. Reload those processes and refresh the settings page. A configured value can still be wrong. Verify the feature on a test site before opening it to members.
+
+| Task | What to change in Administration | What the operator supplies |
+| --- | --- | --- |
+| [Send mail](MAIL.md) | In **Email settings**, choose PHP mail, SMTP with STARTTLS or SMTP over TLS. Save the sender and send a test to your administrator address. | A working host mail service or SMTP relay, including any credentials. `CX_MAIL_TRANSPORT` and `CX_MAIL_FROM` override the corresponding choices. |
+| [Send digests](NOTIFICATIONS.md) | In **Email settings → Email updates**, pause or resume delivery without clearing subscriptions. Members choose updates and verify their own mailbox. | Set `CX_NOTIFICATION_MAIL=1` for the website and worker. Use the same public HTTPS address and [schedule the worker](#schedule-jobs-and-verify-delivery). Registration and imported activation have separate controls. |
+| [Take payments](COMMERCE.md) | Open **Commerce → Store settings → Hosted payments** for Stripe, PayPal, sales tax and subscription checks. Review available modes and webhook instructions. Control new subscription enrollment under **Manage plans**. | Provider keys, webhook settings, HTTPS and PHP cURL. Verify a sandbox checkout and the signed event before accepting payments. |
+| Show a country estimate | In **Store settings → Country estimate**, show or hide the cart hint. Checkout uses the billing address for tax. | Set `CX_COMMERCE_GEOIP=1` and configure a trusted server GeoIP module to supply `GEOIP_COUNTRY_CODE` after proxy resolution. |
+| [Show advertisements](BLOCKS.md) | In **IP blocks & embeds → Advertising** (`?p=site-controls#advertising`), enter the public AdSense publisher ID, `ca-pub-` followed by 16 digits. Add a separate 10-digit slot under **Blocks**. Clear the saved publisher ID to stop ads when the field is editable. | An optional `CX_ADSENSE_PUBLISHER` override locks the field. Empty or invalid overrides disable ads. A trusted consent service must separately grant permission on each eligible request. |
+
+For a direct promotion, create a sponsor block. For AdSense, [check consent and privacy signals](SECURITY.md#external-services-and-public-content) as a signed-out visitor on an HTTPS home page or public forum listing. Neither the publisher ID nor an active slot grants consent.
+
+## Speed up everyday browsing
+
+Open **Administration → Configuration → Caching**. Confirm that the web server loads PHP OPcache. For busy sites, try a one-minute refresh interval for each counter, then compare the forum index when signed out and signed in. Use **Clear statistics cache** after a restore. Read the [caching guide](CACHING.md) before adding indexes on existing databases.
+
+## Search and AI discovery
+
+Open **General settings → Search engines**. Set the public HTTPS installation URL, choose the structured data and preview settings, and check a public discussion and a members-only one as separate visitors. **Configuration → AI crawler preferences** produces a file to review and merge at the host root. Saving the form alone leaves deployed crawler rules unchanged. See the [discovery guide](URLS.md#search-previews-and-ai-discovery).
 
 ## Review PHP and enable friendly URLs
 
@@ -30,7 +58,7 @@ The administrator controls community settings in the browser. The server operato
 
 **Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Pause traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy before upgrading the real site.
 
-For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.29 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command prepares schema 22, chat storage and web assets. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
+For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.30 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command prepares schema 22, chat storage and web assets. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
 
 **Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only. Invision add-ons cannot run here. The importer does not convert plugin code. Identify which functions you still need, find or commission a [native package](ADDONS.md) and arrange separate data mapping where necessary.
 
@@ -203,9 +231,9 @@ Open **Moderation → Publishing approvals** and choose **Approval settings**. N
 
 ### Choose a verification challenge
 
-1. Ask the server operator to [configure keys and the expected hostname](SECURITY.md#verification-challenges) for the intended provider. Credentials stay in the server environment.
-2. Open **Configuration → Registration & spam → Verification challenge**. Choose Cloudflare Turnstile, Google reCAPTCHA v2 Checkbox or hCaptcha. **Automatic** allows a challenge-free preview on the built-in loopback server. On a hosted site, select a configured provider or explicitly choose **Off**.
-3. Leave **Also require a challenge at sign-in** unchecked for registration-only screening. Select **Save safeguards** and check the effective status. A server override locks the corresponding control. A provider marked **needs server configuration** requires attention from the operator.
+1. Open **Configuration → Registration & spam → Verification challenge** and expand Cloudflare Turnstile, Google reCAPTCHA v2 Checkbox or hCaptcha. Ask the operator to [configure the matching private secret](SECURITY.md#verification-challenges) in web PHP and enable cURL.
+2. Enter the public site key and, for Turnstile or Google, the exact forum hostname. Server overrides lock the corresponding fields. Choose the provider. **Automatic** allows a challenge-free preview on the built-in loopback server. On a hosted site, select a configured provider or explicitly choose **Off**.
+3. Leave **Also require a challenge at sign-in** unchecked for registration-only screening. Select **Save safeguards** and check the effective status. If the provider is unavailable, expand its setup instructions to see which settings are missing.
 4. Try a signup with a separate browser session on a test site. Verify that an incomplete challenge prevents submission. If you also enable a sign-in challenge, confirm both member and administrator accounts can log in before closing your current session.
 
 ### Screen registrations by IP address
@@ -214,7 +242,9 @@ Under **Configuration → Registration & spam**, optionally enable the [registra
 
 ## Social registration and sign-in
 
-Back up your installation. Run `php console.php social-setup` and follow the [sign-in guide](SOCIAL-LOGIN.md) to set the HTTPS callback addresses and [provider credentials](PROVIDERS.md). Use **General settings → Social sign-in** to choose Google, Facebook or GitHub. The separate sharing controls below do not enable login. Existing members can connect or disconnect a provider with a local password in **Account settings**. New members complete your usual signup process.
+Back up your installation. Run `php console.php social-setup` and save the public HTTPS address. Under **General settings → Social sign-in**, register the exact callback URL with Google, Facebook or GitHub. Have the operator set its private secret, enter only the public client or app ID in the panel and enable the provider. A server override, active provider, linked account or pending registration can lock the ID. Follow the [sign-in guide](SOCIAL-LOGIN.md) and [provider instructions](PROVIDERS.md) before changing an existing application.
+
+Existing members can connect or disconnect a provider with a local password in **Account settings**. New members complete your usual signup process. Local-only, restricted and browser-password-protected installations hide provider setup and sign-in. Sharing has separate controls.
 
 ## Social links and sharing
 
@@ -239,6 +269,8 @@ Under **Administration → Publishing → Menus**, add a **Chat** item or select
 ## Voice
 
 Open **Administration → Community → Chat**. Enable [voice notes](VOICE-NOTES.md) for stored recordings up to 30 seconds. For [live calls](VOICE-CALLS.md), enable direct chats and calls, then choose the forum HTTPS relay, [TURN only](TURN.md) or direct connections. Confirm the privacy notice and test with two browsers. Calls and recordings start disabled.
+
+Use the call diagnostics at `?p=chat-admin#call-setup` to review TURN requirements. Ask your operator to configure the relay URL, shared secret and any required public relay addresses in the web service environment. Keep the secret private. Verify a call across two different networks after setup. Local checks cannot confirm that the relay is reachable.
 
 ## Manage add-ons
 

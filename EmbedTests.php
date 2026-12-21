@@ -36,6 +36,24 @@ function embedTests(string $dir): void {
         $video='https://www.youtube.com/watch?v=Abc_dE-1234';
         $topic=$url.'?p=topic&id=1';
         $card=static fn(string $raw):string=>bodyHtml($raw,true);
+        $breaks=str_repeat("\n",6000);
+        check($card("A < B\r\nC & D\rE".$breaks."End")==="A &lt; B\nC &amp; D\nE".$breaks."End",
+            'plain post shortcut escapes once, normalizes newlines and preserves blank runs');
+        check(bodyHtml("One\nTwo\n\nThree",paragraphs:true)==='<p>One<br>Two</p><p>Three</p>',
+            'plain download prose retains paragraph grouping');
+        check($card("Line\n7. Step\n\nEnd")==="Line\n<ol><li>Step</li></ol>\n\nEnd",
+            'a numbered list alone selects block formatting');
+        $sample=[];
+        foreach (["\n\n\t","\r\n\r\n\r\n\t",$breaks."\t","\r\n\r\n\t",$breaks] as $i=>$gap) {
+            $text='One'.$gap.'Two';
+            add('legacy',['kind'=>'posts','source_id'=>(string)(900+$i),'local_id'=>$i+1,
+                'original'=>json_encode(['content'=>'<span>'.$text.'</span>'])]);
+            $sample[]=['id'=>$i+1,'body'=>$text];
+        }
+        $layouts=importedLayouts($sample,$boards);
+        check(count($layouts)===3 && isset($layouts[1],$layouts[2],$layouts[3]),
+            'legacy layout markers preserve mixed line endings without matching unrelated whitespace');
+        query("DELETE FROM legacy WHERE kind='posts'");
         $hasTopic=static fn(string $raw):bool=>str_contains($card($raw),'class="post-topic"');
         $hasVideo=static fn(string $raw):bool=>str_contains($card($raw),'data-load-video=');
         check(!$hasTopic($topic) && !$hasVideo($video),'absolute forum links need a site URL and YouTube defaults off');
@@ -134,6 +152,14 @@ function embedTests(string $dir): void {
                 check(str_contains($shown,'class="post-topic"') && !str_contains($shown,'Discussion 2') &&
                     str_contains($shown,'data-load-video='),'guest sees public card and video prompt only');
                 check(str_contains($guest->headers,'https://www.youtube-nocookie.com'),'topic policy allows the opt-in player');
+                $html='<p>Imported article</p><p><a href="<___base_url___>/topic/834/">View the full article</a></p>';
+                $pid=add('posts',['topic'=>1,'created'=>2,'body'=>importedPostText($html)]);
+                add('legacy',['kind'=>'posts','source_id'=>'900','local_id'=>$pid,'original'=>json_encode(['content'=>$html])]);
+                add('legacy',['kind'=>'topics','source_id'=>'834','local_id'=>2,'original'=>'{}']);
+                $link='<a href="?p=topic&amp;id=2">View the full article</a>';
+                $shown=$guest->request('?p=topic&id=1');
+                check(str_contains($shown,'View the full article') && !str_contains($shown,$link),
+                    'deferred layout repair withholds a members-only target from guests');
                 foreach (['downloads','events'] as $page) {
                     $shown=$guest->request('?p='.$page.'&id=1');
                     check(str_contains($shown,'data-load-video="Abc_dE-1234"') && !str_contains($shown,'<iframe') &&
@@ -142,7 +168,8 @@ function embedTests(string $dir): void {
                 $client=new TestClient($base);
                 $client->request('?p=login');
                 $client->action('login',['email'=>'writer@example.test','password'=>$password]);
-                $client->request('?p=topic&id=1');
+                check(str_contains($client->request('?p=topic&id=1'),$link),
+                    'deferred layout repair resolves a visible target for a member');
                 foreach (['message','content','post'] as $context) {
                     $result=json_decode($client->action('editor-preview',compact('context','body'),200),true,512,JSON_THROW_ON_ERROR);
                     check(str_contains($result['html'],'Discussion 2')===($context==='post') &&

@@ -1,5 +1,21 @@
 # Friendly URLs, search engines and feeds
 
+## Search previews and AI discovery
+
+In **General settings → Search engines**, save your public HTTPS address. Structured data is optional. Choose **Site name and breadcrumbs** to add JSON-LD on the home page and public forum paths. **Also include public discussions and display names** adds discussion markup on eligible first pages. A browser password, local-only mode, a private parent, maintenance or a restricted installation suppresses this markup. Only enable this setting for content intended for public distribution.
+
+The original and eligible replies appear in order, within the first ten visible contributions and a text budget. Hidden originals, unlisted or blocked authors and posts containing code, quotes or detected links or email addresses can be omitted. Review published content yourself. Automated filtering cannot recognize every personal detail.
+
+The default preview follows the search provider. Short previews request a maximum of 160 characters. Disabled previews use `nosnippet` and suppress the description on eligible pages. Both choices omit discussion bodies from structured data. The full option allows longer text and large image previews. These are [crawler directives](https://developers.google.com/search/docs/crawling-indexing/robots-meta-tag). Anyone who can open a page can still read it.
+
+In **Configuration → AI crawler preferences**, choose independently for [OAI-SearchBot and GPTBot](https://developers.openai.com/api/docs/bots/) and [Google-Extended](https://developers.google.com/crawling/docs/google-extended). To allow ChatGPT search and decline GPTBot training crawls, select Allow for OAI-SearchBot and Disallow for GPTBot. Inherit generates no rule for that agent. To undo an old rule, remove it from the host file too.
+
+Download the fragment after checking the installation folder. Back up and [merge it into the host’s /robots.txt](https://developers.google.com/search/docs/crawling-indexing/robots/create-robots-txt) on the same scheme, hostname and port. Specific groups may replace wildcard rules. Preserve intended restrictions, unrelated paths and sitemap lines. Keep secret paths out of this public file. The forum never writes host-wide rules, calls a model or grants access based on crawler names.
+
+Validate public pages with the [Rich Results Test](https://search.google.com/test/rich-results) and review [discussion markup](https://developers.google.com/search/docs/appearance/structured-data/discussion-forum). Check the HTML source on a restricted page and confirm the discussion data is absent. Do not send private URLs to external tools. [Google’s AI search guidance](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide) emphasizes useful, accessible content. Markup cannot guarantee a ranking, citation or inclusion.
+
+## Readable paths
+
 CommunityEx uses query links by default. With **Friendly URLs** enabled, public forums and topics can include a short version of their title after the numeric ID. The ID identifies the record. Readers can still use old numeric paths and paths with an earlier title after a rename. Original query links work in either mode.
 
 | Destination | Original link | Friendly link |

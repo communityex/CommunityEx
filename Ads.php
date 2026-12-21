@@ -1,10 +1,24 @@
 <?php
 declare(strict_types=1);
 
+function adSensePublisherValid(string $publisher): bool {
+    return preg_match('/^ca-pub-[0-9]{16}$/D',$publisher)===1;
+}
+
+function adSenseAvailable(): bool {
+    return !defined('HOSTED_GAME') && !defined('HOSTED_PATH') && !Assurance::restricted();
+}
+
+function adSensePublisher(): string {
+    // An invalid or deliberately empty override keeps network ads off.
+    $server=getenv('CX_ADSENSE_PUBLISHER');
+    return $server===false?setting('adsense_publisher'):$server;
+}
+
 // Only a trusted server-side consent integration can enable the vendor.
 // HTTP headers and unverified visitor cookies never grant consent here.
 function adSensePermitted(array $request, string $publisher): bool {
-    return preg_match('/^ca-pub-[0-9]{16}$/D',$publisher)===1
+    return adSensePublisherValid($publisher)
         && ($request['CX_ADS_CONSENT']??null)==='granted'
         && ($request['HTTP_SEC_GPC']??null)!=='1'
         && ($request['HTTP_DNT']??null)!=='1'
@@ -13,9 +27,10 @@ function adSensePermitted(array $request, string $publisher): bool {
 
 function adSenseSlot(string $slot): string {
     global $me,$route,$secure,$adNonce;
-    $publisher=(string)getenv('CX_ADSENSE_PUBLISHER');
-    if (!$secure || $me || !in_array($route,['home','board'],true) || Assurance::restricted()
-        || !preg_match('/^[0-9]{10}$/D',$slot) || !adSensePermitted($_SERVER,$publisher)) return '';
+    if (!$secure || $me || !in_array($route,['home','board'],true) || !adSenseAvailable()
+        || !preg_match('/^[0-9]{10}$/D',$slot)) return '';
+    $publisher=adSensePublisher();
+    if (!adSensePermitted($_SERVER,$publisher)) return '';
     $first=empty($adNonce);
     $adNonce??=base64_encode(random_bytes(24));
     $loader=$first?'<script async nonce="'.$adNonce.'" src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client='.$publisher.'" crossorigin="anonymous"></script>':'';

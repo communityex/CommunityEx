@@ -484,7 +484,7 @@ function blockEditor(array $items,array $audiences,int $id,string $revision,stri
                 <?php if (!empty($item['photo']) && !blockPublicPhoto($item['photo'])):?><p class="notice">The saved image is no longer public. Replace or clear the photo ID before saving.</p><?php endif;?>
             <?php elseif ($kind==='adsense'):?>
                 <label>AdSense ad slot ID<input name="slot" inputmode="numeric" pattern="[0-9]{10}" maxlength="10" required value="<?=esc($item['slot']??'')?>"></label>
-                <small class="muted">Enter the 10 digits of the slot. Guests may see the ad under Advertisements on the home page or in public forums. Slots require server configuration and visitor consent. No ad loads in this editor.</small>
+                <small class="muted">Enter the 10 digits of the slot. <a href="?p=site-controls#advertising">Set the publisher ID and check consent requirements</a>. Eligible guests can see ads on the home page or in public forums. No ad loads in this editor.</small>
             <?php endif;?>
             <?php if (in_array($kind,['sponsor','adsense'],true)):?>
                 <div class="block-fields">

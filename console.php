@@ -30,13 +30,14 @@ function buildWeb(): void {
     chmod($web.'/index.php',0644);
     chmod($web,0755);
 }
-function install(string $email,string $name,string $title,#[SensitiveParameter] ?array $config=null,string $store='database'): void {
+function install(string $email,string $name,string $title,#[SensitiveParameter] ?array $config=null,string $store='database',bool $withDemo=false): void {
     ensure(validName($name) && mb_strlen($title)>0 && mb_strlen($title)<=60,'Invalid administrator or site name.');
     $email=emailFor($email);
     $password = getenv('CX_PASSWORD') ?: bin2hex(random_bytes(16));
     ensure(!DatabaseConfig::installed(dataDir()),'Database already exists. Use a new data directory.');
     buildWeb();
-    createDatabaseForSetup($email,$name,$title,$password,$config,$store);
+    createDatabaseForSetup($email,$name,$title,$password,$config,$store,$withDemo);
+    if ($withDemo) echo "Sample content installed. This forum keeps your changes. Use an empty installation for migration.\n";
     echo "Installed. Document root: ".__DIR__."/public\nRegistration starts closed.\n";
     if (!getenv('CX_PASSWORD')) echo "Store your generated administrator password now: $password\n";
 }
@@ -95,8 +96,11 @@ function command(array $args): void {
         return;
     }
     if ($cmd==='install') {
-        ensure(count($args)<=5,'Use install EMAIL [NAME] [SITE]. Set database credentials in the environment only.');
-        install($args[2]??'', $args[3]??'Administrator', $args[4]??'CommunityEx');
+        $sample=count($args)>3 && end($args)==='--with-demo';
+        if ($sample) array_pop($args);
+        ensure(count($args)<=5 && !in_array('--with-demo',$args,true),
+            'Use install EMAIL [NAME] [SITE] [--with-demo]. Set database credentials in the environment only.');
+        install($args[2]??'', $args[3]??'Administrator', $args[4]??'CommunityEx',withDemo:$sample);
         return;
     }
     if ($cmd==='build') {buildWeb();return;}
@@ -124,7 +128,7 @@ function command(array $args): void {
 CommunityEx • PHP forum software
   setup                           Start the interactive installation wizard
   setup-web                       Issue a private, single-use browser setup key
-  install EMAIL [NAME] [SITE]     Install and create the administrator
+  install EMAIL [NAME] [SITE] [--with-demo]  Create the administrator with optional sample content
       CX_DB_DRIVER                sqlite (default), mysql, mariadb or pgsql
       CX_DB_HOST, CX_DB_PORT      Server hostname and port (PostgreSQL uses 5432)
       CX_DB_NAME, CX_DB_USER      Empty database and dedicated database user
@@ -140,6 +144,7 @@ CommunityEx • PHP forum software
   smf-theme FILE [PREFIX] [--root DIRECTORY] [--activate] [--apply]  Restore an imported SMF design
   mirror-image URL FILE SHA256   Approve a reviewed public illustration for inline posts
   search-index build|remove      Enable or remove fast SQLite substring search
+  performance-indexes [--apply]  Preview or add indexes for online members and profile activity
   storage KIND PATH               Approve and select a private media folder
   native-storage ALIAS PATH       Approve a private folder before setup or for File storage
   security-check                                      Review restricted deployment settings
@@ -200,6 +205,19 @@ CommunityEx • PHP forum software
   upload-clean                    Remove expired temporary post transfers
   new-group NAME                  Create a group
 TXT;
+        return;
+    }
+    if ($cmd==='performance-indexes') {
+        ensure(in_array(array_slice($args,2),[[],['--apply']],true),'Use performance-indexes [--apply].');
+        try {
+            $result=DatabaseConfig::performanceIndexes(connect(requireCurrent:true),isset($args[2]));
+        } catch (PDOException) {
+            throw new Problem('Cannot check or create indexes. Check index names, privileges, available space and locks before retrying.');
+        }
+        foreach ($result as $name=>$status) echo "$name $status",PHP_EOL;
+        if (in_array('planned',$result,true)) {
+            echo "No changes made. Verify a backup and run php console.php performance-indexes --apply during maintenance. Index creation can block writers.",PHP_EOL;
+        }
         return;
     }
     // Older updaters call chat-setup as their first post-publish operation.

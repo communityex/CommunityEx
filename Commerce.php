@@ -8,6 +8,7 @@ require_once __DIR__.'/CommerceHistory.php';
 require_once __DIR__.'/Donations.php';
 
 const SHOP_ACCESS=['hidden'=>'Hidden','members'=>'Members','public'=>'Everyone'];
+const SHOP_COUNTRY_HINT=['show'=>'Show the estimated country in the cart','hide'=>'Hide the estimate'];
 const SHOP_CURRENCIES=['USD'=>'USD','GBP'=>'GBP','EUR'=>'EUR'];
 const SHOP_STATES=['submitted'=>'Submitted','confirmed'=>'Confirmed','completed'=>'Completed',
     'cancelled'=>'Cancelled','declined'=>'Declined'];
@@ -255,8 +256,14 @@ function commerceAction(string $action,int $id): string {
         case 'commerce-plan': case 'commerce-billing': return billingChange($action,$id,$uid);
         case 'commerce-settings':
             $access=shopChoice('access',SHOP_ACCESS);
+            $hint=null;
+            if (array_key_exists('country_hint',$_POST)) {
+                ensure(getenv('CX_COMMERCE_GEOIP')==='1','The server has disabled country estimates. Reload store settings.',409);
+                $hint=shopChoice('country_hint',SHOP_COUNTRY_HINT);
+                configure('commerce_country_hint',$hint);
+            }
             configure('commerce_access',$access);
-            audit($uid,"Changed manual store access to $access");
+            audit($uid,"Changed manual store access to $access".($hint===null?'':", cart country hint $hint"));
             $_SESSION['notice']='Store settings saved.';
             return '?p=commerce-admin';
         case 'commerce-save': return shopProductSave($id,$uid);
@@ -292,25 +299,101 @@ function shopNavigation(bool $manage=false): string {
 function shopPlan(int $days): string {
     return $days?cxHtml('{days}-day membership',['days'=>$days]):cxHtml('One-time item');
 }
+
+// Presence checks explain what the web PHP process can see. Never interpolate
+// credential values, webhook secrets or the operator's private installation URL.
+function shopSetupFields(array $fields): void {
+    echo '<ul>';
+    foreach ($fields as $name=>$description) {
+        $state=(string)getenv($name)===''?'<strong>Missing</strong>':'Present';
+        echo '<li><code>'.esc($name).'</code> · '.$state.' · '.esc($description).'</li>';
+    }
+    echo '</ul>';
+}
+
+function shopSetupStatus(string $mode,string $modeKey): string {
+    if ($mode==='live') return 'Live mode · Local checks passed';
+    if ($mode==='test') return 'Test mode · No real payments';
+    if ($mode==='sandbox') return 'Sandbox · No real payments';
+    return (string)getenv($modeKey)===''?'Off on this server':'Unavailable · Check server settings';
+}
+
+function shopPaymentSetup(): void {
+    global $secure;
+    // These are the same local gates used by checkout. No remote calls.
+    $stripe=StripeCheckout::mode();
+    $paypal=PayPalCheckout::mode();
+    $tax=StripeCheckout::tax();
+    $billing=getenv('CX_STRIPE_BILLING')==='1';
+    $enrolling=setting('billing_enabled','0')==='1';
+    $base='HTTPS forum root including its subfolder, without credentials, port, query or fragment';
+    ?>
+    <section class="card pad stack" id="payment-setup">
+        <h2>Hosted payments</h2>
+        <p>Manual orders work without a provider. Keep payment keys in the server environment for web PHP. Start with a private test store, reload PHP after changes and reopen this page. These checks never contact a provider.</p>
+        <p><strong>HTTPS</strong> · <?=($secure??false)?'Detected':'Required for checkout'?> &nbsp; <strong>PHP cURL</strong> · <?=extension_loaded('curl')?'Loaded':'Ask the host to enable it'?></p>
+        <small>Use one provider account and mode per setup. A present value may still be invalid. Verify a complete sandbox payment and signed webhook delivery before switching to live keys.</small>
+        <details>
+            <summary><strong>Stripe Checkout</strong> · <?=shopSetupStatus($stripe,'CX_STRIPE_MODE')?></summary>
+            <?php shopSetupFields([
+                'CX_STRIPE_MODE'=>'test for rehearsal or live for real payments',
+                'CX_STRIPE_BASE'=>$base,
+                'CX_STRIPE_SECRET'=>'Secret or restricted key for this mode with Checkout Session creation and read access',
+                'CX_STRIPE_WEBHOOK'=>'Signing secret for this endpoint beginning with whsec_'
+            ]);?>
+            <p>Append <code>/?p=stripe-webhook</code> to the forum root without its trailing slash. Register the resulting HTTPS endpoint for <code>checkout.session.completed</code> and <code>checkout.session.expired</code> snapshot events. Allow signed POST requests without redirects. See COMMERCE.md for API version and retry checks.</p>
+        </details>
+        <details>
+            <summary><strong>PayPal</strong> · <?=shopSetupStatus($paypal,'CX_PAYPAL_MODE')?></summary>
+            <?php shopSetupFields([
+                'CX_PAYPAL_MODE'=>'sandbox for rehearsal or live for real payments',
+                'CX_PAYPAL_BASE'=>$base,
+                'CX_PAYPAL_CLIENT'=>'REST app client ID',
+                'CX_PAYPAL_SECRET'=>'Secret for the same app',
+                'CX_PAYPAL_MERCHANT'=>'Receiving account’s 13-character merchant ID',
+                'CX_PAYPAL_WEBHOOK'=>'Webhook ID for this endpoint on the same app'
+            ]);?>
+            <p>Append <code>/?p=paypal-webhook</code> to the forum root without its trailing slash. Register that HTTPS endpoint for the capture, refund, reversal and dispute events in PAYPAL.md. Test with separate sandbox buyer and merchant accounts. Compare the captured amount in both systems.</p>
+        </details>
+        <details>
+            <summary><strong>Sales tax</strong> · <?=$tax?'Exclusive Stripe Tax':(in_array((string)getenv('CX_STRIPE_TAX'),['','off'],true)?'Automatic calculation off':'Invalid server setting')?></summary>
+            <p>Configure Stripe Tax for the catalog first. Set <code>CX_STRIPE_TAX</code> to <code>exclusive</code> to add applicable tax at Stripe checkout using the billing address. Leave it unset or use <code>off</code> for the original order amount. Check an order subtotal, tax and final total in test mode.</p>
+            <small>Resolve outstanding payments before changing the mode, account, tax setting or site URL.</small>
+        </details>
+        <?php if ($tax):?><p class="notice">Exclusive Stripe Tax prevents new PayPal checkouts. <?=$stripe===''?'Stripe Checkout is unavailable. Check its settings above.':'Use Stripe for eligible hosted orders.'?></p><?php endif;?>
+        <div id="subscription-setup">
+            <h3>Stripe subscriptions</h3>
+            <p><?=!$billing?'Server opt-in is off.':($stripe===''?'Stripe Checkout needs configuration.':'Stripe Billing is enabled on the server.')?>
+            <?=$enrolling?'Enrollment selected.':'Enrollment closed.'?></p>
+            <details><summary>Set up recurring plans</summary>
+                <ol>
+                    <li>Complete Stripe Checkout setup in test mode. Add the subscription, invoice and charge events in COMMERCE.md to the same endpoint. Grant the billing permissions listed there.</li>
+                    <li>Configure the Stripe customer portal for invoice history, payment method updates and end-of-period cancellation. Set <code>CX_STRIPE_BILLING=1</code> in web PHP and reload it.</li>
+                    <li>Open the store to members, offer a plan and select <strong>Accept new subscriptions</strong> in <a href="?p=commerce-plans">Manage plans</a>. Confirm an invoice, renewal and cancellation in test mode.</li>
+                </ol>
+            </details>
+            <small>Closing enrollment leaves existing renewals and the customer portal intact.</small>
+        </div>
+    </section>
+    <?php
+}
+
 function shopAdmin(): void {
     titleBar('Store settings',shopNavigation(true));
-    echo '<div class="columns admin"><section class="card pad"><h2>Order requests</h2>';
+    echo '<div class="columns admin"><div class="stack"><section class="card pad"><h2>Order requests</h2>';
     echo form('commerce-settings').'<label>Store audience<select name="access">'.options(
         ['hidden'=>'Closed','members'=>'Members','public'=>'Everyone'],setting('commerce_access','hidden')).'</select></label>';
     echo '<small>Only members can place orders. Closing the store stops new orders. Members can still see their history.</small>';
-    echo '<button class="primary">Save store settings</button></form>';
-    $mode=StripeCheckout::mode();
-    echo '<h2>PayPal</h2><p>'.esc(match(PayPalCheckout::mode()) {
-        'sandbox'=>'Sandbox · No real payments','live'=>'Live payments enabled',default=>'Disabled. See PAYPAL.md.'}).'</p>';
-    if (StripeCheckout::tax()) echo '<p>Automatic tax requires Stripe for new hosted orders.</p>';
-    echo '<h2>Stripe Checkout</h2>';
-    if ($mode) {
-        echo '<p><b>'.($mode==='test'?'Test mode · No real payments':'Live payments enabled').'</b></p>';
-        echo '<p>When confirming an eligible order, choose manual payment or Stripe. Review the payment before fulfillment.</p>';
-        echo '<p>'.(StripeCheckout::tax()?'Stripe Tax adds applicable tax at checkout using the billing address.':
-            'Automatic tax is off.').'</p>';
-    } else echo '<p>Hosted payments are unavailable. Staff can still confirm orders manually. See COMMERCE.md for server settings.</p>';
-    echo '</section>';
+    echo '<h3>Country estimate</h3>';
+    if (getenv('CX_COMMERCE_GEOIP')==='1') {
+        echo '<label>Cart display<select name="country_hint">'.options(SHOP_COUNTRY_HINT,setting('commerce_country_hint','show')).'</select></label>';
+        echo '<small>'.(commerceCountry($_SERVER)?'A country code is available for this request.':'No valid country code on this request. The cart omits the estimate.').'</small>';
+    } else echo '<p>GeoIP is off on the server.</p>';
+    echo '<details><summary>Set up GeoIP</summary><p>Ask the host to resolve trusted proxies and set <code>GEOIP_COUNTRY_CODE</code> in the web server’s GeoIP module. Use an uppercase two-letter country code. Client headers are ignored. Set <code>CX_COMMERCE_GEOIP=1</code> for web PHP, reload it and return here to choose whether to show the estimate.</p>';
+    echo '<small>The estimate is advisory. It never determines sales tax.</small></details>';
+    echo '<button class="primary">Save store settings</button></form></section>';
+    shopPaymentSetup();
+    echo '</div>';
     echo '<aside class="card pad"><h2>Order queue</h2>';
     foreach (['submitted'=>'Awaiting confirmation','confirmed'=>'Awaiting fulfillment'] as $key=>$label)
         echo '<a class="row stat" href="?p=commerce-orders&amp;filter='.$key.'"><span>'.$label.'</span><b>'

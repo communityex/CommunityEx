@@ -9,7 +9,7 @@ require_once __DIR__.'/Assurance.php';
 
 require_once __DIR__.'/DatabaseConfig.php';
 
-const VERSION = '0.3.29';
+const VERSION = '0.3.30';
 function requireSupportedPhp(): void {
     ensure(PHP_VERSION_ID>=80300 && PHP_INT_SIZE===8,'Use a patched 64-bit PHP 8.3 or later runtime.',503);
 }
@@ -35,7 +35,8 @@ function databaseSchemaVersion(PDO $connection): int {
     ensure($version>=1 && $version<=DATABASE_SCHEMA_VERSION,'Unsupported schema version.',503);
     return $version;
 }
-function connect(bool $new = false, ?string $path = null, bool $importPoll = false, bool $upgradeServer = false): PDO {
+function connect(bool $new = false, ?string $path = null, bool $importPoll = false, bool $upgradeServer = false,
+    bool $requireCurrent = false): PDO {
     if (!$new && $path===null && DatabaseConfig::driver()!=='sqlite') {
         ensure(DatabaseConfig::installed(dataDir()),'Run the installer first.',503);
         return DatabaseConfig::open(dataDir(),$upgradeServer);
@@ -60,6 +61,8 @@ function connect(bool $new = false, ?string $path = null, bool $importPoll = fal
         return $db;
     }
     $db->exec('PRAGMA busy_timeout=10000');
+    // A maintenance preview must never run the usual SQLite schema upgrade.
+    if ($requireCurrent) ensure(databaseSchemaVersion($db)===DATABASE_SCHEMA_VERSION,'Complete the database upgrade first.',503);
     if ($new) $db->exec('PRAGMA journal_mode=WAL');
     if ($new || databaseSchemaVersion($db)<DATABASE_SCHEMA_VERSION) {
         $db->beginTransaction();
@@ -125,6 +128,7 @@ CREATE INDEX receipts_by_member ON download_receipts(reader_id);
 SQL);
             }
             if ($version<22) DatabaseConfig::installReplyLinks($db,!$new);
+            if ($new) DatabaseConfig::performanceIndexes($db,true);
             if ($version<DATABASE_SCHEMA_VERSION) $db->exec('PRAGMA user_version='.DATABASE_SCHEMA_VERSION);
             $db->commit();
         } catch (Throwable $error) {
@@ -210,11 +214,28 @@ function atomic(callable $fn, bool $preview = false): mixed {
     nativeStorageFinish(!$preview);
     return $result;
 }
+// Batch frequently repeated presentation reads for one HTML response only.
+// Exclude access rules, sessions, moderation, extensions and cache revisions.
+function primeDisplaySettings(): void {
+    global $db,$displaySettings;
+    if (PHP_SAPI==='cli' || $db->inTransaction() || ($_SERVER['REQUEST_METHOD']??'')!=='GET') return;
+    $keys=['title','intro','zone','posts_per_page','default_theme','announcement','friendly_urls',
+        'online_minutes','seo_url','seo_description','seo_structured','seo_snippets','social_links'];
+    $values=array_fill_keys($keys,null);
+    $slots=implode(',',array_fill(0,count($keys),'?'));
+    foreach (rows("SELECT name,value FROM settings WHERE name IN ($slots)",$keys) as $row)
+        $values[$row['name']]=(string)$row['value'];
+    $displaySettings=[$db,$values];
+}
 function setting(string $key, string $fallback = ''): string {
+    global $db,$displaySettings;
+    if (isset($displaySettings) && $displaySettings[0]===$db && array_key_exists($key,$displaySettings[1]) && !$db->inTransaction())
+        return $displaySettings[1][$key]??$fallback;
     $v = value('SELECT value FROM settings WHERE name=?',[$key]);
     return $v === false ? $fallback : (string)$v;
 }
 function configure(string $key,string $val): void {
+    $GLOBALS['displaySettings']=null;
     query('INSERT OR REPLACE INTO settings(name,value) VALUES(?,?)',[$key,$val]);
 }
 function passwordFor(#[SensitiveParameter] string $password): string {

@@ -58,16 +58,27 @@ function profileAvatarAllowed(int $member,int $file): bool {
 }
 
 function profileAvatarFile(int $member): int {
-    $photo=one("SELECT f.id,m.state FROM files f LEFT JOIN media m ON m.file=f.id
-        LEFT JOIN profile_identity p ON p.member=f.avatar WHERE f.avatar=?
+    return profileAvatarFiles([$member])[$member]??0;
+}
+
+// Resolve one current avatar per displayed author in a single read. The
+// result holds file numbers only. Serving a file still checks the viewer.
+function profileAvatarFiles(array $members): array {
+    if (!$members) return [];
+    $scope=implode(',',array_map('intval',$members));
+    $photos=rows("SELECT chosen.avatar,chosen.photo,m.state FROM (
+        SELECT f.avatar,MAX(f.id) photo FROM files f LEFT JOIN media m ON m.file=f.id
+        LEFT JOIN profile_identity p ON p.member=f.avatar WHERE f.avatar IN ($scope)
         AND COALESCE((SELECT value FROM settings WHERE name='profile_avatars'),'1')='1'
         AND (p.avatar_file=f.id OR (COALESCE(p.avatar_override,0)=0 AND
             (m.state IN ('present','verified') OR (m.state IN ('pending','size mismatch') AND m.root='uploads'))))
-        ORDER BY f.id DESC LIMIT 1",[$member]);
-    // A direct import can finish without running the optional media scanner.
-    // Authorize the library here. Resolve and validate the file at preview time.
-    if (!$photo || (in_array($photo['state'],['pending','size mismatch'],true) && !chosenRoot('uploads'))) return 0;
-    return (int)$photo['id'];
+        GROUP BY f.avatar) chosen LEFT JOIN media m ON m.file=chosen.photo");
+    $result=[];
+    foreach ($photos as $photo) {
+        if (in_array($photo['state'],['pending','size mismatch'],true) && !($root??=(bool)chosenRoot('uploads'))) continue;
+        $result[(int)$photo['avatar']]=(int)$photo['photo'];
+    }
+    return $result;
 }
 
 function profileHasAvatar(array $identity): bool {

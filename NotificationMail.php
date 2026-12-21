@@ -4,9 +4,13 @@ require_once __DIR__.'/AccountActivation.php';
 require_once __DIR__.'/Seo.php';
 require_once __DIR__.'/AdminNotices.php';
 
+function notificationMailProvisioned(): bool {
+    return getenv('CX_NOTIFICATION_MAIL')==='1' && mailControlsAllowed()
+        && setting('maintenance')!=='1' && seoSiteUrl()!=='';
+}
+
 function notificationMailEnabled(): bool {
-    return getenv('CX_NOTIFICATION_MAIL')==='1' && Assurance::validProfile()
-        && !Assurance::restricted() && setting('maintenance')!=='1' && seoSiteUrl()!=='';
+    return notificationMailProvisioned() && setting('notification_mail_paused','0')==='0';
 }
 
 function notificationMailControls(): void {
@@ -150,9 +154,12 @@ function notificationMailClaim(int $uid,#[SensitiveParameter] ?array $verificati
 function processNotificationMail(?callable $deliver=null): array {
     global $db;
     ensure(PHP_SAPI==='cli' && !$db->inTransaction(),'Run the email worker from the command line.');
-    ensure(notificationMailEnabled(),'Email updates are disabled or the public HTTPS address is missing.');
-    if (!$deliver) siteSender();
+    ensure(notificationMailProvisioned(),'Email updates are disabled or the public HTTPS address is missing.');
     $result=['checked'=>0,'sent'=>0,'failed'=>0,'skipped'=>0];
+    // A deliberate administrator pause is a healthy no-op for scheduled jobs.
+    // notificationMailClaim checks again before reserving each recipient.
+    if (setting('notification_mail_paused','0')!=='0') return $result+['paused'=>true];
+    if (!$deliver) siteSender();
     query("DELETE FROM notification_mail WHERE state<>'active' AND expires<=?",[time()]);
     $queue=rows("SELECT user,state FROM notification_mail WHERE state IN ('pending','active') AND due<=?
         ORDER BY (state='pending') DESC,due,user LIMIT 100",[time()]);

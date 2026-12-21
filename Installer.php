@@ -142,12 +142,20 @@ function installerWizard(): void {
     // configured for an existing installation using a different engine.
     ensure(putenv('CX_DATA='.$dir),'Cannot select the private data directory.');
     $config=installerDatabase();
+    echo "Demo content adds public forums, fictional profiles, posts, events and sample files. They stay on your site until you remove them.\n",
+        "Your site name and administrator account stay as entered. Registration stays closed and the sample members cannot sign in.\n",
+        "Choose no for a blank forum or to import an existing community.\n";
+    $withDemo=installerPrompt('Include demo content? (yes/no)','no',static function(string $answer): string {
+        ensure(in_array(strtolower($answer),['yes','no'],true),'Enter yes or no.');
+        return strtolower($answer);
+    })==='yes';
     $engine=['mysql'=>'MySQL','mariadb'=>'MariaDB','pgsql'=>'PostgreSQL','sqlite'=>'SQLite'][$config['driver']];
     $summary=$config['driver']==='sqlite'?'Private local file':$config['name'].' on '.$config['host'].' port '.$config['port'].' as '.$config['user'];
     if ($config['create']??false) $summary.=' (create new database)';
     $password=getenv('CX_PASSWORD')?'Use CX_PASSWORD from the environment':'Generate a password and display it once';
     echo "\nReview your installation\n",
         "  Site           $title\n  Administrator  $owner <$email>\n  Password       $password\n",
+        "  Demo content   ",$withDemo?'Yes · public sample content':'No · empty forum',"\n",
         "  Registration   Closed\n  Private data   $dir\n  Web root       ".__DIR__."/public\n",
         "  Database       $engine · $summary\n  Attachments    Private files · $dir/attachments (default)\n",
         "Attachments use monthly folders and are stored unencrypted. Back up the private data directory.\n",
@@ -197,7 +205,7 @@ function installerWizard(): void {
 
     // Recheck after the pause and use the same installer as scripted installs.
     ensure(installerDirectory($dir)===$dir,'The selected directory changed. Run setup again.');
-    install($email,$owner,$title,$config,$store);
+    install($email,$owner,$title,$config,$store,$withDemo);
 
     echo "\nKeep CX_DATA set for the web server and future console commands. Serve only the public folder.\n",
         "For local testing, run these commands from the CommunityEx source directory.\n";
@@ -210,8 +218,12 @@ function installerWizard(): void {
         echo "Linux or macOS shell\nunset CX_PASSWORD CX_DB_PASSWORD\nexport CX_DATA='".str_replace("'","'\\''",$dir)."'\nexport CX_LOCAL_ONLY=1\n";
     }
     echo "php -S 127.0.0.1:8080 -t public router.php\n",
-        "Open http://127.0.0.1:8080/ and sign in with the owner email and password.\n",
-        "For a new community, create your first forum in Administration.\n",
+        "Open http://127.0.0.1:8080/ and sign in with the owner email and password.\n";
+    if ($withDemo) {
+        echo "The sample forums, discussions and files are public. Review them before inviting members. Registration remains closed.\n";
+        return;
+    }
+    echo "For a new community, create your first forum in Administration.\n",
         "For migration, keep this installation empty and registration closed.\n",
         "Create this private folder and put a copy of a .sql or .sql.gz backup inside it.\n",
         $dir.DIRECTORY_SEPARATOR."import-inbox\n",

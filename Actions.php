@@ -347,12 +347,15 @@ function change(string $action,int $id): string {
         case 'delete-reply': case 'delete-topic': return deleteForumRecord($action==='delete-topic',$id);
         case 'rss-import-preview': case 'rss-import-apply': case 'rss-import-cancel': return rssImportAction($action,$uid);
         case 'posting-controls': return savePostingControls($uid);
-        case 'site-cache-save': case 'site-cache-purge': return siteCacheAction($action,$uid);
+        case 'crawler-settings':
+            require_once __DIR__.'/CrawlerPolicy.php';
+            return CrawlerPolicy::save();
+        case 'site-cache-save': case 'site-cache-purge': case 'forum-cache-save': return siteCacheAction($action,$uid);
         case 'group-limits-save': return saveGroupLimits($id,$uid);
         case 'group-add': case 'group-access-save': return groupAccessAction($action,$id,$uid);
         case 'rss-subscribe': case 'rss-unsubscribe': return rssScheduleAction($action,$id,$uid);
         case 'general-settings': return saveGeneralSettings($uid);
-        case 'ip-add': case 'ip-remove': case 'embed-settings': return controlAction($action,$id);
+        case 'ip-add': case 'ip-remove': case 'embed-settings': case 'ads-settings': return controlAction($action,$id);
         case 'email-settings': return saveEmailSettings($uid);
         case 'settings':
             configure('title',field('title',60));

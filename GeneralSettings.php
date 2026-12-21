@@ -40,6 +40,7 @@ function maintenanceGate(string $name,bool $write=false): void {
 }
 
 function saveGeneralSettings(int $actor): string {
+    require_once __DIR__.'/StructuredSeo.php';
     $zone=field('zone',80);
     $size=field('posts_per_page',2);
     $minutes=field('online_minutes',2);
@@ -60,13 +61,18 @@ function saveGeneralSettings(int $actor): string {
     }
     if (isset($_POST['seo_url'])) $values['seo_url']=seoBase(field('seo_url',512,false));
     if (isset($_POST['seo_description'])) $values['seo_description']=field('seo_description',160,false);
+    foreach (['seo_structured'=>StructuredSeo::MODES,'seo_snippets'=>StructuredSeo::SNIPPETS] as $field=>$choices) {
+        if (!array_key_exists($field,$_POST)) continue;
+        ensure(is_string($_POST[$field]) && isset($choices[$_POST[$field]]),'Choose a search visibility option.');
+        $values[$field]=$_POST[$field];
+    }
     if (isset($_POST['rss_title'])) $values['rss_title']=field('rss_title',100,false);
     if (isset($_POST['rss_count'])) {
         $count=field('rss_count',3);
         ensure(preg_match('/^(?:[1-9][0-9]?|100)$/D',$count),'Choose between 1 and 100 topics per RSS feed.');
         $values['rss_count']=$count;
     }
-    if (isset($_POST['oauth_form'])) $values['social_providers']=SocialLogin::selections($values['seo_url']??seoSiteUrl());
+    if (isset($_POST['oauth_form'])) $values+=SocialLogin::settings($values['seo_url']??seoSiteUrl());
     if (isset($_POST['social_form'])) $values['social_links']=SocialLinks::fromForm();
     $changed=[];
     foreach ($values as $key=>$value) {
@@ -81,6 +87,7 @@ function saveGeneralSettings(int $actor): string {
 }
 
 function generalSettingsPage(): void {
+    require_once __DIR__.'/StructuredSeo.php';
     global $admin;
     ensure($admin,'Administrator access required.',403);
     titleBar(cxText('General settings'),'<a class="btn soft" href="?p=admin">'.cxHtml('Administration').'</a>');
@@ -129,6 +136,15 @@ function generalSettingsPage(): void {
         <small><?=cxHtml('Use the full HTTPS address including any installation folder, such as')?> <code>https://community.example.org/forum/</code>. <?=cxHtml('Leave blank to disable canonical links, the XML sitemap and RSS.')?></small>
         <label><?=cxHtml('Home page description')?><textarea rows="3" name="seo_description" maxlength="160"><?=esc(setting('seo_description'))?></textarea></label>
         <small><?=cxHtml('Up to 160 characters. Leave blank to use the welcome text.')?></small>
+        <label><?=cxHtml('Structured data for search')?>
+            <select name="seo_structured"><?=options(array_map('cxText',StructuredSeo::MODES),setting('seo_structured','off'))?></select>
+        </label>
+        <small><?=cxHtml('Discussion markup can include public post text and listed authors on the first page. It requires a public HTTPS site address. Private forums remain excluded.')?></small>
+        <label><?=cxHtml('Search previews')?>
+            <select name="seo_snippets"><?=options(array_map('cxText',StructuredSeo::SNIPPETS),setting('seo_snippets','default'))?></select>
+        </label>
+        <small><?=cxHtml('Short and disabled previews omit discussion text from structured data. Search providers decide how to display results.')?></small>
+        <p><a href="?p=crawlers"><?=cxHtml('Search and AI crawler preferences')?></a> · <?=cxHtml('Prepare rules for ChatGPT search, GPTBot and Google-Extended.')?></p>
         <p><?=cxHtml('The sitemap lists the home page, public forums, topics with visible posts and published public pages. Sitemaps and RSS feeds close during maintenance and in restricted mode.')?></p>
         <?php if (($base=seoSiteUrl())!=='' && !Assurance::restricted() && !maintenanceActive()):?>
             <a href="?p=sitemap" target="_blank" rel="noopener"><?=cxHtml('View XML sitemap')?></a>

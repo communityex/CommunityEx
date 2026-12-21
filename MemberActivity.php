@@ -9,10 +9,15 @@ declare(strict_types=1);
 function memberTimeline(int $uid,bool $forumOnly=false): array {
     global $me,$boards;
     $scope=implode(',',array_map('intval',array_keys($boards)))?:'0';
-    // An author can reply to their own topic. Only the original opener counts
-    // as a topic, even when a moderator subsequently hid that first post.
-    $entries=["SELECT CASE WHEN p.id=(SELECT firstpost.id FROM posts firstpost WHERE firstpost.topic=p.topic
-        ORDER BY firstpost.created,firstpost.id LIMIT 1) THEN 'topic' ELSE 'reply' END AS kind,
+    // The thread index starts with (topic, hidden). A prior visible post
+    // settles most rows immediately. Only the first visible post needs a
+    // second check so hiding the opener never promotes a reply to a topic.
+    $entries=["SELECT CASE
+        WHEN EXISTS(SELECT 1 FROM posts earlier WHERE earlier.topic=p.topic AND earlier.hidden=0
+            AND (earlier.created,earlier.id)<(p.created,p.id)) THEN 'reply'
+        WHEN EXISTS(SELECT 1 FROM posts earlier WHERE earlier.topic=p.topic AND earlier.hidden<>0
+            AND (earlier.created,earlier.id)<(p.created,p.id)) THEN 'reply'
+        ELSE 'topic' END AS kind,
         p.id AS item,p.created AS stamp FROM posts p JOIN topics t ON t.id=p.topic
         WHERE p.author=? AND p.hidden=0 AND t.hidden=0 AND t.archived=0 AND t.board IN ($scope)"];
     if (!$forumOnly) {

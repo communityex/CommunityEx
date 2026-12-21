@@ -550,6 +550,8 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         check(checkCommunityManuals()>0,'manual version and local links');
         require_once __DIR__.'/AdminSessionTests.php';
         adminSessionTests($dir);
+        require_once __DIR__.'/AdminSetupTests.php';
+        adminSetupTests();
         require_once __DIR__.'/SetupWebTests.php';
         setupWebTests($dir);
         require_once __DIR__.'/InstallerTests.php';
@@ -711,6 +713,14 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         timedBanTests($dir);
         require_once __DIR__.'/SeoTests.php';
         seoTests($dir);
+        require_once __DIR__.'/StructuredSeoTests.php';
+        structuredSeoTests($dir);
+        require_once __DIR__.'/PerformanceIndexTests.php';
+        performanceIndexTests($dir);
+        require_once __DIR__.'/CrawlerPolicyTests.php';
+        crawlerPolicyTests();
+        require_once __DIR__.'/SessionPolicyTests.php';
+        sessionPolicyTests();
         require_once __DIR__.'/DeleteReplyTests.php';
         deleteReplyTests($dir);
         require_once __DIR__.'/EmbedTests.php';

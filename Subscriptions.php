@@ -106,10 +106,16 @@ function billingPlansPage(int $id): void {
     echo '<small>Up to 36 days, weeks or months, or 3 years. Changes apply to new checkouts. Existing subscriptions retain their terms.</small>';
     echo box('active','Offer this plan',$plan['active']===1).'<button class="primary">Save plan</button></form></section>';
     echo '<aside class="card pad stack"><h2>Stripe subscription billing</h2><p>'.match($mode){
-        'live'=>'Live payments enabled','test'=>'Test mode · No real payments',default=>'Disabled on the server. See COMMERCE.md.'}.'</p>';
-    echo form('commerce-billing').shopRevision(['enrollment',$open,$mode]).box('enabled','Accept new subscriptions',$open==='1');
+        'live'=>'Live payments enabled','test'=>'Test mode · No real payments',default=>'Stripe Billing is unavailable.'}.'</p>';
+    echo '<a href="?p=commerce-admin#subscription-setup">Review Stripe setup and server checks</a>';
+    if (setting('commerce_access','hidden')==='hidden') echo '<small>The store is closed. Open it in Store settings before offering subscriptions.</small>';
+    echo form('commerce-billing').shopRevision(['enrollment',$open,$mode]);
+    // An administrator must still be able to close enrollment if the server loses its credentials.
+    if ($mode!=='' || $open==='1') echo box('enabled','Accept new subscriptions',$open==='1');
+    else echo '<small>Finish setting up Stripe Billing before opening enrollment.</small>';
     echo '<small>Requires an open store and Stripe Billing. Configure invoice history, payment method updates and cancellation in the Stripe portal before opening enrollment. Closing enrollment leaves current renewals and portal access intact.</small>';
-    echo '<button class="soft">Save enrollment setting</button></form><a href="?p=commerce-subscriptions">Customer subscriptions</a></aside></div>';
+    if ($mode!=='' || $open==='1') echo '<button class="soft">Save enrollment setting</button>';
+    echo '</form><a href="?p=commerce-subscriptions">Customer subscriptions</a></aside></div>';
     $pages=pageCount(value('SELECT COUNT(*) FROM billing_plans'));
     echo '<section class="card pad stack"><div class="row"><h2>All plans</h2><a href="?p=commerce-plans">New plan</a></div>';
     foreach (rows('SELECT * FROM billing_plans ORDER BY id DESC LIMIT '.PAGE.' OFFSET '.$offset) as $p)

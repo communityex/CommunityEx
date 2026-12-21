@@ -2,6 +2,7 @@
 declare(strict_types=1);
 if (PHP_SAPI!=='cli') {http_response_code(404);exit;}
 require_once __DIR__.'/SiteCache.php';
+require_once __DIR__.'/GeneralSettings.php';
 
 function siteCacheTests(string $dir): void {
     global $db,$me;
@@ -126,10 +127,137 @@ function siteCacheTests(string $dir): void {
         check(GuestMemberStats::counts()['total']===5 && !is_file($file),'form response bypass');
         verifyDatabase();
         echo "Guest member counters, private response handling, expiry and cache controls passed.\n";
+        forumCountCacheTests($site.'/forum-cache');
     } finally {
         [$db,$me,$_SERVER]=$previous;
         foreach ($env as $key=>$old) putenv($old===false?$key:$key.'='.$old);
         clearTestDir($site);
+    }
+}
+function forumCountCacheTests(string $site): void {
+    global $db,$boards,$me,$staff,$admin;
+    $previous=[$db,$boards??[],$me,$staff??false,$admin??false,$_SERVER,getenv('CX_DATA')];
+    ensure(mkdir($site,0700),'Cannot create forum counts fixture.');
+    try {
+        putenv('CX_DATA='.$site);
+        $_SERVER['REQUEST_METHOD']='GET';
+        $db=connect(true);
+        $password=bin2hex(random_bytes(20));
+        $hash=passwordFor($password);
+        foreach (['owner'=>'admin','reader'=>'member','helper'=>'moderator'] as $name=>$role)
+            add('users',['name'=>$name,'role'=>$role,'email'=>$name.'@example.test','password'=>$hash,'joined'=>1]);
+        $public=add('boards',['name'=>'Public forum','access'=>'public']);
+        $members=add('boards',['name'=>'Member section','kind'=>'category','access'=>'members']);
+        // The child itself is public. Only checking its own access would cache private counts.
+        $private=add('boards',['name'=>'Members forum','access'=>'public','parent'=>$members]);
+        $topics=[];
+        foreach ([$public,$private] as $board) {
+            $topics[$board]=add('topics',['title'=>'Original topic '.$board,'board'=>$board,'created'=>1,'updated'=>1]);
+            add('posts',['topic'=>$topics[$board],'body'=>'Original post','created'=>1]);
+            add('posts',['topic'=>$topics[$board],'body'=>'Concealed reply','created'=>2,'hidden'=>1]);
+            $hidden=add('topics',['title'=>'Hidden topic','board'=>$board,'created'=>2,'updated'=>2,'hidden'=>1]);
+            add('posts',['topic'=>$hidden,'body'=>'Concealed topic post','created'=>2]);
+        }
+        $file=$site.'/forum-counts.json';
+        $load=static fn()=>json_decode(file_get_contents($file),true,8,JSON_THROW_ON_ERROR);
+        withServer($site,static function(string $base) use ($password,$public,$private,$members,$topics,$file,$load,$site) {
+            $login=static function(string $name) use ($base,$password): TestClient {
+                $client=new TestClient($base);
+                $client->request('?p=login');
+                $client->action('login',['email'=>$name.'@example.test','password'=>$password]);
+                return $client;
+            };
+            $guest=new TestClient($base);
+            $owner=$login('owner');$reader=$login('reader');$helper=$login('helper');
+            $counts=static function(string $html,string $name,int $posts): void {
+                $start=strpos($html,'>'.$name.'</a>');
+                $match='<span class="count">1</span><span class="count">'.$posts.'</span>';
+                $row=$start===false?'':explode('class="row last"',substr($html,$start),2)[0];
+                check(str_contains($row,$match),'Scoped post count for '.$name.' is '.$posts);
+            };
+            $counts($guest->request(),'Public forum',1);
+            check(ForumCounts::policy()===['off',0] && !file_exists($file),'Forum cache starts disabled');
+            $save=['revision'=>'off','seconds'=>'60'];
+            foreach ([$guest,$reader,$helper] as $client) $client->action('forum-cache-save',$save,403);
+            $owner->request('',['action'=>'forum-cache-save','csrf'=>'wrong']+$save,403);
+            $owner->action('forum-cache-save',['seconds'=>'999']+$save,422);
+            $owner->action('forum-cache-save',$save);
+            check($owner->location==='?p=site-cache' && ForumCounts::policy()[1]===60,'Cache controls save and return');
+            $owner->action('forum-cache-save',$save,409);
+            $counts($helper->request(),'Members forum',1);
+            $counts($owner->request(),'Members forum',1);
+            clearstatcache(true,$file);
+            check(!file_exists($file),'Staff cannot populate shared counters');
+            $html=$guest->request();
+            $counts($html,'Public forum',1);
+            check(!str_contains($html,'Members forum') && !str_contains($html,'Concealed') &&
+                preg_match('/^Cache-Control:[^\r\n]*\bno-store\b/im',$guest->headers),'Guest page remains private');
+            $record=$load();
+            check(count($record)===3 && $record['revision']===ForumCounts::policy()[0] && is_int($record['time'])
+                && $record['counts']===[$public=>['topics'=>1,'posts'=>1]],'Only public board counters and metadata persisted');
+            foreach ($topics as $topic) {
+                add('posts',['topic'=>$topic,'body'=>'New reply','created'=>3]);
+                query('UPDATE topics SET title=? WHERE id=?',['Renamed topic '.$topic,$topic]);
+            }
+            $html=$guest->request();
+            $counts($html,'Public forum',1);
+            check(str_contains($html,'Renamed topic '.$topics[$public]),'Only counts can be stale');
+            $counts($reader->request(),'Members forum',2);
+            $counts($helper->request(),'Public forum',2);
+            $counts($owner->request(),'Public forum',2);
+            check($load()===$record,'Staff and private counts never enter the public snapshot');
+            foreach (['broken',str_repeat('x',262145),json_encode(['time'=>time()-60]+$record),
+                json_encode(['time'=>time()+3600]+$record),json_encode(['counts'=>[$private=>['topics'=>1,'posts'=>9]]]+$record),
+                json_encode(['counts'=>[$public=>['topics'=>1,'posts'=>'stale']]]+$record)] as $bad) {
+                file_put_contents($file,$bad);
+                $counts($guest->request(),'Public forum',2);
+                check($load()['counts'][$public]['posts']===2,'Bad or expired forum counts rebuilt');
+            }
+            query('UPDATE boards SET parent=? WHERE id=?',[$members,$public]);
+            add('posts',['topic'=>$topics[$public],'body'=>'Private reply','created'=>4]);
+            check(!str_contains($guest->request(),'Public forum'),'Moving forum under a restricted parent hides it immediately');
+            $counts($reader->request(),'Public forum',3);
+            query('UPDATE boards SET parent=NULL WHERE id=?',[$public]);
+            $owner->action('site-cache-save',['revision'=>GuestMemberStats::policy()[0],'seconds'=>'60']);
+            $guest->request();
+            $stats=$site.'/guest-member-stats.json';
+            check(is_file($stats) && is_file($file),'Both caches populated');
+            file_put_contents($file.'.pending','abandoned');
+            touch($file.'.pending',time()-180);
+            $owner->action('site-cache-purge');
+            clearstatcache();
+            check(!file_exists($file) && !file_exists($file.'.pending') && !file_exists($stats) && ForumCounts::policy()[1]===60 &&
+                ForumCounts::policy()[0]!==$record['revision'],'Purge rotates both caches without changing lifetime');
+            file_put_contents($file,json_encode($record));
+            $counts($guest->request(),'Public forum',3);
+        });
+        $me=null;$staff=$admin=false;
+        $boards=accessible(null);
+        add('posts',['topic'=>$topics[$public],'body'=>'After refresh','created'=>5]);
+        check(ForumCounts::forRows([$public],false)[$public]['posts']===4,'Subforum directory bypasses the index cache');
+        configure('maintenance','1');
+        check(ForumCounts::forRows([$public],true)[$public]['posts']===4,'Maintenance bypasses forum cache');
+        configure('maintenance','0');
+        putenv('CX_SECURITY_PROFILE=restricted');
+        check(ForumCounts::forRows([$public],true)[$public]['posts']===4,'Restricted mode bypasses forum cache');
+        putenv('CX_SECURITY_PROFILE=standard');
+        $_SERVER['REQUEST_METHOD']='POST';
+        check(ForumCounts::forRows([$public],true)[$public]['posts']===4 && $load()['counts'][$public]['posts']===3,
+            'POST and bypasses leave the stored result unchanged');
+        $_SERVER['REQUEST_METHOD']='GET';
+        ForumCounts::invalidate();
+        check(ForumCounts::forRows([$public],true)[$public]['posts']===4 && $load()['counts'][$public]['posts']===4,
+            'Explicit invalidation publishes fresh counts');
+        ForumCounts::reset(0);
+        clearstatcache(true,$file);
+        check(ForumCounts::forRows([$public],true)[$public]['posts']===4 && !file_exists($file),
+            'Disabled forum cache remains empty');
+        verifyDatabase();
+        echo "Forum counters, private ancestors, revocation, corruption and shared purge passed.\n";
+    } finally {
+        [$db,$boards,$me,$staff,$admin,$_SERVER,$data]=$previous;
+        putenv('CX_DATA='.$data);
+        putenv('CX_SECURITY_PROFILE=standard');
     }
 }
 if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {

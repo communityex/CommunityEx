@@ -2,6 +2,7 @@
 declare(strict_types=1);
 if (PHP_SAPI!=='cli') exit;
 require_once __DIR__.'/Flood.php';
+require_once __DIR__.'/SearchIndex.php';
 
 function searchFloodTests(string $dir): void {
     global $db;
@@ -66,6 +67,21 @@ function searchFloodTests(string $dir): void {
             check(str_contains($guest->request('?p=search&q=Unpublished'),'No topics found.'),'hidden reply excluded');
             $guest->request($search.'&forum=2',null,404);
             $guest->request($search.'&sort=invalid',null,422);
+            if (version_compare((string)value('SELECT sqlite_version()'),'3.43.0','>=') &&
+                value("SELECT sqlite_compileoption_used('ENABLE_FTS5')")) {
+                SearchIndex::rebuild(true);
+                query("UPDATE posts SET body=body || ' 日本語検索' WHERE topic IN (1,25,26)");
+                $unicode='?p=search&area=posts&q='.rawurlencode('日本語');
+                $found=$guest->request($unicode);
+                check(str_contains($found,'1 topic') && str_contains($found,'Weekly news 1</a>') &&
+                    !str_contains($found,'Private item') && !str_contains($found,'Hidden item'),
+                    'indexed multilingual search restricts topics and boards');
+                query('UPDATE topics SET board=2 WHERE id=1');
+                check(str_contains($guest->request($unicode),'No topics found.'),'moving a topic immediately revokes search access');
+                query('UPDATE topics SET board=1 WHERE id=1');
+                query("UPDATE posts SET body='Report on the local show' WHERE topic=1 AND hidden=0");
+                check(str_contains($guest->request($unicode),'No topics found.'),'indexed search excludes hidden matching reply after an edit');
+            }
             $settings=['search_min_chars'=>'3','flood_search-guest_hits'=>'2','flood_search-guest_seconds'=>'150',
                 'flood_search-member_hits'=>'1','flood_publish_hits'=>'2','flood_publish_seconds'=>'180',
                 'flood_login-ip_hits'=>'2','flood_login-ip_seconds'=>'42','flood_login-email_hits'=>'1',

@@ -147,15 +147,16 @@ function galleryNormalize(string $bytes): array {
         'mime'=>$jpeg?'image/jpeg':'image/png','bytes'=>strlen($photo)];
 }
 
-// Low-level insertion stays private to the two validated entry points below.
+// Low-level insertion stays private. Only the installer can generate its
+// fixed artwork without charging an uploader or accepting external bytes.
 final class GalleryWriter {
-    private static function store(int $album,?int $author,string $caption,string $bytes,string $state,int $created): int {
+    private static function store(int $album,?int $author,string $caption,string $bytes,string $state,int $created,bool $generated=false): int {
         global $db;
         ensure($db->inTransaction(),'Save photos inside a transaction.',500);
         ensure(mb_check_encoding($caption,'UTF-8') && !str_contains($caption,"\0") && mb_strlen($caption)<=1000,
             'Use a caption up to 1000 characters.');
         $image=galleryNormalize($bytes);
-        if (PHP_SAPI!=='cli') {
+        if (PHP_SAPI!=='cli' && !$generated) {
             $footprint=$image['bytes']+strlen($image['thumb']);
             chargeMemberUpload((int)$author,max(strlen($bytes),$footprint),$footprint);
         }
@@ -170,6 +171,21 @@ final class GalleryWriter {
         $id=(int)$db->lastInsertId();
         if ($state==='published') query('UPDATE gallery_albums SET updated=max(updated,?) WHERE id=?',[$created,$album]);
         return $id;
+    }
+
+    public static function installSamples(): void {
+        global $db;
+        ensure($db->inTransaction() && !DatabaseConfig::installed(dataDir()) && !value('SELECT 1 FROM gallery_albums LIMIT 1'),
+            'Sample albums are available during installation only.',403);
+        require_once __DIR__.'/DemoArt.php';
+        $now=time();
+        foreach (demoArtCollections() as $index=>[$title,$description,$captions]) {
+            $album=add('gallery_albums',compact('title','description')+['access'=>'public','created'=>$now,'updated'=>$now]);
+            foreach ($captions as $offset=>$caption) {
+                $i=$index+3*$offset;
+                self::store($album,null,$caption,demoPrint($i),'published',$now-(8-$i)*3600,true);
+            }
+        }
     }
 
     public static function upload(int $album): string {

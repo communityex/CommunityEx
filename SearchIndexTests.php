@@ -37,15 +37,23 @@ function searchIndexTests(string $dir): void {
         }
         query("INSERT INTO posts(topic,body) VALUES (1,?),(2,'games'),(2,'hidden data'),(3,'sample text')",
             ['GAMEs Demo% Foo_🏁 ! (MATCH OR "hello") End']);
+        query('INSERT INTO posts(topic,body) VALUES (1,?),(3,?)',[
+            'Réaliste, 日本語検索, 🎮🎮🎮, مرحبا, 💾🐈👁️, María %_! "Jalapeño" école',
+            'separate 日本語話者 and réalité on the next line']);
         query('UPDATE posts SET hidden=1 WHERE id=3');
         SearchIndex::rebuild(true);
         $verify=static function()use($db): void {
             check(!value('PRAGMA trusted_schema') && SearchIndex::available($db),'no relaxation of SQLite security');
-            check(SearchIndex::phrase('fo')===null && SearchIndex::phrase('🎮🎮🎮')===null,'fallback search');
-            foreach (['demo%','oo_','%__','! (','games','   ','"he','OR "','"hello"','(MATCH OR','hidden','newly','sample','% or 1=1',' NOT ','End','delete'] as $q) {
+            foreach (['fo','éë','🎮🎮','日本',"x\u{FFFD}y","x\u{FFFE}y","x\u{FFFF}y","ab\0c","bad\xFF"] as $short)
+                check(SearchIndex::phrase($short)===null,'short, ambiguous or invalid input bypasses FTS');
+            foreach (['demo%','oo_','%__','! (','games','   ','"he','OR "','"hello"','(MATCH OR','hidden','newly','sample','% or 1=1',' NOT ','End','delete',
+                      'réaliste','RÉALISTE','日本語','日本語検索','🎮🎮🎮','مرحبا','💾🐈👁️','María %_!','"Jalapeño"','éco','éco'] as $q) {
+                check(SearchIndex::phrase($q)!==null,'eligible phrase uses the index');
                 $a=rows('SELECT p.id FROM cx_post_terms f JOIN posts p ON f.rowid=p.id WHERE cx_post_terms MATCH ? AND p.hidden=0 ORDER BY p.id',[SearchIndex::phrase($q)]);
                 $b=rows('SELECT id FROM posts WHERE hidden=0 AND instr(lower(body),lower(?)) ORDER BY id',[$q]);
-                check($a===$b,'literal search parity');
+                $c=rows("SELECT id FROM posts WHERE hidden=0 AND body LIKE ? ESCAPE '!' ORDER BY id",
+                    ['%'.strtr($q,['!'=>'!!','%'=>'!%','_'=>'!_']).'%']);
+                check($a===$b && $a===$c,'literal search parity with both unindexed paths');
             }
         };
         $verify();

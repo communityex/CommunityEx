@@ -70,7 +70,7 @@ Save the block with the visibility switch off, review its saved preview, then en
 
 Network advertising is off by default. Only an operator who has configured the service and a trusted consent manager should enable it.
 
-1. Set the server's `CX_ADSENSE_PUBLISHER` to the publisher identifier, using `ca-pub-` followed by exactly 16 digits.
+1. Open **Administration → IP blocks & embeds → Advertising**. Save the public publisher ID using `ca-pub-` followed by exactly 16 digits. If the server sets `CX_ADSENSE_PUBLISHER`, it takes precedence and the field is locked.
 2. Configure the trusted consent integration to provide `CX_ADS_CONSENT=granted` only for each request for which the visitor has granted consent. Never set this value globally, copy it from a browser-supplied header or cache a consented response for other visitors. Remove the signal when consent is withdrawn.
 3. In **Blocks**, choose **New AdSense slot**. Give the slot an internal name, enter the 10-digit ad slot ID and choose the placement. Preserve leading zeros. Do not paste an embed script.
 4. Enable the slot. The public heading is **Advertisements**. The internal name appears only in administration. No ad is loaded in the editor.

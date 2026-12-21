@@ -95,7 +95,10 @@ try {
         signalTest($alice,$ab,$a,'status',[],403);
         $settings($host);
         check(setting('chat_calls')==='1' && setting('chat_transport')==='host','host relay enabled');
-        check(str_contains($owner->request('?p=chat-admin'),'name="transport"'),'administrator visibility');
+        $callSetup=$owner->request('?p=chat-admin');
+        check(str_contains($callSetup,'name="transport"') && str_contains($callSetup,'id="call-setup"') &&
+            str_contains($callSetup,'Setup needed for TURN only') && str_contains($callSetup,'CX_TURN_RELAY_IPS') &&
+            str_contains($callSetup,'CX_TURN_SECRET'),'administrator can identify missing relay settings and use the host instead');
         $roomPage=$alice->request($room);
         check(str_contains($roomPage,'data-call ') && str_contains($roomPage,'data-mode="host"') &&
             str_contains($roomPage,'data-mute') && str_contains($roomPage,'data-end'),'host controls');
