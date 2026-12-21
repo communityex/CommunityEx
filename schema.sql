@@ -25,7 +25,7 @@ CREATE TABLE topics (
  hidden INTEGER NOT NULL DEFAULT 0, featured INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0,
  answer INTEGER, poll TEXT, tags TEXT NOT NULL DEFAULT ''
 );
-CREATE INDEX board_time ON topics(board,hidden,pinned DESC,updated DESC);
+CREATE INDEX board_time ON topics(board,hidden,pinned DESC,updated DESC,id DESC);
 CREATE INDEX board_activity ON topics(board,hidden,updated DESC,id DESC);
 CREATE INDEX latest ON topics(updated DESC);
 CREATE TABLE posts (

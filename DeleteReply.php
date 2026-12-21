@@ -46,7 +46,8 @@ function replyRetention(array $t,array $p,bool $whole): string {
         return 'Imported posts retain their source records.';
     if (value('SELECT 1 FROM files WHERE post=? LIMIT 1',[$id])) return 'This post has attached files.';
     if (value('SELECT 1 FROM post_revisions WHERE post=? LIMIT 1',[$id])) return 'Earlier revisions must be retained.';
-    if (value('SELECT 1 FROM flags WHERE post=? AND closed IS NOT 1 LIMIT 1',[$id]))
+    // Only an explicit 1 closes a report, including on older nullable schemas.
+    if (value('SELECT 1 FROM flags WHERE post=? AND (closed IS NULL OR closed<>1) LIMIT 1',[$id]))
         return 'Resolve all reports on this post first.';
     if (value('SELECT 1 FROM topics WHERE answer=? AND id<>? LIMIT 1',[$id,$topic]))
         return 'Another topic refers to this post.';

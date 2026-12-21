@@ -152,8 +152,9 @@ function donationAdminPage(): void {
 // Imported donation links may be public before checkout is configured. A
 // disabled link, a private menu or an edited campaign must never reopen it.
 function importedDonationInfo(): ?array {
-    if (setting('imported_navigation')!=='1' || setting('navigation','append')==='standard' ||
-        (int)donationSettings()['revision']!==1 || donationSettings()['enabled']) return null;
+    if (setting('imported_navigation')!=='1' || setting('navigation','append')==='standard') return null;
+    $settings=donationSettings();
+    if ((int)$settings['revision']!==1 || $settings['enabled']) return null;
     foreach (query("SELECT l.original FROM menu_items m JOIN legacy l ON l.local_id=m.id AND l.kind='menuItems'
         WHERE m.kind='donate' AND m.enabled=1 AND m.access='public' AND m.parent IS NULL AND m.revision=2
         ORDER BY m.position,m.id") as $row) {
@@ -167,23 +168,31 @@ function importedDonationInfo(): ?array {
 }
 
 function importedStoreListings(int $category): array {
+    return importedStoreItems($category,null);
+}
+
+// Header buttons need only the IDs of their two mapped offers. Apply the
+// same eligibility checks as the store, without fetching other product rows.
+function importedStoreItems(int $category,?array $buttons): array {
     if ($category<1 || setting('commerce_access')!=='public') return [];
     $items=[];
-    foreach (json_decode(setting('invision_store','{}'),true)??[] as $source=>$link) {
+    $fields=$buttons===null?'*':'id';
+    foreach ($buttons??json_decode(setting('invision_store','{}'),true)??[] as $source=>$link) {
         if ($link['category']!==$category) continue;
         if (isset($link['plan'])) {
-            if (setting('billing_enabled')!=='1') continue;
-            $item=one('SELECT * FROM billing_plans WHERE id=? AND active=1',[$link['plan']]);
+            if (!($billing??=setting('billing_enabled')==='1')) continue;
+            $item=one("SELECT $fields FROM billing_plans WHERE id=? AND active=1",[$link['plan']]);
         } else {
-            $item=one("SELECT * FROM shop_products WHERE id=? AND source_id=? AND access='public' AND price IS NOT NULL",
+            $item=one("SELECT $fields FROM shop_products WHERE id=? AND source_id=? AND access='public' AND price IS NOT NULL",
                 [$link['product'],$source]);
         }
         if (!$item) continue;
+        if ($buttons!==null) {$items[$source]=$item;continue;}
         // After an administrator edits the offer, use only the new local terms.
         if ($item['revision']>1) $link['prices']=[];
         $items[$source]=$item+$link;
     }
-    uasort($items,static fn($a,$b)=>$a['position']<=>$b['position']);
+    if ($buttons===null) uasort($items,static fn($a,$b)=>$a['position']<=>$b['position']);
     return $items;
 }
 
@@ -227,12 +236,27 @@ function importedStorePage(array $items,int $selected): void {
 }
 
 function importedSupportLink(string $key,string $href,?array $info): ?string {
-    if (!isset($info['category']) || !in_array($key,['support_url','annual_url'],true)
-        || !preg_match('~^https://[^/?#@]+/(?:[^?#]+/)?store/product/([1-9][0-9]{0,17})(?:-[^/?#]*)?/?$~iD',$href,$m)) return null;
-    $map=json_decode(setting('invision_store','{}'),true);
-    $item=$map[$m[1]]??null;
-    if (!$item || $item['category']!==$info['category'] || isset($item['plan'])!==($key==='annual_url')) return null;
-    return isset(importedStoreListings($info['category'])[$m[1]])?'?p=donate&id='.$m[1]:'';
+    return importedSupportLinks([$key=>$href],$info)[$key]??null;
+}
+
+function importedSupportLinks(array $urls,?array $info): array {
+    if (!isset($info['category'])) return [];
+    $sources=$buttons=$offers=[];
+    foreach ($urls as $key=>$href) {
+        if (!in_array($key,['support_url','annual_url'],true)
+            || !preg_match('~^https://[^/?#@]+/(?:[^?#]+/)?store/product/([1-9][0-9]{0,17})(?:-[^/?#]*)?/?$~iD',$href,$m)) continue;
+        $map??=json_decode(setting('invision_store','{}'),true)??[];
+        $item=$map[$m[1]]??null;
+        if (!$item || $item['category']!==$info['category'] || isset($item['plan'])!==($key==='annual_url')) continue;
+        $sources[$key]=$m[1];
+        $buttons[$m[1]]=$item;
+    }
+    if (!$buttons) return [];
+    $visible=importedStoreItems($info['category'],$buttons);
+    // Suppress a mapped but unavailable offer. Only unmapped URLs may fall
+    // back to an external link in the theme.
+    foreach ($sources as $key=>$source) $offers[$key]=isset($visible[$source])?'?p=donate&id='.$source:'';
+    return $offers;
 }
 
 function donatePage(int $selected=0): void {

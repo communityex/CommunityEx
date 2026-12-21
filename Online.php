@@ -18,8 +18,14 @@ function importedDirectoryPolicy(): string {
 // An imported picture can accompany an already-readable contribution without
 // opening the member's full profile or allowing raw file downloads.
 function importedPortraitVisible(int $id): bool {
+    return $id>1 && (importedPortraits([$id])[$id]??false);
+}
+
+// Resolve a whole page of authors in one round trip. Negative results are
+// scoped to this GET, viewer and board set just like positive ones.
+function importedPortraits(array $ids): array {
     global $me,$boards;
-    if ($id<=1 || !$boards) return false;
+    if (!$ids || !$boards) return [];
     // One read-only page can render hundreds of names. Read the two switches
     // once for that page only. The current viewer and board checks stay below.
     static $pagePolicy=null;
@@ -28,24 +34,31 @@ function importedPortraitVisible(int $id): bool {
         $mode=setting('imported_portraits','0')==='1'?importedDirectoryPolicy():'private';
         if ($read) $pagePolicy=$mode;
     } else $mode=$pagePolicy;
-    if ($mode!=='public' && !($mode==='members' && $me)) return false;
-    $scope=implode(',',array_map('intval',array_keys($boards)));
-    // The same author may appear in many posts. Keep this lookup within
-    // one HTTP request and its current board permissions.
-    static $visible=[], $sourceScope=null;
-    $key=$scope.':'.$id;
-    if ($read && isset($visible[$key])) return $visible[$key];
+    if ($mode!=='public' && !($mode==='members' && $me)) return [];
+    static $known=[], $sourceScope=null, $lastBoards=null, $viewer=null, $scope='';
+    if (!$read || $lastBoards!==$boards || $viewer!==($me['id']??0)) {
+        $known=[];
+        $lastBoards=$read?$boards:null;
+        $viewer=$me['id']??0;
+        $scope=implode(',',array_map('intval',array_keys($boards)));
+    }
+    $pending=[];
+    foreach ($ids as $id) if ((int)$id>1 && !isset($known[(int)$id])) $pending[(int)$id]=false;
+    if (!$pending) return $known;
     // Decode the imported group definitions once per GET. Each author's
     // membership, profile and accessible contributions still need checking.
     $groups=$read?($sourceScope??=importedDirectoryScope()):importedDirectoryScope();
-    $allowed=(bool)value("SELECT 1 FROM users WHERE id=? AND blocked=0 AND listed=0 AND password IS NULL
-        AND email IS NOT NULL AND public_stats=1 AND instr(name,'@')=0
-        AND EXISTS(SELECT 1 FROM legacy WHERE kind='members' AND local_id=users.id)
-        AND EXISTS(SELECT 1 FROM posts p JOIN topics t ON t.id=p.topic WHERE p.author=users.id
-            AND p.hidden=0 AND t.hidden=0 AND t.archived=0 AND t.board IN ($scope))
-        AND $groups",[$id]);
-    if ($read) $visible[$key]=$allowed;
-    return $allowed;
+    foreach (array_chunk(array_keys($pending),256) as $chunk) {
+        $list=implode(',',$chunk);
+        foreach (rows("SELECT id FROM users WHERE id IN ($list) AND blocked=0 AND listed=0 AND password IS NULL
+            AND email IS NOT NULL AND public_stats=1 AND instr(name,'@')=0
+            AND EXISTS(SELECT 1 FROM legacy WHERE kind='members' AND local_id=users.id)
+            AND EXISTS(SELECT 1 FROM posts p JOIN topics t ON t.id=p.topic WHERE p.author=users.id
+                AND p.hidden=0 AND t.hidden=0 AND t.archived=0 AND t.board IN ($scope))
+            AND $groups") as $row) $pending[$row['id']]=true;
+    }
+    $known+=$pending;
+    return $known;
 }
 
 // Only source groups explicitly present in the original member list can

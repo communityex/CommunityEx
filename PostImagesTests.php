@@ -39,8 +39,9 @@ function postImagesTests(string $dir): void {
         add('threads',['title'=>'Private','updated'=>1]);
         add('messages',['thread'=>1,'author'=>2,'body'=>'Private','created'=>1]);
         add('files',['message'=>1,'name'=>'secret.png','bytes'=>1]);
+        $wrongType=putFile(1,'mismatched.jpg',$png);
         $gd=galleryTestGd($site);
-        withServer($site,static function(string $origin) use($site,$password,$marker,$png,$gd):void {
+        withServer($site,static function(string $origin) use($site,$password,$marker,$png,$gd,$wrongType):void {
             $login=static function(string $name) use ($origin,$password): TestClient {
                 $client=new TestClient($origin);
                 $client->request('?p=login');
@@ -77,12 +78,17 @@ function postImagesTests(string $dir): void {
             check($uploaded>0 && str_contains($page,'camera.png') && str_contains($page,'?p=preview&amp;id='.$uploaded.'&amp;size=thumb')===$gd,
                 'Uploaded photo uses a generated thumbnail when GD is available');
             if ($gd) {
+                $reference=galleryGdReady()?galleryNormalize($png):null;
                 foreach ([$preview=>1920,'?p=preview&id='.$uploaded.'&size=thumb'=>480] as $path=>$width) {
                     $raster=$guest->request($path);
                     $info=getimagesizefromstring($raster);
                     check($info[0]===$width && $info['mime']==='image/png' && !str_contains($raster,$marker)
                         && str_contains($guest->headers,'no-store'),'Resized preview strips original metadata');
+                    if ($reference) check($raster===$reference[$width===480?'thumb':'photo'],
+                        'Single-size response matches the stored gallery rendition');
                 }
+                foreach (['thumb','photo'] as $size) $guest->request('?p=preview&id='.$wrongType.'&size='.$size,null,404);
+                $guest->request($preview.'&size=raw',null,404);
                 $writer->request('?p=preview&id=2');
             } else $guest->request($preview,null,404);
             check($guest->request($download)===$png,'Download preserves original');
@@ -91,6 +97,7 @@ function postImagesTests(string $dir): void {
             foreach ([$guest,$writer,$helper,$owner] as $client) {
                 $client->request($download,null,404);
                 $client->request($preview,null,404);
+                $client->request($preview.'&size=thumb',null,404);
             }
             $guest->request($download,null,404,'1-2');
             $guest->request($preview.'&review=1',null,404);

@@ -48,6 +48,10 @@ function seoSummary(string $body): string {
 }
 
 function seoPublicBoards(): array {
+    // Share only the guest tree used for URL slugs. Never reuse a member's
+    // permissions for links, metadata or feeds.
+    if (PHP_SAPI!=='cli' && ($_SERVER['REQUEST_METHOD']??'')==='GET' && class_exists(ReadableUrls::class))
+        return ReadableUrls::boards();
     return array_filter(accessible(null),static fn(array $board)=>$board['kind']!=='redirect');
 }
 
@@ -113,8 +117,10 @@ function seoPublicDocument(string $route,int $id,int $page,?array $homepage=null
     $now=time();
     $topic=one('SELECT board,title FROM topics WHERE id=? AND hidden=0 AND created<=?',[$id,$now]);
     if (!$topic || !isset($boards[$topic['board']])) return null;
-    $text=value('SELECT substr(body,1,1800) FROM posts WHERE topic=? AND hidden=0 AND created<=?
-        ORDER BY created,id LIMIT 1 OFFSET ?',[$id,$now,($page-1)*postsPerPage()]);
+    // Skip older rows on the public index without reading their post bodies.
+    $text=value('SELECT substr(body,1,1800) FROM posts WHERE id=(
+        SELECT id FROM posts WHERE topic=? AND hidden=0 AND created<=?
+        ORDER BY created,id LIMIT 1 OFFSET ?)',[$id,$now,($page-1)*postsPerPage()]);
     if ($text===false) return null;
     return [(string)$id,$page,trim($text)!==''?$text:$topic['title'],[$boards,(int)$topic['board'],$topic['title']]];
 }

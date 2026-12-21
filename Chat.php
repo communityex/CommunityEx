@@ -79,10 +79,10 @@ function chatRoom(array $settings,int $room): array {
     ensure($visible,'Chat not found.',404);
     return $visible[0];
 }
-function chatUnreadCount(): int {
+function chatUnreadCount(?array $settings=null): int {
     global $me;
     if (!$me || $me['blocked']) return 0;
-    $settings=chatSettings();
+    $settings??=chatSettings();
     return $settings['enabled']?array_sum(array_column(chatRooms($settings),'unread')):0;
 }
 function chatAdminState(): array {

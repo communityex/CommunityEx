@@ -111,9 +111,7 @@ function supportBar(): void {
     if (!$label && !themeValue('product')) return;
     echo '<div class="ribbon"><div class="wrap row">';
     $info=$label && function_exists('importedDonationInfo')?importedDonationInfo():null;
-    $offers=[];
-    if ($info) foreach (['support_url','annual_url'] as $key)
-        $offers[$key]=importedSupportLink($key,themeValue($key),$info);
+    $offers=$info?importedSupportLinks(['support_url'=>themeValue('support_url'),'annual_url'=>themeValue('annual_url')],$info):[];
     if ($label) {
         $link=supportHeadingLink(themeValue('support_page_url'),$info,(bool)array_filter($offers));
         $heading='<span aria-hidden="true">♥</span> '.esc($label);

@@ -38,8 +38,10 @@ final class PostApprovals {
     }
 
     // Both immediate publication and a later approval use the same alert path.
-    public static function publish(int $post,int $topic,int $author,?int $board): void {
-        updateTopic($topic);
+    public static function publish(int $post,int $topic,int $author,?int $board,bool $newTopic=false): void {
+        // Immediate creation writes the topic and its first post with the same
+        // timestamp. Replies and delayed approvals still need a full recount.
+        if (!$newTopic) updateTopic($topic);
         query('INSERT INTO alerts(user,post) SELECT user,? FROM follows WHERE topic=? AND user!=?',[$post,$topic,$author]);
         if ($board!==null) query('INSERT INTO alerts(user,post) SELECT user,? FROM board_follows WHERE board=? AND user!=?',[$post,$board,$author]);
         // A held post reaches this point only after an administrator publishes it.

@@ -47,6 +47,8 @@ function deleteReplyTests(string $dir): void {
             "INSERT INTO security_events VALUES(1,1,1,'Test','ok',0,'a','b','c')",
             "INSERT INTO legacy VALUES('posts','77',2,'{}')",
             "INSERT INTO flags(post,user,reason) VALUES(2,2,'Open')",
+            "INSERT INTO flags(post,user,reason,closed) VALUES(2,2,'Unknown',NULL)",
+            "INSERT INTO flags(post,user,reason,closed) VALUES(2,2,'Other status',2)",
             "INSERT INTO files(post,name,bytes) VALUES(2,'note.txt',5)",
             "INSERT INTO post_revisions(post,editor,previous,changed,reason) VALUES(2,1,'Old body',1,'Edit')",
             "INSERT INTO privacy_cases(user,kind,created,updated,legal_hold) VALUES(4,'access',1,1,1)",

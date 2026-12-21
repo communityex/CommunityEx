@@ -102,7 +102,7 @@ CREATE TABLE `topics` (
     `poll` LONGTEXT,
     `tags` LONGTEXT NOT NULL DEFAULT (''),
     PRIMARY KEY (`id`),
-    KEY `board_time` (`board`, `hidden`, `pinned` DESC, `updated` DESC),
+    KEY `board_time` (`board`, `hidden`, `pinned` DESC, `updated` DESC, `id` DESC),
     KEY `board_activity` (`board`, `hidden`, `updated` DESC, `id` DESC),
     KEY `latest` (`updated` DESC),
     FOREIGN KEY (`board`) REFERENCES `boards` (`id`),

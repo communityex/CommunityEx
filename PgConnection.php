@@ -63,7 +63,7 @@ final class PgConnection extends PDO {
         $sql=str_ireplace([
             "bucket GLOB 'online:*'","currency GLOB '[A-Z][A-Z][A-Z]'","slug NOT GLOB '*[^a-z0-9-]*'",
             "date('now')",'CAST(target AS INTEGER)',' AS INTEGER)','max(updated,?)','MAX(last_event,CAST(',
-            'SELECT ? UNION SELECT ? UNION SELECT','SUM(c.revision>f.seen)','closed IS NOT 1',
+            'SELECT ? UNION SELECT ? UNION SELECT','SUM(c.revision>f.seen)',
             'ORDER BY expires,rowid LIMIT 1','MAX(rowid) FROM billing_events',
             'SET seen=(user=?)','answer=CASE WHEN answer=? THEN NULL ELSE ? END',
             "SELECT value FROM settings WHERE name='homepage_page'"
@@ -72,7 +72,7 @@ final class PgConnection extends PDO {
             'CURRENT_DATE::text',"CASE WHEN target ~ '^[0-9]+$' THEN CAST(target AS NUMERIC) END",
             ' AS BIGINT)','GREATEST(updated,?)','GREATEST(last_event,CAST(',
             'SELECT CAST(? AS BIGINT) UNION SELECT CAST(? AS BIGINT) UNION SELECT',
-            'SUM((c.revision>f.seen)::integer)','closed IS DISTINCT FROM 1',
+            'SUM((c.revision>f.seen)::integer)',
             'ORDER BY expires,ticket LIMIT 1 FOR UPDATE SKIP LOCKED','MAX(cx_sequence) FROM billing_events',
             'SET seen=(user=?)::integer','answer=CASE WHEN answer=? THEN NULL ELSE ?::bigint END',
             "SELECT CASE WHEN value ~ '^[0-9]{1,19}$' THEN value::numeric END FROM settings WHERE name='homepage_page'"

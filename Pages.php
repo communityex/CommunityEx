@@ -263,18 +263,19 @@ function forumBodyHtml(string $body,?array $layout): string {
     if (preg_match('~<(?:pre|blockquote|[ou]l|h[1-6]|div|figure|iframe|section|aside)\b~i',$html)) return $html;
     return '<p class="post-prose">'.str_replace("\n\n",'</p><p class="post-prose">',$html).'</p>';
 }
-function discussion(int $id): void {
+function discussion(array $t): void {
     global $me,$admin,$staff,$boards,$offset,$page;
-    $t=topic($id);
+    // render() already checked this topic and its board for the current viewer.
+    $id=(int)$t['id'];
     $b=$boards[$t['board']];
     $managed=PostApprovals::managed($t);
     $write=$me && !$managed && !$t['archived'] && ($b['can_reply']??true) && ($staff || (!$t['locked'] && !$b['readonly']));
     $tools='';
     if ($me && !$managed) {
-        foreach (['follow'=>['Follow','Following','bell'],'bookmark'=>['Save','Saved','save']] as $action=>[$off,$on,$glyph]) {
-            $active=value("SELECT 1 FROM {$action}s WHERE user=? AND topic=?",[$me['id'],$id]);
-            $tools.=actionBtn($action,$id,$active?$on:$off,$glyph);
-        }
+        $marks=one('SELECT EXISTS(SELECT 1 FROM follows WHERE user=? AND topic=?) following,
+            EXISTS(SELECT 1 FROM bookmarks WHERE user=? AND topic=?) saved',[$me['id'],$id,$me['id'],$id]);
+        $tools.=actionBtn('follow',$id,$marks['following']?'Following':'Follow','bell');
+        $tools.=actionBtn('bookmark',$id,$marks['saved']?'Saved':'Save','save');
     }
     if (!$managed && !$t['hidden']) $tools.=addonRender('topic.actions',['topic'=>$t]);
     titleBar($t['title'],$tools);
@@ -292,17 +293,21 @@ function discussion(int $id): void {
     $pages=pageCount(value('SELECT COUNT(*) FROM posts WHERE topic=?'.($staff?'':' AND hidden=0'),[$id]),$size);
     pagination($pages,'Top');
     $signatures=!$t['hidden'] && profileSignatureEnabled();
-    $list=rows('SELECT p.*,u.name username,u.role,pi.signature FROM posts p LEFT JOIN users u ON u.id=p.author
+    // Page through narrow index entries before fetching bodies and signatures.
+    // Repeat the ordering outside the join, including the tie-breaker for imports.
+    $visible=rows('SELECT p.*,u.name username,u.role,pi.signature
+        FROM (SELECT id FROM posts WHERE topic=?'.($staff?'':' AND hidden=0')."
+            ORDER BY created,id LIMIT $size OFFSET $offset) selected
+        JOIN posts p ON p.id=selected.id LEFT JOIN users u ON u.id=p.author
         LEFT JOIN profile_identity pi ON pi.member=u.id AND u.listed=1 AND u.blocked=0 AND pi.signature_visible=1
-        WHERE p.topic=?'.($staff?'':' AND p.hidden=0').' ORDER BY p.created,p.id LIMIT '.($size+1)." OFFSET $offset",[$id]);
-    $visible=array_slice($list,0,$size);
+        ORDER BY p.created,p.id",[$id]);
     ProfileTiles::prepare(array_column($visible,'author'));
     $ids=array_column($visible,'id');
     if (($_SERVER['REQUEST_METHOD']??'')==='GET') {
         if ($page===1) query('UPDATE topics SET views=views+1 WHERE id=?',[$id]);
         if ($me && $ids) query('INSERT INTO reads(topic,user,last_post) VALUES(?,?,?) ON CONFLICT(topic,user) DO UPDATE SET last_post=max(last_post,excluded.last_post)',[$id,$me['id'],max($ids)]);
     }
-    // Only fetch metadata for visible posts, excluding the pagination lookahead.
+    // Only fetch metadata for the current page.
     $files=attachmentGroups('post',$ids);
     $layouts=importedLayouts($visible,$boards);
     $reactions=$reacted=[];
@@ -328,7 +333,7 @@ function discussion(int $id): void {
         <?php renderAttachmentList('post',$files[$pid]??[]);
         echo addonRender('post.footer',['post'=>$p]);
         if ($signatures && !$p['hidden'] && $p['signature']!==null) echo profileSignatureHtml($p['signature']);?>
-        <?php if ($signatures && !$p['hidden'] && !empty($p['author']) && $p['author']===($me['id']??null)) echo privateSignatureImage($p['author']);?>
+        <?php if ($signatures && !$p['hidden'] && !empty($p['author']) && $p['author']===($me['id']??null)) echo $ownSignature??=privateSignatureImage($p['author']);?>
         <div class="tools postbar">
         <?php foreach ($likes as $like) echo '<span class="badge">'.esc($like['label']).' '.$like['n'].'</span>';
         if (!$p['hidden'] && !$t['hidden'] && !$managed) echo addonRender('post.actions',['post'=>$p,'topic'=>$t]);

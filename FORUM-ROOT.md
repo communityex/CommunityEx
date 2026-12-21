@@ -1,6 +1,6 @@
 # Link a forum's files with one path
 
-For the CommunityEx 0.3.31 release, [set up the worker and select a backup](MIGRATION.md#2-import-from-administration). Use the original forum's top-level directory or a mounted copy of it. CommunityEx links the files in place and keeps each imported attachment's existing parent permissions. Keep this storage available after migration, or [copy the verified files](MEDIA-IMPORT.md#local-copy) before retiring the source.
+For the CommunityEx 0.3.32 release, [set up the worker and select a backup](MIGRATION.md#2-import-from-administration). Use the original forum's top-level directory or a mounted copy of it. CommunityEx links the files in place and keeps each imported attachment's existing parent permissions. Keep this storage available after migration, or [copy the verified files](MEDIA-IMPORT.md#local-copy) before retiring the source.
 
 ## Administrator
 

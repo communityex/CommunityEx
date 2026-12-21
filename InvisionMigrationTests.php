@@ -192,6 +192,23 @@ SQL;
     check(importedSupportLink('support_url','https://example.test/forums/store/product/18-gift/',$info)==='?p=donate&id=18'
         && importedSupportLink('annual_url','https://example.test/forums/store/product/2-yearly/',$info)==='?p=donate&id=2'
         && importedSupportLink('annual_url','https://example.test/other/2/',$info)===null,'header routes');
+    atomic(static function() use ($info,$items) {
+        $urls=['support_url'=>setting('support_url'),'annual_url'=>setting('annual_url')];
+        $visible=['support_url'=>'?p=donate&id=18','annual_url'=>'?p=donate&id=2'];
+        $closed=['support_url'=>'','annual_url'=>''];
+        check(importedSupportLinks($urls,$info)===$visible && !importedSupportLinks($urls,['category'=>40]),
+            'buttons stay within their original category');
+        configure('billing_enabled','0');
+        check(importedSupportLinks($urls,$info)===['support_url'=>$visible['support_url'],'annual_url'=>''],
+            'disabled recurring offer does not affect the one-time button');
+        configure('billing_enabled','1');
+        query("UPDATE shop_products SET access='members' WHERE id=?",[$items[18]['product']]);
+        check(importedSupportLinks($urls,$info)===['support_url'=>'','annual_url'=>$visible['annual_url']],
+            'a members-only product cannot appear in the public header');
+        query("UPDATE shop_products SET access='public',source_id=NULL WHERE id=?",[$items[18]['product']]);
+        query('UPDATE billing_plans SET active=0 WHERE id=?',[$items[2]['plan']]);
+        check(importedSupportLinks($urls,$info)===$closed,'unlinked products and inactive plans suppress external fallback');
+    },true);
     check(!shopGatewayReady($items[18]) && !shopAvailable($items[18],1),'no gateway means no order');
     check(!value('SELECT 1 FROM billing_subscriptions') && !str_contains(setting('invision_store'),'secret-placeholder'),'no mandates or secrets');
     ob_start();donatePage();donatePage(18);donatePage(2);$html=ob_get_clean();

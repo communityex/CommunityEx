@@ -131,6 +131,12 @@ function postRequestBudget(?int $postMax=null): int {
 }
 
 function postUploadLimits(int $uid,bool $split=false): array {
+    return postUploadPolicies($uid)[(int)$split];
+}
+
+// Both picker modes share one live member quota snapshot. A submission
+// calls postUploadLimits again and accounts for usage inside the writer lock.
+function postUploadPolicies(int $uid): array {
     $rules=groupQuotasFor($uid);
     if ($uid>0) {
         $keys=array_map(static fn($id)=>'group_attachment_'.$id,array_column(rows(
@@ -144,13 +150,9 @@ function postUploadLimits(int $uid,bool $split=false): array {
             }
         }
     }
-    $count=min($rules['attachment_count']??5,$split?20:max(0,(int)ini_get('max_file_uploads')));
     $bytes=($rules['attachment_mib']??5)*1048576;
     if (isset($rules['attachment_kib'])) $bytes=min($bytes,$rules['attachment_kib']*1024);
     $phpFile=ini_parse_quantity((string)ini_get('upload_max_filesize'));
-    if (!$split && $phpFile>0) $bytes=min($bytes,$phpFile);
-    $total=$split?($count*$bytes):postRequestBudget();
-    if (isset($rules['attachment_total_kib'])) $total=min($total,$rules['attachment_total_kib']*1024);
     $retained=$daily=null;
     $capacity=PHP_INT_MAX;
     if (isset($rules['attachment_storage_mib'])) $capacity=$rules['attachment_storage_mib']*1048576;
@@ -162,15 +164,27 @@ function postUploadLimits(int $uid,bool $split=false): array {
         $retained=max(0,$capacity-$used);
     }
     if ($uid>0) {
-        $limit=groupDailyLimit((int)storageBudget()['daily_mib'],memberGroupLimits($uid)['upload_mib']);
+        // The editor only needs the daily ceiling. Avoid summing every
+        // stored voice note here. Saving still checks total site usage.
+        $budget=value('SELECT daily_mib FROM storage_budget WHERE id=1');
+        ensure($budget!==false,'Storage accounting is unavailable. Contact an administrator.',503);
+        $limit=groupDailyLimit((int)$budget,memberGroupLimits($uid)['upload_mib']);
         if ($limit!==null) {
             $used=(int)value('SELECT bytes FROM member_upload_usage WHERE member=? AND day=?',[$uid,intdiv(time(),86400)]);
             $daily=max(0,$limit*1048576-$used);
-            if (!$limit) $count=0;
+            if (!$limit) $rules['attachment_count']=0;
         }
     }
-    if (!$capacity || !$bytes || !$total || !ini_get('file_uploads')) $count=0;
-    return compact('count','bytes','total','retained','daily');
+    $sizes=[$phpFile>0?min($bytes,$phpFile):$bytes,$bytes];
+    $modes=[];
+    foreach ($sizes as $split=>$bytes) {
+        $count=min($rules['attachment_count']??5,$split?20:max(0,(int)ini_get('max_file_uploads')));
+        $total=$split?$count*$bytes:postRequestBudget();
+        if (isset($rules['attachment_total_kib'])) $total=min($total,$rules['attachment_total_kib']*1024);
+        if (!$capacity || !$bytes || !$total || !ini_get('file_uploads')) $count=0;
+        $modes[]=compact('count','bytes','total','retained','daily');
+    }
+    return $modes;
 }
 
 function postUploadSize(int $bytes): string {

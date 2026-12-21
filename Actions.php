@@ -237,6 +237,11 @@ function change(string $action,int $id): string {
             query('UPDATE users SET password=?,version=version+1 WHERE id=?',[passwordFor(secretField('password')),$uid]);
             sessionFor(null); return '?p=login';
         case 'create': case 'reply':
+            $body=field('body',50000);
+            // Two sessions may both pass the initial spam check before either
+            // commits. Compare again under the forum's existing writer lock.
+            if (!$staff && mb_strlen($body)>=24 && setting('spam','on')==='on')
+                screenRecentContent($action,$uid,'Posts',$body);
             $review=PostApprovals::required($action==='create'?'topics':'replies');
             $hidden=$review?PostApprovals::PENDING:0;
             $board=null;
@@ -253,10 +258,10 @@ function change(string $action,int $id): string {
                 PostApprovals::requireOpen($parent);
                 ensure(!$review || !$parent['hidden'],'Restore the discussion before submitting a reply for review.',409);
             }
-            $pid=addForumRecord('posts',['author'=>$uid,'topic'=>$id,'created'=>$now,'body'=>field('body',50000),'hidden'=>$hidden]);
+            $pid=addForumRecord('posts',['author'=>$uid,'topic'=>$id,'created'=>$now,'body'=>$body,'hidden'=>$hidden]);
             upload($pid);
             if ($review) return PostApprovals::submitted($action,$id,$board);
-            PostApprovals::publish($pid,$id,$uid,$board);
+            PostApprovals::publish($pid,$id,$uid,$board,newTopic:$action==='create');
             return postUrl($pid);
         case 'edit':
             $p=post($id,true);

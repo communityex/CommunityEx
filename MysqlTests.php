@@ -461,6 +461,8 @@ function sqlTestForum(string $base,#[SensitiveParameter] string $password): void
     check(str_contains($owner->request('?p=reports'),'Synthetic review'),'moderation report');
     $owner->action('resolve',['id'=>$post]);
     $owner->action('moderate',['id'=>$post]);
+    check(str_contains($owner->request($url),'A unique stargazing marker'),'administrator can open a topic containing a hidden reply with a resolved report');
+    check(!str_contains($reader->request($url),'A unique stargazing marker'),'a hidden reply stays hidden from the reporting member');
     check(!str_contains($guest->request($search),'Astronomy 🌙'),'hidden replies excluded from search');
     check(!str_contains($guest->request($url),'&lt;Helpful&gt;'),'hidden reply badges stay hidden from guests');
     $owner->action('moderate',['id'=>$post]);

@@ -32,7 +32,7 @@ final class ReadableUrls {
         return rtrim($slug,'-');
     }
 
-    private static function boards(): array {
+    public static function boards(): array {
         return self::$boards??=array_filter(accessible(null),static fn($b)=>$b['kind']!=='redirect');
     }
 

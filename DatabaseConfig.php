@@ -180,7 +180,8 @@ final class DatabaseConfig {
     // predicates in the index so profile counts need not read descriptions.
     private const PERFORMANCE_INDEXES=[
         'cx_users_activity'=>['users','listed,blocked,public_stats,seen DESC,id DESC'],
-        'cx_downloads_author'=>['downloads','author,hidden,paid,collection,created,id']
+        'cx_downloads_author'=>['downloads','author,hidden,paid,collection,created,id'],
+        'cx_board_order'=>['topics','board,hidden,pinned DESC,updated DESC,id DESC']
     ];
 
     /** Ordered keys of usable, full-table B-trees. Keep expression positions. */
@@ -223,6 +224,8 @@ final class DatabaseConfig {
                 // The two suffixes for the online panel can also be scanned
                 // backwards together. The timeline uses equality predicates.
                 if ($table==='users' && $index['desc'][3]!==$index['desc'][4]) continue;
+                // All three varying keys must run in the same direction.
+                if ($table==='topics' && count(array_unique(array_slice($index['desc'],2,3)))!==1) continue;
                 $result[$name]='ready';
                 continue 2;
             }

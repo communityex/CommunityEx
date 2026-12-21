@@ -53,6 +53,7 @@ function ago(int $stamp): string {
 final class ProfileTiles {
     public static array $listed=[],$photos=[];
     public static function prepare(array $authors): void {
+        global $admin,$me;
         if (PHP_SAPI==='cli' || ($_SERVER['REQUEST_METHOD']??'')!=='GET') return;
         $ids=array_diff_key(array_fill_keys(array_filter(array_map('intval',$authors)),false),self::$listed);
         if (!$ids) return;
@@ -65,6 +66,7 @@ final class ProfileTiles {
             self::$photos+=profileAvatarFiles($chunk)+array_fill_keys($chunk,0);
         }
         self::$listed+=$ids;
+        if (!$admin) importedPortraits(array_diff(array_keys($ids,false,true),[$me['id']??0]));
     }
 }
 function visibleProfile(int $id): bool {
@@ -158,7 +160,7 @@ function newTopic(int $id=0): string {
     return '<a class="btn primary" href="'.$href.'">'.icon('plus').cxHtml('Start topic').'</a>';
 }
 // Category paths are built only from boards in this reader's permitted tree.
-function sectionTrail(string $route,int $id,string $title): string {
+function sectionTrail(string $route,int $id,string $title,?array $thread=null): string {
     global $boards;
     $sep=icon('next',14);
     $current=static fn(string $text)=>'<span class="trail-file" aria-current="page">'.esc($text).'</span>';
@@ -168,7 +170,7 @@ function sectionTrail(string $route,int $id,string $title): string {
         if ($route==='edit') {
             $post=post($id);
             $thread=topic((int)$post['topic']);
-        } elseif ($route==='topic') $thread=topic($id);
+        } elseif ($route==='topic') $thread??=topic($id);
         $parent=(int)($thread['board']??$id);
         $chain=[];
         while ($parent && isset($boards[$parent]) && !isset($chain[$parent])) {
@@ -226,7 +228,7 @@ function sectionTrail(string $route,int $id,string $title): string {
     return $path.$sep.$current($title);
 }
 
-function top(string $title,string $route,int $id,?array $homepage=null): string {
+function top(string $title,string $route,int $id,?array $homepage=null,?array $thread=null): string {
     global $site,$me,$staff,$admin,$scope,$page;
     $open=!Assurance::restricted() && !maintenanceActive() && setting('registration')==='open';
     $midnight=themeValue('layout')==='midnight';
@@ -263,9 +265,12 @@ if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css
 <?php if (UiLanguage::selectable()):?><a class="language-jump" href="#language-picker" aria-label="<?=cxHtml('Language')?>" title="<?=cxHtml('Language')?>"><?=icon('globe',17)?> <?=strtoupper(cxLocale())?></a><?php endif;?>
 <button class="plain theme" aria-label="<?=cxHtml('Toggle color theme')?>"><?=icon('moon',19)?></button>
 <?php if ($me):
-$unread=value("SELECT count(*) FROM alerts a JOIN posts p ON p.id=a.post JOIN topics t ON t.id=p.topic WHERE t.board IN ($scope) AND a.user=? AND a.seen=0 AND p.hidden=0 AND t.hidden=0",[$me['id']]);
-$dm=value('SELECT COUNT(*) FROM participants WHERE user=? AND seen=0',[$me['id']]);?>
-<?php if ($hasChat=chatEnabled()): $freshChat=chatUnreadCount(); ?>
+['unread'=>$unread,'dm'=>$dm]=one("SELECT
+    (SELECT count(*) FROM alerts a JOIN posts p ON p.id=a.post JOIN topics t ON t.id=p.topic
+        WHERE t.board IN ($scope) AND a.user=? AND a.seen=0 AND p.hidden=0 AND t.hidden=0) unread,
+    (SELECT COUNT(*) FROM participants WHERE user=? AND seen=0) dm",[$me['id'],$me['id']]);
+$chatPolicy=chatSettings();?>
+<?php if ($hasChat=$chatPolicy['enabled']): $freshChat=chatUnreadCount($chatPolicy); ?>
 <a aria-label="<?=cxHtml('Chat')?> (<?=$freshChat?>)" title="<?=cxHtml('Chat')?>" class="glyph <?=$freshChat?'dot':''?>" href="?p=chat"><?=icon('chat')?></a>
 <?php endif;?>
 <a aria-label="<?=cxHtml('Inbox ({count} unread)',['count'=>$dm])?>" class="glyph <?=$dm?'dot':''?>" href="?p=inbox"><?=icon('mail')?></a>
@@ -280,13 +285,13 @@ $dm=value('SELECT COUNT(*) FROM participants WHERE user=? AND seen=0',[$me['id']
 <?=actionBtn('logout',0,'Sign out','','plain')?></div></details>
 <?php else:?><a class="signin" href="?p=login"><?=cxHtml('Sign in')?></a><?php if ($open):?><a class="btn primary join" href="?p=register"><?=cxHtml('Join now')?></a><?php endif;endif;?>
 </div></div></header>
-<?php if ($midnight):?><div class="trail" role="navigation" aria-label="Breadcrumb"><div class="wrap row"><a href="./"><?=icon('layers',16)?> <?=cxHtml('Home')?></a><?php if ($route!==($homepage?'homepage':'home')) echo sectionTrail($route,$id,$title);echo $search;?></div></div><?php endif;?>
+<?php if ($midnight):?><div class="trail" role="navigation" aria-label="Breadcrumb"><div class="wrap row"><a href="./"><?=icon('layers',16)?> <?=cxHtml('Home')?></a><?php if ($route!==($homepage?'homepage':'home')) echo sectionTrail($route,$id,$title,$thread);echo $search;?></div></div><?php endif;?>
 <main class="wrap" id="main">
 <?php if ($admin && maintenanceActive()):?><p class="notice">Maintenance mode is on. <a href="?p=general">Reopen the forum</a></p><?php endif;?>
 <?php if (!maintenanceActive() && ($announcement=setting('announcement'))!==''):?><p class="notice"><?=esc($announcement)?></p><?php endif;?>
 <?php if (!empty($_SESSION['notice'])) { echo '<p class="notice">'.cxHtml($_SESSION['notice']).'</p>'; unset($_SESSION['notice']); }
     if (!$midnight && $route!==($homepage?'homepage':'home')) {
-        echo '<div class="crumb" role="navigation" aria-label="Breadcrumb"><a href="./">'.cxHtml('Home').'</a>'.sectionTrail($route,$id,$title).'</div>';
+        echo '<div class="crumb" role="navigation" aria-label="Breadcrumb"><a href="./">'.cxHtml('Home').'</a>'.sectionTrail($route,$id,$title,$thread).'</div>';
     }
     return $social;
 }
@@ -306,7 +311,7 @@ function render(string $route,int $id): void {
         'group-limits'=>'Group limits','permission-analyzer'=>'Permission analyzer','promotions'=>'Group promotions','group-access'=>'Group access',
         'post-images'=>'Post images','submit-download'=>'Submit a download',
         'page'=>($sitePage=pageRecord(param('slug')))['title'],'pages'=>'Pages','page-editor'=>'Edit page','menus'=>'Navigation menus',
-        'homepage'=>$homepage['title'],'home'=>'Forums','board'=>board($id)['name'],'topic'=>topic($id)['title'],'new'=>'New topic',
+        'homepage'=>$homepage['title'],'home'=>'Forums','board'=>board($id)['name'],'topic'=>($thread=topic($id))['title'],'new'=>'New topic',
         'warnings'=>'My notices','moderation'=>'Moderation cases','approvals'=>'Publishing approvals',
         'statuses'=>'Status updates','status'=>'Status','status-review'=>'Review updates',
         'security-review'=>'Security review','polls'=>'Polls','privacy'=>'Privacy & choices','privacy-admin'=>'Privacy management',
@@ -336,7 +341,7 @@ function render(string $route,int $id): void {
         echo privacyFooter().'</main></html>';
         return;
     }
-    $social=top($title,$route,$id,$homepage);
+    $social=top($title,$route,$id,$homepage,$thread??null);
     $panel=$admin && adminSection($route);
     if ($panel) adminNav($route);
     switch ($route) {
@@ -380,7 +385,7 @@ function render(string $route,int $id): void {
         case 'home': homePage();break;
         case 'board': forumBoardPage($id,$title);break;
         case 'activity': case 'search': case 'saved': case 'following': topicsPage($route,$id,$title);break;
-        case 'topic': discussion($id);break;
+        case 'topic': discussion($thread);break;
         case 'new': case 'edit': editorPage($route,$id);break;
         case 'login': case 'register': authPage($route);break;
         case 'members': case 'member': case 'settings': peoplePage($route,$id);break;

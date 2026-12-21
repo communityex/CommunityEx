@@ -54,12 +54,13 @@ function postImageOrPreview(int $id): never {
     $mime=postImageType($file['name']);
     ensure($mime && in_array($size,['thumb','photo'],true) && galleryGdReady(),'Preview unavailable.',404);
     session_write_close();
-    $source=postImageBytes($file);
-    ensure((@getimagesizefromstring($source)['mime']??null)===$mime,'Preview unavailable.',404);
+    $bytes=postImageBytes($file);
     try {
-        // Decode onto a new canvas and strip metadata, animation and trailing
-        // data. No original image is ever written to an inline response.
-        $image=galleryNormalize($source);
+        // Re-encode just the requested size on a fresh canvas. Never send
+        // original metadata, animation or appended data inline.
+        [$source,$jpeg]=galleryDecode($bytes,$mime);
+        [$image]=galleryRendition($source,$size==='thumb'?480:1920,$jpeg);
+        unset($source,$bytes);
     } catch (Problem) {
         throw new Problem('Preview unavailable.',404);
     }
@@ -67,11 +68,11 @@ function postImageOrPreview(int $id): never {
     header("Content-Security-Policy: default-src 'none'; sandbox");
     header('Cache-Control: private, no-store');
     header('X-Content-Type-Options: nosniff');
-    header('Content-Type: '.$image['mime']);
-    header('Content-Length: '.strlen($image[$size]));
+    header('Content-Type: '.($jpeg?'image/jpeg':'image/png'));
+    header('Content-Length: '.strlen($image));
     header('Content-Disposition: inline');
     ob_end_clean();
-    echo $image[$size];
+    echo $image;
     exit;
 }
 

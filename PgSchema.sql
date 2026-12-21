@@ -109,7 +109,7 @@ CREATE TABLE "topics" (
 );
 
 -- cx-statement
-CREATE INDEX "board_time" ON "topics" ("board", "hidden", "pinned" DESC, "updated" DESC);
+CREATE INDEX "board_time" ON "topics" ("board", "hidden", "pinned" DESC, "updated" DESC, "id" DESC);
 
 -- cx-statement
 CREATE INDEX "board_activity" ON "topics" ("board", "hidden", "updated" DESC, "id" DESC);

@@ -51,16 +51,21 @@ function screenPost(string $action): void {
     if ($action==='create') $text.=' '.field('poll_question',180,false).' '.field('poll_choices',2500,false);
     $text=preg_replace('/[\x{200B}-\x{200D}\x{FEFF}]/u','',$text);
     preg_match_all('~\b(?:https?://|www\.)([a-z0-9.-]+)~i',$text,$links);
-    $deny=setting('blocked_links');
-    foreach ($links[1] as $host) if (blockedDomain($host,$deny)) spamRefusal($area,'Blocked destination');
-    $count=(int)value('SELECT COUNT(*) FROM (SELECT 1 FROM posts WHERE author=? AND hidden=0 LIMIT 5) AS recent_posts',[$uid]);
-    $new=$count<5 && $me['joined']>time()-604800;
-    if ($new && count($links[0])>(int)setting('first_links','2')) spamRefusal($area,'New account link limit');
-    if ($new && preg_match('/(.)\1{39,}/u',$text) && count($links[0])) spamRefusal($area,'Repeated characters with links');
-    if ($gallery || $action==='edit' || $action==='profile' || mb_strlen($body)<24) return;
+    if ($links[0]) {
+        $deny=setting('blocked_links');
+        foreach ($links[1] as $host) if (blockedDomain($host,$deny)) spamRefusal($area,'Blocked destination');
+        if ($me['joined']>time()-604800 && !value('SELECT 1 FROM posts WHERE author=? AND hidden=0 LIMIT 1 OFFSET 4',[$uid])) {
+            if (count($links[0])>(int)setting('first_links','2')) spamRefusal($area,'New account link limit');
+            if (preg_match('/(.)\1{39,}/u',$text)) spamRefusal($area,'Repeated characters with links');
+        }
+    }
+    if (!$gallery && $action!=='edit' && $action!=='profile') screenRecentContent($action,$uid,$area,$body);
+}
+function screenRecentContent(string $action,int $uid,string $area,string $body): void {
+    if (mb_strlen($body)<24) return;
     $table=match ($action) {'send'=>'messages','submit-download'=>'downloads',default=>'posts'};
     $column=$action==='submit-download'?'description':'body';
-    $recent=rows("SELECT $column AS body FROM $table WHERE author=? AND created>? ORDER BY created DESC LIMIT 15",[$uid,time()-300]);
+    $recent=rows("SELECT $column AS body FROM $table WHERE author=? AND created>? ORDER BY created DESC,id DESC LIMIT 15",[$uid,time()-300]);
     $normalize=static fn(string $v)=>mb_strtolower(preg_replace('/\s+/u',' ',trim($v)));
     $key=$normalize($body);
     foreach ($recent as $row) if ($normalize($row['body'])===$key) spamRefusal($area,'Duplicate within five minutes');

@@ -9,7 +9,7 @@ require_once __DIR__.'/Assurance.php';
 
 require_once __DIR__.'/DatabaseConfig.php';
 
-const VERSION = '0.3.31';
+const VERSION = '0.3.32';
 function requireSupportedPhp(): void {
     ensure(PHP_VERSION_ID>=80300 && PHP_INT_SIZE===8,'Use a patched 64-bit PHP 8.3 or later runtime.',503);
 }
@@ -220,7 +220,8 @@ function primeDisplaySettings(): void {
     global $db,$displaySettings;
     if (PHP_SAPI==='cli' || $db->inTransaction() || ($_SERVER['REQUEST_METHOD']??'')!=='GET') return;
     $keys=['title','intro','zone','posts_per_page','default_theme','announcement','friendly_urls',
-        'online_minutes','seo_url','seo_description','seo_structured','seo_snippets','social_links'];
+        'online_minutes','seo_url','seo_description','seo_structured','seo_snippets','social_links',
+        'navigation','imported_navigation','custom_more','sidebar_blocks','similar_topics','embed_youtube'];
     $values=array_fill_keys($keys,null);
     $slots=implode(',',array_fill(0,count($keys),'?'));
     foreach (rows("SELECT name,value FROM settings WHERE name IN ($slots)",$keys) as $row)

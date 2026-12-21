@@ -125,12 +125,15 @@ function galleryRendition(GdImage $source,int $edge,bool $jpeg): array {
     return [$bytes,$width,$height];
 }
 
-function galleryNormalize(string $bytes): array {
+// Gallery storage needs both sizes. A post preview needs one. Keep the same
+// validation and memory budget before decoding either kind of source.
+function galleryDecode(string $bytes,?string $expectedMime=null): array {
     ensure(galleryGdReady(),'Enable GD with PNG and JPEG support to process photos.',503);
     ensure($bytes!=='' && strlen($bytes)<=GALLERY_IMPORT_LIMIT,'Invalid gallery image size.');
     $info=@getimagesizefromstring($bytes);
     $mime=$info['mime']??'';
-    ensure(in_array($mime,['image/jpeg','image/png','image/gif','image/webp'],true)
+    ensure(($expectedMime===null || $mime===$expectedMime) &&
+        in_array($mime,['image/jpeg','image/png','image/gif','image/webp'],true)
         && (new finfo(FILEINFO_MIME_TYPE))->buffer($bytes)===$mime,'Use a valid JPEG, PNG, GIF or WebP image.');
     [$w,$h]=$info;
     ensure($w>0 && $h>0 && max($w,$h)<=8192 && $w*$h<=GALLERY_MAX_PIXELS,
@@ -140,7 +143,11 @@ function galleryNormalize(string $bytes): array {
     ensure($limit<=0 || memory_get_usage(true)+$budget<$limit,'Use a smaller photo for this server.');
     $source=@imagecreatefromstring($bytes);
     ensure($source && imagesx($source)===$w && imagesy($source)===$h,'Cannot decode this image.');
-    $jpeg=$mime==='image/jpeg';
+    return [$source,$mime==='image/jpeg'];
+}
+
+function galleryNormalize(string $bytes): array {
+    [$source,$jpeg]=galleryDecode($bytes);
     [$thumb]=galleryRendition($source,480,$jpeg);
     [$photo,$width,$height]=galleryRendition($source,1920,$jpeg);
     return ['photo'=>$photo,'thumb'=>$thumb,'width'=>$width,'height'=>$height,

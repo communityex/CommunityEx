@@ -505,6 +505,25 @@ function httpTests(string $dir): void {
         $member->request('?p=settings');
         $member->action('profile',['bio'=>'Test bio','listed'=>'on']);
         check(str_contains($member->request('?p=member&id=2'),'Test bio'),'profile');
+        // Same-second imports, including a hidden post on a page boundary.
+        // Filtering after LIMIT would omit a visible reply or leak the hidden one.
+        $start=time()-900;
+        $long=add('topics',['board'=>2,'author'=>1,'title'=>'Page boundaries','created'=>$start,'updated'=>$start]);
+        $all=$visible=[];
+        for ($i=1;$i<=2*PAGE+3;$i++) {
+            $hidden=(int)($i===PAGE || $i===2*PAGE+1);
+            $pid=add('posts',['topic'=>$long,'author'=>1,'created'=>$start,'hidden'=>$hidden,
+                'body'=>$hidden?'Moderator only boundary':'Visible reply '.$i]);
+            $all[]=$pid;
+            if (!$hidden) $visible[]=$pid;
+        }
+        foreach ([[$guest,$visible],[$member,$visible],[$owner,$all]] as [$viewer,$expected]) {
+            $html=$viewer->request("?p=topic&id=$long&page=2");
+            preg_match_all('/id="post-([0-9]+)"/',$html,$ids);
+            check(array_map('intval',$ids[1])===array_slice($expected,PAGE,PAGE),'stable reply order within viewer scope');
+            if ($viewer!==$owner) check(!str_contains($html,'Moderator only boundary'),'hidden text excluded from pagination and metadata');
+        }
+        $member->request('?p=settings');
         $owner->action('account',['id'=>2,'role'=>'member','blocked'=>'1']);
         $member->request('?p=settings',null,403);
         $owner->action('logout');

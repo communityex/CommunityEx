@@ -170,7 +170,8 @@ function editorIcon(string $name): string {
 function editorDraftKey(): string {
     global $route,$me,$id;
     if (!$me || !in_array($route,['new','topic'],true)) return '';
-    $public=accessible(null);
+    $public=PHP_SAPI!=='cli' && ($_SERVER['REQUEST_METHOD']??'')==='GET' && class_exists(ReadableUrls::class)
+        ?ReadableUrls::boards():accessible(null);
     $key=substr(hash('sha256',$_SESSION['csrf'].':'.$route),0,20);
     if ($route==='new') {
         $ids=array_intersect(array_keys($public),array_keys(boardChoices()));
@@ -279,10 +280,10 @@ function editor(string $label,string $text='',bool $file=true): void {
                 if (isset($formats['zip'])) $hint.=' · '.cxText('ZIP contents must use these file types');
                 return compact('count','available','bytes','hint');
             };
-            $limits=postUploadLimits($uid);
+            [$limits,$chunkLimits]=postUploadPolicies($uid);
             $native=$policy($limits);
             $piece=function_exists('postChunkSize')?postChunkSize():0;
-            $chunk=$piece>0?$policy(postUploadLimits($uid,true)):null;
+            $chunk=$piece>0?$policy($chunkLimits):null;
             $chunked=$chunk && $chunk['bytes']>0;
             if ($native['bytes'] || $chunked):?>
             <div class="compose-attachments"<?=$native['bytes']?'':' hidden'?>>

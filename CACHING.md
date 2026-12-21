@@ -6,7 +6,9 @@ Use **Administration → Configuration → Caching** to set separate intervals f
 
 The Caching page reports the serving PHP process’s OPcache configuration. If unavailable, ask the host to enable the extension once for web PHP. Keep timestamp validation enabled and use your host’s supported deployment process. A CLI check may read a different configuration. Do not expose a PHP diagnostic page or use a public cache reset endpoint.
 
-Fresh installations create member activity and download author indexes. On an existing site, point the CLI at the same private data directory and run `php console.php performance-indexes` to see the plan. Verify a database backup, check available disk space and choose a maintenance window. Creating indexes can block writes. Run `php console.php performance-indexes --apply`, then repeat the read-only check. Both indexes should report ready. No new application privileges are needed for normal browsing.
+Fresh installations include indexes for member activity, download authors and forum topic order. On an existing site, point the CLI at the same private data directory and run `php console.php performance-indexes` to see the plan. Verify a database backup, check available disk space and choose a maintenance window. Creating indexes can block writes. Run `php console.php performance-indexes --apply`, then repeat the read-only check. All three should report ready. Normal browsing requires no extra database privileges.
+
+The optional forum index covers board, visibility, pinned status, last update and topic ID. The ID keeps topics with identical timestamps in a consistent order. The command recognizes equivalent indexes and leaves older ones intact. On a large existing board, compare first and later page query plans before and after the change. An optimizer may still choose the shorter index. Ask the database administrator to examine the plan before making further changes.
 
 ## Public forum counts
 
