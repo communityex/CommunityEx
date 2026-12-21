@@ -131,7 +131,7 @@
                 smfOptions.disabled = !supported;
             }
             if (themeOptions) {
-                const supported = visible || platform.value === 'smf';
+                const supported = visible || ['smf','mybb','phpbb'].includes(platform.value);
                 themeOptions.hidden = !supported;
                 themeOptions.disabled = !supported;
             }

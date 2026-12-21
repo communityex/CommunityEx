@@ -19,6 +19,10 @@ final class ThemeDesignReader {
         'width'=>['width','maxwidth','pagewidth','sitewidth','containerwidth','contentwidth','layoutwidth','layoutmaxwidth','containermaxwidth','wrapwidth'],
         'font'=>['font','fontfamily','bodyfontfamily','textfont','fontstack','fontbody'],
         'density'=>['density','layoutdensity','spacing','contentdensity'],
+        'font_size'=>['fontsize','bodyfontsize'],
+        'line_height'=>['lineheight','bodylineheight'],
+        'button_radius'=>['buttonradius','buttonborderradius'],
+        'avatar_radius'=>['avatarradius','avatarborderradius'],
         'logo'=>['logo','sitelogo','headerlogo','brandlogo','logoimage','logofile','artlogo'],
         'banner'=>['banner','masthead','cover','bannerimage','headerimage','headerbackground','headerbanner','sitebanner','coverimage','artbanner']
     ];
@@ -335,9 +339,12 @@ final class ThemeDesignReader {
             } elseif ($key==='density') {
                 if (!isset(PALETTE_DENSITY[$v]) || $v==='default') continue;
             } else {
-                if (!preg_match('/^(\d{1,4})(?:px)?$/D',$v,$m)) continue;
+                if (!isset(PALETTE_DIMENSIONS[$key])) continue;
+                [$min,$max,$unit]=PALETTE_DIMENSIONS[$key];
+                $format=$unit==='percent'?'/^(\d{1,3})%?$/D':'/^(\d{1,4})(?:px)?$/D';
+                if (!preg_match($format,$v,$m)) continue;
                 $v=(int)$m[1];
-                if ($key==='radius'?$v>24:($v<1060 || $v>1920)) continue;
+                if ($v<$min || $v>$max) continue;
             }
             $palette[$key]=$v;
             $mapped[]=$key;
@@ -427,8 +434,10 @@ function themeImportPanel(): void {
             ?><label><?=ucfirst($label)?><input type="color" value="<?=esc($hex)?>" disabled><small><?=esc($hex)?> · <?=$source?></small></label>
         <?php endforeach;?></div></fieldset>
         <?php endforeach;
-        foreach (['font'=>'Font','density'=>'Spacing','radius'=>'Corner radius','width'=>'Page width'] as $key=>$title) {
-            if (isset($item['palette'][$key])) echo '<p>'.$title.' · '.esc($item['palette'][$key]).(in_array($key,['radius','width'],true)?' px':'').'</p>';
+        foreach (['font'=>'Font','density'=>'Spacing','radius'=>'Corner radius','width'=>'Page width',
+            'font_size'=>'Font size','line_height'=>'Line height','button_radius'=>'Button corners','avatar_radius'=>'Avatar corners'] as $key=>$title) {
+            $suffix=match(PALETTE_DIMENSIONS[$key][2]??null){'pixels'=>' px','percent'=>'%',default=>''};
+            if (isset($item['palette'][$key])) echo '<p>'.$title.' · '.esc((string)$item['palette'][$key]).$suffix.'</p>';
         }
         foreach ($item['art'] as $slot=>$data) {
             $type=substr($data,11,strpos($data,';')-11);

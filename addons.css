@@ -20,4 +20,158 @@
 .ax-day meter{width:100%;min-width:0;height:18px}
 .ax-day time{font-size:.88rem;color:var(--dim)}
 .ax-pulse h2{margin-bottom:12px}
+.body .bb-spoiler{display:inline;white-space:normal}
+.body .bb-spoiler>label{display:inline-flex;align-items:center;gap:.4em;background:var(--soft);color:var(--accent);border-radius:6px;cursor:pointer;padding:.2em .55em;line-height:1.45;font-size:.88em;font-weight:640;vertical-align:baseline}
+.body .bb-spoiler>label>input{margin:0;width:1em;height:1em}
+.body .bb-spoiler>span{margin-inline-start:.45em}
+.body .bb-spoiler>label:has(>input:not(:checked))+span{display:none}
+.body mark{color:#3c2c08;background:#ffe89a;padding:.07em .17em;border-radius:4px}
+.body kbd{display:inline-block;background:var(--shade);color:var(--ink);border:1px solid var(--line);border-bottom-width:2px;padding:.06em .38em;font:600 .87em/1.45 ui-monospace,monospace;border-radius:5px}
 @media(max-width:720px){.ax-day{grid-template-columns:1fr;gap:4px}}
+
+.ax-campaign,.ax-campaign-admin{min-width:0;display:grid;gap:1rem;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.ax-campaign h2,.ax-campaign-admin h2{display:flex;align-items:center;gap:.55rem;min-width:0;margin:0}
+.ax-campaign.pad>h2:first-child{margin:0}
+.ax-campaign h2 svg,.ax-campaign-admin h2 svg{flex:none;color:var(--accent)}
+.ax-campaign p,.ax-campaign-admin p,.ax-campaign dl,.ax-campaign-admin dl,.ax-campaign dd,.ax-campaign-admin dd{margin:0}
+.ax-campaign-pair{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.25rem .75rem}
+.ax-campaign-meter{display:grid;gap:.6rem;background:color-mix(in srgb,var(--accent) 6%,transparent);padding:1rem;border-radius:12px}
+.ax-campaign-meter strong{font-size:1.35em;line-height:1.2;letter-spacing:-.02em}
+.ax-campaign progress{width:100%;min-width:0;height:.8rem;display:block;accent-color:var(--accent);border:0;border-radius:1rem;overflow:hidden;background:var(--line)}
+.ax-campaign progress::-webkit-progress-bar{background:var(--line)}
+.ax-campaign progress::-webkit-progress-value{background:var(--accent);border-radius:1rem}
+.ax-campaign progress::-moz-progress-bar{background:var(--accent);border-radius:1rem}
+.ax-campaign dl{display:grid;gap:.4rem}
+.ax-campaign dd,.ax-campaign-admin dd{font-weight:700}
+.ax-campaign .btn{justify-content:space-between;white-space:normal}
+.ax-campaign-admin{margin-block-end:1rem}
+.ax-campaign-admin dl{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(8rem,100%),1fr))}
+.ax-campaign-admin dt,.ax-campaign dt,.ax-campaign small,.ax-campaign-admin small{font-size:.9em;color:var(--dim)}
+.ax-campaign-admin dd{font-size:1.15em}
+@media(forced-colors:active){.ax-campaign progress{border:1px solid CanvasText}}
+
+.ax-sponsor.card{display:flex;align-items:center;justify-content:space-between;gap:16px 24px;flex-wrap:wrap;padding:clamp(16px,2.5vw,26px);min-width:0;border-inline-start:4px solid var(--accent);background:linear-gradient(105deg,var(--soft),var(--paper) 80%)}
+.ax-sponsor>div{flex:1 1 18rem;min-width:0;overflow-wrap:anywhere}
+.ax-sponsor-meta{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;color:var(--dim);font-size:.82rem}
+.ax-sponsor-meta span{background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:2px 7px;font-weight:650}
+.ax-sponsor h2{margin:9px 0 0;line-height:1.3;font-size:1.16rem}
+.ax-sponsor p{margin:5px 0 0;line-height:1.5}
+.ax-sponsor .btn{min-height:44px;max-width:100%;white-space:normal;text-align:center;overflow-wrap:anywhere}
+.ax-sponsor .btn bdi{min-width:0}
+.ax-sponsor .btn:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+#addon-sponsor-rotation .ax-config form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));align-items:end}
+#addon-sponsor-rotation .ax-config form>div{grid-column:1/-1}
+#addon-sponsor-rotation .ax-config label{min-width:0}
+#addon-sponsor-rotation .ax-config label:has(>input[name$="-sponsor"]){grid-column:1/-1;border-top:1px solid var(--line);padding-top:16px;font-weight:650}
+#addon-sponsor-rotation .ax-config label:has(>input[name$="-message"]){grid-column:1/-1}
+@media(max-width:520px){.ax-sponsor .btn{width:100%;justify-content:center}}
+
+/* Keep the original image crop. Only the status marker can overhang. */
+.avatar>.ax-presence{position:absolute;z-index:1;inset-inline-end:10%;bottom:10%;width:clamp(10px,32%,16px);aspect-ratio:1;box-sizing:border-box;border-radius:50%;border:2px solid var(--paper);background:#15834b;box-shadow:0 0 0 1px #07151f38}
+.avatar>.ax-presence-blue{background:#2272db}
+.avatar>.ax-presence-accent{background:var(--accent)}
+.avatar>.ax-presence-diamond{border-radius:24%;transform:rotate(45deg)}
+@supports selector(:has(*)){
+  .avatar:has(>.ax-presence){overflow:visible}
+  .avatar:has(>.ax-presence)>img{border-radius:inherit}
+  .avatar>.ax-presence{inset-inline-end:0;bottom:0}
+}
+@media(forced-colors:active){.avatar>.ax-presence{forced-color-adjust:none;background:Highlight;border-color:Canvas;box-shadow:0 0 0 1px CanvasText}}
+
+/* Add-on catalog. Keep all recovery actions outside the filtered cards. */
+.ax-manage .ax-overview h2,.ax-manage .ax-head h2{margin:0;line-height:1.35}
+.ax-manage .ax-overview h2 span{white-space:nowrap}
+.ax-manage .ax-overview>.inline{margin-top:14px}
+.ax-manage .ax-overview p,.ax-manage .ax-description{margin:8px 0 12px;line-height:1.55}
+.ax-manage .ax-filters[hidden],.ax-manage .ax-package[hidden]{display:none}
+.ax-manage .ax-filters:not([hidden]){display:grid;grid-template-columns:minmax(0,1.6fr) repeat(2,minmax(0,1fr)) auto;align-items:end;gap:12px 16px;padding-block:18px}
+.ax-manage .ax-filters label{display:grid;gap:6px;min-width:0;font-size:.92rem;font-weight:620}
+.ax-manage .ax-filters :is(input,select,button){width:100%;height:44px;min-width:0;margin:0;font-size:.95rem}
+.ax-manage .ax-filters small{grid-column:1/-1;line-height:1.45;font-variant-numeric:tabular-nums}
+.ax-manage .ax-filters small.ax-empty{font-weight:630;color:var(--ink)}
+.ax-manage .ax-package:target,.ax-manage .ax-head h2:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.ax-manage .ax-head h2{scroll-margin-block:5rem}
+.ax-manage .ax-places{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:0 0 16px;padding:0;list-style:none}
+.ax-manage .ax-places li{margin:0;line-height:1.5;font-weight:550;font-size:.82rem;background:var(--shade);border:1px solid var(--line);border-radius:7px;padding:2px 9px}
+.ax-manage .ax-head .badge{background:var(--shade);color:var(--dim)}
+.ax-manage .ax-head [data-ax-live]{background:var(--soft);color:var(--ink)}
+.ax-manage .ax-head [data-ax-live]::before{content:"";display:inline-block;width:7px;height:7px;margin-inline-end:6px;border-radius:50%;background:var(--accent)}
+.ax-manage .ax-package[data-ax-status~="review"]{border-inline-start:4px solid var(--accent)}
+@container workspace (max-width:830px){
+  .ax-manage .ax-filters:not([hidden]){grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ax-manage .ax-filters label:first-child{grid-column:1/-1}
+  .ax-manage .ax-filters button{width:auto;justify-self:start}
+  .ax-manage .ax-filters small{grid-column:auto;align-self:center}
+}
+@container workspace (max-width:455px){
+  .ax-manage .ax-filters:not([hidden]){grid-template-columns:minmax(0,1fr)}
+  .ax-manage .ax-filters button{width:100%}
+}
+@container workspace (max-width:355px){.ax-manage .ax-overview h2{font-size:1rem}}
+
+
+/* Optional member flags. */
+.ax-flags,.ax-flag-picker,.ax-flag-top,.ax-flag-grid{min-width:0}
+.ax-flag,.ax-flag-member{display:inline-flex;align-items:center;gap:10px;line-height:1.4;min-width:0;max-width:100%;font-size:.95rem;font-weight:620}
+.ax-flag bdi,.ax-flag-member bdi{min-width:0;overflow-wrap:anywhere}
+.ax-flag-mark{display:inline-grid;place-items:center;flex:none;min-width:38px;min-height:30px;padding:2px 6px;border-radius:7px;background:var(--soft);font:650 1rem/1.4 "Apple Color Emoji","Noto Color Emoji","Segoe UI Emoji",system-ui,sans-serif;color:var(--ink)}
+.ax-flag strong{margin-inline-start:auto;font-variant-numeric:tabular-nums;color:var(--dim);font-size:.9em}
+.ax-flags .ax-flag-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(14rem,100%),1fr));gap:10px}
+.ax-flag-grid a{min-height:54px;padding:10px 12px;border:1px solid var(--line);border-radius:10px}
+.ax-flag-grid a:is(:hover,:focus-visible){background:var(--shade);border-color:var(--accent)}
+.ax-flag-member svg{flex:none;color:var(--accent)}
+.ax-flag-top{display:grid;gap:5px}
+.ax-flag-top .ax-flag{min-height:44px}
+.ax-flag-top .ax-flag+.ax-flag{border-top:1px solid var(--line)}
+.ax-flag-top .more{margin-top:8px}
+.ax-flags h2.ax-flag{font-size:1.18rem}
+.ax-flags p,.ax-flags h2,.ax-flag-top h2{margin:0}
+.ax-flag-picker{display:flex;align-items:center;flex-wrap:wrap;gap:12px 18px;background:linear-gradient(105deg,var(--shade),var(--paper))}
+.ax-flag-picker p{flex-basis:100%;line-height:1.55}
+.ax-flag-picker p a{color:var(--accent);text-decoration:underline}
+.ax-flag-set{display:flex;align-items:flex-end;gap:12px;flex:1 1 25rem;min-width:0;flex-wrap:wrap}
+.ax-flag-set label{min-width:0;flex:1 1 16rem}
+.ax-flag-set select{max-width:100%;margin-top:6px}
+.ax-flag-picker .inline{align-self:flex-end}
+.ax-flag-picker :is(select,button){min-height:44px}
+.ax-post-flag{margin-top:14px}
+.ax-post-flag .ax-flag{font-size:.87rem;color:var(--dim);font-weight:500}
+.ax-flag-mark svg{display:block;width:24px;height:16px;border-radius:3px;box-shadow:0 0 0 1px rgb(0 0 0 / 12%);fill:#000}
+.ax-post-flag .ax-flag-mark svg{width:21px;height:14px}
+.ax-post-flag .ax-flag-mark{min-height:24px;min-width:30px;font-size:.88rem}
+.ax-post-flag .ax-flag:is(:hover,:focus-visible){color:var(--accent);text-decoration:underline}
+@media(max-width:540px){.ax-flag-picker :is(form,button){width:100%;flex-basis:100%}}
+
+/* Keep the email preview distinct from the operator's delivery instructions. */
+.ax-window,.ax-invitations,.ax-invitations section{min-width:0;overflow-wrap:anywhere}
+.ax-window p,.ax-invitations p{margin:12px 0;line-height:1.55}
+.ax-invitations :is(h2,p:last-child){margin:0}
+.ax-letter{margin-top:16px;padding:16px;border:1px solid var(--line);border-inline-start:3px solid var(--accent);border-radius:10px;background:var(--shade)}
+.ax-letter strong{display:block;margin-bottom:10px}
+.ax-total{display:inline-block;padding:4px 10px;border-radius:15px;background:var(--soft);color:var(--accent);font-size:.87rem;font-variant-numeric:tabular-nums}
+.ax-cohorts{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(18rem,100%),1fr))}
+.ax-cohorts section{display:flex;flex-direction:column;gap:12px}
+.ax-cohorts p{color:var(--dim);margin:0}
+.ax-cohorts .inline{margin-top:auto}
+:is(.ax-window,.ax-invitations) code{display:block;white-space:pre-wrap;padding:10px 12px;background:var(--shade);border-radius:8px;user-select:all;font-size:.88rem}
+
+.ax-notify{scroll-margin-top:6rem;container-type:inline-size;min-width:0;overflow-wrap:anywhere}
+.ax-notify h2{display:flex;gap:10px;align-items:center;margin:0}
+.ax-notify p{line-height:1.55;color:var(--dim);margin:10px 0 16px}
+.ax-notify-items{border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.ax-notify h2+.ax-notify-items{margin-top:16px}
+.ax-notify-items>:is(label,div){display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 14px;min-height:56px;font-size:.94rem;line-height:1.4;font-weight:600}
+.ax-notify-items>*+*{border-block-start:1px solid var(--line)}
+.ax-notify-items label{cursor:pointer}
+.ax-notify-items label:is(:hover,:focus-within){background:var(--shade)}
+.ax-notify-items input[type=checkbox]{width:21px;height:21px;cursor:pointer}
+.ax-notify-symbol{width:32px;height:32px;display:grid;place-items:center;border-radius:9px;background:var(--soft);color:var(--accent)}
+.ax-notify-status{border-radius:12px;background:var(--shade);color:var(--dim);font-size:.81rem;padding:4px 9px;justify-self:start}
+.ax-notify-status.is-on{background:var(--soft);color:var(--accent)}
+.ax-notify-form button{margin-top:16px;min-height:44px}
+@container (max-width:32rem){
+  .ax-notify-items>:is(label,div){padding:12px 10px;gap:6px 10px}
+  .ax-notify-items>div{grid-template-columns:32px minmax(0,1fr)}
+  .ax-notify-status{grid-column:2}
+  .ax-notify-form button{width:100%}
+}

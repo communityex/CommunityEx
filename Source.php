@@ -48,7 +48,7 @@ final class Source {
         'core_polls'=>'pid tid choices start_date votes poll_question poll_only',
         'forums_polls'=>'pid tid choices start_date votes poll_question poll_only',
         'downloads_categories'=>'cid cparent cposition cname cdesc cclub_id copen',
-        'downloads_files'=>'file_id file_name file_desc file_cat file_submitter file_submitted file_updated file_version file_open file_downloads file_views file_topicid file_pinned file_cost file_is_anon file_purchasable file_nexus file_renewal_term file_renewal_price file_published',
+        'downloads_files'=>'file_id file_name file_desc file_cat file_submitter file_submitted file_updated file_version file_open file_downloads file_views file_topicid file_pinned file_featured file_cost file_is_anon file_purchasable file_nexus file_renewal_term file_renewal_price file_published',
         'downloads_files_records'=>'record_id record_file_id record_type record_location record_realname record_size record_backup record_hidden',
         'core_clubs'=>'id name type created about owner',
         'core_clubs_members'=>'club_id member_id status joined'

@@ -20,6 +20,11 @@ function icon(string $key,int $size=19): string {
         'plus'=>'M5 12h14M12 5v14','down'=>'m6 9 6 6 6-6','next'=>'m9 6 6 6-6 6',
         'announce'=>'m3 10 14-6v16L3 14Zm2 6 2 5h3l-2-5m12-7 2-1m-2 6 2 1',
         'heart'=>'M12 21 4 13C-2 5 7 1 12 7c5-6 14-2 8 6Z',
+        'link'=>'M10 13a5 5 0 0 0 7 .2l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7-.2l-3 3a5 5 0 0 0 7 7l1.7-1.7',
+        'reply'=>'m10 5-7 6 7 6v-4c5 0 8 1 11 6 0-8-4-11-11-11Z',
+        'eye'=>'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+        'quote'=>'M4 7h6v6l-4 5H4l2-5H4Zm10 0h6v6l-4 5h-2l2-5h-2Z',
+        'tick'=>'m4 12 5 5L20 6',
         'coffee'=>'M3 9h14v6c0 7-14 7-14 0V9Zm14 1h2c5 0 3 6-2 6M5 3v2m5-2v2m5-2v2',
         'help'=>'M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20ZM9 9c0-4 6-4 6 0 0 2-3 2-3 4v.5m0 3v.2',
         'code'=>'m7 7-5 5 5 5M17 7l5 5-5 5M14 4l-4 16',
@@ -52,17 +57,31 @@ function ago(int $stamp): string {
 // access decision or reuse any batch in a CLI job, write or media response.
 final class ProfileTiles {
     public static array $listed=[],$photos=[];
+    private static array $presence=[];
+    public static function status(int $id): string {
+        return self::$presence[$id]??'';
+    }
     public static function prepare(array $authors): void {
-        global $admin,$me;
+        global $admin,$me,$route;
         if (PHP_SAPI==='cli' || ($_SERVER['REQUEST_METHOD']??'')!=='GET') return;
         $ids=array_diff_key(array_fill_keys(array_filter(array_map('intval',$authors)),false),self::$listed);
         if (!$ids) return;
+        // Only these pages can request status. Never hand packages names, IDs,
+        // last-seen timestamps or private activity. Render one marker per batch.
+        $marker='';
+        if (in_array($route??'',['home','board','topic','members','search','activity','saved','following'],true)
+            && (onlinePolicy()==='all' || ($me && onlinePolicy()==='members'))) {
+            $marker=addonRender('avatar.status',['route'=>$route]);
+        }
+        $presence=$marker!==''?',CASE WHEN '.visibleActivityScope(time(),false).' THEN 1 ELSE 0 END is_recent':'';
         foreach (array_chunk(array_keys($ids),256) as $chunk) {
             $list=implode(',',$chunk);
             // Look up just these primary keys. Putting the flags in WHERE
             // can make SQLite scan the activity index for the whole site.
-            foreach (rows("SELECT id,listed,blocked FROM users WHERE id IN ($list)") as $u)
+            foreach (rows("SELECT id,listed,blocked$presence FROM users WHERE id IN ($list)") as $u) {
                 $ids[$u['id']]=(int)$u['listed']===1 && (int)$u['blocked']===0;
+                if (!empty($u['is_recent'])) self::$presence[$u['id']]=$marker;
+            }
             self::$photos+=profileAvatarFiles($chunk)+array_fill_keys($chunk,0);
         }
         self::$listed+=$ids;
@@ -84,7 +103,10 @@ function avatar(string $name,int $id=0): string {
     }
     $initials=mb_substr(trim($name),0,1);
     if (str_contains($name,' ')) $initials.=mb_substr($name,mb_strrpos($name,' ')+1,1);
-    return '<span aria-hidden="true" class="avatar a'.(($id?:crc32($name))%8).'">'.esc(mb_strtoupper($initials)).$image.'</span>';
+    $status=ProfileTiles::status($id);
+    $letters=esc(mb_strtoupper($initials));
+    if ($status!=='') $letters='<span aria-hidden="true">'.$letters.'</span>';
+    return '<span '.($status===''?'aria-hidden="true" ':'').'class="avatar a'.(($id?:crc32($name))%8).'">'.$letters.$image.$status.'</span>';
 }
 // Link only by a known account ID. A matching label alone never identifies a member.
 function profileName(int $id,string $name): string {
@@ -128,9 +150,10 @@ function pagination(int $pages,string $where='Bottom'): void {
     foreach (['p','id','category','q','filter','from','area','forum','days','sort','started_by','topic_field','field_value'] as $key) {
         if (isset($_GET[$key]) && is_string($_GET[$key])) $params[$key]=$_GET[$key];
     }
-    $link=static function(int $number,string $label,string $rel='') use($params) {
+    $link=static function(int $number,string $label,string $rel='') use($params,$page,$pages) {
         $href=esc(http_build_query(['page'=>$number]+$params));
         $attr=$rel?' rel="'.$rel.'"':' aria-label="'.cxHtml('Page').' '.$number.'"';
+        if (!$rel && $pages>5 && $number>1 && $number<$pages && abs($number-$page)>1) $attr.=' data-wide';
         echo '<a class="btn soft" href="?'.$href.'"'.$attr.'>'.cxHtml($label).'</a>';
     };
     echo '<nav class="pager" aria-label="'.cxHtml($where.' pagination').'"><div class="steps">';
@@ -141,7 +164,10 @@ function pagination(int $pages,string $where='Bottom'): void {
     $numbers=$pages<=8?range(1,$pages):[1,...range($start,$end),$pages];
     $previous=0;
     foreach ($numbers as $n) {
-        if ($n>$previous+1) echo '<span aria-hidden="true">…</span>';
+        // On narrow screens retain both ends, adjacent pages and the current page.
+        if ($n>$previous+1) echo '<span data-wide aria-hidden="true">…</span>';
+        if ($pages>5 && (($n===$page-1 && $page>3) || ($n===$pages && $page<$pages-2)))
+            echo '<span data-compact aria-hidden="true">…</span>';
         if ($page===$n) echo '<span class="btn primary" aria-current="page">'.$n.'</span>';
         else $link($n,(string)$n);
         $previous=$n;
@@ -228,6 +254,16 @@ function sectionTrail(string $route,int $id,string $title,?array $thread=null): 
     return $path.$sep.$current($title);
 }
 
+// Resolve this after rendering, when we know which forms were actually allowed.
+// Keep the script in the head, ahead of URL rewriting and CSP nonce handling.
+function composerAssets(string $html): string {
+    if (!str_contains($html,'data-composer')) return $html;
+    if (!str_contains($html,'<div class="composer" data-composer') &&
+        !preg_match('~<[a-zA-Z][^<>]*\sdata-composer(?=[\s=>])~',$html)) return $html;
+    $head=strpos($html,'</head>');
+    return $head===false?$html:substr_replace($html,'<script src="editor.js?v=12" defer></script>',$head,0);
+}
+
 function top(string $title,string $route,int $id,?array $homepage=null,?array $thread=null): string {
     global $site,$me,$staff,$admin,$scope,$page;
     $open=!Assurance::restricted() && !maintenanceActive() && setting('registration')==='open';
@@ -239,14 +275,14 @@ function top(string $title,string $route,int $id,?array $homepage=null,?array $t
 <html lang="<?=cxLocale()?>"<?=cxScriptLabels()?><?=$midnight && !artUrl('banner')?' data-night':''?> data-layout="<?=$midnight?'midnight':'classic'?>" data-theme="<?=$midnight?'dark':'light'?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?=esc($title)?> · <?=esc($site)?></title>
 <?php $social=seoHead($route,$id,$page,$homepage,$title);?>
-<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=22"><link rel="stylesheet" href="editor.css?v=6"><link rel="stylesheet" href="panels.css?v=2"><?php themeHead($route);
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=25"><link rel="stylesheet" href="editor.css?v=9"><link rel="stylesheet" href="panels.css?v=2"><?php themeHead($route);
 if (in_array($route,['chat','chat-admin'],true)) echo '<link rel="stylesheet" href="chat.css?v=3"><script src="chat.js?v=1" defer></script>';
 if ($route==='chat' && chatVoiceNotes()) echo '<script src="voice-notes.js?v=1" defer></script>';
 if ($route==='chat' && chatCalls()) echo '<script src="turn-relay.js?v=1" defer></script><script src="voice-calls.js?v=1" defer></script>';
-echo '<link rel="stylesheet" href="addons.css?v=1">';
-if (in_array($route,['gallery','album','photo','gallery-review','post-images'],true)) echo '<link rel="stylesheet" href="gallery.css?v=1"><script src="gallery.js?v=1" defer></script>';
-if ($admin && $route==='imports') echo '<script src="import.js?v=4" defer></script>';
-if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css?v=4">';?><script src="app.js?v=10" defer></script><script src="editor.js?v=7" defer></script></head>
+echo '<link rel="stylesheet" href="addons.css?v=2">';
+if (in_array($route,['gallery','album','photo','gallery-review','post-images'],true)) echo '<link rel="stylesheet" href="gallery.css?v=2"><script src="gallery.js?v=1" defer></script>';
+if ($admin && $route==='imports') echo '<script src="import.js?v=5" defer></script>';
+if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css?v=7">';?><script src="app.js?v=15" defer></script></head>
 <body><a class="skip" href="#main"><?=cxHtml('Skip to content')?></a>
 <?php themePreviewNotice(); supportBar();?>
 <header><?php if($mast):?>
@@ -260,20 +296,23 @@ if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css
 <?php else:?><img src="mark.svg" width="35" height="35" alt=""><?php if ($site==='CommunityEx'): ?>Community<span>Ex</span><?php else: ?><?=esc($site)?><?php endif;endif;?></a>
 <?php endif;?>
 <?php siteNavigation($route,$homepage);?>
-<?php ob_start();?><form method="get" class="search"><?=icon('search',18)?><input name="p" type="hidden" value="search"><input id="forum-search" aria-label="<?=cxHtml('Search forums')?>" type="search" name="q" maxlength="150" placeholder="<?=cxHtml('Search forums')?>" value="<?=esc(param('q'))?>" required><kbd>/</kbd></form><?php $search=ob_get_clean(); if (!$midnight) echo $search;?>
+<?php ob_start();?><form method="get" class="search"><?=icon('search',18)?><input name="p" type="hidden" value="search"><input id="forum-search" aria-label="<?=cxHtml('Search forums')?>" type="search" name="q" maxlength="150" placeholder="<?=cxHtml('Search forums')?>" data-short="<?=cxHtml('Search')?>" value="<?=esc(param('q'))?>" required><kbd>/</kbd></form><?php $search=ob_get_clean(); if (!$midnight) echo $search;?>
 <div class="userbar row">
 <?php if (UiLanguage::selectable()):?><a class="language-jump" href="#language-picker" aria-label="<?=cxHtml('Language')?>" title="<?=cxHtml('Language')?>"><?=icon('globe',17)?> <?=strtoupper(cxLocale())?></a><?php endif;?>
 <button class="plain theme" aria-label="<?=cxHtml('Toggle color theme')?>"><?=icon('moon',19)?></button>
 <?php if ($me):
+$alerts=NotificationControl::inApp();
+$filterAlerts=NotificationControl::alertFilter($alerts);
+$dmCount=$alerts['messages']?'(SELECT COUNT(*) FROM participants WHERE user=? AND seen=0)':'0';
 ['unread'=>$unread,'dm'=>$dm]=one("SELECT
     (SELECT count(*) FROM alerts a JOIN posts p ON p.id=a.post JOIN topics t ON t.id=p.topic
-        WHERE t.board IN ($scope) AND a.user=? AND a.seen=0 AND p.hidden=0 AND t.hidden=0) unread,
-    (SELECT COUNT(*) FROM participants WHERE user=? AND seen=0) dm",[$me['id'],$me['id']]);
+        WHERE t.board IN ($scope) AND a.user=? AND a.seen=0 AND p.hidden=0 AND t.hidden=0$filterAlerts) unread,
+    $dmCount dm",$alerts['messages']?[$me['id'],$me['id']]:[$me['id']]);
 $chatPolicy=chatSettings();?>
 <?php if ($hasChat=$chatPolicy['enabled']): $freshChat=chatUnreadCount($chatPolicy); ?>
 <a aria-label="<?=cxHtml('Chat')?> (<?=$freshChat?>)" title="<?=cxHtml('Chat')?>" class="glyph <?=$freshChat?'dot':''?>" href="?p=chat"><?=icon('chat')?></a>
 <?php endif;?>
-<a aria-label="<?=cxHtml('Inbox ({count} unread)',['count'=>$dm])?>" class="glyph <?=$dm?'dot':''?>" href="?p=inbox"><?=icon('mail')?></a>
+<a aria-label="<?=$alerts['messages']?cxHtml('Inbox ({count} unread)',['count'=>$dm]):cxHtml('Inbox')?>" class="glyph <?=$dm?'dot':''?>" href="?p=inbox"><?=icon('mail')?></a>
 <a aria-label="<?=cxHtml('Notifications ({count} unread)',['count'=>$unread])?>" class="glyph <?=$unread?'dot':''?>" href="?p=alerts"><?=icon('bell')?></a>
 <?php if ($admin) echo adminNoticeBadge();?>
 <details class="menu"><summary aria-label="<?=cxHtml('Account menu')?>"><?=avatar($me['name'],$me['id'])?><?php if ($midnight) echo '<span class="viewer-name">'.profileName((int)$me['id'],$me['name']).'</span>';?><?=icon('down',14)?></summary>

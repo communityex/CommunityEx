@@ -77,6 +77,22 @@ final class UploadChunks {
         return (int)$s;
     }
 
+    private static function canStage(): bool {
+        global $boards,$staff;
+        $target=isset($_POST['board'])?self::number('board'):null;
+        $writable=false;
+        foreach ($boards as $id=>$board) {
+            if ($target!==null && (int)$id!==$target) continue;
+            if (in_array($board['kind'],['category','redirect'],true) || ($board['readonly'] && !$staff)
+                || (!($board['can_start']??true) && !($board['can_reply']??true))) continue;
+            // An older editor omits the board. Allow that only where every
+            // writable destination permits this member to attach files.
+            if (!forumAttachmentAllowed((int)$id,true)) return false;
+            $writable=true;
+        }
+        return $writable;
+    }
+
     public static function handle(string $action): never {
         $uid=member();
         $token=field('batch',48,false);
@@ -87,6 +103,7 @@ final class UploadChunks {
             self::locked(static fn($dir)=>self::discard($dir,self::active($token,$uid)));
             $result=['cancelled'=>true];
         } else {
+            ensure(self::canStage(),'Attachments are unavailable in this forum.',403);
             $slot=self::number('slot');
             $offset=self::number('offset');
             $size=self::number('size');
