@@ -1,0 +1,21 @@
+{
+  "id": "search-window",
+  "api": 1,
+  "name": "Search window",
+  "summary": "Keep recent posts in the optional SQLite FTS5 index. Older posts remain searchable with a slower text scan. Apply the window from the command line, then run scheduled add-on tasks to keep it current.",
+  "version": "1.0.0",
+  "minimum": "0.3.33",
+  "hooks": ["admin.dashboard"],
+  "settings": {
+    "days": {
+      "type": "integer",
+      "min": 1,
+      "max": 3650,
+      "default": "180",
+      "label": "Days of posts in the fast index (1–3650). Run php console.php search-index refresh to apply."
+    }
+  },
+  "tasks": {
+    "advance": 86400
+  }
+}
