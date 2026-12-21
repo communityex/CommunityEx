@@ -61,14 +61,11 @@ function installerDatabase(): array {
         ensure(in_array($engine,['sqlite','mysql','mariadb','pgsql'],true),'Choose sqlite, mysql, mariadb or pgsql.');
         return $engine;
     });
-    if ($config['driver']==='sqlite') {
-        ensure(extension_loaded('pdo_sqlite'),'Enable pdo_sqlite for SQLite.');
-        return ['driver'=>'sqlite'];
-    }
+    $problem=InstallRequirements::problem($config['driver']);
+    ensure($problem==='',$problem);
+    if ($config['driver']==='sqlite') return ['driver'=>'sqlite'];
 
     $pg=$config['driver']==='pgsql';
-    $extension=$pg?'pdo_pgsql':'pdo_mysql';
-    ensure(extension_loaded($extension),"Enable $extension for the chosen database.");
     echo "Use an empty database dedicated to CommunityEx. Set CX_DB_CA for a remote TLS connection.\n";
     $config['host']=installerPrompt('Database host',$config['host'],static function(string $v): string {
         ensure(filter_var($v,FILTER_VALIDATE_IP) || filter_var($v,FILTER_VALIDATE_DOMAIN,FILTER_FLAG_HOSTNAME),
@@ -116,15 +113,9 @@ function installerDatabase(): array {
 
 function installerWizard(): void {
     ensure(PHP_SAPI==='cli','Use the command line for setup.');
-    foreach (['mbstring','dom','fileinfo','zlib','session','filter'] as $ext) {
-        ensure(extension_loaded($ext),"Enable the PHP $ext extension before setup.");
-    }
-    ensure(defined('PASSWORD_ARGON2ID'),'Install PHP with Argon2id support.');
     ensure(!is_link(__DIR__.'/public') && (!file_exists(__DIR__.'/public') || is_dir(__DIR__.'/public')),'Invalid public directory.');
     echo "CommunityEx setup\nPress Enter to accept a value in brackets. No files change before confirmation.\n";
     echo "SQLite is the default and needs no database server. For MySQL, MariaDB or PostgreSQL (pgsql), set CX_DB_PASSWORD in the environment first.\n";
-    if (!extension_loaded('gd')) echo "Optional GD is unavailable. Image previews may be limited.\n";
-    if (!extension_loaded('curl')) echo "Enable cURL before using the REST importer or CAPTCHA.\n";
     $title=installerPrompt('Site title','CommunityEx',static function(string $s): string {
         ensure($s!=='' && mb_strlen($s)<=60,'Use 1 to 60 characters for the site title.');
         return $s;

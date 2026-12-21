@@ -10,6 +10,8 @@ Fresh installations create member activity and download author indexes. On an ex
 
 ## Public forum counts
 
+When a cached total expires, one request recalculates it while other readers briefly recheck the file. If the refresh lock is unavailable or takes longer than about 300 ms, the reader falls back to a live query. The small `.refresh` files are lock handles. They contain no counts or member information and can remain in the private data directory. Transactional reads always use current database values.
+
 The forum index reuses only public board numbers and topic and post totals, with a timestamp and revision in `forum-counts.json` under the private data folder. It checks the set of public boards on every page. A signed-in member may reuse those public totals. Private counts, latest posts, access checks and staff views remain live. Normal posting and moderation changes invalidate the totals. Background jobs and direct database edits may take the selected interval to appear.
 
 Both files can be discarded. Clearing the cache invalidates both snapshots and keeps the intervals. Maintenance and restricted mode bypass both caches.

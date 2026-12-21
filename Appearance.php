@@ -27,10 +27,10 @@ function artwork(string $value): string {
 function serveArt(string $slot): never {
     ensure(in_array($slot,['logo','banner'],true),'Unknown image.',404);
     $style=(int)param('theme')?:currentTheme()['id'];
+    session_write_close();
     themeRecord($style);
     $value=(string)value('SELECT value FROM theme_fields WHERE theme=? AND name=?',[$style,'art_'.$slot]);
     ensure(preg_match('~^data:(image/(?:svg\+xml|png|jpeg|webp|gif));base64,~',$value,$m),'No image configured.',404);
-    session_write_close();
     header("Content-Security-Policy: default-src 'none'; sandbox");
     header('Content-Type: '.$m[1]);
     header('Cache-Control: private, no-store');

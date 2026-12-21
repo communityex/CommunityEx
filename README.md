@@ -1,6 +1,6 @@
 # CommunityEx
 
-**Free, open-source, self-hosted PHP forum software · 0.3.30**
+**Free, open-source, self-hosted PHP forum software · 0.3.31**
 
 [Administrator manual](ADMINISTRATOR.md) · [Developer manual](DEVELOPER.md) · [Try the public demo](https://communityex.org/) · [Download the latest release](https://communityex.org/pages/communityex-download/) · [Languages](#languages) · [Install](#install-communityex) · [Upgrade](UPGRADE.md) · [Import a forum](#import-a-forum) · [Security](SECURITY.md) · [Review and testing](#what-was-reviewed-and-what-worked)
 
@@ -93,6 +93,8 @@ In **Administration → Configuration → Languages**, choose which languages to
 Choose **Português (Brasil)** for the Brazilian interface. **Português** remains available separately. Upgrades keep any language list an administrator already saved.
 
 ## Install CommunityEx
+
+Run `php console.php requirements` before setup. It checks PHP, required modules, SQLite and optional features without creating a site. For a server database, append `mysql`, `mariadb` or `pgsql`. The browser installer repeats the checks for web PHP after you verify the setup key. Select a database to see which driver it needs.
 
 Use **64-bit PHP 8.3 or later** with current security updates, Argon2id, PDO, mbstring, DOM, fileinfo, filter, session and zlib. No Composer or Node build is required. Enable the PDO driver for your choice in both web and command-line PHP.
 
@@ -188,7 +190,7 @@ Open [**Setup guides**](ADMINISTRATOR.md#find-settings-and-setup-guides) on the 
 
 **Back up with the installed release before connecting newer code.** Pause traffic and jobs. For SQLite, run `php console.php backup /private/before.sqlite` with a new private filename. For a server database, use the [native backup and restore tools](UPGRADE.md#server-database-snapshot). Save external media, configuration, keys and the matching code separately. Rehearse a restore. Even the first SQLite connection from a newer release can change the database.
 
-CommunityEx 0.3.30 keeps schema 22 used by 0.3.27 through 0.3.29. The published 0.3.25 and 0.3.26 packages use schema 21. For a manual upgrade, set `CX_DATA` to your existing private directory. From the new release run `php console.php upgrade-existing --backup-confirmed`, then `php console.php check`. Keep the existing database driver and skip the fresh installer and core import. See [Upgrade and rollback](UPGRADE.md) for checks before reopening.
+CommunityEx 0.3.31 keeps schema 22 used by 0.3.27 through 0.3.30. The published 0.3.25 and 0.3.26 packages use schema 21. For a manual upgrade, set `CX_DATA` to your existing private directory. From the new release run `php console.php upgrade-existing --backup-confirmed`, then `php console.php check`. Keep the existing database driver and skip the fresh installer and core import. See [Upgrade and rollback](UPGRADE.md) for checks before reopening.
 
 Schedule `php console.php download-prune` daily for the default 30-day retention. Full-history imports explicitly retain member receipts.
 
@@ -321,7 +323,9 @@ Under **Administration → Publishing → Blocks**, use [Safe HTML](BLOCKS.md#sa
 
 ## What was reviewed and what worked
 
-### Reading performance and search controls in 0.3.30
+### Reading performance and search controls
+
+The homepage now looks up recent discussions within each permitted board on MySQL and MariaDB. On a local MySQL 8.4 test forum with 150,000 posts and eight signed-in readers, median homepage response time fell from 696 ms to 96 ms. This was a warm PHP 8.3 test with the public count caches enabled. The [developer guide](DEVELOPER.md#testing-concurrent-reads) explains the workload and limits of the comparison.
 
 The [caching guide](CACHING.md) explains optional forum totals and guest statistics caches. On one local SQLite test forum with 200,000 posts, median guest activity-page time fell from 107–109 ms to 12–13 ms across two runs. Guest forum index times went from 102–118 ms to 47–54 ms with the new count caches off, and 14 ms with both enabled for 60 seconds. Single-topic timings were mixed. These were warm requests on loopback with PHP 8.5.14 and OPcache. Hosting conditions and workload affect results.
 

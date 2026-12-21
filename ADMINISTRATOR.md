@@ -1,10 +1,16 @@
-# CommunityEx 0.3.30 administrator guide
+# CommunityEx 0.3.31 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
 For a quick tour, run `php showcase.php` from the release directory on your own computer. The [local demo](SHOWCASE.md) provides a temporary member login and fictional discussions. To explore administrator tools, use the normal installer with a separate empty data directory and your own administrator account.
 
 On a new practice site, select **Include demo content** during installation to exercise these tools using fictional members, sample files, events and posts. This keeps your chosen administrator and title. Sample content is visible to guests and persists. Registration starts closed. Leave the option off for migrations and empty production forums.
+
+## Check your server before installing
+
+Run `php console.php requirements sqlite` in the release directory. Substitute `mysql`, `mariadb` or `pgsql` for a server database. Exit code zero means that PHP and the chosen driver passed. A missing optional module affects only its listed features. This check uses no credentials. Server connectivity, database version and permissions are validated during setup.
+
+In the browser, verify the single-use setup key, choose a database and expand **PHP modules and optional features**. If the results differ from the console, check the PHP version and extensions selected in your hosting panel. Use `php --ini` to locate the CLI configuration. Enable the required extensions for each runtime and reload web PHP if needed. Recheck before entering credentials. On shared hosting ask the provider to enable any unavailable modules.
 
 ## Open and lock Administration
 
@@ -58,7 +64,7 @@ Open **General settings → Search engines**. Set the public HTTPS installation 
 
 **Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Pause traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy before upgrading the real site.
 
-For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.30 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command prepares schema 22, chat storage and web assets. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
+For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.31 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command prepares schema 22, chat storage and web assets. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
 
 **Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only. Invision add-ons cannot run here. The importer does not convert plugin code. Identify which functions you still need, find or commission a [native package](ADDONS.md) and arrange separate data mapping where necessary.
 

@@ -13,6 +13,31 @@ function boardChoices(): array {
     }
     return $out;
 }
+// Use a bounded number of index scans on MySQL. The caller binds one ID per
+// visible board. Hidden topics and topics without a visible post take no slots.
+function recentBoardCandidates(int $count,int $limit): ?string {
+    global $db;
+    if (!isMysql($db) || $count<2 || $count>96) return null;
+    $part="(SELECT t.id,t.title,t.updated,t.board FROM topics t WHERE t.board=? AND t.hidden=0
+        AND (SELECT 1 FROM posts p WHERE p.topic=t.id AND p.hidden=0 LIMIT 1)=1
+        ORDER BY t.updated DESC,t.id DESC LIMIT $limit)";
+    return implode(' UNION ALL ',array_fill(0,$count,$part));
+}
+function latestBoardPosts(array $ids): array {
+    if (!$ids) return [];
+    $fields='p.id,p.author,p.guest,p.created,u.name username,t.title';
+    $joins='JOIN posts p ON p.id=(SELECT m.id FROM posts m WHERE m.topic=t.id AND m.hidden=0 ORDER BY m.created DESC,m.id DESC LIMIT 1)
+        LEFT JOIN users u ON u.id=p.author';
+    $candidates=recentBoardCandidates(count($ids),1);
+    if ($candidates!==null) {
+        return array_column(rows("SELECT t.board,$fields FROM ($candidates) t $joins",array_values($ids)),null,'board');
+    }
+    $visible=implode(',',array_map('intval',$ids));
+    return array_column(rows("SELECT b.id board,$fields
+        FROM boards b JOIN topics t ON t.id=(SELECT x.id FROM topics x WHERE x.board=b.id AND x.hidden=0
+            AND EXISTS(SELECT 1 FROM posts WHERE topic=x.id AND hidden=0) ORDER BY x.updated DESC,x.id DESC LIMIT 1)
+        $joins WHERE b.id IN ($visible)"),null,'board');
+}
 function boardList(?int $parent=null): void {
     global $boards,$scope,$staff,$me;
     $byParent=[];
@@ -35,12 +60,7 @@ function boardList(?int $parent=null): void {
     $ids=[];
     foreach ($groups as $items) foreach ($items as $item) $ids[]=(int)$item['id'];
     $counts=ForumCounts::forRows($ids,$parent===null);
-    $visible=implode(',',$ids)?:'0';
-    $latest=array_column(rows("SELECT b.id board,p.id,p.author,p.guest,p.created,u.name username,t.title
-        FROM boards b JOIN topics t ON t.id=(SELECT x.id FROM topics x WHERE x.board=b.id AND x.hidden=0
-            AND EXISTS(SELECT 1 FROM posts WHERE topic=x.id AND hidden=0) ORDER BY x.updated DESC,x.id DESC LIMIT 1)
-        JOIN posts p ON p.id=(SELECT m.id FROM posts m WHERE m.topic=t.id AND m.hidden=0 ORDER BY m.created DESC,m.id DESC LIMIT 1)
-        LEFT JOIN users u ON u.id=p.author WHERE b.id IN ($visible)"),null,'board');
+    $latest=latestBoardPosts($ids);
     ProfileTiles::prepare(array_column($latest,'author'));
     foreach ($groups as $key=>$items) {
         $group=$boards[$key]??null;
@@ -64,15 +84,25 @@ function boardList(?int $parent=null): void {
             </div><?php endforeach;?></section><?php
     }
 }
-function latestActivityPanel(string $title): void {
-    global $scope,$boards;
-    // For a large directory, read the most recent topics in order instead
-    // of sorting every visible board to produce five rows.
-    $recent=!isServerDb($GLOBALS['db']) && count($boards)>5
+function latestActivityRows(): array {
+    global $scope,$boards,$db;
+    // The five newest eligible topics can have at most five entries from
+    // any one board. Use the board activity index and stop each scan early.
+    $ids=array_map('intval',explode(',',$scope));
+    $candidates=recentBoardCandidates(count($ids),5);
+    if ($candidates!==null) {
+        return rows("SELECT id,title,updated,board FROM ($candidates) recent
+            ORDER BY updated DESC,id DESC LIMIT 5",$ids);
+    }
+    $recent=!isServerDb($db) && count($boards)>5
         && value("SELECT 1 FROM sqlite_master WHERE type='index' AND name='latest' AND tbl_name='topics'")
         ?' INDEXED BY latest':'';
-    $latest=rows("SELECT t.id,t.title,t.updated,t.board
+    return rows("SELECT t.id,t.title,t.updated,t.board
         FROM topics t$recent WHERE t.board IN ($scope) AND t.hidden=0 AND EXISTS(SELECT 1 FROM posts WHERE topic=t.id AND hidden=0) ORDER BY t.updated DESC,t.id DESC LIMIT 5");
+}
+function latestActivityPanel(string $title): void {
+    global $boards;
+    $latest=latestActivityRows();
     ?><section class="card pad highlights"><h2><?=icon('activity')?><?=esc($title)?></h2>
     <?php if (!$latest) echo '<p class="muted">'.cxHtml('New topics will appear here.').'</p>';
     foreach ($latest as $t):?>
@@ -178,8 +208,10 @@ function topicsPage(string $route,int $id,string $title): void {
     $index=$route==='activity' && param('filter')==='' && count($boards)>5 && !isServerDb($GLOBALS['db'])
         && value("SELECT 1 FROM sqlite_master WHERE type='index' AND name='latest' AND tbl_name='topics'")
         ?' INDEXED BY latest':'';
-    $list=rows("SELECT t.*,u.name username,(SELECT COUNT(*) FROM posts p WHERE p.topic=t.id AND p.hidden=0) n
-        FROM (SELECT t.* FROM topics t$index WHERE $cond ORDER BY $order LIMIT ".(PAGE+1)." OFFSET $listOffset) t
+    $list=rows("SELECT t.*,u.name username,(SELECT COUNT(*) FROM posts p WHERE p.topic=t.id AND p.hidden=0) n,
+        CASE WHEN EXISTS(SELECT 1 FROM posts a WHERE a.id=t.answer AND a.topic=t.id AND a.hidden=0) THEN 1 ELSE 0 END solved
+        FROM (SELECT t.id FROM topics t$index WHERE $cond ORDER BY $order LIMIT ".(PAGE+1)." OFFSET $listOffset) selected
+        JOIN topics t ON t.id=selected.id
         LEFT JOIN users u ON u.id=t.author ORDER BY $order",$params);
     ProfileTiles::prepare(array_column(array_slice($list,0,PAGE),'author'));
     echo '<section class="card list">';
@@ -187,7 +219,7 @@ function topicsPage(string $route,int $id,string $title): void {
     foreach (array_slice($list,0,PAGE) as $t):
         ?><article class="row line"><?=avatar($t['username']??'Guest',$t['author']??0)?><div class="grow">
         <a class="subject" href="?p=topic&amp;id=<?=$t['id']?>"><?=$t['pinned']?icon('pin',16):''?><?=$t['locked']?icon('lock',15):''?><?=esc($t['title'])?></a>
-        <?php if($t['hidden']) echo '<span class="badge">'.cxHtml(PostApprovals::label($t)).'</span>'; if ($t['answer'] && value('SELECT 1 FROM posts WHERE id=? AND hidden=0',[$t['answer']])) echo '<span class="badge">Solved</span>';?>
+        <?php if($t['hidden']) echo '<span class="badge">'.cxHtml(PostApprovals::label($t)).'</span>'; if ($t['solved']) echo '<span class="badge">Solved</span>';?>
         <div class="muted"><?=personLink($t)?> · <a href="?p=board&amp;id=<?=$t['board']?>"><?=esc($boards[$t['board']]['name'])?></a>
         <?php if ($t['tags']) echo ' · '.esc($t['tags']);?></div></div>
         <span class="tiny"><?=icon('chat',15)?> <?=max(0,$t['n']-1)?></span><span class="muted time"><?=ago($t['updated'])?></span></article>
@@ -321,7 +353,7 @@ function discussion(int $id): void {
 }
 
 function authPage(string $route): void {
-    global $loginError;
+    global $loginError,$chatPrompt;
     $new=$route==='register';
     $retry=!$new && isset($loginError);
     $identity='';
@@ -364,7 +396,10 @@ function authPage(string $route): void {
     $hint=$new?SocialLogin::signupHint():null;
     if ($new) SocialLogin::choices(true,$download);
     echo form($route);
-    if ($retry) echo '<p class="notice" id="login-error" role="alert">'.cxHtml($loginError).'</p>';
+    if ($retry && !empty($chatPrompt)) echo '<p class="notice" id="login-error">'.cxHtml($loginError).'</p>';
+    elseif ($retry) echo '<p class="notice" id="login-error" role="alert">'.cxHtml($loginError).'</p>';
+    if ($retry && (!empty($chatPrompt) || ($_POST['return_chat']??null)==='1'))
+        echo '<input type="hidden" name="return_chat" value="1">';
     if ($download) echo '<input type="hidden" name="return_download" value="'.$download.'">';
     if ($hint) {
         echo '<input type="hidden" name="social_finish" value="1"><p class="notice">Connected to '.esc(ProviderClient::NAMES[$hint['provider']]).

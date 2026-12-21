@@ -18,6 +18,7 @@ function siteCacheTests(string $dir): void {
     try {
         if (!is_file(__DIR__.'/public/index.php')) child(['build']);
         $db=connect(true);
+        countRefreshTests($site.'/test-counts.json');
         $password=bin2hex(random_bytes(20));
         $hash=passwordFor($password);
         foreach (['owner'=>'admin','reader'=>'member','helper'=>'moderator'] as $name=>$role)
@@ -134,6 +135,48 @@ function siteCacheTests(string $dir): void {
         clearTestDir($site);
     }
 }
+function countRefreshTests(string $file): void {
+    $hit=['total'=>4];
+    $never=static fn()=>throw new RuntimeException('unexpected cache operation');
+    $miss=static fn()=>null;
+    $available=static function() use ($file): bool {
+        $probe=fopen($file.'.refresh','c+b');
+        try {return flock($probe,LOCK_EX|LOCK_NB);}
+        finally {fclose($probe);}
+    };
+    check(CountRefresh::get($file,static fn()=>$hit,$never,$never)===$hit && !file_exists($file.'.refresh'),
+        'Cache hit needs neither a lock nor a database query');
+    $reads=0;
+    $recheck=static function() use (&$reads,$hit) {return ++$reads===1?null:$hit;};
+    check(CountRefresh::get($file,$recheck,$never,$never)===$hit && $available(),
+        'Publication before lock acquisition is reused');
+
+    // An independent handle keeps the writer lock held. Publish on the second
+    // read so this exercises contention without racing a wall-clock deadline.
+    $winner=fopen($file.'.refresh','c+b');
+    try {
+        check(flock($winner,LOCK_EX|LOCK_NB),'Competing cache writer acquired lock');
+        $reads=0;
+        check(CountRefresh::get($file,$recheck,$never,$never)===$hit && $reads===2,
+            'Concurrent miss reuses the first publication');
+    } finally {fclose($winner);}
+
+    $published=[];
+    $publish=static function(array $result) use (&$published,$available) {
+        check(!$available(),'Exclusive lock held through publication');
+        $published[]=$result;
+    };
+    $compute=static fn()=>$hit;
+    check(CountRefresh::get($file,$miss,$compute,$publish)===$hit && $published===[$hit] && $available(),
+        'Cold miss publishes once and releases the lock');
+    rejects(static fn()=>CountRefresh::get($file,$miss,$never,$publish),'unexpected cache operation');
+    check($available(),'Failed computation releases the lock');
+    rejects(static fn()=>CountRefresh::get($file,$miss,$compute,$never),'unexpected cache operation');
+    check($available(),'Failed publication releases the lock');
+    atomic(static function() use ($file,$never,$compute,$hit) {
+        check(CountRefresh::get($file,$never,$compute,$never)===$hit,'Transactions skip shared reads and publication');
+    },true);
+}
 function forumCountCacheTests(string $site): void {
     global $db,$boards,$me,$staff,$admin;
     $previous=[$db,$boards??[],$me,$staff??false,$admin??false,$_SERVER,getenv('CX_DATA')];
@@ -248,6 +291,14 @@ function forumCountCacheTests(string $site): void {
         ForumCounts::invalidate();
         check(ForumCounts::forRows([$public],true)[$public]['posts']===4 && $load()['counts'][$public]['posts']===4,
             'Explicit invalidation publishes fresh counts');
+        $snapshot=$load();
+        atomic(static function() use ($public,$topics,$load,$snapshot) {
+            add('posts',['topic'=>$topics[$public],'body'=>'Uncommitted post','created'=>6]);
+            check(ForumCounts::forRows([$public],true)[$public]['posts']===5 && $load()===$snapshot,
+                'Uncommitted totals visible inside transaction only');
+        },true);
+        check(ForumCounts::forRows([$public],true)[$public]['posts']===4 && $load()===$snapshot,
+            'Rolled-back activity never published');
         ForumCounts::reset(0);
         clearstatcache(true,$file);
         check(ForumCounts::forRows([$public],true)[$public]['posts']===4 && !file_exists($file),

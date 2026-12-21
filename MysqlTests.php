@@ -601,6 +601,57 @@ function sqlTestSocialStorage(): void {
     check(!value('SELECT 1 FROM social_accounts WHERE identity_key=?',[$key]),'erasure detaches provider access');
 }
 
+// Use the original single query as a reference for the per-board MySQL plan.
+function sqlTestLatestActivity(): void {
+    global $boards,$scope;
+    require_once __DIR__.'/Pages.php';
+    $prior=[$boards??[],$scope??'0'];
+    try {
+        atomic(static function() {
+            global $boards,$scope;
+            $a=add('boards',['name'=>'First board','access'=>'public']);
+            $b=add('boards',['name'=>'Second board','access'=>'public']);
+            $category=add('boards',['name'=>'Restricted','access'=>'members','kind'=>'category']);
+            $private=add('boards',['name'=>'Private child','access'=>'public','parent'=>$category]);
+            $boards=array_intersect_key(accessible(null),array_flip([$a,$b,$category,$private]));
+            check(count($boards)===2 && isset($boards[$a],$boards[$b]),'activity scope excludes private ancestors');
+            $scope=implode(',',array_keys($boards));
+            $topic=static function(int $board,int $stamp,array $posts=[0],int $hidden=0): int {
+                $id=add('topics',['board'=>$board,'title'=>'Discussion '.$stamp,'created'=>1,'updated'=>$stamp,'hidden'=>$hidden]);
+                foreach ($posts as $state) add('posts',['topic'=>$id,'body'=>'Example','created'=>1,'hidden'=>$state]);
+                return $id;
+            };
+            $compare=static function(array $expected) use ($scope): void {
+                $reference=rows("SELECT t.id,t.title,t.updated,t.board FROM topics t
+                    WHERE t.board IN ($scope) AND t.hidden=0
+                    AND EXISTS(SELECT 1 FROM posts WHERE topic=t.id AND hidden=0)
+                    ORDER BY t.updated DESC,t.id DESC LIMIT 5");
+                check(array_column($reference,'id')===$expected,'latest activity fixture order');
+                check(latestActivityRows()===$reference,'per-board and single-query activity agree');
+            };
+            $topic($private,500);
+            $topic($b,400,[0],1);
+            // Concealed rows must not consume the board's five candidate slots.
+            for ($i=0;$i<6;$i++) $topic($a,300+$i,[1,2]);
+            $compare([]);
+            check(!latestBoardPosts([$a,$b]),'empty and hidden boards have no latest post');
+            $ties=[];
+            for ($i=0;$i<7;$i++) $ties[]=$topic($a,100);
+            $compare(array_slice(array_reverse($ties),0,5));
+            $other=$topic($b,100,[1,0]);
+            $latest=$topic($a,101,[0,0,1]);
+            $compare([$latest,$other,$ties[6],$ties[5],$ties[4]]);
+            $perBoard=latestBoardPosts([$a,$b]);
+            check(count($perBoard)===2 && $perBoard[$a]['id']==(int)value('SELECT MAX(id) FROM posts WHERE topic=? AND hidden=0',[$latest])
+                && $perBoard[$b]['id']==(int)value('SELECT MAX(id) FROM posts WHERE topic=? AND hidden=0',[$other])
+                && $perBoard[$a]===latestBoardPosts([$a])[$a],
+                'board activity respects visibility and breaks post timestamp ties by ID');
+        },true);
+    } finally {
+        [$boards,$scope]=$prior;
+    }
+}
+
 function sqlTestRun(bool $sqlite): void {
     global $db,$checks;
     umask(0077);
@@ -641,6 +692,7 @@ function sqlTestRun(bool $sqlite): void {
         sqlTestPasswordBridge();
         sqlTestActivation($dir);
         withServer($dir,static fn(string $base)=>sqlTestForum($base,$password));
+        sqlTestLatestActivity();
         verifyDatabase();
         child(['check']);
         echo "PASS $driver, $checks checks for installation, import, permissions, HTTP and manual orders.\n";

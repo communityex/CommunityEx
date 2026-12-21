@@ -51,8 +51,8 @@ function themeHead(string $route): void {
     if ($route==='appearance') echo '<link rel="stylesheet" href="theme-studio.css?v=3"><script src="theme-studio.js?v=1" defer></script>';
 }
 function themeStylesheet(int $id): never {
-    $theme=themeRecord($id);
     session_write_close();
+    $theme=themeRecord($id);
     header('Content-Type: text/css; charset=utf-8');
     header('Cache-Control: private, no-store');
     echo paletteCss($theme['palette']);

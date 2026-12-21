@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
 
+if (($_GET['p']??null)==='setup' && (!class_exists('PDO',false) || !function_exists('session_start')
+    || !function_exists('mb_strlen') || PHP_VERSION_ID<80300 || PHP_INT_SIZE!==8)) {
+    http_response_code(503);
+    header('Cache-Control: no-store');
+    exit('Setup cannot start. Ask the operator to run php console.php requirements and check web PHP settings.');
+}
 require_once __DIR__.'/UpgradeEngine.php';
 UpgradeEngine::guard();
 require __DIR__.'/Database.php';
@@ -394,7 +400,14 @@ try {
     if (in_array($route,['chat','chat-admin','chat-poll','chat-audio'],true)) {
         header('X-Robots-Tag: noindex, nofollow, noarchive');
         header('Referrer-Policy: no-referrer');
+        // Render a themed login for bookmarked chat pages and expired sessions.
+        // Polling, audio, administration and writes keep their original denials.
+        if (!$me && $route==='chat' && in_array($_SERVER['REQUEST_METHOD'],['GET','HEAD'],true)) {
+            $loginForm=true;
+            $chatPrompt=true;
+        }
         member();
+        if ($_SERVER['REQUEST_METHOD']==='GET' && in_array($route,['chat','chat-poll'],true)) primeDisplaySettings();
         if ($route==='chat-audio') serveVoice($id);
         // Only a signed-in chat page can request the microphone. The browser
         // still asks the member for permission after an explicit action.
@@ -466,7 +479,7 @@ try {
         $level=ob_get_level();
         try {
             // Keep the original failure status, audit event and Retry-After.
-            // Login forms POST to the root, so restore the login widget policy.
+            // Both a failed login and a sign-in prompt need the login widget policy.
             $loginError=$msg;
             $route='login';
             forumBaseCsp(challengeCsp($route));

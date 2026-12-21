@@ -214,6 +214,8 @@ function chatFeed(array $s,int $before=0,string $search=''): void {
             '<span>'.cxHtml($archived?'Try a different search or return to the latest messages.':
                 ($s['canSend']?'Send the first message here.':'There are no messages here yet.')).'</span></div>';
     }
+    // Skip avatar work entirely on polls whose feed has not changed.
+    ProfileTiles::prepare(array_column($s['messages'],'author'));
     $date='';
     foreach ($s['messages'] as $m) {
         $label=siteDate('D, j M Y',(int)$m['created']);
@@ -269,7 +271,18 @@ function chatPage(int $id): void {
     $before=(int)$before;
     $search=param('filter');
     $history=$before || $search!=='';
-    $s=chatState($id,$before,$search);
+    try {
+        $s=chatState($id,$before,$search,allowEmpty:true);
+    } catch (Problem $e) {
+        if ($e->getCode()!==404) throw $e;
+        // Keep the forum frame without disclosing whether a private room exists.
+        http_response_code(404);
+        header('Permissions-Policy: camera=(), microphone=(), geolocation=()');
+        titleBar(cxText('Chat'));
+        echo '<section class="card pad"><p>'.cxHtml('Chat unavailable.').'</p><a href="./">'.
+            cxHtml('Back to forums').'</a></section>';
+        return;
+    }
     $room=(int)($s['room']['id']??0);
     $settings=$s['settings'];
     $latest='?p=chat&amp;id='.$room;

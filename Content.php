@@ -192,7 +192,7 @@ function validSiteLink(string $url): bool {
     return str_starts_with($url,'https://') && filter_var($url,FILTER_VALIDATE_URL)
         && !str_contains($url,'\\') && parse_url($url,PHP_URL_USER)===null && parse_url($url,PHP_URL_PASS)===null;
 }
-function menuUrl(array $r,int $homepage=0): ?string {
+function menuUrl(array $r,int $homepage=0,?array &$visibleCollections=null): ?string {
     global $admin,$me,$staff,$boards;
     $kind=$r['kind'];
     $target=$r['target'];
@@ -211,7 +211,7 @@ function menuUrl(array $r,int $homepage=0): ?string {
         return $t && isset($boards[$t['board']]) && (!$t['hidden'] || $staff)?'?p=topic&id='.$id:null;
     }
     if (in_array($kind,['category','download','downloads'],true)) {
-        $list=collectionsFor($me);
+        $list=$visibleCollections??=collectionsFor($me);
         if ($kind==='downloads') return $list?'?p=downloads':null;
         if ($kind==='category') return isset($list[$id])?'?p=downloads&category='.$id:null;
         $d=one('SELECT collection,hidden,paid FROM downloads WHERE id=?',[$id]);
@@ -240,13 +240,15 @@ function menuUrl(array $r,int $homepage=0): ?string {
 }
 function siteNavigation(string $route,?array $homepage=null): void {
     global $me;
+    // Evaluate the current viewer's collection tree once per menu render.
+    $visibleCollections=null;
     $links=[];$children=[];$forumLinks=[];$moreSlot=null;
     $mode=setting('navigation','append');
     if ($mode!=='standard') {
         $items=rows('SELECT * FROM menu_items WHERE enabled=1 ORDER BY position,id');
         foreach ($items as $r) {
             if ($r['kind']==='dropdown') continue;
-            $url=menuUrl($r,$homepage['id']??0);
+            $url=menuUrl($r,$homepage['id']??0,$visibleCollections);
             if (!$url) continue;
             if ($r['kind']==='forums') $forumLinks[(int)$r['parent']]=true;
             $attr=$r['separate']?' target="_blank" rel="noopener noreferrer"':'';
@@ -284,7 +286,7 @@ function siteNavigation(string $route,?array $homepage=null): void {
     } else {
         $nav=['home'=>['Forums','chat'],'activity'=>['Activity','activity'],'members'=>['Members','members']];
         if ($homepage) $nav=['homepage'=>['Home','layers']]+$nav;
-        if (collectionsFor($me)) $nav['downloads']=['Downloads','layers'];
+        if ($visibleCollections??collectionsFor($me)) $nav['downloads']=['Downloads','layers'];
         $nav['events']=['Events','calendar'];
         if (value('SELECT 1 FROM gallery_albums a WHERE '.galleryAlbumScope().' LIMIT 1')) $nav['gallery']=['Gallery','layers'];
         if (value("SELECT 1 FROM site_pages WHERE state='published' LIMIT 1")) {

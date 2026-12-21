@@ -44,6 +44,7 @@ function installerTests(string $dir): void {
             if (!str_ends_with($file,'Tests.php')) $files[]=basename($file);
         }
     }
+    $files[]='InstallRequirements.php';
     foreach (array_unique($files) as $name) {
         ensure(copy(__DIR__.'/'.$name,$root.'/'.$name),'Cannot prepare installer fixture.');
     }
@@ -64,6 +65,16 @@ function installerTests(string $dir): void {
         return [$exit,$out];
     };
 
+    foreach (['sqlite'=>'sqlite','mysql'=>'mysql','mariadb'=>'mysql','pgsql'=>'pgsql'] as $choice=>$pdo) {
+        [$status,$info]=$run(['requirements',$choice],'');
+        check(($status===0)===in_array($pdo,PDO::getAvailableDrivers(),true)
+            && str_contains($info,'pdo_'.$pdo) && str_contains($info,'mbstring') && str_contains($info,'Argon2id')
+            && str_contains($info,'(selected)') && str_contains($info,'GD · gallery'),
+            'requirements validates only the selected driver and labels optional features');
+    }
+    [$status,$info]=$run(['requirements','unknown'],'');
+    check($status!==0 && str_contains($info,'Usage') && !file_exists($root.'/public') && !file_exists($root.'/private'),
+        'requirements checks cannot create or populate a site');
     $ownerFields="\n\nowner@example.test\n\n";
     $defaults=$ownerFields."\n\n"; // SQLite, then leave demo content off.
     [$exit,$out]=$run('setup',$defaults."\n");

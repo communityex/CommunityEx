@@ -97,6 +97,21 @@ function touchOnlineGuest(): void {
     if (onlinePolicy()!=='all') return;
     $now=time();
     $marker=$_SESSION['guest_marker']??=bin2hex(random_bytes(16));
+    // Extending an existing marker cannot increase the number of rows. Only
+    // new visitors need the installation lock and the bounded insert below.
+    global $db;
+    if (isMysql($db) && isset($_SESSION['guest_refresh']) && !$db->inTransaction()) {
+        try {
+            if (query('UPDATE limits SET expires=? WHERE bucket=?',[$now+3600,'online:'.$marker])->rowCount()) {
+                $_SESSION['guest_refresh']=$now+60;
+                return;
+            }
+        } catch (PDOException $e) {
+            if (!in_array($e->errorInfo[1]??0,[1205,1213],true)) throw $e;
+            $_SESSION['guest_refresh']=$now+5;
+            return;
+        }
+    }
     // The guest count and insert must run in sequence on MySQL. Two simultaneous
     // INSERT ... SELECT statements can otherwise deadlock on the same index range.
     $refresh=static function() use ($marker,$now): void {
@@ -105,7 +120,6 @@ function touchOnlineGuest(): void {
             SELECT ?,1,? WHERE (SELECT COUNT(*) FROM limits WHERE bucket GLOB 'online:*')<10000
             ON CONFLICT(bucket) DO UPDATE SET expires=excluded.expires",['online:'.$marker,$now+3600]);
     };
-    global $db;
     if (isMysql($db) && !$db->inTransaction()) {
         try {
             atomic($refresh);

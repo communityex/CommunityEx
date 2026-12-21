@@ -52,14 +52,19 @@ final class GuestMemberStats {
         $eligible=!$me && !Assurance::restricted() && setting('maintenance')!=='1' &&
             ($_SERVER['REQUEST_METHOD']??'')==='GET';
         [$revision,$ttl]=$eligible?self::policy():['off',0];
-        if ($ttl && ($cached=self::read($revision,$ttl,$now))!==null)
-            return ['total'=>$cached['total'],'active'=>$cached['active']];
+        if (!$ttl) return self::live($now);
+        $counts=CountRefresh::get(self::path(),
+            static fn()=>self::read($revision,$ttl,time()),
+            static fn()=>self::live(time()),
+            static fn(array $result)=>self::publish($result,$revision,time()));
+        return ['total'=>$counts['total'],'active'=>$counts['active']];
+    }
+
+    private static function live(int $now): array {
         $active=visibleActivityScope($now,true);
         // A separate range count lets the activity index skip inactive users.
-        $result=one("SELECT COUNT(*) total,(SELECT COUNT(*) FROM users WHERE $active) active
+        return one("SELECT COUNT(*) total,(SELECT COUNT(*) FROM users WHERE $active) active
             FROM users WHERE listed=1 AND blocked=0 AND public_stats=1");
-        if ($ttl) self::publish($result,$revision,$now);
-        return $result;
     }
 
     public static function reset(int $ttl): void {

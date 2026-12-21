@@ -1,6 +1,42 @@
 <?php
 declare(strict_types=1);
 
+// Coalesce concurrent misses without sharing rendered pages. A worker that
+// cannot obtain the lock promptly computes its own totals and never publishes.
+final class CountRefresh {
+    public static function get(string $file,callable $read,callable $compute,callable $publish): array {
+        global $db;
+        if ($db->inTransaction()) return $compute();
+        $saved=$read();
+        if ($saved!==null) return $saved;
+        $path=$file.'.refresh';
+        if (is_link($path) || (file_exists($path) && !is_file($path))) return $compute();
+        $lock=@fopen($path,'c+b');
+        if (!$lock) return $compute();
+        try {
+            $until=hrtime(true)+300000000;
+            $delay=2000;
+            while (!flock($lock,LOCK_EX|LOCK_NB,$busy)) {
+                if (!$busy || hrtime(true)>=$until) return $compute();
+                usleep($delay);
+                $delay=min(16000,$delay*2);
+                clearstatcache(true,$file);
+                $saved=$read();
+                if ($saved!==null) return $saved;
+            }
+            // Another worker may have completed before we acquired the lock.
+            clearstatcache(true,$file);
+            $saved=$read();
+            if ($saved!==null) return $saved;
+            $result=$compute();
+            $publish($result);
+            return $result;
+        } finally {
+            fclose($lock);
+        }
+    }
+}
+
 // The index can reuse public integers. Resolve permissions, private counts,
 // titles, authors and latest-post links again on every request.
 final class ForumCounts {
@@ -67,19 +103,22 @@ final class ForumCounts {
             else $private[]=$id;
         }
         if (!$public || count($public)>4096) return self::live($ids);
-        $now=time();
-        $counts=self::read($public,$revision,$ttl,$now);
-        if ($counts===null) {
-            $counts=self::live($public);
-            $data=json_encode(['revision'=>$revision,'time'=>$now,'counts'=>$counts],JSON_THROW_ON_ERROR);
-            $file=self::file();
-            $pending=$file.'.pending';
-            if (strlen($data)<=262144 && !is_link($file) && !is_link($pending) && ($fp=@fopen($pending,'xb'))) {
-                $ok=@chmod($pending,0600) && @fwrite($fp,$data)===strlen($data) && @fflush($fp);
-                @fclose($fp);
-                if (!$ok || !@rename($pending,$file)) @unlink($pending);
-            }
-        }
+        $counts=CountRefresh::get(self::file(),
+            static fn()=>self::read($public,$revision,$ttl,time()),
+            static fn()=>self::live($public),
+            static fn(array $counts)=>self::publish($counts,$revision));
         return $counts+self::live($private);
+    }
+
+    private static function publish(array $counts,string $revision): void {
+        $now=time();
+        $data=json_encode(['revision'=>$revision,'time'=>$now,'counts'=>$counts],JSON_THROW_ON_ERROR);
+        $file=self::file();
+        $pending=$file.'.pending';
+        if (strlen($data)<=262144 && !is_link($file) && !is_link($pending) && ($fp=@fopen($pending,'xb'))) {
+            $ok=@chmod($pending,0600) && @fwrite($fp,$data)===strlen($data) && @fflush($fp);
+            @fclose($fp);
+            if (!$ok || !@rename($pending,$file)) @unlink($pending);
+        }
     }
 }

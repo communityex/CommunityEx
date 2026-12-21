@@ -9,7 +9,7 @@ require_once __DIR__.'/Assurance.php';
 
 require_once __DIR__.'/DatabaseConfig.php';
 
-const VERSION = '0.3.30';
+const VERSION = '0.3.31';
 function requireSupportedPhp(): void {
     ensure(PHP_VERSION_ID>=80300 && PHP_INT_SIZE===8,'Use a patched 64-bit PHP 8.3 or later runtime.',503);
 }

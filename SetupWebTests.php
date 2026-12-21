@@ -115,6 +115,11 @@ function setupWebTests(string $dir): void {
             $fields=['email'=>'Owner@Example.test','name'=>'Workshop Owner','title'=>'Workshop & notes','password'=>$password,
                 'confirm'=>$password,'db_driver'=>'sqlite'];
             $form=$user->request('?p=setup');
+            check(!str_contains($first,'pdo_mysql') && str_contains($form,'Installation requirements')
+                && str_contains($form,'pdo_mysql') && str_contains($form,'pdo_pgsql') && str_contains($form,'pdo_sqlite')
+                && str_contains($form,'data-for="mariadb"') && str_contains($form,'Optional features')
+                && str_contains($form,'Required PHP modules available.') && !str_contains($form,$dbSecret),
+                'browser shows the PHP capability report only after setup-key verification');
             check(str_contains($form,'Include demo content')
                 && preg_match('/<input\b[^>]*\bname="with_demo"[^>]*>/i',$form,$option)
                 && str_contains($option[0],'type="checkbox"') && str_contains($option[0],'value="1"')

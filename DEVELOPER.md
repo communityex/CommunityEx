@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.30 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.31 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 Run `php showcase.php --check` to build and validate the [sample forum](SHOWCASE.md) without listening on a port. [DemoSample.php](DemoSample.php) seeds the fictional discussions and [DemoShowcase.php](DemoShowcase.php) adds the project guides and Exchange design. The loopback router and its assets are independent of the production entry point.
 
@@ -130,6 +130,10 @@ Suppose you want a new announcement setting.
 Edit asset sources at the repository root. Run `php console.php build` after changing them. The build replaces generated copies in `public/`. Review cache versions when a script depends on new markup.
 
 ## Testing concurrent reads
+
+The 0.3.31 homepage test used 50,000 fictional accounts, 20,000 topics and 150,000 posts on 40 boards. Four boards had restricted access. The Windows loopback fixture used MySQL 8.4, PHP 8.3 with OPcache, both count caches at 60 seconds and one PHP worker per independent cookie jar. Eight simultaneous signed-in readers waited for the entire HTML response at each iteration. The median and 95th percentile went from 696 and 765 ms on the previous development build to 96 and 107 ms. This measures warm homepage requests only. It excludes TLS, assets, browser rendering and the cost of sign-in.
+
+When changing the recent-discussions query, compare the first five results with a single ordered reference query. Include equal timestamps, hidden replies, topics with no visible posts and public boards under restricted parents. Test with the same viewer permissions on each run.
 
 Use a disposable installation for load tests. Keep production traffic bounded and check each response for the expected status and body. Measure first visits with separate cookie jars, then request gallery thumbnails in parallel with one session. On MySQL, check the change in the InnoDB deadlock counter during simultaneous guest arrivals.
 

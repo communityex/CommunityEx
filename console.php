@@ -2,6 +2,15 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 umask(0077);
+if (in_array($argv[1]??'',['requirements','install','setup','setup-web'],true)) {
+    require_once __DIR__.'/InstallRequirements.php';
+    if ($argv[1]==='requirements') {
+        if (count($argv)>3) { fwrite(STDERR,"Choose one database.\n"); exit(1); }
+        exit(InstallRequirements::report($argv[2]??'sqlite')?0:1);
+    }
+    $driver=$argv[1]==='install' && isset($argv[2])?strtolower(getenv('CX_DB_DRIVER')?:'sqlite'):null;
+    if (!InstallRequirements::report($driver)) exit(1);
+}
 require_once __DIR__.'/UpgradeEngine.php';
 UpgradeEngine::guard();
 require __DIR__.'/Database.php';
@@ -127,6 +136,7 @@ function command(array $args): void {
         echo <<<'TXT'
 CommunityEx • PHP forum software
   setup                           Start the interactive installation wizard
+  requirements [DRIVER]           Check PHP, modules and database support (default sqlite)
   setup-web                       Issue a private, single-use browser setup key
   install EMAIL [NAME] [SITE] [--with-demo]  Create the administrator with optional sample content
       CX_DB_DRIVER                sqlite (default), mysql, mariadb or pgsql

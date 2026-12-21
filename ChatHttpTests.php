@@ -70,8 +70,18 @@ function chatHttpTests(TestClient $admin,TestClient $guest): void {
     check(chatInstalled() && !chatEnabled(),'new installations start with chat off');
     child(['chat-setup']);
     check((int)value('SELECT count(*) FROM chat_rooms')===1,'repeat setup leaves one general room');
-    foreach (['chat','chat-poll','chat-admin'] as $route) $guest->request('?p='.$route,null,403);
-    $first->request('?p=chat',null,404);
+    $prompt=$guest->request('?p=chat',null,403);
+    check(str_contains($prompt,'data-theme=') && str_contains($prompt,'<footer')
+        && str_contains($prompt,'name="action" value="login"') && !str_contains($prompt,'data-chat ')
+        && str_contains($prompt,'name="return_chat" value="1"') && !str_contains($prompt,'chat.js')
+        && !str_contains($guest->headers,'microphone=(self)'),'themed chat sign-in');
+    foreach (['chat-poll','chat-admin','chat-audio'] as $route) {
+        $denied=$guest->request('?p='.$route,null,403);
+        check(!str_contains($denied,'name="action" value="login"'),'no login form on other chat routes');
+    }
+    $disabled=$first->request('?p=chat',null,404);
+    check(str_contains($disabled,'data-theme=') && str_contains($disabled,'<footer')
+        && !str_contains($disabled,'data-chat '),'disabled chat retains the forum theme');
     $first->request('?p=chat-admin',null,403);
     $settings=['enabled'=>'on','direct'=>'on','slow'=>0,'retention'=>30];
     $first->action('chat-settings',$settings,403);

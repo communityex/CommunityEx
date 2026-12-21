@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/ProtectedStorage.php';
+require_once __DIR__.'/InstallRequirements.php';
 
 /**
  * CLI and browser installations share the same exclusive lock and publisher.
@@ -186,6 +187,8 @@ final class CommunitySetup {
         #[SensitiveParameter] array $config,string $store,bool $withDemo=false): array {
         global $db;
         ensure(!isset($db),'Setup requires a new database connection.',409);
+        $problem=InstallRequirements::problem($config['driver']??'');
+        ensure($problem==='',$problem);
         $title=trim($title);
         $name=trim($name);
         $email=emailFor(trim($email));
@@ -223,6 +226,8 @@ final class CommunitySetup {
     public static function cli(string $email,string $name,string $title,#[SensitiveParameter] string $password,
         #[SensitiveParameter] ?array $config=null,string $store='database',bool $withDemo=false): void {
         ensure(PHP_SAPI==='cli',self::OFF,404);
+        $problem=InstallRequirements::problem(($config??DatabaseConfig::defaults())['driver']);
+        ensure($problem==='',$problem);
         self::locked(true,static function() use($email,$name,$title,$password,$config,$store,$withDemo): void {
             // Only a trusted CLI caller may supply a filesystem path. Persist
             // the server mapping separately and keep just its alias in SQL.
@@ -344,9 +349,10 @@ final class CommunitySetup {
 <small>Finish within 15 minutes in this browser. Registration starts closed.</small>
 <h2>Database</h2>
 <label>Database engine<select name="db_driver" data-destination required>
-<?php foreach (['sqlite'=>'SQLite','mysql'=>'MySQL','mariadb'=>'MariaDB','pgsql'=>'PostgreSQL'] as $value=>$name):?>
+<?php foreach (InstallRequirements::DRIVERS as $value=>$name):?>
 <option value="<?=$value?>"<?=$value===$driver?' selected':''?>><?=$name?></option>
 <?php endforeach;?></select></label>
+<?php InstallRequirements::panel($driver);?>
 <small data-for="sqlite">SQLite stores this forum in a private file on your server. No database server or credentials are needed.</small>
 <div class="stack" data-for="mysql mariadb pgsql">
 <small>Use a dedicated forum login with access to the chosen database. For remote servers, configure the trusted CA file in <code>CX_DB_CA</code> on the web host.</small>

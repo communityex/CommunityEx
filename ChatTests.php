@@ -65,6 +65,14 @@ function chatBackendChecks(): int {
         $deny(422,fn()=>$post('settings',0,$bad+$policy));
     $post('settings',0,$policy);
     $assert(chatEnabled() && chatSettings()['direct'],'chat activated');
+    query("UPDATE chat_rooms SET kind='staff' WHERE id=?",[$lobby]);
+    $as($ben);
+    $empty=chatState(allowEmpty:true);
+    $assert(!$empty['rooms'] && !$empty['room'] && !$empty['messages'] && !$empty['canSend'],'empty chat directory');
+    $deny(404,fn()=>chatState($lobby,allowEmpty:true));
+    $deny(404,fn()=>chatState());
+    $as($owner);
+    query("UPDATE chat_rooms SET kind='members' WHERE id=?",[$lobby]);
     $post('room',0,['kind'=>'staff','name'=>'Staff only']);
     $staffId=(int)value("SELECT id FROM chat_rooms WHERE kind='staff'");
     $post('room',0,['kind'=>'group','name'=>'Test writers','team'=>$team]);

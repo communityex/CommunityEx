@@ -176,8 +176,9 @@ function sendStream($fp,int $from,int $remaining): bool {
 // Inline previews are restricted to raster images. Use the same audience and
 // integrity checks as attachment downloads, even for a cached avatar.
 function previewImage(int $id): never {
-    $f=fileFor($id);
+    // This read-only branch does not issue session-bound post attachment keys.
     session_write_close();
+    $f=fileFor($id);
     $limit=12*1024*1024;
     if ($f['digest']) {
         ensure($f['bytes']<=$limit,'Preview unavailable.',404);

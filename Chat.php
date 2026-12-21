@@ -171,7 +171,7 @@ function chatActivePeople(array $room): array {
     return $people;
 }
 
-function chatState(int $id=0,int $before=0,string $q=''): array {
+function chatState(int $id=0,int $before=0,string $q='',bool $allowEmpty=false): array {
     global $staff;
     $uid=member();
     $settings=chatSettings();
@@ -179,6 +179,13 @@ function chatState(int $id=0,int $before=0,string $q=''): array {
         && !preg_match('/\p{Cc}/u',$q),'Invalid chat query.',400);
     if ($q!=='' && ($_SERVER['REQUEST_METHOD']??'GET')==='GET') searchFloodCheck();
     $rooms=chatRooms($settings);
+    // Only the directory may be empty. Never substitute a room on a stale
+    // link, a history request, a search or a background poll.
+    if (!$rooms && $allowEmpty && !$id && !$before && $q==='') {
+        return ['rooms'=>[],'room'=>null,'messages'=>[],'older'=>false,'people'=>[],
+            'pin'=>null,'reports'=>[],'muted'=>chatMuted($uid),'canSend'=>false,
+            'settings'=>$settings,'blocks'=>chatBlockedMembers($uid)];
+    }
     $room=$id?(array_column($rooms,null,'id')[$id]??null):($rooms[0]??null);
     ensure($room,'Chat not found.',404);
     $muted=chatMuted($uid);
@@ -193,9 +200,13 @@ function chatState(int $id=0,int $before=0,string $q=''): array {
             FROM chat_reports r JOIN chat_messages m ON m.id=r.message_id
             JOIN users u ON u.id=r.uid JOIN users a ON a.id=m.author
             WHERE m.room=? AND m.created>=? ORDER BY r.id LIMIT 50',[$room['id'],$cutoff]);
-    $blocks=rows('SELECT b.peer AS uid,u.name FROM chat_blocks b JOIN users u ON u.id=b.peer
-        WHERE b.uid=? AND u.listed=1 AND u.blocked=0 ORDER BY u.name',[$uid]);
+    $blocks=chatBlockedMembers($uid);
     return compact('rooms','room','messages','older','people','pin','reports','muted','canSend','settings','blocks');
+}
+
+function chatBlockedMembers(int $uid): array {
+    return rows('SELECT b.peer AS uid,u.name FROM chat_blocks b JOIN users u ON u.id=b.peer
+        WHERE b.uid=? AND u.listed=1 AND u.blocked=0 ORDER BY u.name',[$uid]);
 }
 
 function chatNumber(string $key,int $max,bool $required=true): int {

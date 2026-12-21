@@ -57,6 +57,8 @@
 .cx-roster span{border-radius:8px;background:var(--shade);font-size:13px;padding:4px 9px}
 .cx-typing{color:var(--accent);font-size:13px;margin-left:12px}
 .cx-find form{display:flex;gap:8px;margin:5px 0}
+.cx-chat .cx-find input{flex:1 1 0;min-width:0}
+.cx-chat .cx-find button{flex:none;white-space:nowrap}
 .cx-find input,.cx-mini input{padding:8px 10px}
 .cx-pin,.cx-flagged,.cx-history{padding:12px var(--gutter);background:var(--soft);border-bottom:1px solid var(--line);font-size:14px}
 .cx-pin .cx-text,.cx-flagged[open]{max-height:230px;overflow:auto}
@@ -126,6 +128,10 @@
 @supports selector(:has(*)){
   .cx-admin form:has(select[name=kind]) .cx-group{display:none}
   .cx-admin form:has(select[name=kind] [value=group]:checked) .cx-group{display:block}
+}
+@media (min-width:741px){
+  .cx-chat:has(>.cx-rail:not([open])){grid-template-columns:minmax(0,1fr)}
+  .cx-chat>.cx-rail:not([open]){padding:7px var(--gutter);border:0;border-bottom:1px solid var(--line)}
 }
 @media (max-width:740px){
   .cx-chat{grid-template-columns:minmax(0,1fr)}
