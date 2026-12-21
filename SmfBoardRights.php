@@ -212,9 +212,18 @@ final class SmfBoardRights {
         foreach (query('SELECT user,team,main FROM membership') as $m) {
             $t=(int)$m['team'];
             if (!$m['main'] || ($verified[(int)$m['user']]??null)!==$t) $conflicts[$t]=true;
-            else $teams[$t]=true;
+            else $teams[$t][]=(int)$m['user'];
         }
         $allow=array_intersect($mapped,array_keys(array_diff_key($teams,$conflicts)));
+        // A secondary or unverified membership makes a grant to the entire
+        // team unsafe. Isolate only verified single-group primary members,
+        // preserving their original teams, ranks and posting restrictions.
+        foreach ($mapped as $group=>$team) {
+            if (!isset($conflicts[$team],$teams[$team])) continue;
+            $allow[$group]=add('teams',['name'=>'Verified SMF primary group '.$group]);
+            foreach ($teams[$team] as $uid)
+                add('membership',['user'=>$uid,'team'=>$allow[$group],'main'=>0]);
+        }
         // SMF has no membergroups row for ID 0. Use a separate local team,
         // without changing the source ranks or promoting a rank to primary.
         if ($regular) {

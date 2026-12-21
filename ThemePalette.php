@@ -10,6 +10,11 @@ const PALETTE_FONTS=[
     'rounded'=>['Rounded','ui-rounded,"Arial Rounded MT Bold",system-ui,sans-serif']
 ];
 const PALETTE_DENSITY=['default'=>'Layout default','compact'=>'Compact','relaxed'=>'Relaxed'];
+const PALETTE_DIMENSIONS=[
+    'radius'=>[0,24,'pixels'],'width'=>[1060,1920,'pixels'],
+    'font_size'=>[14,20,'pixels'],'line_height'=>[130,190,'percent'],
+    'button_radius'=>[0,30,'pixels'],'avatar_radius'=>[0,50,'percent']
+];
 
 function palettePresets(): array {
     $choices=[
@@ -65,11 +70,11 @@ function checkedPalette(array $input): array {
         ensure(is_string($value) && isset($options[$value]),'Choose a listed '.$key.'.');
         if ($value!=='default') $result[$key]=$value;
     }
-    foreach (['radius'=>[0,24],'width'=>[1060,1920]] as $key=>[$min,$max]) {
+    foreach (PALETTE_DIMENSIONS as $key=>[$min,$max,$unit]) {
         $value=$input[$key]??'';
         if ($value==='') continue;
         ensure((is_int($value) || is_string($value)) && preg_match('/^(?:0|[1-9][0-9]{0,3})$/D',(string)$value)
-            && $value>=$min && $value<=$max,"Choose a $key from $min to $max pixels.");
+            && $value>=$min && $value<=$max,'Choose a '.str_replace('_',' ',$key)." from $min to $max $unit.");
         $result[$key]=(int)$value;
     }
     return $result;
@@ -148,6 +153,21 @@ CSS;
         $css.="\n:root[data-theme] :is(.card,.hero,.compose-box){border-radius:{$radius}px}";
         $css.="\n:root[data-theme] :is(.btn,button,.search,input,select,textarea){border-radius:{$control}px}";
     }
+    // Use relative type so the reader's browser font preferences still apply.
+    if (isset($palette['font_size'])) {
+        $size=$palette['font_size']/16;
+        $css.="\n:root[data-theme] :is(body,.body){font-size:{$size}rem}";
+    }
+    if (isset($palette['line_height'])) {
+        $height=$palette['line_height']/100;
+        $css.="\n:root[data-theme] :is(body,.body){line-height:{$height}}";
+    }
+    if (isset($palette['button_radius'])) {
+        $css.="\n:root[data-theme] :is(.btn,button){border-radius:{$palette['button_radius']}px}";
+    }
+    if (isset($palette['avatar_radius'])) {
+        $css.="\n:root[data-theme] .avatar{border-radius:{$palette['avatar_radius']}%}";
+    }
     if (isset($palette['width'])) {
         $width=$palette['width'];
         $css.="\n@media(min-width:1111px){:root[data-theme] .wrap{width:min(92%,{$width}px)}:root[data-layout=midnight] .wrap{width:min(94%,{$width}px)}}";
@@ -163,61 +183,141 @@ function paletteControls(array $palette): void {
     $saved=paletteOrDefault($palette);
     $presets=palettePresets();
     $values=$saved?:$presets['Iris'];
+    $dimensions=[
+        'font_size'=>'Font size','line_height'=>'Line height',
+        'radius'=>'Card corners','width'=>'Max width',
+        'button_radius'=>'Button corners','avatar_radius'=>'Avatar corners',
+    ];
     ?><section class="palette-editor card" data-palette-editor>
     <div class="palette-heading">
         <div><h2>Colors &amp; typography</h2>
-        <small>Leave this off to use the layout’s original colors and spacing.</small></div>
+        <small>Customize both modes or leave this off to keep the layout’s original styling.</small></div>
         <label class="check"><input type="checkbox" name="palette_enabled" value="1" data-palette-enable<?=$saved?' checked':''?>> Customize</label>
     </div>
     <fieldset class="palette-body"><legend>Custom appearance</legend>
-        <div class="palette-presets" hidden>
-            <span>Start with</span>
-            <?php foreach ($presets as $name=>$pair):
-                $colors=implode(',',array_merge(array_values($pair['light']),array_values($pair['dark'])));
-                ?><button type="button" class="soft" data-palette-preset="<?=$colors?>">
-                <svg aria-hidden="true" width="28" height="16" viewBox="0 0 28 16">
-                <?php foreach ([$pair['dark']['paper'],$pair['light']['accent'],$pair['dark']['button']] as $i=>$color):?>
-                    <circle cx="<?=7+$i*7?>" cy="8" r="6" fill="<?=$color?>"/>
-                <?php endforeach;?></svg><?=$name?></button><?php endforeach;?>
-            <button type="button" class="plain" data-palette-reset>Undo changes</button>
+        <div class="palette-tools" hidden>
+            <div class="palette-presets" role="group" aria-label="Color presets">
+                <?php foreach ($presets as $name=>$pair):
+                    $colors=implode(',',array_merge(array_values($pair['light']),array_values($pair['dark'])));
+                    ?><button type="button" class="soft" data-palette-preset="<?=$colors?>">
+                    <svg aria-hidden="true" width="28" height="16" viewBox="0 0 28 16">
+                    <?php foreach ([$pair['dark']['paper'],$pair['light']['accent'],$pair['dark']['button']] as $i=>$color):?>
+                        <circle cx="<?=7+$i*7?>" cy="8" r="6" fill="<?=$color?>"/>
+                    <?php endforeach;?></svg><?=$name?></button><?php endforeach;?>
+            </div>
+            <div class="palette-history" role="group" aria-label="Customization history">
+                <button type="button" class="soft" data-palette-undo disabled><span aria-hidden="true">↶</span>Undo</button>
+                <button type="button" class="soft" data-palette-redo disabled><span aria-hidden="true">↷</span>Redo</button>
+                <button type="button" class="plain" data-palette-reset>Restore saved</button>
+            </div>
         </div>
-        <div class="palette-modes">
-            <?php foreach (['light','dark'] as $mode):?>
-            <fieldset class="palette-mode" data-palette-mode="<?=$mode?>">
-                <legend><?=ucfirst($mode)?> mode</legend>
-                <div class="palette-sample" aria-hidden="true" hidden>
-                    <div class="palette-sample-title">Forums <span>+ Start topic</span></div>
-                    <div class="palette-sample-card">
-                        <div>General discussion</div>
-                        <div><b>Welcome to the community</b><span>12 replies · Updated today</span></div>
+        <div class="palette-columns">
+            <div class="palette-stage" hidden>
+                <div class="palette-stage-head">
+                    <strong>Live preview</strong>
+                    <span role="status" data-palette-status></span>
+                </div>
+                <div class="palette-switches">
+                    <div role="group" aria-label="Sample page">
+                        <button type="button" data-preview-view="forum">Forums</button>
+                        <button type="button" data-preview-view="topic">Topic</button>
+                    </div>
+                    <div role="group" aria-label="Preview colors">
+                        <button type="button" data-preview-mode="light">Light</button>
+                        <button type="button" data-preview-mode="dark">Dark</button>
+                    </div>
+                    <div role="group" aria-label="Preview size">
+                        <button type="button" data-preview-device="desktop">Desktop</button>
+                        <button type="button" data-preview-device="mobile">Mobile</button>
                     </div>
                 </div>
-                <div class="palette-fields">
-                <?php foreach (PALETTE_SWATCHES as $key=>$title):
-                    $color=$values[$mode][$key];
-                    $id='palette-'.$mode.'-'.$key;
-                    ?><div class="palette-swatch">
-                        <label for="<?=$id?>"><?=$title?></label>
-                        <div><input type="color" value="<?=$color?>" aria-label="Pick <?=strtolower($title)?> color" hidden>
-                        <input id="<?=$id?>" name="palette[<?=$mode?>][<?=$key?>]" value="<?=$color?>" data-color="<?=$key?>" type="text" spellcheck="false" autocomplete="off" pattern="#[0-9a-fA-F]{6}" maxlength="7" required></div>
+                <div class="palette-canvas">
+                    <div class="palette-empty" hidden>Complete the six-digit colors to see this mode.</div>
+                    <div class="palette-sample" data-palette-preview data-mode="light" data-view="forum" data-device="desktop" aria-hidden="true">
+                        <div class="palette-mast">
+                            <span class="palette-mark">
+                                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M3 6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H9l-5 3v-4a3 3 0 0 1-1-2zM7 9h10M7 13h7"/>
+                                </svg>
+                            </span>
+                            <strong data-sample-title>CommunityEx</strong>
+                            <span class="palette-person">JL</span>
+                        </div>
+                        <div class="palette-content" data-sample-view="forum">
+                            <div class="palette-sample-title">Forums <span class="palette-action">+ Start topic</span></div>
+                            <div class="palette-sample-card">
+                                <div class="palette-category">Community</div>
+                                <div class="palette-row">
+                                    <span class="palette-person">AM</span>
+                                    <div><b>Introductions</b><span class="palette-meta">Welcome to the community</span></div>
+                                    <span class="palette-stat">12 topics</span>
+                                </div>
+                                <div class="palette-row">
+                                    <span class="palette-person">RS</span>
+                                    <div><b>Projects</b><span class="palette-meta">Share your latest work</span></div>
+                                    <span class="palette-stat">48 topics</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="palette-content" data-sample-view="topic" hidden>
+                            <div class="palette-sample-title">Introductions <span class="palette-action">Reply</span></div>
+                            <div class="palette-sample-card">
+                                <div class="palette-row">
+                                    <span class="palette-person">AM</span>
+                                    <div><b>Alex Morgan</b><span class="palette-meta">Today, 10:42</span></div>
+                                </div>
+                                <div class="palette-copy"><strong>Welcome to the community</strong>
+                                    <div>Tell us a little about yourself and what you’re working on. You can also share a photo in <b>Projects</b>.</div>
+                                </div>
+                            </div>
+                        </div>
                     </div>
-                <?php endforeach;?></div>
-                <output class="palette-report" aria-live="polite" hidden></output>
-            </fieldset>
-            <?php endforeach;?>
-        </div>
-        <small>Use six-digit hex colors. Text and links need at least 4.5:1 contrast on both surfaces. Button text adjusts automatically.</small>
-        <div class="palette-details">
-            <label>Typeface<select name="palette[font]" data-palette-font>
-            <?php foreach (PALETTE_FONTS as $name=>[$label]):?>
-                <option value="<?=$name?>"<?=($values['font']??'default')===$name?' selected':''?>><?=$label?></option>
-            <?php endforeach;?></select></label>
-            <label>Row spacing<select name="palette[density]" data-palette-density>
-            <?php foreach (PALETTE_DENSITY as $name=>$label):?>
-                <option value="<?=$name?>"<?=($values['density']??'default')===$name?' selected':''?>><?=$label?></option>
-            <?php endforeach;?></select></label>
-            <label>Corner radius (px)<input type="number" name="palette[radius]" data-palette-radius min="0" max="24" value="<?=$values['radius']??''?>" placeholder="Default"><small>0–24</small></label>
-            <label>Max width (px)<input type="number" name="palette[width]" min="1060" max="1920" value="<?=$values['width']??''?>" placeholder="Default"><small>1,060–1,920</small></label>
+                </div>
+                <small>Sample layout. Save the theme to preview the full site with your latest artwork.</small>
+            </div>
+            <div class="palette-inspector">
+                <div class="palette-modes">
+                    <?php foreach (['light','dark'] as $mode):?>
+                    <fieldset class="palette-mode" data-palette-mode="<?=$mode?>">
+                        <legend><?=ucfirst($mode)?> mode</legend>
+                        <div class="palette-fields">
+                        <?php foreach (PALETTE_SWATCHES as $key=>$title):
+                            $color=$values[$mode][$key];
+                            $id='palette-'.$mode.'-'.$key;
+                            ?><div class="palette-swatch">
+                                <label for="<?=$id?>"><?=$title?></label>
+                                <div><input type="color" value="<?=$color?>" aria-label="Pick <?=$mode?> <?=strtolower($title)?> color" hidden>
+                                <input id="<?=$id?>" name="palette[<?=$mode?>][<?=$key?>]" value="<?=$color?>" data-color="<?=$key?>" type="text" spellcheck="false" autocomplete="off" pattern="#[0-9a-fA-F]{6}" maxlength="7" required></div>
+                            </div>
+                        <?php endforeach;?></div>
+                        <output class="palette-report" aria-live="polite" hidden></output>
+                    </fieldset>
+                    <?php endforeach;?>
+                </div>
+                <small>Use six-digit hex colors. Text and links need 4.5:1 contrast on page and card backgrounds. Button text adjusts automatically.</small>
+                <fieldset class="palette-mode"><legend>Type &amp; layout</legend>
+                    <div class="palette-details">
+                        <label>Typeface<select name="palette[font]" data-palette-font>
+                        <?php foreach (PALETTE_FONTS as $name=>[$label]):?>
+                            <option value="<?=$name?>"<?=($values['font']??'default')===$name?' selected':''?>><?=$label?></option>
+                        <?php endforeach;?></select></label>
+                        <label>Row spacing<select name="palette[density]" data-palette-density>
+                        <?php foreach (PALETTE_DENSITY as $name=>$label):?>
+                            <option value="<?=$name?>"<?=($values['density']??'default')===$name?' selected':''?>><?=$label?></option>
+                        <?php endforeach;?></select></label>
+                        <?php foreach ($dimensions as $key=>$label):
+                            [$min,$max,$units]=PALETTE_DIMENSIONS[$key];
+                            $unit=$units==='pixels'?'px':'%'; ?>
+                        <div class="palette-dimension" data-dimension="<?=$key?>">
+                            <label><?=$label?> (<?=$unit?>)<input type="number" name="palette[<?=$key?>]" data-palette-<?=str_replace('_','-',$key)?> min="<?=$min?>" max="<?=$max?>" value="<?=$values[$key]??''?>" placeholder="Default" aria-describedby="range-<?=$key?>"></label>
+                            <div hidden><input type="range" min="<?=$min?>" max="<?=$max?>" aria-label="Adjust <?=strtolower($label)?> in <?=$units?>"></div>
+                            <small id="range-<?=$key?>"><?=$min?>–<?=$max?><?=$unit?></small>
+                        </div>
+                        <?php endforeach;?>
+                    </div>
+                </fieldset>
+                <small>Clear a number to use the layout default.</small>
+            </div>
         </div>
     </fieldset>
     </section><?php

@@ -115,8 +115,9 @@ function postImageControl(array $file,string $filter,int $page=1): string {
 }
 
 function postImagesPage(): void {
-    global $staff,$scope,$page,$offset,$boards;
+    global $staff,$page,$offset,$boards;
     ensure($staff,'Moderator access required.',403);
+    $scope=implode(',',array_filter(array_map('intval',array_keys($boards)),'forumAttachmentAllowed'))?:'0';
     $filter=param('filter','all');
     ensure(isset(POST_IMAGE_FILTERS[$filter]),'Unknown image filter.',400);
     $only=(int)param('id','0');

@@ -171,7 +171,81 @@ SQL
     rejects(fn()=>(new OtherForums('smf'))->convert("$dir/missing-board.sql","$dir/bad-board"),'Missing SMF board');
     file_put_contents("$dir/missing-body.sql",str_replace('dateline,message,edittime','dateline,unknown,edittime',$samples['mybb']));
     rejects(fn()=>(new OtherForums('mybb'))->convert("$dir/missing-body.sql","$dir/bad-mybb"),'Missing fields');
+    adapterPollTests($dir,$samples['mybb']);
     adapterMediaTests($dir,$samples);
+}
+
+// Rendered names, supported public poll totals and linked media must stay
+// attached to their own source record. No participant data is required.
+function adapterPollTests(string $dir,string $mybb): void {
+    global $db;
+    $mybb=str_replace(['closed,sticky,views,visible','11,1),(10,4','0,3,0),','The first ☃','A reply'],
+        ['closed,sticky,views,visible,poll','11,1,4),(10,4','0,3,0,5),',
+        "The first ☃\n[attachment=55]",'[video=youtube]https://youtu.be/ABc_d-12345[/video]'],$mybb);
+    $mybb=str_replace(["'moved|6',0,0,1)","'0',0,0,-2);"],["'moved|6',0,0,1,0)","'0',0,0,-2,0);"],$mybb);
+    $mybb=str_replace(['visible,poll)','11,1,4)','0,3,0,5)',"'moved|6',0,0,1,0)","'0',0,0,-2,0)"],
+        ['visible,poll,prefix)','11,1,4,2)','0,3,0,5,3)',"'moved|6',0,0,1,0,0)","'0',0,0,-2,0,0)"],$mybb);
+    $mybb.="\n".<<<'SQL'
+INSERT INTO mybb_threadprefixes (pid,prefix,displaystyle) VALUES
+ (2,'Q &amp; A','<strong>template-marker</strong>'),(3,'First','ignored'),(3,'Second','ignored');
+INSERT INTO mybb_polls (pid,tid,question,options,votes,numoptions,multiple,maxoptions) VALUES
+ (4,6,'Which?','Blue||~|~||Gold','5||~|~||0',2,1,2),
+ (5,10,'hidden-poll','A||~|~||B','4||~|~||1',2,0,0);
+INSERT INTO mybb_pollvotes (pid,uid) VALUES (4,19);
+INSERT INTO mybb_posts (pid,tid,uid,username,dateline,message,edittime,visible) VALUES
+ (21,6,19,'Reader',152,'Top\r\n [ATTACHMENT=61] \r\nMiddle\r\n[attachment=62]\r\nBottom',0,1),
+ (22,6,19,'Reader',153,'Inline [attachment=63]\n[attachment=61]\n[attachment=64]\n[attachment=65]\n[attachment=66]\n[attachment=999]',0,1),
+ (23,6,19,'Reader',154,'[code]\n[attachment=67]\n[/code]',0,1),
+ (24,6,19,'Reader',155,'[attachment=68]',0,1),
+ (25,6,19,'Reader',156,'[attachment=69]\nStart\n[attachment=69]\nEnd',0,1);
+INSERT INTO mybb_attachments (aid,pid,filename,attachname,filesize,visible) VALUES
+ (61,21,'one.png','a.attach',10,1),(62,21,'two.png','b.attach',20,1),
+ (63,22,'inline.png','c.attach',30,1),(64,22,'hidden.png','d.attach',40,0),
+ (65,22,'bad.png','../bad',50,1),(66,22,'dup.png','e.attach',60,1),(66,22,'dup2.png','f.attach',70,1),
+ (67,23,'code.png','g.attach',80,1),(68,24,'sole.png','h.attach',90,1),(69,25,'repeat.png','i.attach',100,1);
+INSERT INTO mybb_users (uid,username,usergroup,avatar,avatartype) VALUES
+ (35,'Portrait',3,'./uploads/avatars/avatar_35.png?dateline=100','upload'),
+ (36,'Wrong member',3,'./uploads/avatars/avatar_35.png','upload'),
+ (37,'Remote',3,'https://example.test/avatar_37.png','remote');
+SQL;
+    $bb=<<<'SQL'
+INSERT INTO phpbb_groups (group_id,group_name) VALUES (3,'Members');
+INSERT INTO phpbb_users (user_id,username,user_type,group_id) VALUES (19,'Reader',0,3);
+INSERT INTO phpbb_forums (forum_id,forum_name,forum_type) VALUES (4,'Art &amp; Craft',1);
+INSERT INTO phpbb_topics (topic_id,forum_id,topic_title,topic_poster,topic_time,topic_visibility,poll_title,poll_max_options,poll_start) VALUES
+ (6,4,'Cats &amp; dogs',19,106,1,'<t>Which?</t>',1,106),(10,4,'Bad poll',19,109,1,'Duplicate options',1,109);
+INSERT INTO phpbb_posts (post_id,topic_id,poster_id,post_time,post_text,post_visibility) VALUES
+ (8,6,19,106,'Test',1),(9,10,19,109,'Other',1);
+INSERT INTO phpbb_poll_options (topic_id,poll_option_id,poll_option_text,poll_option_total) VALUES
+ (6,2,'<t>Gold</t>',0),(6,1,'<t>Blue</t>',5),(10,1,'A',1),(10,1,'B',2);
+SQL;
+    foreach (['mybb'=>$mybb,'phpbb'=>$bb] as $family=>$sql) {
+        $base=$dir.'/poll-'.$family;
+        file_put_contents($base.'.sql',$sql);
+        (new OtherForums($family))->convert($base.'.sql',$base);
+        $db=connect(true,':memory:');
+        add('users',['name'=>'Owner','role'=>'admin','joined'=>1]);
+        (new Migrator())->run($base,false);
+        check((int)value('SELECT COUNT(*) FROM topics WHERE poll IS NOT NULL')===1,$family.' rejects hidden or ambiguous poll');
+        $poll=json_decode(value("SELECT poll FROM topics WHERE title='Cats & dogs'"),true)['choices'][0];
+        check($poll['votes']===[5,0] && array_map('plain',$poll['choice'])===['Blue','Gold']
+            && $poll['multi']===($family==='mybb'),$family.' ordered poll results and zero votes');
+        if ($family==='mybb') {
+            check(value("SELECT tags FROM topics WHERE title='Cats & dogs'")==='Q & A' &&
+                value("SELECT tags FROM topics WHERE title='Pending'")==='' && (int)value("SELECT COUNT(*) FROM topics")===2,
+                'MyBB plain prefixes map to tags, ambiguous IDs and display templates stay out');
+            check(value('SELECT COUNT(*) FROM files WHERE avatar IS NOT NULL')===1,'Only owner-matching uploaded MyBB avatar included');
+            check(value("SELECT COUNT(*) FROM posts WHERE body='The first ☃'")===1,'MyBB linked file placeholder removed');
+            $bodies=array_column(rows("SELECT l.source_id,p.body FROM legacy l JOIN posts p ON l.local_id=p.id WHERE l.kind='posts'"),'body','source_id');
+            check($bodies[21]==="Top\nMiddle\nBottom" && $bodies[25]==="Start\nEnd",'MyBB standalone file lines removed without joining paragraphs');
+            check($bodies[22]==="Inline [attachment=63]\n[attachment=61]\n[attachment=64]\n[attachment=65]\n[attachment=66]\n[attachment=999]",
+                'MyBB retains inline, unrelated, hidden, unsafe, ambiguous and unknown markers');
+            check(str_contains($bodies[23],'[attachment=67]') && $bodies[24]==='[attachment=68]','MyBB retains code and file-only text');
+            check(value("SELECT COUNT(*) FROM posts WHERE body='https://www.youtube.com/watch?v=ABc_d-12345'")===1,
+                'MyBB supported YouTube code becomes canonical URL');
+        } else check(value("SELECT name FROM boards LIMIT 1")==='Art & Craft','phpBB forum title decoded once');
+        $db=null;
+    }
 }
 
 // Use actual files and the same scanner and handle checks used by downloads.

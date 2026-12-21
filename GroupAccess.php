@@ -36,7 +36,7 @@ function groupAccessState(int $id): array {
         $path[$key]=$categories[$key]+['teams'=>$rules[$key]??[]];
     }
     $subtree=[];$pending=[$id];$listings=0;
-    $counts=array_column(rows('SELECT collection,count(*) n FROM downloads GROUP BY collection'),'n','collection');
+    $counts=array_column(rows('SELECT collection,count(*) n FROM downloads WHERE hidden<>4 GROUP BY collection'),'n','collection');
     while ($pending) {
         $key=array_pop($pending);
         ensure(!isset($subtree[$key]),'Check the download category hierarchy.',409);

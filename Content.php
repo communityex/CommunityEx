@@ -215,7 +215,7 @@ function menuUrl(array $r,int $homepage=0,?array &$visibleCollections=null): ?st
         if ($kind==='downloads') return $list?'?p=downloads':null;
         if ($kind==='category') return isset($list[$id])?'?p=downloads&category='.$id:null;
         $d=one('SELECT collection,hidden,paid FROM downloads WHERE id=?',[$id]);
-        return $d && isset($list[$d['collection']]) && ($admin || (!$d['paid'] && !$d['hidden']))?'?p=downloads&id='.$id:null;
+        return $d && $d['hidden']!==4 && isset($list[$d['collection']]) && ($admin || (!$d['paid'] && !$d['hidden']))?'?p=downloads&id='.$id:null;
     }
     return match($kind) {
         'donate'=>(donationVisible() || (empty($r['parent']) && importedDonationInfo()!==null))?'?p=donate':null,

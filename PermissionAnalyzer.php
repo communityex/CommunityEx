@@ -163,16 +163,18 @@ final class PermissionAnalyzer {
         $canBrowse=isset($downloads[$collection]);
         $write=$uid && $canRead && !in_array($boards[$board]['kind'],['category','redirect'],true) &&
             (!$boards[$board]['readonly'] || $staff);
-        $reply=$write && $publishing['posts']['open'];
-        $topic=$reply && $publishing['topics']['open'];
+        $reply=$write && ($forums[$board]['can_reply']??true) && $publishing['posts']['open'];
+        $topic=$write && ($forums[$board]['can_start']??true) && $publishing['posts']['open'] && $publishing['topics']['open'];
+        $files=$canRead && ($forums[$board]['can_download']??true);
         $newDownload=$canBrowse && (!$uid || $transfer['open']);
         $upload=$uid && !$stop && !Assurance::restricted() && ini_get('file_uploads') && postFormats() &&
             $uploads['daily']!==0;
-        $attach=$upload && $reply && $uploads['count']>0 && $uploads['retained']!==0;
+        $attach=$upload && ($reply || $topic) && ($forums[$board]['can_attach']??true) &&
+            $uploads['count']>0 && $uploads['retained']!==0;
         $submit=$canBrowse && $upload && !defined('HOSTED_GAME') && setting('member_packages','0')==='1';
         return compact('account','user','staff','new','stop','groups','approvals','publishing','transfer','uploads',
             'boards','categories','forums','downloads','forumPath','categoryPath','canRead','canBrowse',
-            'write','reply','topic','newDownload','attach','submit');
+            'write','reply','topic','newDownload','attach','files','submit');
     }
 }
 
@@ -225,7 +227,8 @@ function permissionAnalyzerPage(int $id): void {
         $node=$s['boards'][$board];
         $section('Forum policy',array_merge($s['forumPath'],['Forum type'=>$node['kind'].($node['readonly']?' · read only':''),
             'View forum'=>$gate($s['canRead']),
-            'New topic'=>$gate($s['topic']),'Reply in an open topic'=>$gate($s['reply']),'Attach to a reply'=>$gate($s['attach'])]),
+            'New topic'=>$gate($s['topic']),'Reply in an open topic'=>$gate($s['reply']),
+            'Attach to a post'=>$gate($s['attach']),'Read attached files'=>$gate($s['files'])]),
             'Categories and redirects cannot receive posts. Read-only forums require staff access. A new topic also consumes a post. Hidden, locked, archived and pending topics have additional rules.');
     }
     if ($collection) {

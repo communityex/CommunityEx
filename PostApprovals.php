@@ -7,6 +7,7 @@ require_once __DIR__.'/ApprovalPolicy.php';
 final class PostApprovals {
     public const PENDING=2;
     public const DECLINED=3;
+    public const TRASH=4;
 
     public static function required(string $kind): bool {
         global $admin;
@@ -14,12 +15,12 @@ final class PostApprovals {
     }
 
     public static function managed(array $row): bool {
-        return in_array((int)$row['hidden'],[self::PENDING,self::DECLINED],true);
+        return in_array((int)$row['hidden'],[self::PENDING,self::DECLINED,self::TRASH],true);
     }
 
     public static function label(array $row): string {
         return match((int)$row['hidden']) {
-            self::PENDING=>'Awaiting approval',self::DECLINED=>'Declined',default=>'Hidden'
+            self::PENDING=>'Awaiting approval',self::DECLINED=>'Declined',self::TRASH=>'Deleted',default=>'Hidden'
         };
     }
 

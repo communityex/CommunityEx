@@ -1,0 +1,153 @@
+{
+  "id": "campaign-progress",
+  "api": 1,
+  "name": "Campaign progress",
+  "summary": "Show the current Donate campaign, its one-time goal and available ways to give in the forum sidebar. See settled order counts by payment method on the unlocked admin dashboard.",
+  "version": "1.0.0",
+  "minimum": "0.3.33",
+  "hooks": [
+    "home.aside",
+    "admin.dashboard"
+  ],
+  "settings": {
+    "intro": {
+      "type": "choice",
+      "label": "Short introduction from the Donate page",
+      "items": {
+        "show": "Show",
+        "hide": "Hide"
+      },
+      "default": "show"
+    },
+    "choices": {
+      "type": "choice",
+      "label": "Number of available products and plans",
+      "items": {
+        "show": "Show",
+        "hide": "Hide"
+      },
+      "default": "show"
+    },
+    "summary": {
+      "type": "choice",
+      "label": "Payment summary on the administrator dashboard",
+      "items": {
+        "show": "Show",
+        "hide": "Hide"
+      },
+      "default": "show"
+    }
+  },
+  "phrases": {
+    "en": {
+      "one-time": "One-time contributions",
+      "goal": "Goal",
+      "reached": "Goal reached",
+      "products": "One-time options",
+      "recurring": "Recurring plans",
+      "review": "Review subscription",
+      "support": "Ways to donate",
+      "view": "View campaign"
+    },
+    "de": {
+      "one-time": "Einmalige Spenden",
+      "goal": "Ziel",
+      "reached": "Ziel erreicht",
+      "products": "Einmalige Optionen",
+      "recurring": "Regelmäßige Spenden",
+      "review": "Abo prüfen",
+      "support": "Spendenmöglichkeiten",
+      "view": "Kampagne ansehen"
+    },
+    "es": {
+      "one-time": "Donaciones únicas",
+      "goal": "Objetivo",
+      "reached": "Objetivo alcanzado",
+      "products": "Opciones de pago único",
+      "recurring": "Planes periódicos",
+      "review": "Revisar suscripción",
+      "support": "Formas de donar",
+      "view": "Ver campaña"
+    },
+    "fr": {
+      "one-time": "Dons ponctuels",
+      "goal": "Objectif",
+      "reached": "Objectif atteint",
+      "products": "Options de don ponctuel",
+      "recurring": "Dons réguliers",
+      "review": "Vérifier l’abonnement",
+      "support": "Comment donner",
+      "view": "Voir la campagne"
+    },
+    "it": {
+      "one-time": "Donazioni singole",
+      "goal": "Obiettivo",
+      "reached": "Obiettivo raggiunto",
+      "products": "Opzioni una tantum",
+      "recurring": "Piani ricorrenti",
+      "review": "Rivedi abbonamento",
+      "support": "Come donare",
+      "view": "Vedi campagna"
+    },
+    "nl": {
+      "one-time": "Eenmalige bijdragen",
+      "goal": "Doel",
+      "reached": "Doel bereikt",
+      "products": "Eenmalige opties",
+      "recurring": "Terugkerende bijdragen",
+      "review": "Abonnement bekijken",
+      "support": "Manieren om te doneren",
+      "view": "Campagne bekijken"
+    },
+    "pt": {
+      "one-time": "Donativos pontuais",
+      "goal": "Objetivo",
+      "reached": "Objetivo atingido",
+      "products": "Opções pontuais",
+      "recurring": "Planos recorrentes",
+      "review": "Rever subscrição",
+      "support": "Como doar",
+      "view": "Ver campanha"
+    },
+    "pt-BR": {
+      "one-time": "Doações únicas",
+      "goal": "Meta",
+      "reached": "Meta atingida",
+      "products": "Opções de doação única",
+      "recurring": "Planos recorrentes",
+      "review": "Revisar assinatura",
+      "support": "Como doar",
+      "view": "Ver campanha"
+    },
+    "pl": {
+      "one-time": "Wpłaty jednorazowe",
+      "goal": "Cel",
+      "reached": "Cel osiągnięty",
+      "products": "Opcje jednorazowe",
+      "recurring": "Plany cykliczne",
+      "review": "Sprawdź subskrypcję",
+      "support": "Jak przekazać darowiznę",
+      "view": "Zobacz zbiórkę"
+    },
+    "tr": {
+      "one-time": "Tek seferlik bağışlar",
+      "goal": "Hedef",
+      "reached": "Hedefe ulaşıldı",
+      "products": "Tek seferlik seçenekler",
+      "recurring": "Düzenli bağış planları",
+      "review": "Aboneliği incele",
+      "support": "Bağış yolları",
+      "view": "Kampanyayı görüntüle"
+    },
+    "ja": {
+      "one-time": "単発の寄付",
+      "goal": "目標額",
+      "reached": "目標達成",
+      "products": "単発寄付の選択肢",
+      "recurring": "継続寄付プラン",
+      "review": "定期購入を確認",
+      "support": "寄付の方法",
+      "view": "キャンペーンを見る"
+    }
+  }
+}

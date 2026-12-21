@@ -15,6 +15,8 @@ Choose **Resume email updates** when the sender, delivery method and public HTTP
 
 ## For members
 
+If your site uses [Notification control](ADDONS.md#notification-control), **Forum notifications** changes the notification list, the bell and the inbox indicator. You can change these without changing your email choices. A category marked **Off by site policy** is unavailable for delivery. You can always stop existing email updates, even if the site has turned every category off.
+
 Under **Account settings → Email updates**, choose replies to topics you follow, new topics in forums you follow, changes to downloads you follow or any combination. Administrators can also choose their review queues. Select **Send a verification code**. Return after the next mail run and enter the eight-digit code sent to your saved account address. Requests expire after 24 hours in the queue. A dispatched code lasts 15 minutes and allows five attempts.
 
 No activity is sent until the address is confirmed. You can change your choices or select **Stop email updates** without changing your follows. Digest links take you back to the site. Usually you need to sign in to see the content.

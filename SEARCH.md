@@ -14,6 +14,8 @@ Search terms and starter names appear in the URL and can remain in browser histo
 
 On SQLite 3.43 or later with FTS5, the optional post index also speeds up searches in languages such as Spanish and Japanese. Run `php console.php search-index build` once from the application folder. Existing indexes work without rebuilding. Phrases shorter than three Unicode code points still use standard search. The same forum access rules apply on both paths.
 
+To limit the size of the fast index, enable [Search window](ADDONS.md#search-window) and follow its setup instructions. Older posts remain searchable using standard search. A shorter window trades index space for slower searches across the archive.
+
 Changing the [interface language](LANGUAGES.md) leaves the original post text and your search phrase unchanged. To configure how public topics appear in external search engines, see [canonical links and the sitemap](URLS.md#search-engines-and-rss).
 
 ## Set search and posting rules

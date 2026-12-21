@@ -29,9 +29,10 @@ function phpBBLiveTests(string $dir): void {
     };
     try {
         $m=$fixture('phpbb',<<<'SQL'
-INSERT INTO vx_groups (group_id,group_name) VALUES (3,'Members');
+INSERT INTO vx_groups (group_id,group_name) VALUES (3,'Members'),(7,'Guides &amp; Scouts'),(8,'Editors &amp;amp; Maps');
 INSERT INTO vx_users (user_id,username,user_email,user_regdate,user_type,group_id) VALUES
- (1,'Anonymous','',101,2,3),(4,'Crawler','',102,2,3),(5,'Robot Club','reader@example.test',103,0,3),(6,'Pending','pending@example.test',104,1,3);
+ (1,'Anonymous','',101,2,3),(4,'Crawler','',102,2,3),(5,'Robot Club','reader@example.test',103,0,3),(6,'Pending','pending@example.test',104,1,3),
+ (7,'Observer &amp; Co','observer@example.test',105,0,7),(8,'Supervis&#111;r','collision@example.test',106,0,7);
 INSERT INTO vx_bots (user_id,bot_active) VALUES (4,0);
 INSERT INTO vx_forums (forum_id,parent_id,forum_name,forum_type,forum_status) VALUES (4,0,'General',1,0);
 INSERT INTO vx_topics (topic_id,forum_id,topic_title,topic_poster,topic_time,topic_status,topic_visibility) VALUES (6,4,'Notes',5,106,0,1);
@@ -43,11 +44,17 @@ INSERT INTO vx_posts (post_id,topic_id,poster_id,post_time,post_text,post_visibi
  (12,6,4,110,'<t>Without formatting<br/>\n[b]literally[/b]</t>',0),
  (13,6,5,111,'<r>[url=javascript:blocked]Text[/url]<iframe src="https://example.test"></iframe><br/>\n[img]https://youtu.be/abcdef12345[/img]</r>',1),
  (14,6,5,112,'[code][b]literal[/b]\nhttps://example.test/doc[/code]',1);
+INSERT INTO vx_posts (post_id,topic_id,poster_id,post_username,post_time,post_text,post_visibility) VALUES
+ (15,6,1,'River &amp; Sea',113,'Guest post',1),(16,6,8,'',114,'Collision post',1);
 INSERT INTO vx_topics_watch (topic_id,user_id) VALUES (6,5),(6,5),(6,1),(6,4),(7,5),(6,88);
 INSERT INTO vx_forums_watch (forum_id,user_id) VALUES (4,5),(4,5),(4,1),(4,4),(55,5),(4,99);
 INSERT INTO vx_bookmarks (topic_id,user_id) VALUES (6,5),(6,4),(6,1);
 SQL);
-        check($m['skipped']['phpBB bot accounts']===1 && value('SELECT COUNT(*) FROM users')===3,'phpBB excludes registered crawlers and anonymous account');
+        check($m['skipped']['phpBB bot accounts']===1 && value('SELECT COUNT(*) FROM users')===5,'phpBB excludes registered crawlers and anonymous account');
+        check(value("SELECT COUNT(*) FROM teams WHERE name IN ('Guides & Scouts','Editors &amp; Maps')")===2,'phpBB group names decoded exactly once');
+        check(value("SELECT name FROM users WHERE email='observer@example.test'")==='Observer & Co' && value("SELECT guest FROM posts WHERE created=113")==='River & Sea','phpBB member and guest names decoded');
+        check(value("SELECT COUNT(*) FROM users WHERE id=1 AND role='admin' AND name='Supervisor'")===1 &&
+            value("SELECT COUNT(*) FROM posts p JOIN users u ON p.author=u.id WHERE p.created=114 AND u.role='member' AND u.name='Supervisor [import 8]' AND u.email='collision@example.test'")===1,'phpBB decoded names do not merge accounts or reassign posts to the owner');
         check(value("SELECT blocked FROM users WHERE name='Robot Club'")===0 && value("SELECT blocked FROM users WHERE name='Pending'")===1,'phpBB real members and status preserved');
         foreach (['follows','board_follows','bookmarks'] as $table)
             check(value("SELECT COUNT(*) FROM $table")===1 && value("SELECT user FROM $table")===2,"phpBB $table mapping excludes bots and orphans");

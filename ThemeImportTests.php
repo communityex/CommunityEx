@@ -40,6 +40,10 @@ function themeImportTests(string $dir): void {
     check(in_array('light.ink',$json['adjusted'],true) && checkedPalette($json['palette'])===$json['palette'],'low-contrast colors repaired and reported');
     check(!$json['art'] && !isset($json['palette']['font']) && $json['palette']['density']==='compact','remote assets omitted');
     check(!in_array('light.accent',$json['mapped'],true),'template metadata skipped');
+    $custom=$read('json','{"options":{"font_size":"18px","line_height":"165%","button_radius":26,"avatar_radius":"0%"}}');
+    foreach (['font_size'=>18,'line_height'=>165,'button_radius'=>26,'avatar_radius'=>0] as $key=>$n)
+        check($custom['palette'][$key]===$n,'Theme import of '.$key);
+    rejects(fn()=>$read('json','{"font_size":"48px","line_height":"100px","avatar_radius":"60%","button_radius":"10%"}'),'No supported');
     rejects(fn()=>$read('json','{"colors":'),'JSON');
     rejects(fn()=>$read('json','{"custom":true}'),'No supported');
     rejects(fn()=>$read('css',':root {--logo:url(https://example.invalid/logo.svg);--ink:var(--ink)}'),'No supported');

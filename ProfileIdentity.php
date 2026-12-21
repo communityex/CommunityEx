@@ -331,7 +331,7 @@ function privateSignatureImage(int $member,bool $serve=false): string {
     if ($source['download']) {
         $d=one("SELECT d.id,d.collection,d.hidden,d.paid FROM downloads d JOIN legacy l ON l.local_id=d.id
             WHERE l.kind='downloads' AND l.source_id=?",[$source['download']]);
-        if ($d && ($admin || (!$d['hidden'] && !$d['paid'])) && isset(collectionsFor($me)[$d['collection']]))
+        if ($d && $d['hidden']!==4 && ($admin || (!$d['hidden'] && !$d['paid'])) && isset(collectionsFor($me)[$d['collection']]))
             $image='<a href="?p=downloads&amp;id='.$d['id'].'">'.$image.'</a>';
     }
     return '<div class="profile-signature private-signature" aria-label="Private signature preview">'.$image.'</div>';

@@ -31,6 +31,7 @@ final class PasswordSource {
     private array $members=[];
     private array $hashes=[];
     private array $prefixes=[];
+    private array $mybbSalts=[];
     private array $excluded=[];
     private array $excludedGroups=[];
     private array $extraGroups=[];
@@ -48,7 +49,7 @@ final class PasswordSource {
 
     /**
      * @param array<int,true>|null $approved Source IDs approved for credential retention.
-     * @return Generator<int,array{email:string,hash:?string,prefix:string}>
+     * @return Generator<int,array{email:string,hash:?string,prefix:string,mybbSalt?:string}>
      */
     public static function read(string $family,string $path,?string $prefix=null,?array $approved=null): Generator {
         ensure(isset(self::MEMBERS[$family]),'Choose invision, phpbb, xenforo, smf or mybb.');
@@ -72,7 +73,9 @@ final class PasswordSource {
                 if (isset($source->excludedGroups[$group])) $eligible=false;
             }
             $hash=$eligible?($source->hashes[$id]??null):null;
-            yield $id=>['email'=>$email,'hash'=>$hash,'prefix'=>$hash!==null?($source->prefixes[$id]??''):''];
+            $record=['email'=>$email,'hash'=>$hash,'prefix'=>$hash!==null?($source->prefixes[$id]??''):''];
+            if ($hash!==null && isset($source->mybbSalts[$id])) $record['mybbSalt']=$source->mybbSalts[$id];
+            yield $id=>$record;
         }
         return $digest;
     }
@@ -142,6 +145,16 @@ final class PasswordSource {
         $this->members[$id]=[$email,[]];
         // Preserve every identity for duplicate checks, even outside the allowlist.
         if (!$this->selected($id)) return;
+        // phpBB uses this for form tokens. It is unrelated to password verification.
+        if ($this->family==='phpbb') unset($r['user_form_salt']);
+        // Only the stock MyBB 1.8 pair qualifies. Keep rejecting additional
+        // salts, alternate schemes, lockouts and plug-in conversion markers.
+        $mybbSalt=null;
+        if ($this->family==='mybb' && preg_match('/^[a-zA-Z0-9]{8}$/D',$r['salt']??'')
+            && preg_match('/^[a-f0-9]{32}$/D',$r['password']??'')) {
+            $mybbSalt=$r['salt'];
+            unset($r['salt']);
+        }
         if ($this->family==='smf') {
             // SMF 2.1 uses the lowercased login name, never the public display
             // name, before the password. password_salt belongs to its cookies.
@@ -172,7 +185,8 @@ final class PasswordSource {
             'phpbb'=>[$id!==1 && ($r['user_type']??null)==='0',$r['group_id']??null,''],
             'smf'=>[($r['is_activated']??null)==='1',$r['id_group']??null,
                 ($r['additional_groups']??'').','.($r['id_post_group']??'')],
-            'mybb'=>[($r['salt']??'')==='',$r['usergroup']??null,$r['additionalgroups']??''],
+            'mybb'=>[($r['salt']??'')==='' && empty($r['loginattempts']) && empty($r['failedlogin']),
+                $r['usergroup']??null,$r['additionalgroups']??''],
             'xenforo'=>[($r['user_state']??null)==='valid' && ($r['is_banned']??null)==='0',
                 $r['user_group_id']??null,$r['secondary_group_ids']??''],
         };
@@ -192,7 +206,13 @@ final class PasswordSource {
             }
             $this->members[$id][1][]=(int)$group;
         }
-        if ($password!==null) $this->hashes[$id]=self::native($r[$password]??null);
+        if ($mybbSalt!==null) {
+            $this->hashes[$id]=$r['password'];
+            $this->mybbSalts[$id]=$mybbSalt;
+        } elseif ($password!==null) {
+            $hash=$r[$password]??'';
+            $this->hashes[$id]=PasswordBridge::supported($hash,$this->prefixes[$id]??'')?$hash:null;
+        }
     }
 
     private function related(string $table,#[SensitiveParameter] array $r): void {
@@ -210,6 +230,11 @@ final class PasswordSource {
         }
         // A global options row cannot identify any positive member ID.
         if ($table==='adminoptions' && ($r['uid']??null)==='0') return;
+        // MyBB encodes administrator group grants as negative group IDs.
+        if ($table==='adminoptions' && str_starts_with($r['uid']??'','-')) {
+            $this->excludedGroups[self::id(substr($r['uid'],1))]=true;
+            return;
+        }
         if ($table==='user_authenticate') {
             $id=self::id($r['user_id']??null);
             ensure(!array_key_exists($id,$this->hashes),'Duplicate authentication ID.');

@@ -90,6 +90,16 @@
   .ga-covers .ga-cover:nth-child(3):last-child{grid-column:1/-1}
 }
 @media(max-width:620px){
+  /* Let the photo set its height on phones. Keep controls clear of the artwork. */
+  .ga-stage:not(:fullscreen){
+    height:auto;min-height:0;grid-template-columns:repeat(3,minmax(0,1fr));
+    row-gap:8px;padding-bottom:8px
+  }
+  .ga-stage:not(:fullscreen) .ga-photo{grid-column:1/-1;height:auto;max-height:65vh;max-height:65svh}
+  .ga-stage:not(:fullscreen) :is(.ga-arrow,.ga-expand){position:static;transform:none;grid-row:2}
+  .ga-previous{grid-column:1}
+  .ga-expand{grid-column:2}
+  .ga-next{grid-column:3}
   .ga-fields{grid-template-columns:minmax(0,1fr)}
   .ga-tabs{gap:3px}
   .ga-tabs a,.ga-tabs+.ga-tabs a{flex:1 1 auto;text-align:center;font-size:13px;padding:10px 8px}

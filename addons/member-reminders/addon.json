@@ -1,0 +1,41 @@
+{
+  "id": "member-reminders",
+  "api": 1,
+  "name": "Member reminders",
+  "summary": "Invite members back with a separately requested email. Preview eligible groups, queue small batches and review them before delivery.",
+  "version": "1.0.0",
+  "minimum": "0.3.33",
+  "hooks": ["member.settings", "admin.dashboard"],
+  "actions": ["subscribe", "stop", "queue"],
+  "page": {"title": "Member reminders", "menu": false},
+  "settings": {
+    "inactive-days": {
+      "type": "integer",
+      "label": "Days away after contributing",
+      "min": 7,
+      "max": 3650,
+      "default": "90"
+    },
+    "new-days": {
+      "type": "integer",
+      "label": "Days away before a first-post invitation",
+      "min": 7,
+      "max": 3650,
+      "default": "30"
+    },
+    "cooldown": {
+      "type": "integer",
+      "label": "Minimum days between reminders",
+      "min": 30,
+      "max": 3650,
+      "default": "90"
+    },
+    "batch": {
+      "type": "integer",
+      "label": "Maximum recipients per batch",
+      "min": 1,
+      "max": 50,
+      "default": "25"
+    }
+  }
+}

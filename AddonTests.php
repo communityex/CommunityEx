@@ -2,12 +2,14 @@
 declare(strict_types=1);
 if (PHP_SAPI!=='cli') {http_response_code(404);exit;}
 
-// Standalone developer test. Execute only copies of the seven distributed
+// Standalone developer test. Execute only copies of the distributed
 // packages and synthetic fixtures in a fresh private directory.
 require_once __DIR__.'/Database.php';
 require_once __DIR__.'/Actions.php';
 require_once __DIR__.'/Views.php';
 require_once __DIR__.'/Events.php';
+require_once __DIR__.'/Ads.php';
+require_once __DIR__.'/Commerce.php';
 
 function member(): int {
     global $me;
@@ -82,7 +84,8 @@ try {
     copy(__DIR__.'/AddonFields.php',$dir.'/AddonFields.php');
     copy(__DIR__.'/Addons.php',$dir.'/Addons.php');
     require $dir.'/Addons.php';
-    $names=['notice-board','open-questions','reading-time','event-clock','community-goal','community-pulse','support-details'];
+    $names=['notice-board','open-questions','reading-time','event-clock','community-goal','community-pulse','support-details',
+        'campaign-progress','sponsor-rotation','formatting-kit','member-presence','member-flags','member-reminders','search-window','notification-control'];
     foreach ($names as $id) {
         mkdir($dir.'/addons/'.$id,0700);
         foreach (['addon.json','addon.php'] as $name) {
@@ -96,11 +99,12 @@ try {
     add('teams',['name'=>'Early readers']);
     add('membership',['user'=>2,'team'=>1]);
     loginAs(1);
-    check(count(AddonCatalog::discover())===7,'seven bundled add-ons');
+    check(AddonCatalog::editorFormats()===[],'format lookup can precede all other hooks');
+    check(count(AddonCatalog::discover())===count($names),'bundled add-ons');
     check(!AddonCatalog::registry() && addonRender('home.top')==='','opt-in packages');
     $initial=panel();
-    check(str_contains($initial,'0 installed') && substr_count($initial,'value="addon-install"')===7,'installer list');
-    check(substr_count($initial,'value="test-csrf"')===8,'administration forms use session token');
+    check(str_contains($initial,'0 installed') && substr_count($initial,'value="addon-install"')===count($names),'installer list');
+    check(substr_count($initial,'value="test-csrf"')===count($names)+1,'administration forms use session token');
     foreach ([0,2,3,4] as $actor) {
         loginAs($actor);
         denied(fn()=>panel(),403);
@@ -120,7 +124,11 @@ try {
         check(isset(AddonCatalog::active()[$id]),'activation '.$id);
         denied(fn()=>manage($id,'uninstall',['confirm'=>$id]),409);
     }
-    check(str_contains(panel(),'7 installed · 7 enabled'),'status counts');
+    check(str_contains(panel(),count($names).' installed · '.count($names).' enabled'),'status counts');
+    // The isolated pulse fixture below assumes a single menu item and task.
+    // Each extra package exercises its own live hooks in its dedicated suite.
+    check(isset(addonNavigation()['member-flags']) && !isset(addonNavigation()['member-reminders']),'public and private add-on menu choices');
+    foreach (['member-flags','member-reminders','search-window','notification-control'] as $extra) manage($extra,'disable');
     check(str_contains(panel(),'name="opt-speed"') && str_contains(panel(),'name="opt-when"'),'typed settings form');
     check(str_contains(addonRender('home.top'),'Welcome to our community'),'notice');
     check(addonRender('topic.top',['topic'=>[]])==='','notice placement');
@@ -154,6 +162,22 @@ try {
             check(str_contains(addonRender('home.top'),'ax-notice')===in_array($viewer,$allowed,true),'audience '.$audience.' viewer '.$viewer);
         }
     }
+
+    // A renderer can change identity or leave an administrative context
+    // before the next lookup. Do not depend on loginAs resetting the catalog.
+    loginAs(1);
+    manage('notice-board','save',['audience'=>'admin']);
+    check(isset(AddonCatalog::active()['notice-board']),'admin sees private notice');
+    $admin=false;
+    check(!isset(AddonCatalog::active()['notice-board']),'closing administration rechecks the audience');
+    $admin=true;
+    manage('notice-board','save',['audience'=>'group-1']);
+    loginAs(2);
+    check(isset(AddonCatalog::active()['notice-board']),'member audience before changing identity');
+    $me=one('SELECT * FROM users WHERE id=4');
+    check(!isset(AddonCatalog::active()['notice-board']),'member switch invalidates group-specific visibility');
+    loginAs(1);
+    manage('notice-board','save',['audience'=>'everyone']);
 
     // A public child of a restricted parent must not leak in widgets.
     add('boards',['name'=>'Visible','access'=>'public']);
@@ -443,7 +467,11 @@ PHP;
     fixture('versions',$hooks,$callbacks);
     manage('versions','install');
     fixture('versions',$hooks,$callbacks."\n// Changed after approval.");
+    configure('am:versions:12','test');
+    configure('am:versions-extra:12','keep');
     manage('versions','uninstall',['confirm'=>'versions']);
+    check(!value('SELECT 1 FROM settings WHERE name=?',['am:versions:12']) &&
+        value('SELECT value FROM settings WHERE name=?',['am:versions-extra:12'])==='keep','only removed package loses member preferences');
     check(setting('fixture-removed')==='' && !$storage('versions'),'no callback for changed files');
     fixture('versions',$hooks,$callbacks);
     manage('versions','install');

@@ -41,11 +41,14 @@ function emailSettingsTests(string $dir): void {
             foreach ([$guest,$login('member'),$login('moderator')] as $actor) {
                 $actor->request('?p=email',null,403);
                 $actor->action('email-settings',$fields,403);
+                $actor->action('email-settings',['mail_design'=>'branded','mail_accent'=>'#012345'],403);
                 $actor->action('test-email',[],403);
             }
             check(str_contains($admin->request('?p=admin'),'?p=email'),'administration links to email settings');
             $initial=$admin->request('?p=email');
             check(str_contains($initial,'Sender missing') && !str_contains($initial,'value="test-email"'),'mail unavailable until configured');
+            check(str_contains($initial,'id="mail-design"') && str_contains($initial,'name="mail_accent"') &&
+                str_contains($initial,'Branded example with saved settings'),'design control and offline preview');
             check(str_contains($initial,'id="mail-transport"') && str_contains($initial,'CX_SMTP_HOST') &&
                 str_contains($initial,'CX_SMTP_PORT') && !str_contains($initial,'name="mail_transport"'),'locked relay with setup guidance');
             check(str_contains($initial,'id="mail-updates"') && str_contains($initial,'CX_NOTIFICATION_MAIL=1') &&
@@ -66,6 +69,17 @@ function emailSettingsTests(string $dir): void {
             $saved=$admin->request('?p=email');
             check(str_contains($saved,'Workshop &amp; Notes') && str_contains($saved,'CX_MAIL_TRANSPORT'),'escaped identity and useful diagnostics');
             check(!str_contains($guest->request(),'owner@example.test'),'sender absent from guest view');
+            $design=['mail_design'=>'branded','mail_accent'=>'#167F69','mail_footer'=>'Studio & Co.'];
+            foreach ([['mail_design'=>'other'],['mail_accent'=>'red'],['mail_accent'=>'#01020Z'],['mail_footer'=>'<a>'],
+                ['mail_footer'=>"line\nbreak"],['mail_footer'=>str_repeat('z',121)]] as $invalid)
+                $admin->action('email-settings',$invalid+$design,422);
+            check(setting('mail_design')==='','invalid design does not persist');
+            $admin->action('email-settings',$design);
+            check($admin->location==='?p=email#mail-design' && setting('mail_accent')==='#167f69' &&
+                setting('mail_name')===$fields['mail_name'],'design changes leave the sender intact');
+            $preview=$admin->request('?p=email');
+            check(str_contains($preview,'fill="#167f69"') && str_contains($preview,'Studio &amp; Co.'),'saved accent and escaped preview');
+            $admin->action('email-settings',['mail_design'=>'plain']+$design);
             $admin->request('',['csrf'=>$guest->csrf,'action'=>'test-email'],403);
             $admin->action('test-email',[],503);
             configure('activation','email');
@@ -85,6 +99,68 @@ function emailSettingsTests(string $dir): void {
         $db=$saved;
         foreach ($env as $key=>$value) putenv($value===false?$key:$key.'='.$value);
     }
+}
+
+function emailDesignFixture(): void {
+    global $mailbox;
+    check(CommunityMailDesign::message('Test','Body')===null,'plain text does not change the original transport');
+    configure('title','Test & <Group>');
+    configure('seo_url','https://forum.example.test/club/');
+    $_POST=['mail_design'=>'branded','mail_accent'=>'#fdef75','mail_footer'=>'Meet, share & learn'];
+    saveEmailSettings(1);
+    $decode=static function(array $headers,string $message): array {
+        check(($headers['MIME-Version']??'')==='1.0' &&
+            preg_match('/^multipart\/alternative; boundary="(cx-[a-f0-9]{36})"$/D',$headers['Content-Type']??'',$m)===1,'valid multipart headers');
+        $chunks=explode('--'.$m[1],$message);
+        check(count($chunks)===4 && $chunks[0]==='' && $chunks[3]==="--\r\n",'closed MIME boundary');
+        $parts=[];
+        foreach ([1=>'plain',2=>'html'] as $index=>$kind) {
+            [$part,$data]=explode("\r\n\r\n",$chunks[$index],2);
+            check($part==="\r\nContent-Type: text/$kind; charset=UTF-8\r\nContent-Transfer-Encoding: base64",'MIME part '.$kind);
+            check(max(array_map('strlen',explode("\r\n",$data)))<=76,'bounded transmission lines');
+            $parts[$kind]=base64_decode($data,true);
+            check(is_string($parts[$kind]) && mb_check_encoding($parts[$kind],'UTF-8'),'UTF-8 payload');
+        }
+        return $parts;
+    };
+    putenv('CX_MAIL_TRANSPORT=php');
+    check(sendSignupCode('test@example.test','01234567'),'branded registration accepted by stub');
+    $record=end($mailbox);
+    $signup=$decode($record[3],$record[2]);
+    check(str_contains($signup['plain'],'Your registration code is 01234567.') &&
+        str_contains($signup['html'],'>01234567</p>') && str_contains($signup['html'],'15 minutes') &&
+        str_contains($signup['html'],'Test &amp; &lt;Group&gt;') && str_contains($signup['html'],'Meet, share &amp; learn') &&
+        str_contains($signup['html'],'color:#000000') && !str_contains($signup['html'],'href='),'readable code, escaped branding, no activation links');
+    foreach (['Activate your community account'=>'Your account activation code is 0001234567.',
+              'Confirm CommunityEx email updates'=>'Your confirmation code is 99887766. It expires in 15 minutes.'] as $subject=>$body) {
+        $parts=$decode(...CommunityMailDesign::message($subject,$body));
+        check(preg_match('/>(0001234567|99887766)<\/p>/',$parts['html'])===1 && str_contains($parts['plain'],$body),'worker codes retain leading zeros');
+    }
+    $base='https://forum.example.test/club/';
+    $body="Unread forum activity {$base}?p=alerts\r\nUpdated downloads {$base}?p=following-downloads&filter=updated\r\n".
+        "Administration updates {$base}?p=admin#admin-notices\r\n\r\nChange or stop these emails in Account settings.\r\n{$base}?p=settings#email-updates";
+    $digest=CommunityMailDesign::message('CommunityEx updates',$body);
+    $parts=$decode(...$digest);
+    check(str_contains($parts['plain'],$body) && substr_count($parts['html'],'href="'.$base)===4 &&
+        str_contains($parts['html'],'?p=following-downloads&amp;filter=updated') &&
+        str_contains($parts['html'],'?p=settings#email-updates') && !preg_match('/<(?:img|script|form|iframe|link)\b/i',$parts['html']),
+        'digest has equivalent content and links with no remote dependencies');
+    $foreign=$decode(...CommunityMailDesign::message('CommunityEx updates',"Unread forum activity https://other.example.test/?p=alerts\r\n<b>Text</b>"));
+    check(!str_contains($foreign['html'],'href=') && str_contains($foreign['html'],'&lt;b&gt;Text&lt;/b&gt;'),'no arbitrary link or markup conversion');
+    putenv('CX_MAIL_TRANSPORT=starttls');
+    if (mailTransportIssue()==='') {
+        $options=smtpMailOptions('reader@example.test','CommunityEx updates',$body,siteSender());
+        $read=$options[CURLOPT_READFUNCTION];
+        $wire='';
+        while (($chunk=$read(null,null,101))!=='') $wire.=$chunk;
+        [$header,$payload]=explode("\r\n\r\n",$wire,2);
+        check(preg_match('/Content-Type: (.+)$/D',$header,$m)===1 && strlen($wire)===$options[CURLOPT_INFILESIZE],'multipart SMTP wire length');
+        check($decode(['Content-Type'=>$m[1],'MIME-Version'=>'1.0'],$payload)===$parts,'SMTP matches the PHP message parts');
+    }
+    putenv('CX_SECURITY_PROFILE=restricted');
+    rejects(fn()=>saveEmailSettings(1),'unavailable');
+    putenv('CX_SECURITY_PROFILE=standard');
+    check(!str_contains(json_encode(rows('SELECT event FROM audit')),'Meet, share'),'private footer absent from audit');
 }
 
 function emailSettingsFixture(): void {
@@ -176,13 +252,14 @@ function emailSettingsFixture(): void {
             check(sendSignupCode('receiver@example.test','12345678'),'simulated SMTP acceptance');
         }
         check($smtpCalls===2 && count($mailbox)===5,'two stubbed relay calls and no PHP fallback');
+        emailDesignFixture();
         putenv('CX_SMTP_PORT=99999');
         check(!siteMailReady() && str_contains(mailTransportIssue(),'CX_SMTP_PORT'),'port validation');
         putenv('CX_SMTP_PORT=465');
         putenv('CX_SMTP_HOST=https://example.test');
         check(!siteMailReady() && str_contains(mailTransportIssue(),'CX_SMTP_HOST'),'relay hostname required');
         check(!str_contains(json_encode(rows('SELECT * FROM settings')),$secret),'credentials absent from private settings');
-    }
+    } else emailDesignFixture();
     check(!str_contains(json_encode(rows('SELECT * FROM audit')),'@'),'addresses absent from audit events');
     verifyDatabase();
 }

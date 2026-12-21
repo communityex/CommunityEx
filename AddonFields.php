@@ -28,7 +28,7 @@ final class AddonFields {
 
     private static function packages(): array {
         try {
-            return array_filter(AddonCatalog::active(false,true),static fn($m)=>!empty($m['topicFields']));
+            return array_filter(AddonCatalog::forFields(),static fn($m)=>!empty($m['topicFields']));
         } catch (Problem) {
             // A broken registry should hide fields and reject stale forms,
             // while leaving the underlying forum available for recovery.

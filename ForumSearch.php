@@ -71,26 +71,33 @@ function forumSearch(string $scope): array {
     $filtered=$area!==$default || $order!=='latest' || $when!=='0' || $forum!=='0' || $author!=='' || $field!=='';
     $heading=$q!==''?$q:$value;
     titleBar($heading===''?cxText('Search forums'):cxText('Results for “{query}”',['query'=>$heading]));
-    echo '<details class="card pad filters"'.($q==='' || $filtered || mb_strlen($q)<$min?' open':'').'><summary>'.cxHtml('Search options').'</summary>'.
-        '<form action="./" method="get" class="stack"><input type="hidden" name="p" value="search">'.
-        input('q','Search phrase',$q,'search',150,!$fields).'<div class="tools"><label class="grow">'.cxHtml('Search in').'<select name="area">'.
-        options(array_map('cxText',$areas),$area).'</select></label><label class="grow">'.cxHtml('Forum').'<select name="forum">'.options($choices,$forum).'</select></label></div>'.
-        '<div class="tools"><label class="grow">'.cxHtml('Activity').'<select name="days">'.options(array_map('cxText',$ranges),$when).
-        '</select></label><label class="grow">'.cxHtml('Order').'<select name="sort">'.options(array_map('cxText',$orders),$order).'</select></label></div>'.
+    $short=($q!=='' && mb_strlen($q)<$min) || ($value!=='' && mb_strlen($value)<$min);
+    $reset=$filtered && $q!==''?'?p=search&amp;q='.rawurlencode($q):'?p=search';
+    echo '<form action="./" method="get" role="search" aria-label="'.cxHtml('Search forums').'" class="card pad filters topic-search">'.
+        '<input type="hidden" name="p" value="search"><div class="query-row"><div class="query-box">'.icon('search',20).
+        '<input id="search-phrase" type="search" name="q" value="'.esc($q).'" maxlength="150"'.(!$fields?' required':'').
+        ' aria-label="'.cxHtml('Search phrase').'" placeholder="'.cxHtml('Search phrase').'" enterkeyhint="search">'.
+        '<button type="button" class="plain" data-clear-query hidden aria-label="'.cxHtml('Clear').' · '.cxHtml('Search phrase').'"><span aria-hidden="true">×</span></button>'.
+        '</div><button class="primary">'.cxHtml('Search forums').'</button></div>'.
+        '<details'.($heading==='' || $short?' open':'').'><summary>'.cxHtml('Search options').'</summary>'.
+        '<div class="query-options"><label>'.cxHtml('Search in').'<select name="area">'.
+        options(array_map('cxText',$areas),$area).'</select></label><label>'.cxHtml('Forum').'<select name="forum">'.options($choices,$forum).'</select></label>'.
+        '<label>'.cxHtml('Activity').'<select name="days">'.options(array_map('cxText',$ranges),$when).
+        '</select></label><label>'.cxHtml('Order').'<select name="sort">'.options(array_map('cxText',$orders),$order).'</select></label>'.
         input('started_by','Topic starter (optional)',$author,'text',40,false);
     if ($fields) {
         $labels=array_map(static fn($spec)=>$spec['label'],$fields);
         $counts=array_count_values($labels);
         foreach ($labels as $key=>$label) if ($counts[$label]>1) $labels[$key].=' ('.$key.')';
-        echo '<div class="tools"><label class="grow">'.cxHtml('Topic field').'<select name="topic_field">'.
+        echo '<label>'.cxHtml('Topic field').'<select name="topic_field">'.
             options([''=>cxText('No field filter')]+$labels,$field).'</select></label>'.
-            input('field_value','Field value',$value,'search',150,false).'</div>'.
+            input('field_value','Field value',$value,'search',150,false).
             '<small>'.cxHtml('Choose a field and enter a value to search that field alone or narrow the results of your search phrase.').'</small>';
     }
-    echo '<small>'.cxHtml('Search for a literal phrase of {min} to 150 characters. Use a full display name for the topic starter.',['min'=>$min]).'</small>'.
-        '<div class="tools"><button class="primary">'.cxHtml('Search forums').'</button><a class="btn soft" href="?p=search">'.cxHtml('Clear filters').'</a></div></form></details>';
+    echo '</div><div class="tools query-actions"><small class="muted">'.cxHtml('Search for a literal phrase of {min} to 150 characters. Use a full display name for the topic starter.',['min'=>$min]).'</small>'.
+        '<a class="btn soft" href="'.$reset.'">'.cxHtml('Clear filters').'</a><button class="soft">'.cxHtml('Apply').'</button></div></details></form>';
     if ($heading==='') return [];
-    if (($q!=='' && mb_strlen($q)<$min) || ($value!=='' && mb_strlen($value)<$min)) {
+    if ($short) {
         echo '<p class="muted">'.cxHtml('Use at least {min} characters to search.',['min'=>$min]).'</p>';
         return [];
     }
@@ -114,9 +121,16 @@ function forumSearch(string $scope): array {
         // lowercase copy of each post. Escape all pattern syntax so a search
         // remains a literal substring. Keep custom collations on the original path.
         if (($phrase=SearchIndex::phrase($q))!==null) {
-            $matches[]="t.id IN (SELECT p.topic FROM cx_post_terms f JOIN posts p ON f.rowid=p.id
-                WHERE cx_post_terms MATCH ? AND p.hidden=0)";
+            // Read the cutoff and FTS data in one snapshot, independent of the
+            // current add-on configuration. A full index skips the older-post scan.
+            $matches[]="(t.id IN (SELECT p.topic FROM cx_post_terms f JOIN posts p ON f.rowid=p.id
+                WHERE cx_post_terms MATCH ? AND p.hidden=0)
+                OR (EXISTS (SELECT 1 FROM settings WHERE name='cx_terms_since') AND EXISTS (
+                    SELECT 1 FROM posts p WHERE p.topic=t.id AND p.hidden=0
+                    AND p.created<(SELECT CAST(value AS INTEGER) FROM settings WHERE name='cx_terms_since')
+                    AND instr(lower(p.body),lower(?)))))";
             $params[]=$phrase;
+            $params[]=$q;
         } elseif (!isServerDb($GLOBALS['db']) && !str_contains($q,"\0") &&
             value("SELECT 'a' LIKE 'A' AND 'æ' NOT LIKE 'Æ' AND lower('Æ')='Æ'")) {
             $matches[]="EXISTS(SELECT 1 FROM posts p WHERE p.topic=t.id AND p.hidden=0 AND p.body LIKE ? ESCAPE '!')";
@@ -141,6 +155,38 @@ function forumSearch(string $scope): array {
         SELECT id,found FROM matching CROSS JOIN totals ORDER BY '.$sort.' LIMIT '.PAGE.'
         OFFSET (SELECT min('.(int)$offset.',max(0,(found-1)/'.PAGE.')*'.PAGE.') FROM totals)',$params);
     $count=(int)($hits[0]['found']??0);
-    echo '<p class="muted">'.cxHtml($count===1?'{count} topic':'{count} topics',['count'=>number_format($count)]).'</p>';
+    // Only carry validated filters into removal links. Each new search starts on page one.
+    $filters=[];
+    if ($area!==$default) $filters['area']=cxText($areas[$area]);
+    if ($forum!=='0') $filters['forum']=$choices[$forum];
+    if ($when!=='0') $filters['days']=cxText($ranges[$when]);
+    if ($author!=='') $filters['started_by']=$author;
+    if ($field!=='') $filters['topic_field']=$labels[$field].' · '.$value;
+    if ($order!=='latest') $filters['sort']=cxText($orders[$order]);
+    if ($filters) {
+        $params=['area'=>$area,'forum'=>$forum,'days'=>$when,'started_by'=>$author,'topic_field'=>$field,'sort'=>$order];
+        echo '<div class="tools query-tags">';
+        foreach ($filters as $key=>$label) {
+            $keep=['p'=>'search','q'=>$q]+array_intersect_key($params,$filters);
+            unset($keep[$key]);
+            if (isset($keep['topic_field'])) $keep['field_value']=$value;
+            echo '<a href="?'.esc(http_build_query($keep)).'" aria-label="'.cxHtml('Remove').' · '.esc($label).'">'.
+                '<span>'.esc($label).'</span><span aria-hidden="true">×</span></a>';
+        }
+        if (count($filters)>1) echo '<a class="more" href="'.$reset.'">'.cxHtml('Clear filters').'</a>';
+        echo '</div>';
+    }
+    if (!$count) {
+        echo '<section class="card pad query-empty">'.icon('search',26).'<h2>'.cxHtml('No topics found.').'</h2>'.
+            '<p class="muted">'.cxHtml('Try fewer words or check the spelling.').'</p><div class="tools">';
+        if ($q!=='' && ($area!=='all' || $forum!=='0' || $when!=='0' || $author!=='' || $field!==''))
+            echo '<a class="btn soft" href="?p=search&amp;q='.rawurlencode($q).'&amp;area=all">'.cxHtml('Search all forums').'</a>';
+        echo '<a class="btn soft" href="#search-phrase">'.cxHtml('Edit search').'</a></div></section>';
+        return [];
+    }
+    $first=min($offset,intdiv($count-1,PAGE)*PAGE)+1;
+    echo '<div class="tools query-info"><strong>'.($count>PAGE?number_format($first).'–'.number_format($first+count($hits)-1).' '.cxHtml('of').' ':'').
+        cxHtml($count===1?'{count} topic':'{count} topics',['count'=>number_format($count)]).'</strong>'.
+        '<span class="muted">'.cxHtml($areas[$area]).' · '.cxHtml($orders[$order]).'</span></div>';
     return [$count,array_column($hits,'id'),$sort];
 }

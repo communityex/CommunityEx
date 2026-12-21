@@ -109,7 +109,8 @@ function addonToolsTests(): int {
         $ok(!$run('addon-inspect',$zipCase([$package.'/addon.json'=>json_encode($future)]+$entries))['compatible'],
             'Compatibility mismatch was hidden.');
         // Test copies of the shipped packages with no application database.
-        foreach (['community-goal','community-pulse','event-clock','notice-board','open-questions','reading-time','support-details'] as $id) {
+        foreach (['community-goal','community-pulse','event-clock','notice-board','open-questions','reading-time','support-details',
+            'campaign-progress','sponsor-rotation','formatting-kit','member-presence','member-flags','member-reminders','search-window','notification-control'] as $id) {
             $source=__DIR__.'/addons/'.$id;
             ensure(!is_link($source) && is_dir($source),'Missing sample package.');
             $target=$root.'/addons/'.$id;

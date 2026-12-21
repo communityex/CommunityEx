@@ -1,6 +1,6 @@
 # Migrating a self-hosted forum to CommunityEx
 
-For the CommunityEx 0.3.32 release, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in your selected database. SQLite is the installer default. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
+For the CommunityEx 0.3.33 release, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in your selected database. SQLite is the installer default. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
 
 **Check quotas before opening the forum.** SQL import previews list recognized group limits and rules needing review. Compare units, time windows and memberships in [Group limits](GROUP-LIMITS.md#import-group-quotas). For a previous import, [regenerate the snapshot and preview only the quotas](GROUP-LIMITS.md#existing-imports).
 
@@ -15,14 +15,14 @@ Choose **one core import method**. For a supported Invision SQL backup, the [com
 | Invision Community 5 | None | Core forum data and selected community applications, messages and file references |
 | Simple Machines Forum 2.x | `smf_` | Core import, categories, subscriptions, attachments and [optional SMF modules](ADMINISTRATOR.md#import-simple-machines-forum-20-or-21) |
 | MyBB 1.8 | `mybb_` | Experimental core import, subscriptions, reputation and supported attachments |
-| phpBB 3.x | `phpbb_` | Experimental core import, bookmarks, global announcements and supported attachments |
+| phpBB 3.x | `phpbb_` | Experimental core import, bookmarks, polls, style conversion, global announcements and supported attachments |
 | XenForo 2.x | `xf_` | Experimental core import, node hierarchy and secondary groups |
 
 Each import targets **one empty installation**. There is no incremental merge or live synchronization. Forums begin with administrator-only access. Restoring supported permissions can make some areas visible immediately. Verify each audience, file and account policy before opening the installation. Password and staff transfer are off by default. [Compare sign-in options](PASSWORD-IMPORT.md).
 
 ## 1. Prepare a private installation
 
-For an existing CommunityEx site, follow the [upgrade procedure](UPGRADE.md). Back up with the installed release before opening the database with new code. Even a check can start an SQLite migration. CommunityEx 0.3.32 uses schema 22. A software upgrade keeps the existing forum and does not require a new import.
+For an existing CommunityEx site, follow the [upgrade procedure](UPGRADE.md). Back up with the installed release before opening the database with new code. Even a check can start an SQLite migration. CommunityEx 0.3.33 uses schema 22. A software upgrade keeps the existing forum and does not require a new import.
 
 Rehearse migrations in an isolated **standard** installation. Keep registration closed and outbound email disabled. The [restricted profile](SECURITY.md#standard-and-restricted-profiles) blocks browser setup and import routes and requires an enrolled second factor at sign-in. Prepare and verify the administrator’s access before selecting that profile.
 
@@ -206,15 +206,19 @@ All four adapters retain supported signature text as a private draft. Members re
 | Source | Additional coverage | What to check |
 |---|---|---|
 | Simple Machines Forum 2.x | Categories, opening-message subjects, additional groups, board subscriptions, historical poll results and approved post attachments | Category IDs in the snapshot start above the largest board ID. Group zero has no separate membership. Use an uploads folder containing files named `<id_attach>_<file_hash>.dat` on SMF 2.1 or `<id_attach>_<file_hash>` on older versions with a 40-character hexadecimal hash. For multiple storage folders, preserve each numbered folder under the uploads root. The snapshot retains the source folder number. If the database identifies SMF 2.0 and the file hash is empty, the importer also recognizes common legacy ASCII filenames. Preserve the originals and review any skipped names. |
-| MyBB 1.8 | Additional groups, reputation, forum subscriptions and approved post attachments | Use the original uploads tree so relative `attachname` paths resolve. Private drafts and moved-thread stubs are omitted. Unapproved and soft-deleted content stays hidden. |
-| phpBB 3.x | Bookmarks, subscriptions, global announcements and non-orphaned post attachments. Bot accounts are skipped. | Point the uploads root at the folder containing the physical filenames. Verify guest attribution and the read-only global announcements forum. |
+| MyBB 1.8 | Additional groups, reputation, subscriptions, polls, plain topic prefixes as tags, theme settings, uploaded avatars and approved post attachments | Use the original uploads tree so relative `attachname` paths resolve. Prefix templates and ambiguous prefix IDs are skipped. Private drafts and moved-thread stubs are omitted. Unapproved and soft-deleted content stays hidden. |
+| phpBB 3.x | Bookmarks, subscriptions, polls, style settings, global announcements and non-orphaned post attachments. Bot accounts are skipped. | Point the uploads root at the folder containing the physical filenames. Verify guest attribution and the read-only global announcements forum. |
 | XenForo 2.x | Node hierarchy, secondary groups, forum watches and saved topics | Review non-forum nodes converted to categories. Use a private copy of the standard attachment tree, including numeric subfolders. Check custom paths manually. |
 
 For SMF 2.0 and 2.1, preserve the forum root and its Themes, gallery, downloads and attachments folders. In Administration, select the [SMF options](ADMINISTRATOR.md#import-simple-machines-forum-20-or-21) you need. Verify public and private boards with separate guest and member sessions. Check the bottom of the home page for eligible public SimplePortal blocks. Review stored download and gallery permissions separately.
 
-SMF polls with visible results are staged for administrator review. Check the question, choices and totals in Administration under Polls. Voter identities, individual ballots and polls with hidden results are excluded.
+For [phpBB and MyBB themes](ADMINISTRATOR.md#import-phpbb-and-mybb-themes), provide the source forum folder in the web importer. Keep its structure intact. A media-only folder can omit branding. Keep the phpBB and MyBB boards private until you have mapped and verified permissions. Rehearse in a fresh installation. Updating the software does not replay a previous import.
+
+Supported SMF, phpBB and MyBB poll results are staged for administrator review. Check the question, choices and totals in Administration under Polls. Voter identities, individual ballots and polls with hidden results are excluded.
 
 For SMF and MyBB, check unactivated accounts, custom groups and bans. Account-specific ban records can keep a member blocked after the source ban has expired.
+
+When SMF board access is imported, a group with mixed primary and secondary membership may produce a separate **Verified SMF primary group** team. Only eligible members with a verified single primary group receive that team's board grants. Check accounts with additional groups and any inherited restrictions before opening the site. For phpBB and MyBB, review board permissions in CommunityEx before making imported boards public.
 
 ### Preview, apply and check the CLI snapshot
 

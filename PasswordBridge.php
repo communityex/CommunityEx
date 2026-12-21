@@ -35,9 +35,13 @@ final class PasswordBridge {
     }
 
     // Accept only native, bounded encodings before asking PHP to run a verifier.
-    public static function supported(#[SensitiveParameter] string $hash): bool {
+    public static function supported(#[SensitiveParameter] string $hash,#[SensitiveParameter] string $smfPrefix=''): bool {
         if (strlen($hash)>128) return false;
-        if (preg_match('~^\$2y\$1[0-3]\$[./a-zA-Z0-9]{53}$~D',$hash))
+        // SMF benchmarks its server at installation and can select cost 14.
+        // This exception requires the verified SMF login-name prefix.
+        if (preg_match('~^\$2y\$1[0-3]\$[./a-zA-Z0-9]{53}$~D',$hash) ||
+            (preg_match('/^[\x20-\x7e]{1,56}$/D',$smfPrefix) && trim($smfPrefix)!==''
+                && preg_match('~^\$2y\$14\$[./a-zA-Z0-9]{53}$~D',$hash)))
             return password_get_info($hash)['algoName']==='bcrypt';
         if (!preg_match('~^\$(argon2id|argon2i)\$v=19\$m=([1-9][0-9]{4,5}),t=([2-5]),p=[1-4]\$([A-Za-z0-9+/]{22})\$([A-Za-z0-9+/]{43})$~D',$hash,$m)) return false;
         if ((int)$m[2]<19456 || (int)$m[2]>131072 || ($m[1]==='argon2i' && (int)$m[3]<3)) return false;
@@ -54,6 +58,12 @@ final class PasswordBridge {
 
     private static function validPrefix(#[SensitiveParameter] string $hash,#[SensitiveParameter] string $prefix): bool {
         return $prefix==='' || (str_starts_with($hash,'$2y$') && preg_match('/^[\x20-\x7e]{1,60}$/D',$prefix));
+    }
+
+    private static function validMybbWrapper(#[SensitiveParameter] string $hash,string $prefix,
+                                             #[SensitiveParameter] mixed $salt): bool {
+        return $prefix==='' && str_starts_with($hash,'$argon2id$') &&
+            is_string($salt) && preg_match('/^[a-zA-Z0-9]{8}$/D',$salt);
     }
 
     private static function seal(#[SensitiveParameter] string $key,#[SensitiveParameter] string $payload,
@@ -83,25 +93,32 @@ final class PasswordBridge {
         };
         if (!is_string($payload)) return null;
         $parts=json_decode($payload,true,3);
-        if (!is_array($parts) || !array_is_list($parts) || count($parts)!==2
+        if (!is_array($parts) || !array_is_list($parts) || !in_array(count($parts),[2,3],true)
             || !is_string($parts[0]) || !is_string($parts[1])
-            || !self::supported($parts[0]) || !self::validPrefix($parts[0],$parts[1])) return null;
+            || (count($parts)===3 && !self::validMybbWrapper($parts[0],$parts[1],$parts[2]))
+            || !self::supported($parts[0],$parts[1]) || !self::validPrefix($parts[0],$parts[1])) return null;
         return $parts;
     }
 
     // The import command has already checked source identity and eligibility.
     // Recheck the local row on insertion and never replace an outstanding grant.
     public static function stage(int $id,int $version,#[SensitiveParameter] string $email,
-                                 #[SensitiveParameter] string $hash,int $expires,#[SensitiveParameter] string $prefix=''): void {
+                                 #[SensitiveParameter] string $hash,int $expires,#[SensitiveParameter] string $prefix='',
+                                 #[SensitiveParameter] ?string $mybbSalt=null): void {
         ensure(PHP_SAPI==='cli','Operator access required.',403);
         $key=self::key();
         ensure($key!==null,'Password import is unavailable.',503);
         $now=time();
         ensure($id>1 && $version>0 && $expires>$now && $expires<=$now+self::LIFETIME
-            && activationMailbox($email) && self::supported($hash) && self::validPrefix($hash,$prefix),'Invalid imported credential.');
+            && activationMailbox($email) && self::supported($hash,$prefix) && self::validPrefix($hash,$prefix),'Invalid imported credential.');
         // SMF's optional account-name prefix must stay confidential and bound
         // to the matching verifier, even if the local display name changes.
-        $payload=json_encode([$hash,$prefix],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+        $parts=[$hash,$prefix];
+        if ($mybbSalt!==null) {
+            ensure(self::validMybbWrapper($hash,$prefix,$mybbSalt),'Invalid MyBB wrapper.');
+            $parts[]=$mybbSalt;
+        }
+        $payload=json_encode($parts,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
         $sealed=self::seal($key,$payload,self::context($id,$version,$email,$expires));
         $insert=query("INSERT INTO import_credentials(user,version,expires,sealed)
             SELECT id,version,?,? FROM users u WHERE id=? AND version=? AND email=?
@@ -132,8 +149,11 @@ final class PasswordBridge {
         $parts=self::open($key,$sealed,self::context($id,$version,$email,$expires));
         if (!$parts) return null;
         [$hash,$prefix]=$parts;
-        if ((str_starts_with($hash,'$2y$') && strlen($prefix)+strlen($password)>=72)
-            || !password_verify($prefix.$password,$hash)) return null;
+        if (str_starts_with($hash,'$2y$') && strlen($prefix)+strlen($password)>=72) return null;
+        // Reproduce the original MyBB input only for the one-time Argon2id
+        // check. Never accept the source digest as a password or save it.
+        $input=isset($parts[2])?md5(md5($parts[2]).md5($password)):$prefix.$password;
+        if (!password_verify($input,$hash)) return null;
 
         // Do both costly password operations outside the write transaction.
         // A password below current policy leaves verified recovery available.

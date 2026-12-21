@@ -18,6 +18,8 @@ function passwordImportTests(string $dir,bool $web=true): void {
         $bcrypt=password_hash($password,PASSWORD_BCRYPT,['cost'=>10]);
         $smf=password_hash('readeralias'.$password,PASSWORD_BCRYPT,['cost'=>10]);
         $argon=password_hash($password,PASSWORD_ARGON2ID);
+        $mybbSalt='P7k9Z2mx';
+        $mybb=md5(md5($mybbSalt).md5($password));
         $xf='0x'.bin2hex('a:1:{s:4:"hash";s:60:"'.$bcrypt.'";}');
         $samples=[
             'phpbb'=><<<SQL
@@ -44,7 +46,7 @@ INSERT INTO old_post (post_id,thread_id,user_id,post_date,message,message_state)
 SQL,
             'mybb'=><<<SQL
 INSERT INTO old_usergroups (gid,title) VALUES (2,'Registered');
-INSERT INTO old_users (uid,username,email,usergroup,regdate,password,salt,signature) VALUES (19,'Reader','reader@example.test',2,101,'$bcrypt','','Private draft');
+INSERT INTO old_users (uid,username,email,usergroup,regdate,password,salt,signature) VALUES (19,'Reader','reader@example.test',2,101,'$mybb','$mybbSalt','Private draft');
 INSERT INTO old_forums (fid,pid,name,type,active,open) VALUES (4,0,'First forum','f',1,1);
 INSERT INTO old_threads (tid,fid,subject,uid,dateline,visible) VALUES (6,4,'Test',19,106,1);
 INSERT INTO old_posts (pid,tid,uid,dateline,message,visible) VALUES (8,6,19,106,'Text',1);
@@ -112,7 +114,7 @@ SQL
             }
             $content=file_get_contents("$snapshot/members.jsonl").file_get_contents("$snapshot/manifest.json")
                 .json_encode(rows('SELECT * FROM legacy'),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
-            foreach ([$bcrypt,$smf,$argon,$password] as $secret) check(!str_contains($content,$secret),"$family snapshots exclude credentials");
+            foreach ([$bcrypt,$smf,$argon,$password,$mybb,$mybbSalt] as $secret) check(!str_contains($content,$secret),"$family snapshots exclude credentials");
             $run=static fn(bool $apply=false)=>PasswordImport::run($family,$input,$list,$apply);
             check($run()['eligible']===1 && !value('SELECT count(*) FROM import_credentials'),"$family preview without key");
             rejects(fn()=>$run(true),'private migration key');
@@ -142,6 +144,11 @@ SQL
             }
             check($run(true)['staged']===1 && $run(true)['staged']===0,"$family applies only once");
             check(value('SELECT password FROM users WHERE id=2')===null && PasswordImport::revoke(false)===1,"$family inactive until login");
+            if ($family==='mybb') {
+                $subject=one('SELECT * FROM users WHERE id=2');
+                check(PasswordBridge::exchange($subject,$mybb)===null && PasswordImport::revoke(false)===1,
+                    'MyBB source verifier cannot be used to sign in');
+            }
             check(glob(dataDir().'/migration-*.sql')===[],"$family temporary backup removed");
             if (!$web) {
                 $subject=one('SELECT * FROM users WHERE id=2');

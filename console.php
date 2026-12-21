@@ -154,6 +154,7 @@ CommunityEx • PHP forum software
   smf-theme FILE [PREFIX] [--root DIRECTORY] [--activate] [--apply]  Restore an imported SMF design
   mirror-image URL FILE SHA256   Approve a reviewed public illustration for inline posts
   search-index build|remove      Enable or remove fast SQLite substring search
+  search-index status|refresh    Show status or apply the Search window add-on's settings
   performance-indexes [--apply]  Preview or add indexes for online members and profile activity
   storage KIND PATH               Approve and select a private media folder
   native-storage ALIAS PATH       Approve a private folder before setup or for File storage
@@ -194,6 +195,7 @@ CommunityEx • PHP forum software
   addon-build ID OUTPUT.zip       Package an add-on for distribution
   addon-inspect FILE.zip          Read package metadata without loading PHP
   addon-tasks                     Run scheduled add-on tasks that are due
+  member-reminders [--send]       Preview queued reminders or deliver to verified opt-ins
   update-check                    Check the latest stable GitHub release
   upgrade VERSION ZIP --backup-confirmed   Install a verified official ZIP
   upgrade-github VERSION --backup-confirmed   Install the latest stable release
@@ -234,6 +236,15 @@ TXT;
     $upgrading=$cmd==='chat-setup' && preg_match('/^[a-f0-9]{32}$/D',(string)getenv('CX_UPGRADE_CHILD'));
     $db=connect(upgradeServer:$upgrading);
     switch ($cmd) {
+        case 'member-reminders':
+            ensure(count($args)===2 || (count($args)===3 && $args[2]==='--send'),'Use member-reminders [--send].');
+            require_once __DIR__.'/Addons.php';
+            $package=AddonCatalog::active(true)['member-reminders']??null;
+            ensure($package,'Enable Member reminders first.');
+            $report=AddonCatalog::run($package,'dispatch',['send'=>isset($args[2])]);
+            ensure($report!=='','Dispatch unavailable.');
+            echo $report.PHP_EOL;
+            break;
         case 'addon-tasks':
             ensure(count($args)===2,'No extra arguments expected.');
             require_once __DIR__.'/Addons.php';
@@ -306,8 +317,13 @@ TXT;
             echo json_encode($result,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
             break;
         case 'search-index':
-            ensure(count($args)===3 && in_array($args[2],['build','remove'],true),'Choose build or remove.');
+            ensure(count($args)===3 && in_array($args[2],['build','remove','status','refresh'],true),'Choose build, remove, status or refresh.');
             require_once __DIR__.'/SearchIndex.php';
+            if ($args[2]==='status' || $args[2]==='refresh') {
+                if ($args[2]==='refresh') SearchIndex::refresh();
+                echo SearchIndex::status().PHP_EOL;
+                break;
+            }
             SearchIndex::rebuild($args[2]==='build');
             echo SearchIndex::available($db)?"Search index ready.\n":"Standard search active.\n";
             break;

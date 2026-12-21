@@ -44,13 +44,16 @@ function editorTestRendering(TestClient $actor): void {
 function editorTestForms(TestClient $actor,TestClient $guest): void {
     $new=$actor->request('?p=new&id=1');
     check(str_contains($new,'editor.css') && str_contains($new,'editor.js'),'composer styles and script linked');
-    foreach (['editor.css','editor.js'] as $asset) {
+    foreach (['app.js','editor.css','editor.js'] as $asset) {
         check($guest->request($asset)===file_get_contents(__DIR__.'/'.$asset),'served '.$asset.' matches the release source');
     }
     check(str_contains($new,'data-boards="1"') && str_contains($new,'data-save-key='),'only a writable public forum can save a tab draft');
     check(str_contains($new,'data-keep>') && !str_contains($new,'data-keep checked'),'tab drafts are opt-in');
     check(str_contains($new,'aria-label="Publish topic"') && str_contains($new,'name="attachment[]"'),'new topic text and file inputs available without script');
     check(str_contains($new,'data-mode="source"') && str_contains($new,'class="compose-expand"'),'source and expanded writing modes');
+    check(str_contains($new,'class="compose-shortcuts" aria-haspopup="dialog" aria-keyshortcuts="Control+/ Meta+/"')
+        && str_contains($new,'<dialog class="compose-keys" aria-label="Keyboard shortcuts">'),'accessible editor keyboard guide');
+    check(substr_count($new,'aria-keyshortcuts="Control+')===9,'eight formatting and history shortcuts plus the guide');
     foreach (['bold','italic','underline','strike','heading','subhead','bullets','numbers','quote','inline','code','link','emoji','undo','redo','clear'] as $tool) {
         check((bool)preg_match('/<button type="button" data-tool="'.$tool.'" title="[^"]+" aria-label="[^"]+"/',$new),'accessible '.$tool.' control');
     }
@@ -60,11 +63,38 @@ function editorTestForms(TestClient $actor,TestClient $guest): void {
     $topic=$actor->request($actor->location);
     check(str_contains($topic,'<div class="body">'.$preview.'</div>'),'published topic equals preview');
     check(str_contains($topic,'data-quote="1"') && str_contains($topic,'aria-label="Post reply"'),'quote action and reply editor');
+    check(str_contains($topic,'data-reply-jump href="#reply"') && str_contains($topic,'class="badge topic-starter"'),'reply jump and topic author marker');
+    check(str_contains($topic,'class="plain copy-post"') && str_contains($topic,'href="?p=jump&amp;id=1">#1</a>'),'post controls keep a usable permalink without JavaScript');
     check(str_contains($topic,'data-save-key=') && str_contains($topic,'name="attachment[]"'),'public reply has drafts and attachments');
-    check(!str_contains($guest->request('?p=topic&id=1'),'data-composer'),'guest has no reply form');
+    $public=$guest->request('?p=topic&id=1');
+    check(!str_contains($public,'data-composer') && !str_contains($public,'data-reply-jump'),'guest has no reply form or editor shortcut');
+    foreach ([$public,$guest->request('?p=login'),$actor->request('?p=board&id=1'),$actor->request()] as $reading) {
+        check(!str_contains($reading,'src="editor.js?') && str_contains($reading,'src="app.js?') &&
+            str_contains($reading,'editor.css?'),'reading pages keep video and post formatting without composer code');
+    }
+    foreach ([$new,$topic] as $page) {
+        $head=explode('</head>',$page,2)[0];
+        check(substr_count($page,'src="editor.js?')===1 && str_contains($head,'src="editor.js?') &&
+            strpos($head,'src="app.js?')<strpos($head,'src="editor.js?'),'composer receives one script after the reader script');
+    }
+    query('UPDATE topics SET locked=1 WHERE id=1');
+    try {
+        $locked=$actor->request('?p=topic&id=1');
+        check(!str_contains($locked,'data-composer') && !str_contains($locked,'src="editor.js?'),'locked topics skip the editor for members who cannot reply');
+    } finally {
+        query('UPDATE topics SET locked=0 WHERE id=1');
+    }
     $reply="> Welcome\n\nThanks **again**";
     $actor->action('reply',['id'=>1,'body'=>$reply]);
     check(value('SELECT body FROM posts WHERE id=2')===$reply,'reply stores original markup');
+    check(str_contains($guest->request('?p=activity'),'href="?p=jump&amp;id=2" title="Latest post"'),'last activity links to the visible reply');
+    query('UPDATE posts SET hidden=1 WHERE id=2');
+    try {
+        $activity=$guest->request('?p=activity');
+        check(str_contains($activity,'href="?p=jump&amp;id=1" title="Latest post"') && !str_contains($activity,'jump&amp;id=2'),'withheld reply excluded from activity shortcuts');
+    } finally {
+        query('UPDATE posts SET hidden=0 WHERE id=2');
+    }
     $edit=$actor->request('?p=edit&id=1');
     check(str_contains($edit,'aria-label="Save changes"') && str_contains($edit,htmlspecialchars($text,ENT_QUOTES,'UTF-8').'</textarea>'),'edit form retains escaped input');
     check(!str_contains($edit,'data-save-key=') && !str_contains($edit,'name="attachment[]"'),'edits exclude drafts and new files');
@@ -74,6 +104,9 @@ function editorTestForms(TestClient $actor,TestClient $guest): void {
     $private=$actor->request($actor->location);
     check(str_contains($private,'aria-label="Post reply"') && !str_contains($private,'data-save-key='),'private parent prevents browser drafts in a public child');
     $guest->request('?p=topic&id=2',null,404);
+    $home=$guest->request();
+    check(str_contains($home,'class="plain forum-fold"') && !str_contains($home,'Show forums in Private'),'only visible categories supply fold controls');
+    check(!str_contains($guest->request('?p=activity'),'Private category'),'no activity shortcut through a restricted parent');
 
     $compose=$actor->request('?p=compose&id=2');
     $letter="**Private note**\n`draft`";
@@ -84,6 +117,7 @@ function editorTestForms(TestClient $actor,TestClient $guest): void {
     check(str_contains($thread,'<div class="body">'.$expected.'</div>'),'private message equals preview');
     check(str_contains($thread,'data-message-quote="1"'),'private message quote action');
     foreach (['Send message'=>$compose,'Send reply'=>$thread] as $label=>$form) {
+        check(substr_count($form,'src="editor.js?')===1,'private composer includes the editor for '.$label);
         check(str_contains($form,'aria-label="'.$label.'"') && str_contains($form,'data-context="message"'),'private composer for '.$label);
         check((bool)preg_match('/<textarea name="body"[^>]*maxlength="30000"[^>]*autocomplete="off"/',$form),'private body limit and autocomplete for '.$label);
         check(!str_contains($form,'data-keep') && !str_contains($form,'data-save-key') && !str_contains($form,'name="attachment[]"'),'no private draft or file controls for '.$label);
@@ -144,6 +178,79 @@ TEXT;
         value('SELECT role FROM users WHERE id=1')==='member','accounts and member privileges unchanged');
 }
 
+function editorWatchTests(TestClient $actor,TestClient $guest): void {
+    $key=static function(string $html): array {
+        check(preg_match('/data-watch="([a-f0-9]{64})" data-latest="(\d+)"/',$html,$m)===1,'discussion cursor');
+        return [$m[1],$m[2]];
+    };
+    $poll=static function(TestClient $viewer,string $path,array $marker,int $expected,bool $load=false): string {
+        $ch=curl_init($viewer->origin.'/'.$path);
+        curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_COOKIE=>$viewer->cookie,CURLOPT_PROXY=>'',
+            CURLOPT_TIMEOUT=>10,CURLOPT_HTTPHEADER=>['X-CommunityEx-Watch: '.$marker[0],'X-CommunityEx-After: '.$marker[1],
+                'X-CommunityEx-Load: '.(int)$load]]);
+        $response=curl_exec($ch);
+        check(is_string($response) && curl_getinfo($ch,CURLINFO_RESPONSE_CODE)===$expected,'discussion poll '.$path.' '.$expected);
+        return $response;
+    };
+    $thread='?p=inbox&id=1';
+    $topic='?p=topic&id=1';
+    $conversation=$key($actor->request($thread));
+    $public=$key($guest->request($topic));
+    $visits=value('SELECT views FROM topics WHERE id=1');
+    $poll($guest,$topic,$public,204);
+    $poll($actor,$thread,$public,403);
+    $poll($guest,$thread,$conversation,403,true);
+    $poll($actor,$thread,[$conversation[0],'invalid'],400);
+    add('posts',['topic'=>1,'author'=>2,'created'=>time()+1,'body'=>'Withheld during review','hidden'=>2]);
+    $poll($guest,$topic,$public,204);
+    add('posts',['topic'=>1,'author'=>2,'created'=>time()+2,'body'=>'Fresh topic reply']);
+    check(json_decode($poll($guest,$topic,$public,200),true)===['page'=>1],'poll returns only the page number');
+    $fragment=json_decode($poll($guest,$topic,$public,200,true),true)['html'];
+    check(str_contains($fragment,'Fresh topic reply') && !str_contains($fragment,'Withheld during review') &&
+        !str_contains($fragment,'data-composer') && $visits===value('SELECT views FROM topics WHERE id=1'),'no hidden posts or added views');
+    $poll($guest,$topic,$key($fragment),204);
+    query('UPDATE topics SET hidden=1 WHERE id=1');
+    $poll($guest,$topic,$public,404,true);
+    query('UPDATE topics SET hidden=0 WHERE id=1');
+    $uid=(int)value("SELECT id FROM users WHERE name='writer'");
+    query('UPDATE participants SET seen=0 WHERE thread=1 AND user=?',[$uid]);
+    add('messages',['thread'=>1,'author'=>2,'created'=>time()+2,'body'=>'New private response']);
+    $poll($actor,$thread,$conversation,200);
+    check(!value('SELECT seen FROM participants WHERE thread=1 AND user=?',[$uid]),'poll preserves unread messages');
+    $messages=json_decode($poll($actor,$thread,$conversation,200,true),true)['html'];
+    check(str_contains($messages,'New private response') && value('SELECT seen FROM participants WHERE thread=1 AND user=?',[$uid]),
+        'reading fresh private messages marks the visible page');
+    // Fill a page, then receive two messages with interleaved attachment IDs.
+    // Neither the lookahead nor a different conversation may supply files.
+    $cursor=$key($messages);
+    $stamp=time()+10;
+    for ($i=(int)value('SELECT COUNT(*) FROM messages WHERE thread=1');$i<PAGE;$i++)
+        $boundary=add('messages',['thread'=>1,'author'=>2,'created'=>$stamp,'body'=>'Filler']);
+    $first=add('messages',['thread'=>1,'author'=>2,'created'=>$stamp,'body'=>'First on next page']);
+    $other=add('threads',['title'=>'Another thread','updated'=>$stamp]);
+    add('participants',['thread'=>$other,'user'=>2]);
+    $foreign=add('messages',['thread'=>$other,'author'=>2,'created'=>$stamp,'body'=>'Private']);
+    $second=add('messages',['thread'=>1,'author'=>2,'created'=>$stamp,'body'=>'Last on next page']);
+    foreach ([[$first,'alpha.txt'],[$foreign,'unrelated.txt'],[$boundary,'previous.txt'],
+              [$second,'gamma.txt'],[$first,'beta.txt']] as [$message,$name])
+        add('files',['message'=>$message,'name'=>$name,'bytes'=>7]);
+    $previous=$actor->request($thread);
+    check(str_contains($previous,'previous.txt') && !str_contains($previous,'alpha.txt') &&
+        !str_contains($previous,'unrelated.txt'),'first page excludes lookahead and unrelated attachments');
+    $notice=json_decode($poll($actor,$thread,$cursor,200),true);
+    check($notice===['page'=>2],'notification never sends attachment metadata');
+    $live=json_decode($poll($actor,$thread,$cursor,200,true),true)['html'];
+    foreach ([$live,$actor->request($thread.'&page=2')] as $html) {
+        check(!str_contains($html,'previous.txt') && !str_contains($html,'unrelated.txt'),
+            'paged and live message attachments are restricted to the visible page');
+        check((bool)preg_match('~id="message-'.$first.'".*?alpha\.txt.*?beta\.txt.*?id="message-'.$second.'".*?gamma\.txt~s',$html),
+            'files grouped by message in file order, even when IDs interleave');
+    }
+    query('DELETE FROM participants WHERE thread=1 AND user=?',[$uid]);
+    $poll($actor,$thread,$conversation,404,true);
+    add('participants',['thread'=>1,'user'=>$uid,'seen'=>1]);
+}
+
 function editorTests(string $dir): void {
     global $db;
     $original=$db??null;
@@ -178,6 +285,7 @@ function editorTests(string $dir): void {
             editorTestRendering($actor);
             editorTestForms($actor,$guest);
             editorTestLiteralText($actor,$guest);
+            editorWatchTests($actor,$guest);
         });
         verifyDatabase();
         echo "Editor previews and posting checks passed.\n";

@@ -4,6 +4,30 @@ declare(strict_types=1);
 const DELETION_REASONS=['spam'=>'Spam','duplicate'=>'Duplicate','accidental'=>'Accidental post',
     'policy'=>'Community policy','request'=>'Verified removal request'];
 
+// A reversible removal retains imported mappings, files and the whole thread.
+// Restore to hidden so a moderator can check its audience before publication.
+function trashTopic(int $id,bool $restore): string {
+    global $admin;
+    ensure($admin,'Administrator access required.',403);
+    $t=one('SELECT * FROM topics WHERE id=?',[$id]);
+    ensure($t,'Topic not found.',404);
+    board($t['board']);
+    if ($restore) {
+        ensure((int)$t['hidden']===PostApprovals::TRASH,'The topic is no longer in the trash.',409);
+        $to=1;
+    } else {
+        PostApprovals::requireOpen($t);
+        ensure(field('confirm',20)==='trash','Confirm the move to trash.');
+        ensure(!value('SELECT 1 FROM posts WHERE topic=? AND hidden=2 LIMIT 1',[$id]),'Resolve pending replies first.',409);
+        $to=PostApprovals::TRASH;
+    }
+    ensure(query('UPDATE topics SET hidden=? WHERE id=? AND hidden=?',[$to,$id,$t['hidden']])->rowCount()===1,
+        'The topic changed. Reload the forum.',409);
+    audit(member(),($restore?'Restored as hidden':'Moved to trash').' topic #'.$id);
+    $_SESSION['notice']=$restore?'Topic restored as hidden. Review it before publishing.':'Topic moved to trash.';
+    return $restore?'?p=topic&id='.$id:'?p=board&id='.$t['board'];
+}
+
 // SQLite can reuse the largest row ID after a deletion. Keep old permalinks
 // and audit references from ever resolving to a newer native post or topic.
 function addForumRecord(string $table,array $fields): int {

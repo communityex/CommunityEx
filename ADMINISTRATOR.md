@@ -1,4 +1,4 @@
-# CommunityEx 0.3.32 administrator guide
+# CommunityEx 0.3.33 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
@@ -22,6 +22,8 @@ In the browser, verify the single-use setup key, choose a database and expand **
 The administrator controls community settings in the browser. The server operator manages PHP, private files, service credentials, scheduled commands and recovery. Run commands from the directory containing `console.php`. Set the same absolute `CX_DATA` directory for the web server, console and jobs.
 
 ## Find settings and setup guides
+
+Type two or more characters in **Search settings and tools**. Try *forum permissions*, *SMTP*, *theme* or *voice*. Use the arrow keys and Enter to open a result, or Escape to close the list. Submit the form to search with JavaScript disabled. The search uses setting names and keywords and never reads saved credentials, member records or values.
 
 Open **Setup guides** on the dashboard or under **Configuration**. At your forum root, `?p=setup-guides` opens the same index after administrator sign-in. Expand a task to see the instructions and links to its controls. The four groups cover server basics, community settings, connected services, and imports and upkeep.
 
@@ -64,7 +66,7 @@ Open **General settings → Search engines**. Set the public HTTPS installation 
 
 **Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Pause traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy before upgrading the real site.
 
-For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.32 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command prepares schema 22, chat storage and web assets. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
+For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.33 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command prepares schema 22, chat storage and web assets. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
 
 **Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only. Invision add-ons cannot run here. The importer does not convert plugin code. Identify which functions you still need, find or commission a [native package](ADDONS.md) and arrange separate data mapping where necessary.
 
@@ -79,6 +81,36 @@ For a manual upgrade, set `CX_DATA` to the existing private directory. From the 
 
 - During upload, select the unchanged file with the same name in the same browser profile within 24 hours of its last accepted piece. Resuming after a reload requires browser storage.
 - After queuing a preview or import, check **Import forums** for the result. The worker can keep running while you are away. [Check interrupted jobs](MIGRATION.md#recover-an-interrupted-job) before retrying.
+
+### Find and configure add-ons
+
+Open **Administration → Configuration → Add-ons**. Search by package name or use **Placement** to find everything that can appear on a page. Filter by **Status** to see available, installed or enabled packages. Review each package, install it, save its settings and enable it. Check the page as a guest and as a member. See [add-on setup](ADDONS.md) for sponsor schedules, the Donate panel, member presence and post formatting.
+
+### Manage forum permissions
+
+1. In **Administration → Forums** choose **Permissions** beside a forum. Check the parent audiences and any staff-only posting restriction first.
+2. Set who can read the forum. For discussion and question boards, also set who can start topics, reply, add files and get files. The last two apply to forum attachments. The Downloads library has its own rules.
+3. Choose **Selected groups** for any column you want to control using checkboxes. Choose at least one group in that column. Membership in any checked group qualifies, subject to the parent forums and the read audience. **Original rule** removes the local action override and restores the imported decision where available. On a new board the original rule permits member posting and lets readers get files.
+4. Use **Find groups** or **Checked only** to narrow a long list. Filtering preserves selections. Check the count of groups hidden by filters before you continue.
+5. Enter a member number to compare that person's reading access with a guest's. Choose **Review changes** to see current and proposed access, including parent restrictions. Use **Keep editing** to adjust the draft or **Apply permissions** to save. Reviews expire after ten minutes. Reopen the page if the forum tree, groups or permissions changed.
+6. Use **Check member access** to inspect the result. Test as a guest and a member with the intended groups. Limits, review requirements, locked topics and account restrictions still apply. A staff account with administration unlocked can have wider access than its ordinary forum session.
+
+### Edit a theme
+
+Switch between the saved and edited previews to compare a change without losing it. Expand the change list to check individual values before saving.
+
+In **Administration → Themes**, make a private copy before experimenting with a live design. Select **Customize** under **Colors & typography**. Compare forum and topic layouts in light and dark modes at phone and desktop widths. Adjust font size, line height, button and avatar corners, page width, card corners and row spacing. Clear a dimension to inherit the layout value.
+
+**Undo** and **Redo** apply to unsaved palette edits. **Restore saved** returns to the saved values. The sample uses saved artwork. Save the copy and preview it on the full site to check newly uploaded artwork and real content. Check contrast in both modes before offering a theme to members. Server validation still applies with JavaScript disabled.
+
+### Import phpBB and MyBB themes
+
+In **Import forums**, supply the SQL backup and original forum folder. In **Advanced settings**, leave **Use the original default theme when available** unchecked to review designs privately under **Themes**. Check the proposed default and the number of designs in the preview before applying. Only activate the default if you want it offered to members.
+
+- For phpBB, include the active styles and their parent folders under `styles/` with their stylesheets and local logos. A database backup alone lacks the style files. Check the preview for missing parent records or artwork.
+- For MyBB, include the theme and stylesheet tables, the original `images` folder for logos and `uploads/avatars` for uploaded member pictures. Group-restricted themes are skipped.
+- Check colours, contrast, branding and spacing on a phone and desktop. Supported settings become editable CommunityEx designs. A MyBB child can use the nearest available public parent’s global stylesheet. Recreate custom templates, external stylesheets and plug-in behaviour separately. The importer does not execute templates, scripts or remote stylesheets.
+- Review poll results under **Polls** and check permissions as a guest and as a member before opening any boards.
 
 ### Import Simple Machines Forum 2.0 or 2.1
 
@@ -209,7 +241,11 @@ Use **File storage** to select permitted formats, private storage and site budge
 
 ### Attach files and preview images
 
-Click the single reply line, tab into it or quote a post to open the full editor. Choose **Attach a file** or drop files into the editor. The browser builds image thumbnails locally. A topic or reply starts uploading only when the author submits. Wait for confirmation before leaving. Cancel a transfer to keep editing. Retry starts a fresh transfer.
+Paste a screenshot directly in the message field or click a supported thumbnail to enlarge it. Use the arrow keys to compare images and Escape to close. Large or unsupported images keep a file badge. Each split transfer shows progress per file and for the whole batch. The download, avatar and gallery forms also allow clearing the selected file before submission.
+
+Choose **Reply** beside the discussion title to return to your draft, or select text in a post and use **Quote**. Open the keyboard icon in the editor for shortcuts. Ctrl+/ or Command+/ opens the same guide. Choose **Attach a file** or drop files into the editor. The browser builds image thumbnails locally. A topic or reply starts uploading only when the author submits. Wait for confirmation before leaving. Cancel a transfer to keep editing. Retry starts a fresh transfer.
+
+In a topic list, select the date to jump to the latest visible post. To share an individual post, use the link icon beside its number. If your browser blocks clipboard access, select and copy the address shown. A shared link still requires access to the forum.
 
 With JavaScript, the topic editor can send files in parts of up to 512 KiB. A completed attachment must still fit the group, format, storage and daily limits. The browser falls back to a regular form where possible, including without JavaScript. Set `CX_UPLOAD_CHUNKS=0` in the web worker environment to require regular form transfers. Reload your PHP workers after changes.
 
@@ -280,7 +316,12 @@ Use the call diagnostics at `?p=chat-admin#call-setup` to review TURN requiremen
 
 ## Manage add-ons
 
-**Only install reviewed PHP.** Each package runs with the forum's access to the database and files. Ask the server operator to approve and stage new packages outside the web root. All seven [bundled add-ons](ADDONS.md) start off.
+**Only install reviewed PHP.** Each package runs with the forum's access to the database and files. Ask the server operator to approve and stage new packages outside the web root. All fifteen [bundled add-ons](ADDONS.md) start off.
+
+- [Search window](ADDONS.md#search-window) limits the optional SQLite index. Back up first and run `php console.php search-index refresh` after changing the window.
+- [Member reminders](ADDONS.md#member-reminders) requires separate member consent. Use **Review invitations** on the dashboard and run `php console.php member-reminders` to check the queue. Delivery requires the explicit `--send` option.
+- [Notification control](ADDONS.md#notification-control) sets rules for the selected audience. Check **Account settings → Forum notifications** as a member in that audience. A locked setting shows who controls it. Administrators can turn off individual digest categories. Sending email still requires each member’s verified opt-in.
+- [Member flags](ADDONS.md#member-flags) lets members select and remove their own flag. Check the directory as a guest and as a member.
 
 1. Open **Administration → Configuration → Add-ons**. Check **Package details** before choosing **Install**. A package can run PHP during installation, updates and removal. A newly installed package remains disabled.
 2. Under **Settings**, choose the audience, order and options before enabling it. Start with administrators or a test group. Lower order numbers appear first. Check the intended pages with a member and a guest.
@@ -323,6 +364,20 @@ In **Manage downloads**, edit a listing and enter a stable **External file URL (
 Use a public DNS name and standard HTTPS port. Omit credentials, fragments, signed secrets and private hostnames. The forum checks the listing and audience again on each click. Only published, free listings qualify. Each click counts toward downloads and applicable member limits, including the declared bytes even if the remote transfer fails. A member with a byte limit cannot proceed without a declared size. Readers can copy and share the final URL. The other server controls access and file contents. CommunityEx does not fetch, scan or verify that file.
 
 For files that need forum access controls, see [Media import and recovery](MEDIA-IMPORT.md). The operator configures transfers outside the browser. Check the scan report and permissions before changing the active library.
+
+## Manage topics and downloads
+
+Open **Moderator tools** on a topic to pin it above ordinary topics, mark it as featured, or hide it. The **Featured** filter under **Activity** shows public and permitted featured discussions. A feature flag never grants access. A moderator can only manage a topic they can access.
+
+An unlocked administrator can choose **Delete topic**, confirm and move an entire discussion to **Trash**. Its URL and file links stop working. In that forum choose **Trash → Restore as hidden**, review the conversation and use **Restore** to publish again. Resolve pending replies before removing the topic. The separate permanent removal process still enforces retention rules.
+
+Open **Administration → Downloads** and choose a listing to pin, feature, hide or move it to the trash. Give a reason and confirm deletion. Restore the listing from **Trash**, then check its category, approval status and visibility before publishing. Pinning controls sort order. The featured filter works alongside search and category selection.
+
+These controls also apply to imports. Trash retains the source mapping, replies and files. It does not erase personal data or remove original files. Importers use explicit supported source fields and leave unsupported flags unset. Check audience and approval rules before promoting an imported item.
+
+### Follow an open conversation
+
+Visible private conversations check for updates every 9 seconds. Open topics check every 15 seconds for members and every 35 seconds for guests. Hidden tabs pause and failed requests slow down. When you’re already at the last visible reply on the same page, new content can appear in place. When you’re typing, reading older replies or crossing a page boundary, choose **Show new replies** or **Show new messages** to catch up. Reload normally if JavaScript is disabled or you change accounts.
 
 ## Run the community
 

@@ -125,6 +125,13 @@ function seoPublicDocument(string $route,int $id,int $page,?array $homepage=null
     return [(string)$id,$page,trim($text)!==''?$text:$topic['title'],[$boards,(int)$topic['board'],$topic['title']]];
 }
 
+function seoSnippetDirective(string $snippets): string {
+    return match($snippets) {
+        'default'=>'','full'=>'max-snippet:-1, max-image-preview:large',
+        'short'=>'max-snippet:160',default=>'nosnippet'
+    };
+}
+
 function seoHead(string $route,int $id,int $page,?array $homepage=null,string $title=''): string {
     $doc=seoPublicDocument($route,$id,$page,$homepage);
     if (!$doc) {
@@ -143,10 +150,7 @@ function seoHead(string $route,int $id,int $page,?array $homepage=null,string $t
         }
     }
     $snippets=setting('seo_snippets','default');
-    $directive=match($snippets) {
-        'default'=>'','full'=>'max-snippet:-1, max-image-preview:large',
-        'short'=>'max-snippet:160',default=>'nosnippet'
-    };
+    $directive=seoSnippetDirective($snippets);
     if ($directive!=='') echo '<meta name="robots" content="'.$directive.'">';
     $base=seoSiteUrl();
     if ($base!=='') {
@@ -294,6 +298,10 @@ final class SocialLinks {
                 foreach ($meta as $name=>$value)
                     echo '<meta property="'.$name.'" content="'.esc($value).'">';
                 echo '<meta name="twitter:card" content="'.(isset($meta['og:image'])?'summary_large_image':'summary').'">';
+                // Reuse exactly the guest-safe Open Graph values. No author,
+                // request URL, attachment or account data is added to cards.
+                foreach (['title','description','image'] as $key) if (isset($meta['og:'.$key]))
+                    echo '<meta name="twitter:'.$key.'" content="'.esc($meta['og:'.$key]).'">';
             }
             if ($data['share']) {
                 $links.='<div class="tools"><strong>'.cxHtml('Share this page').'</strong>';
@@ -317,7 +325,8 @@ final class SocialLinks {
         if (!$entry) return '';
         $base=seoSiteUrl();
         $address=$base===''?'':$base.(setting('friendly_urls')==='1'?'blogs/'.$id.'/':'?p=blog&id='.$id);
-        return self::display('blog',$address,$entry['title'],seoSummary($entry['body']));
+        $snippets=seoSnippetDirective(setting('seo_snippets','default'));
+        return self::display('blog',$address,$entry['title'],$snippets==='nosnippet'?'':seoSummary($entry['body']));
     }
 }
 

@@ -1,31 +1,43 @@
 'use strict';
 
-// Defer every connection to the external player until the reader requests it.
-// A delegated listener also works for a newly rendered composer preview.
-document.addEventListener('click', event => {
-    const button = event.target.closest('.body .post-video > button[data-load-video]');
-    if (!button || !event.isTrusted) return;
-    const ui = typeof cxUi === 'function' ? cxUi : key => key;
-    const id = button.dataset.loadVideo;
-    if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return;
-    const box = button.parentElement;
-    const existing = box.querySelector('iframe');
-    if (existing) {
-        existing.remove();
-        button.setAttribute('aria-expanded','false');
-        button.textContent = ui('Load YouTube video');
-        return;
+// Plan a text-only inline edit. Rich lines use these offsets to preserve the
+// styles of selected runs. Source lines retain their original block prefixes.
+function cxTagEdit(line,start,end,tag,label,source=false) {
+    if (typeof tag!=='string' || !/^[a-z][a-z0-9]{0,19}$/.test(tag)) return;
+    const insert = start===end;
+    if (!insert) {
+        if (source && !start) start = line.match(/^\s*(?:(?:#{1,3}|[-*+>]|\d{1,6}[.)])\s+)?/)[0].length;
+        const part = line.slice(start,end);
+        if (!part.trim()) return;
+        start += part.length-part.trimStart().length;
+        end -= part.length-part.trimEnd().length;
     }
-    const player = document.createElement('iframe');
-    player.title = ui('YouTube video') + ' ' + id;
-    player.referrerPolicy = 'strict-origin-when-cross-origin';
-    player.allow = 'encrypted-media; picture-in-picture; fullscreen';
-    player.allowFullscreen = true;
-    player.src = 'https://www.youtube-nocookie.com/embed/' + id;
-    box.append(player);
-    button.setAttribute('aria-expanded','true');
-    button.textContent = ui('Close YouTube player');
-});
+    // Reject edits that would split another pair or exceed the renderer's
+    // nesting limit. A second click unwraps the selected content.
+    const stack = [];
+    let parents = 0, children = 0, unwrap;
+    const tokens = /\[(\/?)([a-z][a-z0-9]{0,19})\](?!\(https?:\/\/)/gi;
+    for (const m of line.matchAll(tokens)) {
+        const key = m[2].toLowerCase(), pos=m.index, after=pos+m[0].length;
+        if (start>pos && start<after || end>pos && end<after) return;
+        if (!m[1]) stack.push({key,pos,after,depth:1});
+        else if (stack.at(-1)?.key===key) {
+            const first=stack.pop(), parent=stack.at(-1);
+            if (parent) parent.depth=Math.max(parent.depth,1+first.depth);
+            if (start>=after || end<=first.pos) continue;
+            if (key==='code') return;
+            if (!insert && key===tag && (start===first.pos || start===first.after) && (end===pos || end===after)) {
+                unwrap={left:first.pos,right:after,start:first.after,end:pos,open:'',close:'',label:''};
+            } else if (start>=first.after && end<=pos) parents++;
+            else if (start<=first.pos && end>=after) children=Math.max(children,first.depth);
+            else return;
+        }
+    }
+    if (unwrap) return unwrap;
+    if (parents+children>=4) return;
+    const placeholder=insert ? String(label || tag).replace(/[\r\n\[\]]/g,' ').trim() || tag : '';
+    return {left:start,right:end,start,end,open:'['+tag+']',close:'[/'+tag+']',label:placeholder};
+}
 
 (() => {
     // The editable DOM is a view. Store lines and inline runs, never HTML, in
@@ -494,9 +506,33 @@ document.addEventListener('click', event => {
             }
             return change(next,selected);
         }
+        function formatTag({tag,label}={}) {
+            const {a,b}=selected;
+            const next=rows.slice();
+            let first,last;
+            for (let i=a.row;i<=rangeEnd();i++) {
+                const row=rows[i];
+                const start=i===a.row ? a.col : 0, end=i===b.row ? b.col : width(row);
+                if (row.type==='code' || start===end && !collapsed()) continue;
+                const runs=slice(row,start,end);
+                if (runs.some(run=>run.style.inline || run.style.link) ||
+                    collapsed() && (currentStyle().inline || currentStyle().link)) continue;
+                const plan=cxTagEdit(text(row),start,end,tag,label);
+                if (!plan) continue;
+                const literal=text=>({text,style:{}});
+                const middle=plan.label ? [literal(plan.label)] : slice(row,plan.start,plan.end);
+                next[i]=edit(row.type,[...slice(row,0,plan.left),literal(plan.open),...middle,
+                    literal(plan.close),...slice(row,plan.right)]);
+                const inner=plan.left+plan.open.length;
+                first ??= point(i,inner);
+                last=point(i,inner+(plan.label.length || plan.end-plan.start));
+            }
+            return first ? change(next,{a:first,b:last}) : false;
+        }
         function command(tool,arg) {
             if (!active || composing) return false;
             remember();
+            if (tool==='tag') return formatTag(arg);
             if (tool==='undo' || tool==='redo') return travel(tool==='undo');
             if (Object.hasOwn(marks,tool) || tool==='clear') return formatInline(tool);
             if (Object.hasOwn(blocks,tool)) return formatBlock(tool);
@@ -676,12 +712,16 @@ document.addEventListener('click', event => {
             area.classList.toggle('is-uploading',value);
             area.querySelector('[data-files]').setAttribute('aria-busy',String(value));
         }
-        function ready() {
+        function ready(message=null) {
             const files = Array.from(input.files);
+            for (const row of area.querySelectorAll('[data-files] li')) {
+                row.removeAttribute('data-transfer');
+                row.querySelector('progress')?.remove();
+            }
             panel.hidden = !files.length;
             cancel.hidden = progress.hidden = retry.hidden = true;
-            status.textContent = files.length ? t('Ready to attach')+' · '+size(files.reduce((n,f)=>n+f.size,0))+
-                ' · '+t('Files upload when you submit.') : '';
+            status.textContent = message ?? (files.length ? t('Ready to attach')+' · '+size(files.reduce((n,f)=>n+f.size,0))+
+                ' · '+t('Files upload when you submit.') : '');
         }
         function stop(message,failed=false) {
             const job = active;
@@ -691,25 +731,36 @@ document.addEventListener('click', event => {
             release(job);
             job.token?.remove();
             busy(false);
-            ready();
+            // Keep the live status from announcing “Ready” alongside an upload error.
+            ready(failed ? '' : message);
             retry.hidden = !failed;
             if (failed) {
                 error.textContent = message;
                 retry.focus({preventScroll:true});
-            } else status.textContent = message;
+            }
         }
-        // The hidden action input shadows form.action. Never copy the post text
-        // or additional form fields into an attachment request.
+        // Only the forum ID is needed for placement checks. Never copy the
+        // post text or unrelated form fields into an attachment request.
         const target = () => form.getAttribute('action') || './';
         const snapshot = () => JSON.stringify(Array.from(new FormData(form)).filter(([,v]) => typeof v==='string'));
         async function send(job) {
             let done = 0, problem = failure;
             try {
                 for (const [slot,file] of job.files.entries()) {
+                    const row = area.querySelector('[data-files]').children[slot];
+                    const meter = document.createElement('progress');
+                    if (row) {
+                        row.dataset.transfer = 'active';
+                        meter.max = file.size;
+                        meter.value = 0;
+                        meter.setAttribute('aria-label',t('Uploading')+' · '+row.querySelector('bdi').textContent);
+                        row.append(meter);
+                    }
                     for (let start=0; start<file.size; start+=piece) {
                         const end = Math.min(start+piece,file.size);
                         const data = new FormData();
                         data.set('action','attachment-chunk');
+                        if (job.board) data.set('board',job.board);
                         data.set('slot',String(slot));
                         data.set('name',file.name);
                         data.set('offset',String(start));
@@ -734,8 +785,10 @@ document.addEventListener('click', event => {
                         job.batch = result.batch;
                         if (result.offset!==end || job.abort.signal.aborted) throw new Error();
                         done+=end-start;
+                        if (row) meter.value = end;
                         progress.value = done;
                     }
+                    if (row) row.dataset.transfer = 'staged';
                 }
                 // User input remains editable. Do not publish text or a changed
                 // destination that the user has not explicitly submitted.
@@ -771,7 +824,8 @@ document.addEventListener('click', event => {
             if (files.reduce((n,f)=>n+Math.ceil(f.size/piece),0)>50 && files.length<=Number(input.dataset.count)
                 && bytes<=Number(input.dataset.total) && files.every(f=>f.size<=Number(input.dataset.bytes))) return;
             event.preventDefault();
-            active = {files,bytes,batch:'',target:target(),csrf:csrf.value,abort:new AbortController(),before:snapshot()};
+            const board = form.querySelector('select[name=board]')?.value ?? input.dataset.attachmentBoards;
+            active = {files,bytes,board,batch:'',target:target(),csrf:csrf.value,abort:new AbortController(),before:snapshot()};
             busy(true);
             error.textContent = '';
             cancel.hidden = panel.hidden = progress.hidden = false;
@@ -794,7 +848,7 @@ document.addEventListener('click', event => {
             busy(false);
             ready();
         });
-        return {ready};
+        return {ready,stop};
     }
 
     function attachmentPicker(box, form, t) {
@@ -882,7 +936,7 @@ document.addEventListener('click', event => {
                 remove.addEventListener('click',() => {
                     const ok = replace(selected.filter((_,i) => i !== index));
                     render(ok ? '' : pick);
-                    const buttons = list.querySelectorAll('button');
+                    const buttons = list.querySelectorAll('li > button');
                     (buttons[Math.min(index,buttons.length-1)] || input).focus();
                 });
                 row.append(cxAttachmentThumbnail(item),name,bytes,remove);
@@ -904,7 +958,32 @@ document.addEventListener('click', event => {
             const ok = warning ? !picked || replace(selected) : replace(next);
             render(ok ? warning : pick);
         }
+        const board = form.querySelector('select[name=board]');
+        const destinations = new Set(input.dataset.attachmentBoards?.split(','));
+        function refreshBoard() {
+            if (!board || !destinations.size) return;
+            uploader?.stop('');
+            const denied = !!board.value && !destinations.has(board.value);
+            if (denied && input.files.length) {
+                input.value = '';
+                render();
+            }
+            input.disabled = area.hidden = denied;
+        }
+        board?.addEventListener('change',refreshBoard);
+        refreshBoard();
         input.addEventListener('change',() => add(input.files,true));
+        // Accept explicit image pastes only in the message field. A clipboard
+        // containing text or a web selection follows the normal paste path.
+        box.addEventListener('paste',event => {
+            if (!editable || input.disabled || area.hidden ||
+                !event.target.closest('.compose-rich,textarea[name=body]')) return;
+            const data = event.clipboardData;
+            if (!data?.files.length || data.getData('text/plain') || data.getData('text/html') ||
+                !Array.from(data.files).every(f => /^image\/(png|jpeg|webp)$/i.test(f.type))) return;
+            event.preventDefault();
+            add(data.files,false);
+        });
         box.addEventListener('dragover',event => {
             if (!Array.from(event.dataTransfer?.types || []).includes('Files')) return;
             event.preventDefault();
@@ -922,11 +1001,52 @@ document.addEventListener('click', event => {
         });
         form.addEventListener('reset',event => setTimeout(() => {
             if (event.defaultPrevented) return;
+            refreshBoard();
             render();
             if (!input.files.length) count.value = '';
         },0));
         area.classList.toggle('has-picker',editable);
         if (input.files.length) render();
+    }
+
+    // Use the editor's own labels and bindings. A disabled feature (for
+    // example links in a restricted composer) should never be advertised.
+    function shortcutGuide(box,actions) {
+        const trigger = box.querySelector('.compose-shortcuts');
+        const guide = box.querySelector('.compose-keys');
+        if (!trigger || !guide?.showModal) return;
+        const apple = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
+        const list = guide.querySelector('dl');
+        for (const control of [...actions,trigger]) {
+            const binding = control.getAttribute('aria-keyshortcuts');
+            if (!binding || control.hidden && control!==trigger) continue;
+            const keys = binding.split(' ')[apple ? 1 : 0].split('+').map(key =>
+                key==='Control' ? 'Ctrl' : key==='Meta' ? '⌘' : apple && key==='Shift' ? '⇧' : key);
+            const label = document.createElement('dt');
+            label.textContent = control.getAttribute('aria-label');
+            control.title = label.textContent+' ('+keys.join(apple?'':'+')+')';
+            const shortcut = document.createElement('dd');
+            for (const key of keys) {
+                const cap = document.createElement('kbd');
+                cap.textContent = key;
+                shortcut.append(cap);
+            }
+            list.append(label,shortcut);
+        }
+        trigger.hidden = false;
+        trigger.addEventListener('click',() => guide.showModal());
+        guide.querySelector('button').addEventListener('click',() => guide.close());
+        guide.addEventListener('click',event => {
+            if (event.target!==guide) return;
+            const rect = guide.getBoundingClientRect();
+            if (event.clientX<rect.left || event.clientX>rect.right || event.clientY<rect.top || event.clientY>rect.bottom) guide.close();
+        });
+        box.addEventListener('keydown',event => {
+            if (event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey) || event.key!=='/') return;
+            event.preventDefault();
+            if (guide.open) guide.close();
+            else guide.showModal();
+        });
     }
 
     function composer(box) {
@@ -970,7 +1090,7 @@ document.addEventListener('click', event => {
         }
         function paintTools(state) {
             for (const item of actions) {
-                if (!['link','emoji','undo','redo','clear'].includes(item.dataset.tool)) {
+                if (!item.dataset.tag && !['link','emoji','undo','redo','clear'].includes(item.dataset.tool)) {
                     if (state) item.setAttribute('aria-pressed',String(state.active.includes(item.dataset.tool)));
                     else item.removeAttribute('aria-pressed');
                 }
@@ -1057,6 +1177,30 @@ document.addEventListener('click', event => {
                 const start = left.length + n;
                 replace(left + mark + trimmed + mark + right, start, start + trimmed.length);
             }
+        }
+        function sourceTag(tag,label) {
+            const {selectionStart:a,selectionEnd:b}=body;
+            const lines=body.value.split('\n');
+            let offset=0,delta=0,fenced=false,first,last;
+            for (let i=0;i<lines.length && offset<=b;i++) {
+                const line=lines[i], base=offset;
+                offset+=line.length+1;
+                if (/^\s*(?:\x60{3}|‵‵‵)(?:[a-z0-9_+.-]{1,24})?\s*$/i.test(line)) {fenced=!fenced;continue;}
+                const start=Math.max(a-base,0), end=Math.min(b-base,line.length);
+                if (fenced || end<start || end===start && a!==b) continue;
+                // Do not insert bracket syntax into code or a link label.
+                const protectedRuns=line.matchAll(/\x60[^\x60]+\x60|\[[^\[\]]{1,300}\]\(https?:\/\/[^\s]{1,2048}\)|https?:\/\/[^\s]+/gi);
+                if (Array.from(protectedRuns).some(m=>m.index<end && start<m.index+m[0].length)) continue;
+                const plan=cxTagEdit(line,start,end,tag,label,true);
+                if (!plan) continue;
+                const middle=plan.label || line.slice(plan.start,plan.end);
+                lines[i]=line.slice(0,plan.left)+plan.open+middle+plan.close+line.slice(plan.right);
+                const inner=base+delta+plan.left+plan.open.length;
+                first ??= inner;
+                last=inner+middle.length;
+                delta+=lines[i].length-line.length;
+            }
+            if (first!==undefined) replace(lines.join('\n'),first,last,0,body.value.length);
         }
         function lines(tool) {
             const start = body.value.slice(0, body.selectionStart).lastIndexOf('\n') + 1;
@@ -1165,6 +1309,15 @@ document.addEventListener('click', event => {
             if (!output.hidden) return;
             if (tool==='link' || tool==='emoji') { panel(tool); return; }
             closePanels();
+            if (tool.startsWith('bb-')) {
+                const control=button(tool), tag=control.dataset.tag;
+                if (!tag || tool!=='bb-'+tag || control.hidden || control.disabled) return;
+                const label=control.getAttribute('aria-label');
+                if (visual()) rich.command('tag',{tag,label});
+                else sourceTag(tag,label);
+                focusEdit();
+                return;
+            }
             if (visual()) { rich.command(tool); return; }
             if (tool === 'clear') {
                 if (!selected()) { status('Select the text to clear its formatting.'); return; }
@@ -1197,6 +1350,7 @@ document.addEventListener('click', event => {
             if (to !== undefined) { event.preventDefault(); available[to].focus(); }
         });
         box.addEventListener('keydown', event => {
+            if (event.target.closest('dialog')) return;
             if (event.key === 'Escape' && (!link.hidden || !emoji.hidden)) {
                 event.preventDefault();
                 closePanels();
@@ -1295,9 +1449,23 @@ document.addEventListener('click', event => {
         // the rendered text, excluding signatures, menus and attachment controls.
         const privateMessage = box.dataset.context === 'message';
         const openReply = () => box.classList.remove('is-compact-reply');
+        if (!privateMessage && box.closest('#reply')) {
+            document.addEventListener('click',event => {
+                const link = event.target.closest('a[data-reply-jump]');
+                if (!link || link.hash!=='#reply' || link.origin!==location.origin || link.pathname!==location.pathname ||
+                    link.search!==location.search || event.defaultPrevented || event.button!==0 ||
+                    event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+                event.preventDefault();
+                openReply();
+                // Exit preview without rebuilding the draft or switching the
+                // user's chosen editing surface. Keep pending files in place.
+                mode(false);
+                (visual() ? rich.element : body).scrollIntoView({block:'center'});
+            });
+        }
         const selector = privateMessage ? '[data-message-quote]' : '[data-quote]';
         if (privateMessage || box.closest('#reply')) {
-            document.querySelectorAll(selector).forEach(trigger => {
+            function enableQuote(trigger) {
                 const source = trigger.closest('article');
                 const content = source?.querySelector('.body');
                 if (!content) return;
@@ -1340,6 +1508,10 @@ document.addEventListener('click', event => {
                     replace(addition, addition.length, addition.length, pos, pos);
                     body.scrollIntoView({block:'center'});
                 });
+            }
+            document.querySelectorAll(selector).forEach(enableQuote);
+            document.addEventListener('cx:discussion',event => {
+                event.target.querySelectorAll(selector).forEach(enableQuote);
             });
         }
         attachmentPicker(box,form,t);
@@ -1414,6 +1586,7 @@ document.addEventListener('click', event => {
         }
 
         if (!allowLinks) button('link').hidden = true;
+        shortcutGuide(box,actions);
         if (typeof window.CommunityExRich === 'function' && window.getSelection && typeof InputEvent !== 'undefined') {
             try {
                 rich = window.CommunityExRich(body,{

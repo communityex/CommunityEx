@@ -1,0 +1,60 @@
+{
+  "id": "member-presence",
+  "api": 1,
+  "name": "Member presence",
+  "summary": "Show a small status marker on avatars. Uses the forum’s existing activity window and privacy settings. The package audience can narrow visibility further.",
+  "version": "1.0.0",
+  "minimum": "0.3.33",
+  "hooks": ["avatar.status"],
+  "settings": {
+    "topics": {
+      "type": "choice",
+      "label": "Topic discussions",
+      "items": {"show":"Show", "hide":"Hide"},
+      "default": "show"
+    },
+    "lists": {
+      "type": "choice",
+      "label": "Forum listings, search, activity, saved and followed topics",
+      "items": {"show":"Show", "hide":"Hide"},
+      "default": "show"
+    },
+    "directory": {
+      "type": "choice",
+      "label": "Member directory",
+      "items": {"show":"Show", "hide":"Hide"},
+      "default": "show"
+    },
+    "label": {
+      "type": "choice",
+      "label": "Status label for tooltips and screen readers",
+      "items": {"recent":"Recently active", "online":"Online"},
+      "default": "recent"
+    },
+    "color": {
+      "type": "choice",
+      "label": "Marker color",
+      "items": {"green":"Green", "blue":"Blue", "accent":"Theme accent"},
+      "default": "green"
+    },
+    "shape": {
+      "type": "choice",
+      "label": "Marker shape",
+      "items": {"dot":"Dot", "diamond":"Diamond"},
+      "default": "dot"
+    }
+  },
+  "phrases": {
+    "en": {"recent":"Recently active", "online":"Online"},
+    "de": {"recent":"Kürzlich aktiv", "online":"Online"},
+    "es": {"recent":"Actividad reciente", "online":"En línea"},
+    "fr": {"recent":"Activité récente", "online":"En ligne"},
+    "it": {"recent":"Attività recente", "online":"Online"},
+    "nl": {"recent":"Onlangs actief", "online":"Online"},
+    "pt": {"recent":"Atividade recente", "online":"Online"},
+    "pl": {"recent":"Ostatnia aktywność", "online":"Online"},
+    "tr": {"recent":"Yakın zamanda aktif", "online":"Çevrimiçi"},
+    "ja": {"recent":"最近アクティブ", "online":"オンライン"},
+    "pt-BR": {"recent":"Atividade recente", "online":"Online"}
+  }
+}

@@ -1,0 +1,155 @@
+{
+  "id": "notification-control",
+  "name": "Notification control",
+  "api": 1,
+  "version": "1.0.0",
+  "minimum": "0.3.33",
+  "summary": "Let members choose their forum notifications or set a policy by audience. Email rules can restrict existing choices. They never enroll members or send mail.",
+  "hooks": ["member.settings"],
+  "actions": ["save"],
+  "settings": {
+    "topics": {
+      "label": "Forum alerts for replies to followed topics",
+      "type": "choice",
+      "items": {"choice": "Member choice", "on": "Always on", "off": "Always off"},
+      "default": "choice"
+    },
+    "boards": {
+      "label": "Forum alerts for new topics in followed forums",
+      "type": "choice",
+      "items": {"choice": "Member choice", "on": "Always on", "off": "Always off"},
+      "default": "choice"
+    },
+    "messages": {
+      "label": "Unread private message indicator",
+      "type": "choice",
+      "items": {"choice": "Member choice", "on": "Always on", "off": "Always off"},
+      "default": "choice"
+    },
+    "mail-topics": {
+      "label": "Email about replies to followed topics",
+      "type": "choice",
+      "items": {"choice": "Member choice", "off": "Always off"},
+      "default": "choice"
+    },
+    "mail-boards": {
+      "label": "Email about new topics in followed forums",
+      "type": "choice",
+      "items": {"choice": "Member choice", "off": "Always off"},
+      "default": "choice"
+    },
+    "mail-downloads": {
+      "label": "Email about changes to followed downloads",
+      "type": "choice",
+      "items": {"choice": "Member choice", "off": "Always off"},
+      "default": "choice"
+    },
+    "mail-staff": {
+      "label": "Email about new work in administration queues",
+      "type": "choice",
+      "items": {"choice": "Administrator choice", "off": "Always off"},
+      "default": "choice"
+    }
+  },
+  "phrases": {
+    "en": {
+      "title": "Forum notifications",
+      "intro": "Choose which alerts appear while you browse. Your subscriptions and email preferences stay the same.",
+      "messages": "Unread private message indicator",
+      "locked-on": "On by admin",
+      "locked-off": "Off by admin",
+      "save": "Save notifications",
+      "saved": "Forum notifications saved."
+    },
+    "de": {
+      "title": "Benachrichtigungen im Forum",
+      "intro": "Wähle die Hinweise aus, die im Forum erscheinen. Abonnements und E-Mail-Einstellungen bleiben unverändert.",
+      "messages": "Hinweis auf ungelesene Privatnachrichten",
+      "locked-on": "Vom Admin aktiviert",
+      "locked-off": "Vom Admin deaktiviert",
+      "save": "Benachrichtigungen speichern",
+      "saved": "Benachrichtigungen im Forum gespeichert."
+    },
+    "es": {
+      "title": "Notificaciones del foro",
+      "intro": "Elige qué avisos aparecen al navegar. Tus suscripciones y preferencias de correo se mantienen.",
+      "messages": "Indicador de mensajes privados sin leer",
+      "locked-on": "Activado por el administrador",
+      "locked-off": "Desactivado por el administrador",
+      "save": "Guardar notificaciones",
+      "saved": "Se han guardado las notificaciones del foro."
+    },
+    "fr": {
+      "title": "Notifications du forum",
+      "intro": "Choisissez les alertes à afficher pendant la navigation. Vos abonnements et préférences de messagerie restent inchangés.",
+      "messages": "Indicateur de messages privés non lus",
+      "locked-on": "Activé par l’admin",
+      "locked-off": "Désactivé par l’admin",
+      "save": "Enregistrer les notifications",
+      "saved": "Notifications du forum enregistrées."
+    },
+    "it": {
+      "title": "Notifiche del forum",
+      "intro": "Scegli gli avvisi da mostrare mentre navighi. Le iscrizioni e le preferenze email rimangono invariate.",
+      "messages": "Indicatore dei messaggi privati non letti",
+      "locked-on": "Attivato dall’amministratore",
+      "locked-off": "Disattivato dall’amministratore",
+      "save": "Salva notifiche",
+      "saved": "Notifiche del forum salvate."
+    },
+    "nl": {
+      "title": "Forummeldingen",
+      "intro": "Kies welke meldingen je op het forum ziet. Je abonnementen en e-mailvoorkeuren blijven hetzelfde.",
+      "messages": "Indicator voor ongelezen privéberichten",
+      "locked-on": "Aan door beheerder",
+      "locked-off": "Uit door beheerder",
+      "save": "Meldingen opslaan",
+      "saved": "Forummeldingen opgeslagen."
+    },
+    "pt": {
+      "title": "Notificações do fórum",
+      "intro": "Escolha os avisos que aparecem durante a navegação. As subscrições e preferências de email mantêm-se.",
+      "messages": "Indicador de mensagens privadas por ler",
+      "locked-on": "Ativado pela administração",
+      "locked-off": "Desativado pela administração",
+      "save": "Guardar notificações",
+      "saved": "Notificações do fórum guardadas."
+    },
+    "pt-BR": {
+      "title": "Notificações do fórum",
+      "intro": "Escolha os alertas que aparecem ao navegar. Suas assinaturas e preferências de e-mail continuam iguais.",
+      "messages": "Indicador de mensagens privadas não lidas",
+      "locked-on": "Ativado pela administração",
+      "locked-off": "Desativado pela administração",
+      "save": "Salvar notificações",
+      "saved": "Notificações do fórum salvas."
+    },
+    "pl": {
+      "title": "Powiadomienia na forum",
+      "intro": "Wybierz alerty widoczne podczas przeglądania forum. Subskrypcje i preferencje e-mail pozostaną bez zmian.",
+      "messages": "Wskaźnik nieprzeczytanych wiadomości prywatnych",
+      "locked-on": "Włączone przez administratora",
+      "locked-off": "Wyłączone przez administratora",
+      "save": "Zapisz powiadomienia",
+      "saved": "Zapisano powiadomienia na forum."
+    },
+    "tr": {
+      "title": "Forum bildirimleri",
+      "intro": "Forumda gezinirken görmek istediğiniz uyarıları seçin. Abonelikleriniz ve e-posta tercihleriniz değişmez.",
+      "messages": "Okunmamış özel mesaj göstergesi",
+      "locked-on": "Yönetici açtı",
+      "locked-off": "Yönetici kapattı",
+      "save": "Bildirimleri kaydet",
+      "saved": "Forum bildirimleri kaydedildi."
+    },
+    "ja": {
+      "title": "フォーラムの通知",
+      "intro": "閲覧中に表示する通知を選択できます。購読とメールの設定は変わりません。",
+      "messages": "未読のプライベートメッセージの表示",
+      "locked-on": "管理者が有効に設定",
+      "locked-off": "管理者が無効に設定",
+      "save": "通知を保存",
+      "saved": "フォーラムの通知を保存しました。"
+    }
+  }
+}

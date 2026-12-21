@@ -318,8 +318,8 @@ final class CommunitySetup {
         ?><!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?=esc($heading)?> · CommunityEx</title>
-<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=10">
-<?php if ($step===2): ?><script src="app.js?v=9" defer></script><?php endif;?></head>
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=25">
+<?php if ($step===2): ?><script src="app.js?v=15" defer></script><?php endif;?></head>
 <body><header><div class="wrap narrow row mast"><div class="brand"><img src="mark.svg" width="35" height="35" alt="">Community<span>Ex</span></div></div></header>
 <main class="wrap narrow stack">
 <section class="hero"><div><h1><?=esc($heading)?></h1><p>Installation · Step <?=$step?> of 3</p></div></section>
@@ -333,7 +333,7 @@ final class CommunitySetup {
 <div class="tools"><a class="btn primary" href="./">Explore your forum</a><a class="btn soft" href="?p=admin">Administration</a></div>
 <?php else:?>
 <p>If you’re moving a community, import your backup before adding forums or members. For a new site, start with your first discussion forum.</p>
-<div class="tools"><a class="btn primary" href="?p=imports">Import forums</a><a class="btn soft" href="?p=admin#form">Create a forum</a></div>
+<div class="tools"><a class="btn primary" href="?p=imports">Import forums</a><a class="btn soft" href="?p=admin-forums&amp;edit=add">Create a forum</a></div>
 <?php endif;?>
 <p><a class="more" href="?p=settings">Set up two-step sign-in</a> before inviting your members.</p>
 <?php else:?>
@@ -379,7 +379,7 @@ final class CommunitySetup {
 </div>
 <h2>Post attachments</h2>
 <?php
-$choices=[NATIVE_PRIVATE=>'Private files · CX_DATA/attachments (default)','database'=>'Database'];
+$choices=[NATIVE_PRIVATE=>'Private files (default)','database'=>'Database'];
 foreach (nativeStores() as $alias=>$path) {
     if ($alias!=='protected-web') $choices[$alias]='Private folder · '.$alias;
 }

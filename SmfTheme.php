@@ -1,14 +1,14 @@
 <?php
 declare(strict_types=1);
-require_once __DIR__.'/ThemeImport.php';
-require_once __DIR__.'/Gallery.php';
+require_once __DIR__.'/ForumTheme.php';
 
 /**
  * Read the SMF site's global design, never a member's preferences. Folder
  * names from settings identify children of the approved forum root only.
  * Source templates are neither opened nor installed.
  */
-final class SmfTheme {
+final class SmfTheme extends ForumTheme {
+    protected const SOURCE='smf', LABEL='SMF', VERSION=2;
     private const FIELDS=[
         'name'=>'name','theme_url'=>'url','theme_dir'=>'folder','header_logo_url'=>'logo',
         'logo_url'=>'logo','default_variant'=>'variant','theme_variant'=>'variant',
@@ -20,13 +20,7 @@ final class SmfTheme {
         'accent_color'=>'accent','button_color'=>'button','primary_color'=>'button',
         'border_radius'=>'radius','font_family'=>'font','density'=>'density'
     ];
-    private array $settings=[],$themes=[],$prepared=[];
-    private array $report=['sourceThemes'=>0,'themes'=>0,'mappedSettings'=>0,'contrastAdjustments'=>0,
-        'logos'=>0,'logosUnavailable'=>0,'logosNotRequested'=>0,'unsupportedThemes'=>0,
-        'alreadyImported'=>0,'stylesheets'=>0,'activated'=>false];
-    private ?string $digest=null;
-    private int $selected=0,$remaining=33554432;
-    private array $inputs=[];
+    private array $settings=[];
 
     public function setting(string $key,mixed $value): void {
         if (!in_array($key,['smfVersion','theme_guests','theme_default','knownThemes','theme_allow'],true)) return;
@@ -54,21 +48,6 @@ final class SmfTheme {
         return null;
     }
 
-    private static function root(string $directory): string {
-        $path=str_replace('\\','/',$directory);
-        ensure(!str_contains($path,'://') && !preg_match('~[\x00-\x1f]|^//|(?:^|/)\.{1,2}(?:/|$)~',$path)
-            && !str_contains(substr($path,2),':') && (PHP_OS_FAMILY==='Windows'?preg_match('~^[a-z]:/~i',$path):str_starts_with($path,'/')),
-            'Choose an absolute local SMF forum root without traversal.');
-        $root=realpath($directory);
-        ensure($root && is_dir($root) && dirname($root)!==$root && !is_link($directory)
-            && nativePathKey($root)===nativePathKey($directory),'Use an existing SMF root without links.');
-        foreach ([__DIR__,realpath(dataDir())?:dataDir()] as $dir) {
-            $a=nativePathKey($dir);$b=nativePathKey($root);
-            ensure(!str_starts_with($a,$b) && !str_starts_with($b,$a),'Keep the SMF forum root separate from CommunityEx and its data.');
-        }
-        return $root;
-    }
-
     // A URL is metadata, never a location to open. Ignore the original server
     // path and only recognize the conventional Themes/<folder> suffix.
     private static function folder(array $set,int $id): ?string {
@@ -87,33 +66,6 @@ final class SmfTheme {
             $found[$parts[1]]=true;
         }
         return count($found)===1?(string)array_key_first($found):(!$found && $id===1?'default':null);
-    }
-
-    private function local(string $root,string $relative,int $max): ?string {
-        if (strlen($relative)>450 || preg_match('~\.(?:php[0-9]*|phtml|phar|inc|js|html?|tpl)(?:[./]|$)~i',$relative)) return null;
-        $path=$root;
-        foreach (explode('/',$relative) as $part) {
-            if (!preg_match('/^[\pL\pN_-][\pL\pN ()._-]{0,159}$/Du',$part) || rtrim($part,' .')!==$part ||
-                preg_match('/^(?:con|nul|prn|aux|lpt[1-9]|com[1-9])(?:\.|$)/iD',$part)) return null;
-            $path.=DIRECTORY_SEPARATOR.$part;
-            if (is_link($path)) return null;
-        }
-        $real=realpath($path);
-        if (!$real || nativePathKey($real)!==nativePathKey($path)) return null;
-        $stat=@lstat($real);
-        if (!$stat || ($stat['mode']&0170000)!==0100000 || $stat['nlink']!==1 ||
-            $stat['size']<1 || $stat['size']>min($this->remaining,$max)) return null;
-        $fp=@fopen($real,'rb');
-        if (!$fp) return null;
-        try {
-            $open=fstat($fp);
-            if (!$open || $open['dev']!==$stat['dev'] || $open['ino']!==$stat['ino'] || $open['nlink']!==1) return null;
-            $bytes=stream_get_contents($fp,$max+1);
-            if (!is_string($bytes) || strlen($bytes)!==$stat['size']) return null;
-        } finally {fclose($fp);}
-        $this->remaining-=strlen($bytes);
-        $this->inputs[$relative]=hash('sha256',$bytes);
-        return $bytes;
     }
 
     private function logos(array $set,string $folder): array {
@@ -151,93 +103,7 @@ final class SmfTheme {
         return str_contains($ref,'/')?[$prefix.$ref]:[$prefix.'images/'.$ref,$prefix.$ref];
     }
 
-    private function image(string $root,array $paths): ?string {
-        if (!galleryGdReady()) return null;
-        foreach ($paths as $path) {
-            $bytes=$this->local($root,$path,2097152);
-            if ($bytes===null) continue;
-            $ext=strtolower(pathinfo($path,PATHINFO_EXTENSION));
-            if ((@getimagesizefromstring($bytes)['mime']??'')!=='image/'.($ext==='jpg'?'jpeg':$ext)) continue;
-            try {
-                $image=galleryNormalize($bytes);
-                if ($image['mime']==='image/png') {
-                    $png=@imagecreatefromstring($image['photo']);
-                    if (!$png) continue;
-                    $visible=false;
-                    for ($y=0;$y<$image['height'];$y++) for ($x=0;$x<$image['width'];$x++)
-                        if ((imagecolorat($png,$x,$y)>>24)<127) {$visible=true;break 2;}
-                    if (!$visible) continue;
-                }
-                return artwork('data:'.$image['mime'].';base64,'.base64_encode($image['photo']));
-            } catch (Problem) {continue;}
-        }
-        return null;
-    }
-
-    private static function color(string $text): ?string {
-        $text=strtolower(trim($text));
-        if (preg_match('/^#[a-f0-9]{6}$/D',$text)) return $text;
-        if (preg_match('/^#([a-f0-9])([a-f0-9])([a-f0-9])$/D',$text,$m)) return '#'.$m[1].$m[1].$m[2].$m[2].$m[3].$m[3];
-        if (preg_match('/^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/D',$text,$m)
-            && max((int)$m[1],(int)$m[2],(int)$m[3])<=255) return sprintf('#%02x%02x%02x',$m[1],$m[2],$m[3]);
-        return ['black'=>'#000000','white'=>'#ffffff'][$text]??null;
-    }
-
-    // Treat the original stylesheet as data. Only a fixed set of simple
-    // selectors can suggest colors and dimensions. No CSS is ever emitted.
-    private static function stylesheet(string $css): array {
-        if (str_contains($css,'<?') || str_contains($css,"\0")) return [];
-        $css=preg_replace('~/\*.*?\*/~s','',$css)??'';
-        $css=preg_replace('/@(?:charset|import)\b[^;{}]{1,4096};/i','',$css)??'';
-        if (substr_count($css,'{')>6000) return [];
-        $result=[];
-        foreach (explode('}',$css) as $rule) {
-            if (substr_count($rule,'{')!==1 || strlen($rule)>8192) continue;
-            [$selectors,$body]=explode('{',$rule,2);
-            if (str_contains($selectors,'@') || strlen($selectors)>512) continue;
-            $styles=[];
-            foreach (explode(';',$body) as $line) {
-                if (!str_contains($line,':')) continue;
-                [$name,$value]=array_map('trim',explode(':',$line,2));
-                $value=trim(preg_replace('/\s*!important\s*$/iD','',$value));
-                $name=strtolower($name);
-                if ($name==='background' || $name==='background-color') {
-                    $v=self::color($value);
-                    if ($name==='background' && preg_match('~^url\\(\\s*["\\x27]?\\.\\./(images/(?:custom/|theme/)?[a-z0-9_-]+\\.(?:jpe?g|png|gif|webp))["\\x27]?\\s*\\)~i',$value,$m))
-                        $styles['banner']=$m[1];
-                    if (!$v && $name==='background' && preg_match('/(?:^|\s)(#[a-f0-9]{3}(?:[a-f0-9]{3})?)(?:\s|$)/i',$value,$match))
-                        $v=self::color($match[1]);
-                    if ($v) $styles['bg']=$v;
-                } elseif ($name==='color' && ($v=self::color($value))) $styles['color']=$v;
-                elseif ($name==='font' && preg_match('~(?:[0-9]+(?:px|em|%))(?:/[^ ]+)?\\s+([a-z ]+)(?:,|$)~i',$value,$m)) $styles['font-family']=$m[1];
-                elseif (in_array($name,['max-width','width','border-radius','font-family'],true)) $styles[$name]=$value;
-            }
-            foreach (explode(',',strtolower($selectors)) as $s) {
-                $s=trim($s);
-                if ($s==='body' || $s==='html') {
-                    if (isset($styles['bg'])) $result['base']=$styles['bg'];
-                    if (isset($styles['color'])) $result['ink']=$styles['color'];
-                    if (isset($styles['font-family'])) $result['font']=$styles['font-family'];
-                } elseif (in_array($s,['.windowbg','.windowbg2','.roundframe','.content','#content_section','#main_content_section','.post'],true)) {
-                    if (isset($styles['bg']) && ($s==='.windowbg' || !isset($result['paper']))) $result['paper']=$styles['bg'];
-                    if (isset($styles['color']) && ($s==='.windowbg' || !isset($result['ink']))) $result['ink']=$styles['color'];
-                    if (isset($styles['border-radius'])) $result['radius']=$styles['border-radius'];
-                } elseif (in_array($s,['a','a:link','a:visited'],true) && isset($styles['color'])) {
-                    if (!isset($result['accent']) || $s!=='a:visited') $result['accent']=$styles['color'];
-                } elseif (in_array($s,['.button','.button_submit','input.button_submit','.buttonlist li a.active','.cat_bar','h3.catbg','.catbg','.titlebg'],true) && isset($styles['bg'])) {
-                    if (!isset($result['button']) || str_contains($s,'button')) $result['button']=$styles['bg'];
-                }
-                if (in_array($s,['div.header_back','.header_back','#header','#header_top','.header'],true) && isset($styles['banner'])) $result['banner']=$styles['banner'];
-                if (in_array($s,['#wrapper','#mainframe','#main_content_section'],true)) {
-                    $width=$styles['max-width']??$styles['width']??null;
-                    if ($width && preg_match('/^[1-9][0-9]{3}px$/D',$width)) $result['width']=$width;
-                }
-            }
-        }
-        return $result;
-    }
-
-    private function design(int $id,array $set,?string $root): ?array {
+    protected function design(int $id,array $set,?string $root): ?array {
         $folder=self::folder($set,$id);
         $css=[];$logo=$banner=null;
         if ($root && $folder) {
@@ -253,52 +119,10 @@ final class SmfTheme {
             $logo=$this->image($root,$this->logos($set,$folder));
             if (isset($css['banner'])) $banner=$this->image($root,['Themes/'.$folder.'/'.$css['banner']]);
         }
-        if (!$logo && isset($set['logo'])) $this->report[$root?'logosUnavailable':'logosNotRequested']++;
-        $values=[];
-        foreach (PALETTE_SWATCHES as $k=>$_) {
-            $v=self::color($set[$k]??'')??$css[$k]??null;
-            if ($v) $values[$k]=$v;
-        }
-        $options=[];
-        foreach (['radius'=>[0,24],'width'=>[1060,1920]] as $k=>[$min,$max]) {
-            foreach ([$set[$k]??'',$css[$k]??''] as $v)
-                if (preg_match('/^(\d{1,4})(?:px)?$/iD',$v,$m) && $m[1]>=$min && $m[1]<=$max) {
-                    $options[$k]=(int)$m[1];break;
-                }
-        }
-        $font=strtolower(trim(explode(',',$set['font']??$css['font']??'')[0]," \"'\t"));
-        $font=match($font) {
-            'verdana','tahoma','roboto','arial','helvetica','segoe ui','system-ui'=>'system',
-            'trebuchet ms'=>'humanist','georgia','times new roman','cambria'=>'serif',default=>$font
-        };
-        if (isset(PALETTE_FONTS[$font]) && $font!=='default') $options['font']=$font;
-        if (in_array($set['density']??null,['compact','relaxed'],true)) $options['density']=$set['density'];
-        $mode=match(strtolower($set['scheme']??$set['dark']??'')) {
-            'dark','midnight','1'=>'dark','light','classic','0'=>'light',default=>null
-        };
-        if (!$mode && !$values && !$options && !$logo && !$banner) return null;
-        $surface=$values['base']??$values['paper']??null;
-        $mode??=$surface && paletteContrast($surface,'#ffffff')>paletteContrast($surface,'#000000')?'dark':'light';
-        $layout=$mode==='dark'?'midnight':'classic';
-        $palette=[];$mapped=1;$adjusted=0;
-        if ($values || $options) {
-            // Reuse the normal editor's contrast correction and validation.
-            $fp=tmpfile();
-            ensure($fp,'Cannot create temporary theme projection.');
-            try {
-                $json=json_encode([$mode=>$values,'options'=>$options],JSON_THROW_ON_ERROR);
-                ensure(fwrite($fp,$json)===strlen($json) && fflush($fp),'Cannot write temporary theme projection.');
-                $colors=ThemeDesignReader::inspect(stream_get_meta_data($fp)['uri'],'json');
-                $palette=$colors['palette'];$mapped+=count($colors['mapped']);$adjusted=count($colors['adjusted']);
-            } finally {fclose($fp);}
-        }
-        $name=$set['name']??'';
-        if (!preg_match('/^[\pL\pM\pN _.,()&+\'’:-]{1,60}$/Du',$name)) $name='SMF theme '.$id;
-        return compact('name','palette','layout','logo','banner','mapped','adjusted');
+        return $this->project($id,$set,$css,$logo,$banner,$root);
     }
 
     public function prepare(?string $root,?string $sourceDigest=null): string {
-        ensure($this->digest===null,'The SMF theme projection has already been prepared.');
         $settings=$this->settings;
         $versionOK=!isset($settings['smfVersion']) || preg_match('/^2\.[01](?:\.|$)/D',$settings['smfVersion']);
         $default=$settings['theme_guests']??$settings['theme_default']??'';
@@ -308,60 +132,7 @@ final class SmfTheme {
             $known=preg_match('/^[0-9]+(?:,\s*[0-9]+)*$/D',$set)?preg_split('/,\s*/',$set):[];
             if (!in_array($default,$known,true)) $this->selected=0;
         }
-        $this->report['sourceThemes']=count($this->themes);
-        $root=$root!==null && $root!==''?self::root($root):null;
-        $ids=array_keys($this->themes);sort($ids,SORT_NUMERIC);
-        // Reserve the file budget for the guest theme before any alternatives.
-        if (isset($this->themes[$this->selected])) $ids=array_unique([$this->selected,...$ids]);
-        $hash=hash_init('sha256');
-        hash_update($hash,($sourceDigest??'').':'.$this->selected);
-        foreach ($ids as $id) {
-            $design=$versionOK?$this->design($id,$this->themes[$id],$root):null;
-            if (!$design) {$this->report['unsupportedThemes']++;continue;}
-            hash_update($hash,$id.':'.hash('sha256',json_encode($design,JSON_THROW_ON_ERROR)));
-            $this->prepared[$id]=$design;
-        }
-        hash_update($hash,json_encode($this->inputs,JSON_THROW_ON_ERROR));
-        return $this->digest=hash_final($hash);
-    }
-
-    /** Like the main importer, previews run inside the caller's rollback transaction. */
-    public function save(string $version,bool $apply,bool $activate=false): array {
-        global $db;
-        ensure($this->digest!==null && $db->inTransaction(),'Prepare SMF designs inside an import workflow.');
-        $report=$this->report;
-        $count=(int)value('SELECT COUNT(*) FROM themes');
-        foreach ($this->prepared as $id=>$design) {
-            if (value("SELECT 1 FROM legacy WHERE kind='smf-theme' AND source_id=?",[(string)$id])) {
-                $report['alreadyImported']++;continue;
-            }
-            ensure(++$count<=50,'Review existing themes or skip SMF themes. The library holds 50 designs.');
-            $name=$design['name'];
-            for ($n=2;value('SELECT 1 FROM themes WHERE name=?',[$name]);$n++) $name=mb_substr($design['name'],0,52).' ('.$n.')';
-            $use=$activate && $id===$this->selected;
-            $local=add('themes',['name'=>$name,'enabled'=>(int)$use,'palette'=>json_encode($design['palette'],JSON_THROW_ON_ERROR)]);
-            add('theme_fields',['theme'=>$local,'name'=>'layout','value'=>$design['layout']]);
-            if ($design['banner']) add('theme_fields',['theme'=>$local,'name'=>'import_header','value'=>'mast']);
-            foreach (['logo','banner'] as $slot) if ($data=$design[$slot]) {
-                add('theme_fields',['theme'=>$local,'name'=>'art_'.$slot,'value'=>$data]);
-                add('theme_fields',['theme'=>$local,'name'=>'art_'.$slot.'_key','value'=>substr(hash('sha256',$data),0,16)]);
-                if ($slot==='logo') $report['logos']++;
-            }
-            if ($id===$this->selected) {
-                $report['defaultName']=$name;
-                $report['layout']=$design['layout'];
-                $report['palette']=$design['palette'];
-                $report['banner']=(bool)$design['banner'];
-                // A new default must not revoke anybody's saved theme choice.
-                if ($use) {syncDefaultTheme($local);$report['activated']=true;}
-            }
-            add('legacy',['kind'=>'smf-theme','source_id'=>(string)$id,'local_id'=>$local,
-                'original'=>json_encode(['version'=>2,'mapped'=>$design['mapped'],'adjusted'=>$design['adjusted']],JSON_THROW_ON_ERROR)]);
-            $report['themes']++;$report['mappedSettings']+=$design['mapped'];$report['contrastAdjustments']+=$design['adjusted'];
-        }
-        if ($report['themes']) add('audit',['actor'=>null,'event'=>'Imported '.$report['themes'].' SMF theme designs','created'=>time()]);
-        return ['status'=>$apply?($report['activated']?'imported':'imported privately'):'preview only',
-            'version'=>$version,'themeDigest'=>$this->digest]+$report;
+        return $this->collect($root,$sourceDigest,$versionOK);
     }
 
     // Existing installations may have removed the credential-source marker.

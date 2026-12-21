@@ -150,7 +150,9 @@ function sqlTests(string $dir): void {
     foreach ([4,5] as $v) {
         $source="$dir/source$v.sql".($v===4?'.gz':'');
         $sql=sqlFixture($v,'demo_')."INSERT INTO demo_forums_topics(tid,forum_id,title,approved,start_date,state,moved_to)
-            VALUES (10,1,'Moved',1,1460000000,'closed','9&2');\n";
+            VALUES (10,1,'Moved',1,1460000000,'closed','9&2');\n".
+            "INSERT INTO demo_downloads_files(file_id,file_cat,file_name,file_open,file_submitted,file_pinned,file_featured)
+            VALUES (8,1,'Archived release',0,1460000000,1,1);\n";
         file_put_contents($source,$v===4?gzencode($sql):$sql);
         $snapshot="$dir/sql$v";
         (new Backup())->convert((string)$v,$source,$snapshot,'demo_');
@@ -170,12 +172,15 @@ function sqlTests(string $dir): void {
             && ($report['review']['postless topic redirects retained in migration records only']??0)===1,
             'verified move marker is preserved without a duplicate topic or invented post');
         check(value('SELECT COUNT(*) FROM users')===3 && value('SELECT COUNT(*) FROM boards')===2,'SQL users and forums');
+        $flagged=(int)value("SELECT id FROM downloads WHERE title='Archived release' AND hidden=1");
+        check($flagged && setting('download_pin_'.$flagged)==='1' && setting('download_feature_'.$flagged)==='1',
+            'SQL import preserves pin and feature without making a hidden download public');
         check(value('SELECT title FROM topics')==="It's a test",'escaped apostrophe');
         check(value('SELECT name FROM users WHERE id=2')==="Eli O'Brian",'escaped backslash');
         check(value('SELECT body FROM posts WHERE id=1')==='Snowman ☃','unicode preservation');
         check(str_contains(value('SELECT body FROM posts WHERE id=2'),"\nnew line"),'SQL escaped line break');
         check(value('SELECT count(*) FROM participants')===1,'exclude former participants');
-        check(value('SELECT COUNT(*) FROM downloads')===1 && value('SELECT COUNT(*) FROM media')===1,'download and media mapping');
+        check(value('SELECT COUNT(*) FROM downloads')===2 && value('SELECT COUNT(*) FROM media')===1,'download and media mapping');
         if (!is_dir("$dir/data")) mkdir("$dir/data");
         file_put_contents("$dir/data/foo.txt",'sample');
         check(checkMedia(true)['uploads']['verified']===1,'hash linked media');
@@ -322,12 +327,13 @@ final class TestClient {
     public string $headers='';
     public string $location='';
     public function __construct(public string $origin,private bool $unlockFixtureAdmin=true) {}
-    public function request(string $path='',#[SensitiveParameter] ?array $data=null,int $status=200,?string $range=null): string {
+    public function request(string $path='',#[SensitiveParameter] ?array $data=null,int $status=200,?string $range=null,bool $choice=false): string {
         $ch=curl_init($this->origin.'/'.$path);
         curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_HEADER=>true,CURLOPT_COOKIE=>$this->cookie,
             CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>35,CURLOPT_PROXY=>'',CURLOPT_FOLLOWLOCATION=>false,CURLINFO_HEADER_OUT=>true]);
         if ($data!==null) curl_setopt($ch,CURLOPT_POSTFIELDS,$data);
         if ($range!==null) curl_setopt($ch,CURLOPT_RANGE,$range);
+        if ($choice) curl_setopt($ch,CURLOPT_HTTPHEADER,['X-CommunityEx-Choice: 1']);
         $response=curl_exec($ch);
         check(is_string($response),'HTTP connection');
         $code=curl_getinfo($ch,CURLINFO_RESPONSE_CODE);
@@ -621,6 +627,11 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         themeImportTests($dir);
         require_once __DIR__.'/AdminImportTests.php';
         adminImportTests($dir);
+        require_once __DIR__.'/ForumThemeTests.php';
+        $fixture=$dir.'/forum-design-'.bin2hex(random_bytes(5));
+        ensure(mkdir($fixture,0700),'Cannot create forum style test workspace.');
+        try {forumThemeTests($fixture);}
+        finally {clearTestDir($fixture);}
         foreach (['SmfEligibility','SmfTheme','SmfDownloads','SmfGallery','SmfPages','SmfBoardRights'] as $component) {
             require_once __DIR__.'/'.$component.'Tests.php';
             $fixture=$dir.'/'.$component.'-'.bin2hex(random_bytes(6));
@@ -764,6 +775,12 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         groupQuotaTests($dir);
         require_once __DIR__.'/PermissionAnalyzerTests.php';
         permissionAnalyzerTests($dir);
+        require_once __DIR__.'/ForumPermissionsTests.php';
+        forumPermissionsTests($dir);
+        require_once __DIR__.'/AttachmentRightsTests.php';
+        attachmentRightsTests($dir);
+        require_once __DIR__.'/AdminSearchTests.php';
+        adminSearchTests($dir);
         require_once __DIR__.'/PromotionsTests.php';
         promotionsTests($dir);
         require_once __DIR__.'/SimilarTopicsTests.php';
@@ -780,6 +797,20 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         addonFieldsTests($dir);
         require_once __DIR__.'/AddonSearchTests.php';
         addonSearchTests($dir);
+        require_once __DIR__.'/ReaderAddonsTests.php';
+        readerAddonsTests($dir);
+        require_once __DIR__.'/CampaignProgressTests.php';
+        campaignProgressTests($dir);
+        require_once __DIR__.'/SponsorRotationTests.php';
+        sponsorRotationTests($dir);
+        require_once __DIR__.'/SearchWindowTests.php';
+        searchWindowTests($dir);
+        require_once __DIR__.'/MemberFlagsTests.php';
+        memberFlagsTests($dir);
+        require_once __DIR__.'/MemberRemindersTests.php';
+        memberRemindersTests($dir);
+        require_once __DIR__.'/NotificationControlTests.php';
+        notificationControlTests($dir);
         require_once __DIR__.'/GroupAccessTests.php';
         groupAccessTests($dir);
         require_once __DIR__.'/AccountLifecycleTests.php';

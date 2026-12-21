@@ -116,12 +116,12 @@ function nativeStorageControls(): string {
     global $admin;
     ensure($admin,'Administrator access required.',403);
     $current=setting('attachment_store','database');
-    $choices=[NATIVE_PRIVATE=>'Private files · CX_DATA/attachments (default for new sites)','database'=>'Database'];
+    $choices=[NATIVE_PRIVATE=>'Private files (default)','database'=>'Database'];
     foreach (nativeStores() as $alias=>$path) $choices[$alias]=$alias.' · '.$path;
     if (ProtectedStorage::ready()) $choices['protected-web']='Protected web folder · public/attachments';
     if (!isset($choices[$current])) $choices[$current]=$current.' · unavailable';
     return '<label>New post attachments<select name="attachment_store">'.options($choices,$current).'</select></label>'
-        .'<small>Only new uploads use this location. Keep previous folders available and back them up separately. '
+        .'<small>Private files are stored in <code>CX_DATA/attachments</code>. Only new uploads use this location. Keep previous folders available and back them up separately. '
         .'Approve a private folder on the server with <code>php console.php native-storage ALIAS "PATH"</code>.</small>';
 }
 function selectNativeStorage(string $alias): void {

@@ -9,7 +9,7 @@ require_once __DIR__.'/Assurance.php';
 
 require_once __DIR__.'/DatabaseConfig.php';
 
-const VERSION = '0.3.32';
+const VERSION = '0.3.33';
 function requireSupportedPhp(): void {
     ensure(PHP_VERSION_ID>=80300 && PHP_INT_SIZE===8,'Use a patched 64-bit PHP 8.3 or later runtime.',503);
 }
@@ -336,11 +336,23 @@ function listingOnly(int $download): bool {
     $groups=array_column(rows('SELECT team FROM membership WHERE user=?',[$me['id']]),'team');
     return !array_intersect($groups,$allowed);
 }
+function openingPostId(int $topic): int {
+    return (int)value('SELECT id FROM posts WHERE topic=? ORDER BY created,id LIMIT 1',[$topic]);
+}
+// A forum must still be visible. Older permission records inherit normal
+// attachment access until an administrator chooses a narrower audience.
+function forumAttachmentAllowed(int $board,bool $upload=false): bool {
+    global $boards;
+    return isset($boards[$board]) && ($boards[$board][$upload?'can_attach':'can_download']??true);
+}
 function fileFor(int $id): array {
     global $me,$admin;
     $f=one('SELECT * FROM files WHERE id=?',[$id]);
     ensure($f,'File unavailable.',404);
-    if ($f['post']) post($f['post']);
+    if ($f['post']) {
+        $post=post($f['post']);
+        ensure(forumAttachmentAllowed((int)$post['board']),'File unavailable.',404);
+    }
     elseif ($f['message']) threadFor((int)value('SELECT thread FROM messages WHERE id=?',[$f['message']]));
     elseif ($f['avatar']) {
         $member=(int)$f['avatar'];
@@ -351,7 +363,7 @@ function fileFor(int $id): array {
     }
     elseif ($f['download']) {
         $d=one('SELECT * FROM downloads WHERE id=?',[$f['download']]);
-        ensure($d && isset(collectionsFor($me)[$d['collection']]) && ($admin || (!$d['hidden'] && !$d['paid'])),'File unavailable.',404);
+        ensure($d && $d['hidden']!==4 && isset(collectionsFor($me)[$d['collection']]) && ($admin || (!$d['hidden'] && !$d['paid'])),'File unavailable.',404);
         if (!$admin && listingOnly($f['download']))
             ensure(($GLOBALS['route']??'')==='preview' && value("SELECT 1 FROM media WHERE file=? AND root='screenshots'",[$id]),'File unavailable.',404);
     } else throw new Problem('File unavailable.',404);
@@ -372,7 +384,10 @@ function canSee(array $b, ?array $user, array $memberships, array $grants): bool
 function accessible(?array $user): array {
     $tree = boardTree();
     $groups = $user ? array_column(rows('SELECT team FROM membership WHERE user=?',[$user['id']]),'team') : [];
-    $writes=json_decode(setting('source_board_writes','{}'),true,8,JSON_THROW_ON_ERROR);
+    $rules=array_column(rows("SELECT name,value FROM settings WHERE name IN ('source_board_writes','forum_permissions')"),'value','name');
+    $writes=json_decode($rules['source_board_writes']??'{}',true,8,JSON_THROW_ON_ERROR);
+    $local=json_decode($rules['forum_permissions']??'{}',true,8,JSON_THROW_ON_ERROR);
+    ensure(is_array($writes) && is_array($local),'Invalid forum permissions.',503);
     $grants = [];
     foreach (rows('SELECT * FROM grants') as $row) $grants[$row['board']][] = $row['team'];
     $out = [];
@@ -384,9 +399,16 @@ function accessible(?array $user): array {
             if ($cur['parent']===null) break;
             if (!isset($tree[$cur['parent']])) continue 2;
         }
-        if (isset($writes[$id]) && ($user['role']??'')!=='admin') {
-            $node['can_start']=(bool)array_intersect($groups,$writes[$id]['new']);
-            $node['can_reply']=(bool)array_intersect($groups,$writes[$id]['reply']);
+        if (($user['role']??'')!=='admin' && (isset($writes[$id]) || isset($local[$id]))) {
+            // Local rules are sparse. Clearing an override restores the source
+            // rule. No action can bypass the read checks on this entire path.
+            $permissions=($local[$id]??[])+($writes[$id]??[]);
+            foreach (['new'=>'can_start','reply'=>'can_reply','attach'=>'can_attach','download'=>'can_download'] as $key=>$field) {
+                if (!array_key_exists($key,$permissions)) continue;
+                $rule=$permissions[$key];
+                $node[$field]=($key==='download' && $rule==='public') || ($user &&
+                    ($rule==='members' || (is_array($rule) && (bool)array_intersect($groups,$rule))));
+            }
         }
         $out[$id]=$node;
     }

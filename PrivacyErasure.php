@@ -84,6 +84,7 @@ final class PrivacyErasure {
                 'uploaded_avatars'=>(int)value('SELECT count(*) FROM profile_identity WHERE member=? AND avatar_file IS NOT NULL',[$uid])
             ],
             'remove'=>[
+                'addon_preferences'=>(int)value('SELECT COUNT(*) FROM settings WHERE name LIKE ?',["am:%:$uid"]),
                 'activation_requests'=>(int)value('SELECT count(*) FROM activation_requests WHERE user=?',[$uid]),
                 'import_credentials'=>(int)value('SELECT count(*) FROM import_credentials WHERE user=?',[$uid]),
                 'authenticators'=>(int)value('SELECT count(*) FROM two_step WHERE user=?',[$uid]),
@@ -100,6 +101,8 @@ final class PrivacyErasure {
         $context=hash_init('sha256');
         hash_update($context,serialize(['communityex-account-erasure-v1',$root,$case,$report]));
         hash_update($context,chatErasureSummary($case['user'])['digest']);
+        foreach (query('SELECT name,value FROM settings WHERE name LIKE ? ORDER BY name',['am:%:'.$case['user']]) as $row)
+            hash_update($context,serialize($row));
         foreach ([
             'SELECT * FROM users WHERE id=?',
             'SELECT * FROM profile_identity WHERE member=?',
@@ -154,6 +157,7 @@ final class PrivacyErasure {
             require_once __DIR__.'/Chat.php';
             chatForget($uid);
             query('DELETE FROM settings WHERE name=?',['blog_intro_'.$uid]);
+            query('DELETE FROM settings WHERE name LIKE ?',["am:%:$uid"]);
             query('DELETE FROM settings WHERE name=?',['download_transfer_'.$uid]);
             query('DELETE FROM group_download_usage WHERE member=?',[$uid]);
             query('DELETE FROM download_receipts WHERE reader_id=?',[$uid]);

@@ -167,7 +167,10 @@ function setupWebTests(string $dir): void {
             check(str_contains($success,'Step 3 of 3') && str_contains($success,'?p=imports') && !str_contains($success,$password),'success and next steps');
             check(!is_file($marker) && !is_file($root.'/database.json') && !glob($root.'/.install-*')
                 && !is_file($root.'/.database-install'),'SQLite ignores server fields and removes installer state');
-            check(str_contains($user->request(),'href="?p=imports"'),'new owner can resume import from the empty forum');
+            $home=$user->request();
+            check(str_contains($home,'href="?p=imports"'),'new owner can resume import from the empty forum');
+            foreach ([$success,$home] as $entry)
+                check(str_contains($entry,'?p=admin-forums&amp;edit=add'),'new owner can open the forum editor');
             $prompt=$user->request('?p=imports');
             check(str_contains($prompt,'value="admin-unlock"') && str_contains($prompt,'name="destination" value="imports"'),
                 'setup owner needs separate administrator sign-in with import destination');
@@ -177,6 +180,19 @@ function setupWebTests(string $dir): void {
             $tool=$user->request($user->location);
             check(str_contains($tool,'Import forums') && str_contains($tool,'id="sql-file"') && str_contains($tool,'name="forum_root"'),
                 'setup owner sees the upload and single folder controls');
+            $user->action('admin-lock');
+            $prompt=$user->request('?p=admin-forums&edit=add');
+            check(str_contains($prompt,'value="admin-unlock"') && str_contains($prompt,'name="destination" value="new-forum"'),
+                'creating the first forum still requires the administrator password');
+            $user->action('admin-unlock',['password'=>$password,'destination'=>'new-forum']);
+            check($user->location==='?p=admin-forums&edit=add' && str_contains($user->request($user->location),'Add a forum'),
+                'owner reaches the new forum form directly');
+            check(str_contains($user->request('?p=migration'),'No imports yet'),'migration review remains available before import');
+            $user->action('admin-lock');
+            $user->request('?p=admin');
+            $user->action('admin-unlock',['password'=>$password]);
+            check($user->location==='?p=admin','no destination opens the dashboard');
+            $user->request('?p=admin');
             $user->action('admin-lock');
             $user->request('?p=admin');
             $user->action('admin-unlock',['password'=>$password,'destination'=>'https://outside.example.test/']);

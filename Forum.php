@@ -115,7 +115,8 @@ $importPoll=($_SERVER['REQUEST_METHOD']??'')==='POST' && ($_POST['action']??'')=
     && in_array($_GET['p']??'',['','home','imports'],true);
 $backgroundChat=($_GET['p']??'')==='chat-poll' || in_array($_POST['action']??'',['chat-read','chat-typing'],true)
     || (($_POST['action']??'')==='chat-call' && ($_POST['command']??'')==='status');
-if (!$backgroundChat && !$importPoll) $_SESSION['touched']=time();
+$watchRequest=isset($_SERVER['HTTP_X_COMMUNITYEX_WATCH']) && $_SERVER['REQUEST_METHOD']==='GET';
+if (!$backgroundChat && !$importPoll && !$watchRequest) $_SESSION['touched']=time();
 $_SESSION['csrf']??=bin2hex(random_bytes(32));
 $me=null; $boards=[]; $admin=$staff=false; $scope='0'; $site='CommunityEx';
 function refreshViewer(): void {
@@ -148,11 +149,11 @@ function board(int $id,bool $writing=false,bool $reply=false): array {
     }
     return $b;
 }
-function topic(int $id,bool $writing=false): array {
+function topic(int $id,bool $writing=false,bool $reply=true): array {
     global $staff;
     $t=one('SELECT * FROM topics WHERE id=?',[$id]);
-    ensure($t && (!$t['hidden'] || $staff),'Topic not found.',404);
-    board($t['board'],$writing,true);
+    ensure($t && (int)$t['hidden']!==PostApprovals::TRASH && (!$t['hidden'] || $staff),'Topic not found.',404);
+    board($t['board'],$writing,$reply);
     if ($writing) ensure(!$t['archived'] && (!$t['locked']||$staff),'This topic is closed.',403);
     return $t;
 }
@@ -161,7 +162,8 @@ function post(int $id,bool $writing=false): array {
     $p=one('SELECT * FROM posts WHERE id=?',[$id]);
     ensure($p && (!$p['hidden']||$staff),'Post not found.',404);
     if (!$staff) ensure(!value('SELECT hidden FROM topics WHERE id=?',[$p['topic']]),'Post not found.',404);
-    topic($p['topic'],$writing);
+    $reply=!$writing || openingPostId((int)$p['topic'])!==$id;
+    $p['board']=topic($p['topic'],$writing,$reply)['board'];
     return $p;
 }
 function threadFor(int $id): array {
@@ -270,11 +272,20 @@ try {
     }
     if ($requestPath==='forums/' && !$friendly && $admin) $_SESSION['notice']??='Friendly URL check passed.';
     $route=param('p','home');
+    $adminLookup=$route==='admin' && array_key_exists('settings_search',$_GET);
+    if ($adminLookup) ensure($_SERVER['REQUEST_METHOD']==='GET','Use GET for settings search.',405);
     // Provider selection is available only after connecting and routing.
     // Retain the local-only policy for setup, unrelated pages and errors.
     if (in_array($route,['login','register'],true)) forumBaseCsp(challengeCsp($route));
     if ($_SERVER['REQUEST_METHOD']!=='POST') {
         Assurance::gate($route,false);
+        if ($adminLookup) {
+            // An expired grant gets a denial instead of an HTML password form.
+            ensure($admin,'Administrator access required.',403);
+            maintenanceGate($route);
+            require_once __DIR__.'/AdminSearch.php';
+            AdminSearch::respond();
+        }
         if (in_array($_SERVER['REQUEST_METHOD'],['GET','HEAD'],true) && AdminSession::promptFor($route)) AdminSession::prompt($route);
         maintenanceGate($route);
     }
@@ -288,6 +299,7 @@ try {
     $id=(int)param('id','0');
     $page=min(1000000,max(1,(int)param('page','1')));
     $offset=($page-1)*PAGE;
+    if ($watchRequest) watchDiscussion($route,$id);
     if ($_SERVER['REQUEST_METHOD']==='POST') {
         ensure(is_string($_POST['csrf']??null) && hash_equals($_SESSION['csrf'],$_POST['csrf']),'Form expired. Reload and try again.',403);
         $action=field('action',40);
@@ -366,7 +378,10 @@ try {
         if (in_array($action,['create','reply','send','edit','submit-download','gallery-upload','identity-avatar','identity-signature'],true)) applyFloodRule('publish',(string)$me['id']);
         validatePostInput($action,$target);
         screenPost(in_array($action,['chat-send','chat-edit'],true)?'edit':$action);
-        $dest=atomic(function() use ($action,$target){
+        $inlineChoice=($_SERVER['HTTP_X_COMMUNITYEX_CHOICE']??'')==='1'
+            && in_array($action,['like','follow','bookmark'],true);
+        if ($inlineChoice) ensure(isset($_POST['set_to']),'Missing choice.');
+        $dest=atomic(function() use ($action,$target,$inlineChoice){
             refreshViewer();
             member();
             postInterval($action,member());
@@ -375,11 +390,17 @@ try {
             enforcePublishingLimits($action,$target);
             $actor=member();
             $next=change($action,$target);
-            if (in_array($action,['create','reply','edit','move','hidden','moderate','delete-topic','delete-reply','approve-post','decline-post'],true))
+            if (in_array($action,['create','reply','edit','move','hidden','moderate','delete-topic','delete-reply','trash-topic','recover-topic','approve-post','decline-post'],true))
                 ForumCounts::invalidate();
             if (!in_array($action,['chat-read','chat-typing'],true)) Assurance::event($action,$actor,$target);
-            return $next;
+            return $inlineChoice?topicChoiceResult($action,$target,$actor):$next;
         });
+        if ($inlineChoice) {
+            header('Content-Type: application/json; charset=UTF-8');
+            header('Cache-Control: private, no-store');
+            echo json_encode($dest,JSON_THROW_ON_ERROR|JSON_HEX_TAG);
+            exit;
+        }
         if ($action==='commerce-pay') StripeCheckout::launch($target,member());
         if (str_starts_with($action,'chat-') && ($_SERVER['HTTP_X_COMMUNITYEX_CHAT']??'')==='1') {
             header('Location: '.FriendlyUrls::location($dest),true,204);
@@ -492,6 +513,26 @@ try {
             forumBaseCsp();
         }
     }
-    if (empty($renderedLogin)) echo '<!doctype html><html lang="'.cxLocale().'"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CommunityEx</title><link rel="stylesheet" href="theme.css"><main class="wrap narrow"><section class="card pad"><h1>'.cxHtml($msg).'</h1><p><a href="./">'.cxHtml('Back to forums').'</a> &nbsp; <a href="?p=login">'.cxHtml('Sign in').'</a></p></section></main></html>';
+    if (empty($renderedLogin)) {
+        // Reuse the selected palette without rendering navigation or retrying a failed database.
+        $layout='classic';
+        $night='';
+        $palette='';
+        if ($status<500 && isset($db) && $db instanceof PDO) {
+            try {
+                $theme=currentTheme();
+                if (($theme['values']['layout']??'')==='midnight') {
+                    $layout='midnight';
+                    if (!artUrl('banner',$theme)) $night=' data-night';
+                }
+                if ($theme['palette']) $palette='<link rel="stylesheet" href="?p=theme-css&amp;id='.(int)$theme['id'].'&amp;v='.(int)$theme['revision'].'">';
+            } catch (Throwable) {
+                // A missing or unavailable theme must not hide the original error.
+            }
+        }
+        echo '<!doctype html><html lang="'.cxLocale().'" data-layout="'.$layout.'" data-theme="'.($layout==='midnight'?'dark':'light').'"'.$night.'><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'.$status.' · CommunityEx</title><link rel="stylesheet" href="theme.css?v=25">'.$palette.'</head><body><main class="wrap narrow request-error"><section class="card pad"><strong class="muted">'.$status.'</strong><h1>'.cxHtml($msg).'</h1><div class="row"><a class="btn primary" href="./">'.cxHtml('Back to forums').'</a>';
+        if (empty($me)) echo '<a href="?p=login">'.cxHtml('Sign in').'</a>';
+        echo '</div></section></main></body></html>';
+    }
 }
-echo forumContentPolicy(FriendlyUrls::html(ob_get_clean()));
+echo forumContentPolicy(FriendlyUrls::html(composerAssets(ob_get_clean())));

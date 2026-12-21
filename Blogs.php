@@ -522,7 +522,7 @@ function blogDirectory(int $author): void {
         $where.=" AND (instr(lower(e.title),lower(?))>0 OR instr(lower(e.body),lower(?))>0 OR instr(lower(u.name),lower(?))>0)";
         array_push($args,$q,$q,$q);
     }
-    echo '<form class="tools filters" method="get"><input type="hidden" name="p" value="blogs">';
+    echo '<form class="tools filters browse-filters" method="get"><input type="hidden" name="p" value="blogs">';
     if ($mine) echo '<input type="hidden" name="filter" value="mine">';
     elseif ($author) echo '<input type="hidden" name="id" value="'.$author.'">';
     echo '<label class="grow">'.cxHtml('Search entries').'<input type="search" name="q" maxlength="250" value="'.esc($q).'"></label>';

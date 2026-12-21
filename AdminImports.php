@@ -410,9 +410,12 @@ final class AdminImport {
                     $inventory=(new Backup())->convert($platform==='invision'?'auto':substr($platform,-1),$work.'/copy.sql',$snapshot,$prefix,$hints,$themes);
                     $review=$inventory['review']??[];
                 } else {
-                    if ($platform==='smf' && !empty($options['themes'])) {
+                    if (!empty($options['themes'])) {
                         require_once __DIR__.'/SmfTheme.php';
-                        $themes=new SmfTheme();
+                        $themes=match($platform) {
+                            'smf'=>new SmfTheme(),'phpbb'=>new PhpbbTheme(),'mybb'=>new MybbTheme(),
+                            default=>null
+                        };
                     }
                     if ($platform==='smf') {
                         if ($options['smf_downloads']??true) {
@@ -452,9 +455,9 @@ final class AdminImport {
                 $plan=$selection['plan']??[];
             } else $plan=$root===''?[]:ForumRoot::plan($platform,$root,$snapshot,$hints?->paths()??[]);
             if ($apply) ensure($plan===($state['plan']??[]),self::CHANGED,409);
-            // SMF keeps Themes beside attachments. Only use the approved forum
-            // root, never an absolute path supplied by the source database.
-            $artRoot=$platform==='smf'?($root!==''?$root:null):($plan['uploads']??null);
+            // Forum styles live beside uploads. Only the operator-authorised
+            // root is permitted, never an absolute path from source settings.
+            $artRoot=in_array($platform,['smf','phpbb','mybb'],true)?($root!==''?$root:null):($plan['uploads']??null);
             $themeDigest=$themes?->prepare($artRoot,$metadata['inputSha256']??null)??'';
             if ($apply) ensure($themeDigest===($state['themeDigest']??''),self::CHANGED,409);
             $smfDigests=[];
@@ -512,7 +515,7 @@ final class AdminImport {
                         if ($apply) ensure($rights===($state['extras']['rights']??null),self::CHANGED,409);
                     }
                     $navigation=$invision && !empty($options['navigation'])?restoreImportedNavigation(!empty($options['packages'])):null;
-                    $designs=$themes?->save($platform==='smf'?'smf':substr($platform,-1),$apply,!empty($options['activate']));
+                    $designs=$themes?->save($invision?substr($platform,-1):$platform,$apply,!empty($options['activate']));
                     $public=str_starts_with($platform,'invision') && !empty($options['events'])?restorePublicCalendar():0;
                     $events=(int)value('SELECT COUNT(*) FROM events WHERE source_id IS NOT NULL');
                     // This site setting is part of the previewed import transaction.
@@ -575,6 +578,54 @@ final class AdminImport {
 
 function adminImportAction(string $action): string {
     return AdminImport::run($action);
+}
+
+// Display only the validated projection, never source CSS, paths or images.
+function importDesignReview(array $designs,string $platform): void {
+    $name=$designs['defaultName']??'';
+    $mode=($designs['layout']??'')==='midnight'?'dark':'light';
+    $palette=$designs['palette']??[];
+    $folder=match ($platform) {'phpbb'=>'styles','mybb'=>'images','smf'=>'Themes',default=>'uploads'};
+    $local=$designs['localFolder']??null;
+    $needsFiles=$local===false || !empty($designs['logosNotRequested']);
+    ?>
+    <fieldset class="stack">
+        <legend>Imported designs</legend>
+        <div class="row tools">
+            <strong><?=esc($name?:'No matching default theme')?></strong>
+            <span class="badge"><?=!empty($designs['activated'])?'New default on apply':($name?'Private on apply':'Current default kept')?></span>
+        </div>
+        <?php if (!empty($designs['layout'])): ?>
+        <div class="muted"><?=esc(ucfirst($designs['layout']))?> layout · <?=!empty($designs['defaultLogo'])?'Logo matched':'No logo matched'?> · <?=!empty($designs['banner'])?'Banner matched':'No banner matched'?></div>
+        <?php endif; ?>
+        <?php if (!empty($palette[$mode])): ?>
+        <div class="row tools" role="group" aria-label="Default theme colours">
+            <?php foreach (['base'=>'Page','paper'=>'Cards','ink'=>'Text','accent'=>'Links','button'=>'Buttons'] as $key=>$label):
+                $hex=$palette[$mode][$key]??'';
+                if (!preg_match('/^#[a-f0-9]{6}$/iD',$hex)) continue;
+                $status=in_array("$mode.$key",$designs['corrected']??[],true)?'Contrast adjusted':
+                    (in_array("$mode.$key",$designs['matched']??[],true)?'Matched':'Fallback'); ?>
+                <label><?=esc($label)?><input type="color" disabled value="<?=esc($hex)?>"><small><?=esc(strtoupper($hex))?> · <?=$status?></small></label>
+            <?php endforeach; ?>
+        </div>
+        <?php $details=[];
+        foreach (['width'=>'Page width','radius'=>'Corners','font_size'=>'Font size','line_height'=>'Line height','button_radius'=>'Button corners','avatar_radius'=>'Avatar corners'] as $key=>$label)
+            if (isset($palette[$key])) $details[]=$label.' '.(int)$palette[$key].(in_array($key,['line_height','avatar_radius'],true)?'%':' px');
+        if ($details): ?><small><?=esc(implode(' · ',$details))?></small><?php endif; endif;?>
+        <div class="stat row"><span>Designs ready</span><b><?=number_format($designs['themes'])?> of <?=number_format($designs['sourceThemes'])?></b></div>
+        <small><?=number_format($designs['mappedSettings'])?> settings mapped · <?=number_format($designs['logos'])?> logos · <?=number_format($designs['contrastAdjustments'])?> contrast adjustments<?php if (!empty($designs['inheritedThemes'])): ?> · <?=number_format($designs['inheritedThemes'])?> with inherited styles<?php endif;?></small>
+        <?php if (!empty($designs['linkHosts'])): ?><p>Imported header links · <?=esc(implode(', ',$designs['linkHosts']))?></p><?php endif;?>
+        <?php if ($needsFiles || !empty($designs['logosUnavailable']) || !empty($designs['invalidParents']) || !empty($designs['unsupportedThemes'])): ?>
+        <div class="notice"><strong>Check before applying</strong>
+            <?php if ($needsFiles): ?><p>For local artwork and styles, choose the original forum folder containing <code><?=esc($folder)?></code> and run a new preview.</p><?php endif; ?>
+            <?php if (!empty($designs['logosUnavailable'])): ?><p><?=number_format($designs['logosUnavailable'])?> logo references could not be matched. Check the original files and PHP image support. Remote artwork is skipped.</p><?php endif; ?>
+            <?php if (!empty($designs['invalidParents'])): ?><p><?=number_format($designs['invalidParents'])?> parent chains could not be resolved. Check the parent theme records and their visibility.</p><?php endif; ?>
+            <?php if (!empty($designs['unsupportedThemes'])): ?><p><?=number_format($designs['unsupportedThemes'])?> designs had no supported settings or artwork and will be skipped.</p><?php endif;?>
+        </div>
+        <?php endif; ?>
+        <small>Review imported designs in Administration → Themes. Only the selected default will be enabled automatically.</small>
+    </fieldset>
+    <?php
 }
 
 function adminImportsPage(): void {
@@ -691,12 +742,8 @@ function adminImportsPage(): void {
     <p><?=$nav['links']?> menu entries enabled · <?=$nav['pages']?> public pages · <?=$nav['categories']?> download categories with audience rules.
     Verify public page contents before applying. <?=!empty($state['options']['packages'])?'Verified signed-in groups can download eligible files.':'Packages stay restricted until reviewed.'?></p>
     <?php endif;
-    if ($designs && ($designs['themes'] || $designs['unsupportedThemes'])): ?>
-    <h3>Imported designs</h3>
-    <p><?=number_format($designs['themes'])?> themes · <?=number_format($designs['logos'])?> logos · <?=number_format($designs['unsupportedThemes'])?> unsupported.
-    <?=!empty($designs['activated'])?'New default is '.esc($designs['defaultName']).'. Other designs stay in Administration → Themes until you offer them to members.':'Review private designs under Themes.'?></p>
-    <?php if (!empty($designs['linkHosts'])): ?><p>Imported header links · <?=esc(implode(', ',$designs['linkHosts']))?></p><?php endif;?>
-    <?php endif; if (!empty($extra['events'])): ?>
+    if ($designs) importDesignReview($designs,$state['platform']);
+    if (!empty($extra['events'])): ?>
     <?php if (!empty($state['options']['youtube'])): ?><p>Click-to-load YouTube players will be enabled site-wide.</p><?php endif; ?>
     <h3>Calendar</h3><p><?=number_format($extra['public'])?> public events · <?=number_format($extra['events']-$extra['public'])?> administrator drafts.</p>
     <?php endif;?>
@@ -817,10 +864,11 @@ function adminImportsPage(): void {
     <?=input('prefix','Custom table prefix',$state['prefix']??'','text',64,false)?>
     <small><?=cxHtml('Leave blank to detect the table prefix automatically.')?></small>
     <?=box('unprefixed','Use no prefix when blank',isset($state) && $state['prefix']==='')?>
-    <fieldset class="stack" id="import-designs"><legend>Invision and Simple Machines themes</legend>
+    <fieldset class="stack" id="import-designs"><legend>Invision, Simple Machines, phpBB and MyBB themes</legend>
     <?=box('activate_theme','Use the original default theme when available',$state['options']['activate']??$local)?>
-    <small>Supported colours, layout and logos are converted to editable designs. Activating a default hides the other themes until you offer them in Administration → Themes.</small>
+    <small>Supported colours, layout and logos are converted to editable designs. Activating an Invision default hides other themes. Simple Machines, phpBB and MyBB keep existing theme choices. Review imported designs in Administration → Themes.</small>
     <small>For Simple Machines, select the original forum folder including Themes and attachments. A database backup alone may contain only the theme name.</small>
+    <small>For phpBB, include <code>styles</code> with the active parent styles. For MyBB, include <code>images</code> and the parent themes in the backup. Preview the matched colours and artwork before applying. Templates, scripts and external resources stay on the original site.</small>
     <?=box('skip_themes','Skip all theme imports',isset($state['options']) && empty($state['options']['themes']))?>
     </fieldset>
     <fieldset class="stack" id="smf-settings"><legend>Simple Machines add-ons</legend>

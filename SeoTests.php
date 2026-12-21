@@ -213,7 +213,7 @@ function seoTests(string $dir): void {
                 && str_contains($settings,'name="social_share[]"'),'administrator social controls');
             $path='?p=topic&id='.$main.'&discard=private';
             $absent=static fn(string $html)=>!str_contains($html,'property="og:') &&
-                !str_contains($html,'name="twitter:card"') && !str_contains($html,'Share this page');
+                !str_contains($html,'name="twitter:') && !str_contains($html,'Share this page');
             check($absent($guest->request($path)),'sharing starts off');
             $form=['zone'=>'UTC','posts_per_page'=>'10','online_minutes'=>'15','seo_url'=>$base,'social_form'=>'1',
                 'social_cards'=>'on','social_image'=>'images/community.jpg','social_share[0]'=>'linkedin','social_share[1]'=>'bluesky',
@@ -237,6 +237,26 @@ function seoTests(string $dir): void {
                 && str_contains($content,'property="og:description" content="Welcome &amp; &quot;hello&quot;"')
                 && str_contains($content,'property="og:image" content="'.$base.'images/community.jpg"')
                 && str_contains($content,'name="twitter:card" content="summary_large_image"'),'escaped guest-safe public preview');
+            foreach ([$content,$owner->request($path)] as $page) {
+                $head=explode('</head>',$page,2)[0];
+                foreach (['title'=>'Fold &amp; &lt;share&gt; &quot;ideas&quot;','description'=>'Welcome &amp; &quot;hello&quot;',
+                    'image'=>$base.'images/community.jpg'] as $key=>$expected)
+                    check(substr_count($head,'name="twitter:'.$key.'" content="'.$expected.'"')===1,'one escaped public card '.$key);
+                check(!preg_match('/Withheld|Quoted paragraph|reader@example|key=discard|discard=private|twitter:creator/',$head),
+                    'cards omit hidden replies, addresses, account names and query parameters');
+            }
+            $saved=setting('social_links');
+            $options=json_decode($saved,true,6,JSON_THROW_ON_ERROR);
+            configure('social_links',json_encode(['image'=>'']+$options,JSON_THROW_ON_ERROR));
+            $text=$guest->request($path);
+            check(str_contains($text,'name="twitter:card" content="summary"') &&
+                str_contains($text,'name="twitter:title"') && !str_contains($text,'twitter:image') &&
+                !str_contains($text,'og:image'),'text-only cards never select an image');
+            configure('social_links',json_encode(['cards'=>false]+$options,JSON_THROW_ON_ERROR));
+            $buttons=$guest->request($path);
+            check(!str_contains($buttons,'name="twitter:') && !str_contains($buttons,'property="og:') &&
+                str_contains($buttons,'Share this page'),'share buttons alone do not enable rich metadata');
+            configure('social_links',$saved);
             check(str_contains($content,'href="https://www.linkedin.com/sharing/share-offsite/?url='.rawurlencode($url).'"')
                 && str_contains($content,'href="https://bsky.app/intent/compose?text='.rawurlencode($url).'"')
                 && !str_contains($content,'sharer/sharer.php') && !str_contains($content,'discard%3Dprivate'),
@@ -253,8 +273,16 @@ function seoTests(string $dir): void {
             configure('blogs_access','public');
             $entry=add('blog_entries',['title'=>'Public journal','author'=>1,'body'=>'Public entry','state'=>'published',
                 'category'=>1,'published'=>5,'created'=>5,'updated'=>5]);
-            check(str_contains($guest->request('?p=blog&id='.$entry),'property="og:url" content="'.$base.'blogs/'.$entry.'/"'),
-                'published blog uses its canonical entry link');
+            $blog=$guest->request('?p=blog&id='.$entry);
+            check(str_contains($blog,'property="og:url" content="'.$base.'blogs/'.$entry.'/"') &&
+                str_contains($blog,'name="twitter:description" content="Public entry"'),'published blog uses its canonical entry link and text');
+            configure('seo_snippets','none');
+            foreach ([$path,'?p=blog&id='.$entry] as $url) {
+                $limited=$guest->request($url);
+                check(str_contains($limited,'name="twitter:title"') && !str_contains($limited,'twitter:description') &&
+                    !str_contains($limited,'og:description'),'disabled snippets apply to both card formats');
+            }
+            configure('seo_snippets','default');
             query("UPDATE blog_categories SET access='admin' WHERE id=1");
             check($absent($owner->request('?p=blog&id='.$entry)),'staff-only blog category excluded');
             query("UPDATE blog_categories SET access='public' WHERE id=1");
@@ -280,7 +308,7 @@ function seoTests(string $dir): void {
         withServer($site,function(string $origin) {
             $client=new TestClient($origin);
             $page=$client->request();
-            check(!str_contains($page,'property="og:') && !str_contains($page,'Share this page'),'local-only sites never share');
+            check(!str_contains($page,'property="og:') && !str_contains($page,'name="twitter:') && !str_contains($page,'Share this page'),'local-only sites never share');
         });
         putenv('CX_SECURITY_PROFILE=restricted');
         putenv('CX_AUDIT_KEY='.bin2hex(random_bytes(32)));

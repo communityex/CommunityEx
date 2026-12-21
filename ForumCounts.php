@@ -61,13 +61,26 @@ final class ForumCounts {
         if ($ttl) self::reset($ttl);
     }
 
+    // On a broad directory, scanning topics in ID order keeps nearby post
+    // lookups together. Let SQLite seek by board for narrow or private scopes.
+    public static function wideSqliteScope(int $count): bool {
+        global $db;
+        return $count>5 && !isServerDb($db) && $count*2>=(int)value('SELECT count(*) FROM boards');
+    }
+
     private static function live(array $ids): array {
         if (!$ids) return [];
         $scope=implode(',',array_map('intval',$ids));
         $out=array_fill_keys($ids,['topics'=>0,'posts'=>0]);
-        foreach (rows("SELECT t.board,count(*) topics,
-            sum((SELECT count(*) FROM posts p WHERE p.topic=t.id AND p.hidden=0)) posts
-            FROM topics t WHERE t.hidden=0 AND t.board IN ($scope) GROUP BY t.board") as $row)
+        $visible="t.hidden=0 AND t.board IN ($scope)";
+        $posts='(SELECT count(*) FROM posts p WHERE p.topic=t.id AND p.hidden=0)';
+        // LIMIT -1 keeps SQLite from flattening the inner scan back into a
+        // per-board walk. Group only after obtaining each visible post count.
+        $sql=self::wideSqliteScope(count($ids))
+            ?"SELECT board,count(*) topics,sum(n) posts FROM
+                (SELECT t.board,$posts n FROM topics t NOT INDEXED WHERE $visible LIMIT -1) counted GROUP BY board"
+            :"SELECT t.board,count(*) topics,sum($posts) posts FROM topics t WHERE $visible GROUP BY t.board";
+        foreach (rows($sql) as $row)
             $out[$row['board']]=['topics'=>(int)$row['topics'],'posts'=>(int)$row['posts']];
         return $out;
     }

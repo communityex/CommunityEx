@@ -19,6 +19,9 @@ function smfBoardRightsTests(string $dir): void {
                 (10,'artist','Artist',0,'',4,104,1,'artist@example.invalid'),
                 (11,'staff','Staff',5,'',4,101,1,'staff@example.invalid'),
                 (12,'disabled','Disabled',0,'',4,102,0,'hold@example.invalid'),
+                (14,'secondary','Secondary',0,'5',4,105,1,'secondary@example.invalid'),
+                (15,'multiple','Multiple',5,'2',4,106,1,'multiple@example.invalid'),
+                (16,'disabledteam','Disabled team',5,'',4,107,0,'disabledteam@example.invalid'),
                 (13,'chief','Chief',1,'',4,103,1,'lead@example.invalid');
             INSERT INTO old_permission_profiles (id_profile) VALUES (1),(2);
             INSERT INTO old_board_permissions (id_profile,id_group,permission,add_deny) VALUES
@@ -73,6 +76,12 @@ function smfBoardRightsTests(string $dir): void {
             check(!isset($member['Post counts only']) && !isset($member['Private']),'SMF post ranks do not grant access');
             check($member['Restricted replies']['can_start'] && !$member['Restricted replies']['can_reply'],'own replies do not grant all replies');
             check(isset($staff['Private'],$staff['Nested']) && !$staff['Private']['can_start'] && $staff['Private']['can_reply'],'SMF inheritance and explicit deny');
+            foreach (['Secondary','Multiple','Disabled team'] as $name) {
+                $restricted=$byName($name);
+                check(!isset($restricted['Private']) && !isset($restricted['Nested']),'ambiguous or inactive membership excluded from primary grants');
+            }
+            check((int)value("SELECT COUNT(*) FROM teams t JOIN membership m ON m.team=t.id WHERE t.name='Verified SMF primary group 5' AND m.main=0")===1,
+                'only verified primary member enters the separate access team');
             check(isset($guest['Denied'])===($version==='2.0') && isset($staff['Denied'])===($version==='2.0'),'board deny is not erased by a guest grant');
             check(!$byName('Disabled')['Open']['can_start'] && !isset($byName('Chief')['Private']),'no blocked or unverified staff grants');
             check(!value("SELECT 1 FROM users WHERE id>1 AND role<>'member'"),'no automatic promotion');

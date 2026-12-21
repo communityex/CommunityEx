@@ -36,6 +36,9 @@ function passwordBridgeTests(string $dir): void {
         $bcrypt=password_hash($password,PASSWORD_BCRYPT,['cost'=>10]);
         $argon=password_hash($password,PASSWORD_ARGON2ID,['memory_cost'=>19456,'time_cost'=>2,'threads'=>1]);
         check(PasswordBridge::supported($bcrypt) && PasswordBridge::supported($argon),'Native bcrypt and Argon2id accepted');
+        check(PasswordBridge::supported(str_replace('$10$','$14$',$bcrypt),'reader')
+            && !PasswordBridge::supported(str_replace('$10$','$15$',$bcrypt),'reader')
+            && !PasswordBridge::supported(str_replace('$10$','$14$',$bcrypt),' '),'Bounded SMF auto-tuned cost');
         foreach (['',$password,$bcrypt."\n",substr($bcrypt,1),str_replace('$10$','$09$',$bcrypt),
             str_replace('$10$','$14$',$bcrypt),str_replace('v=19','v=16',$argon),str_replace('m=19456','m=8192',$argon),
             str_replace('m=19456','m=131073',$argon),str_replace('t=2','t=1',$argon),str_replace('t=2','t=6',$argon),

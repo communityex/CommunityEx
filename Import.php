@@ -375,6 +375,8 @@ final class Migrator {
                     'topic'=>$this->mapped('topics',$r['topic']??null,true),'created'=>stamp($r['created']),'updated'=>stamp($r['updated']),
                     'version'=>$r['version']??null,'hits'=>max(0,(int)($r['hits']??0)),'views'=>max(0,(int)($r['views']??0)),
                     'hidden'=>(int)!empty($r['hidden']),'paid'=>(int)!empty($r['paid'])]);
+                if (in_array($r['pinned']??null,[true,1,'1'],true)) configure('download_pin_'.$local,'1');
+                if (in_array($r['featured']??null,[true,1,'1'],true)) configure('download_feature_'.$local,'1');
                 break;
             case 'media':
                 $key=$r['kind'];

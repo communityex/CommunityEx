@@ -48,7 +48,7 @@ function themePicker(): void {
 function themeHead(string $route): void {
     $theme=currentTheme();
     if ($theme['palette']) echo '<link rel="stylesheet" href="?p=theme-css&amp;id='.$theme['id'].'&amp;v='.$theme['revision'].'">';
-    if ($route==='appearance') echo '<link rel="stylesheet" href="theme-studio.css?v=3"><script src="theme-studio.js?v=1" defer></script>';
+    if ($route==='appearance') echo '<link rel="stylesheet" href="theme-studio.css?v=5"><script src="theme-studio.js?v=3" defer></script>';
 }
 function themeStylesheet(int $id): never {
     session_write_close();

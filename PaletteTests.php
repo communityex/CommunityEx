@@ -65,6 +65,17 @@ function paletteTests(string $dir): void {
         check(str_contains(paletteCss($saved),'1920px') && str_contains(paletteCss($saved),'border-radius:24px'),'maximum dimensions');
         check($save($iris+['radius'=>'','width'=>'','font'=>'default','density'=>'default'])===$iris,'optional defaults stay unset');
         check($save($iris+['unexpected'=>'extra'])===$iris,'ignore unrecognized options');
+        $shapes=['font_size'=>'18','line_height'=>'160','button_radius'=>'30','avatar_radius'=>'0'];
+        $resized=$save($iris+$shapes);
+        $rules=paletteCss($resized);
+        foreach (['font-size:1.125rem','line-height:1.6','border-radius:30px','border-radius:0%'] as $rule)
+            check(str_contains($rules,$rule),'theme rule '.$rule);
+        foreach ($shapes as $name=>$size) {
+            [$lo,$hi]=PALETTE_DIMENSIONS[$name];
+            foreach ([$lo,$hi] as $end) check($save($iris+[$name=>(string)$end])[$name]===$end,'accept theme setting boundary');
+            foreach ([$lo-1,$hi+1,'1px','0;background:red',[]] as $value)
+                check(paletteCss($iris+[$name=>$value])==='','invalid theme dimension refused');
+        }
         foreach (['font'=>['fantasy',['system']],'density'=>['tall',false],'radius'=>[-1,25,'6px','2.5'],'width'=>['1059',1921,'100%','0',[]]] as $key=>$bad) {
             foreach ($bad as $value) {
                 $input=[$key=>$value]+$iris;

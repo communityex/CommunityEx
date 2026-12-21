@@ -28,6 +28,14 @@ function sessionPolicyTests(): void {
         }
         for ($n=1;$n<=PAGE+1;$n++)
             add('messages',['thread'=>1,'author'=>2,'created'=>100,'body'=>$n===PAGE+1?'Final row':'Earlier row']);
+        // All threads share a timestamp. The inaccessible thread between
+        // these rows and the first two must never occupy a pagination slot.
+        for ($n=1;$n<PAGE;$n++) {
+            $thread=add('threads',['title'=>'Mail '.$n,'updated'=>100]);
+            add('participants',['thread'=>$thread,'user'=>1]);
+            add('messages',['thread'=>$thread,'author'=>2,'created'=>100,'body'=>'Original']);
+            add('messages',['thread'=>$thread,'author'=>1,'created'=>100,'body'=>'Mine']);
+        }
         // Count every receipt write, including updates that simply repeat seen=1.
         $db->exec('CREATE TABLE receipt_writes(thread INTEGER,reader INTEGER);
             CREATE TRIGGER record_seen AFTER UPDATE OF seen ON participants BEGIN
@@ -79,6 +87,14 @@ function sessionPolicyTests(): void {
             $reader->request('?p=login');
             check(str_starts_with($reader->cookie,'communityex=') && $sessions(),'local development on loopback still starts a session');
             $reader->action('login',['email'=>'reader@example.test','password'=>$password]);
+            $inbox=$reader->request('?p=inbox');
+            $older=$reader->request('?p=inbox&page=2');
+            check(substr_count($inbox,'<li class="mail-thread')===PAGE && str_contains($inbox,'>Empty thread</a>') &&
+                !str_contains($inbox,'>Discussion</a>') && !str_contains($inbox.$older,'Other participants'),
+                'thread list filters membership before paging and preserves empty conversations');
+            check(substr_count($inbox,'>Writer<')===PAGE-1 && substr_count($older,'<li class="mail-thread')===1 &&
+                str_contains($older,'>Discussion</a>') && str_contains($older,'id=1&amp;from=2&amp;page=2'),
+                'latest other author, message count and page links belong to the selected threads');
             $reader->request('?p=inbox&id=3',null,404);
             $reader->request('?p=inbox&id=2&page=900');
             $first=$reader->request('?p=inbox&id=1');

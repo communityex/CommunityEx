@@ -303,6 +303,23 @@ function forumCountCacheTests(string $site): void {
         clearstatcache(true,$file);
         check(ForumCounts::forRows([$public],true)[$public]['posts']===4 && !file_exists($file),
             'Disabled forum cache remains empty');
+        // Compare broad and narrow scans with a hidden reply and a hidden topic.
+        $scope=[];
+        for ($i=0;$i<14;$i++) {
+            $b=add('boards',['name'=>'Workshop '.$i,'access'=>'public']);
+            $scope[]=$b;
+            $visible=add('topics',['board'=>$b,'title'=>'One','created'=>1,'updated'=>1]);
+            $hidden=add('topics',['board'=>$b,'title'=>'Two','created'=>2,'updated'=>2,'hidden'=>1]);
+            add('posts',['topic'=>$visible,'body'=>'Public','created'=>1]);
+            add('posts',['topic'=>$visible,'body'=>'Hidden','created'=>2,'hidden'=>1]);
+            add('posts',['topic'=>$hidden,'body'=>'Hidden by topic','created'=>2]);
+        }
+        check(ForumCounts::wideSqliteScope(count($scope)) && !ForumCounts::wideSqliteScope(1),'both count plans active');
+        $wide=ForumCounts::forRows($scope,false);
+        check(array_keys($wide)===$scope && !isset($wide[$public]),'unrequested boards excluded from wide counts');
+        foreach ($scope as $b)
+            check($wide[$b]===['topics'=>1,'posts'=>1] && $wide[$b]===ForumCounts::forRows([$b],false)[$b],
+                'identical board visibility with wide and narrow counts');
         verifyDatabase();
         echo "Forum counters, private ancestors, revocation, corruption and shared purge passed.\n";
     } finally {
