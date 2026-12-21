@@ -1,0 +1,235 @@
+{
+  "id": "member-flags",
+  "api": 1,
+  "name": "Member flags",
+  "summary": "Members can choose a flag or remove it from More → Member flags. Only listed, unblocked members with public statistics appear. No location detection or external flag service.",
+  "version": "1.0.1",
+  "minimum": "0.3.33",
+  "page": {
+    "title": "Member flags",
+    "menu": true
+  },
+  "hooks": [
+    "home.aside",
+    "member.top",
+    "post.footer",
+    "member.settings"
+  ],
+  "actions": [
+    "choose",
+    "remove"
+  ],
+  "settings": {
+    "sidebar": {
+      "type": "choice",
+      "label": "Top flags in the forum directory sidebar",
+      "items": {
+        "show": "Show",
+        "hide": "Hide"
+      },
+      "default": "show"
+    },
+    "limit": {
+      "type": "integer",
+      "label": "Number of flags in the sidebar",
+      "min": 1,
+      "max": 12,
+      "default": "5"
+    },
+    "profiles": {
+      "type": "choice",
+      "label": "Member profiles",
+      "items": {
+        "show": "Show",
+        "hide": "Hide"
+      },
+      "default": "show"
+    },
+    "posts": {
+      "type": "choice",
+      "label": "Below forum posts",
+      "items": {
+        "show": "Show",
+        "hide": "Hide"
+      },
+      "default": "show"
+    },
+    "symbols": {
+      "type": "choice",
+      "label": "Show beside country and territory names",
+      "items": {
+        "graphic": "Built-in flag graphics",
+        "emoji": "Flag emoji or regional letters",
+        "code": "Two-letter code"
+      },
+      "default": "graphic"
+    }
+  },
+  "phrases": {
+    "en": {
+      "page-title": "Member flags",
+      "your-flag": "Your flag",
+      "choose": "Choose a flag",
+      "save": "Save flag",
+      "remove": "Remove flag",
+      "privacy": "Your choice may be shown publicly in the directory, on your profile and with posts. Remove it here at any time.",
+      "private": "To share a flag, make your profile visible and enable public statistics in account settings.",
+      "popular": "Most popular flags",
+      "browse": "Browse flags",
+      "empty": "No flags to show yet.",
+      "note": "A member’s flag is a personal choice. It does not verify location or nationality.",
+      "saved": "Flag updated.",
+      "removed": "Flag removed."
+    },
+    "de": {
+      "page-title": "Mitgliederflaggen",
+      "your-flag": "Deine Flagge",
+      "choose": "Flagge auswählen",
+      "save": "Flagge speichern",
+      "remove": "Flagge entfernen",
+      "privacy": "Deine Wahl kann öffentlich im Verzeichnis, im Profil und bei Beiträgen erscheinen. Du kannst sie hier jederzeit entfernen.",
+      "private": "Um eine Flagge zu teilen, aktiviere in den Kontoeinstellungen die Profilsichtbarkeit und öffentliche Statistiken.",
+      "popular": "Beliebteste Flaggen",
+      "browse": "Flaggen ansehen",
+      "empty": "Noch keine Flaggen verfügbar.",
+      "note": "Eine Flagge ist eine persönliche Wahl und bestätigt weder Standort noch Staatsangehörigkeit.",
+      "saved": "Flagge aktualisiert.",
+      "removed": "Flagge entfernt."
+    },
+    "es": {
+      "page-title": "Banderas de miembros",
+      "your-flag": "Tu bandera",
+      "choose": "Elige una bandera",
+      "save": "Guardar bandera",
+      "remove": "Quitar bandera",
+      "privacy": "Tu elección puede aparecer públicamente en el directorio, en tu perfil y en tus publicaciones. Puedes quitarla aquí cuando quieras.",
+      "private": "Para compartir una bandera, haz visible tu perfil y activa las estadísticas públicas en los ajustes de tu cuenta.",
+      "popular": "Banderas más populares",
+      "browse": "Explorar banderas",
+      "empty": "Aún no hay banderas.",
+      "note": "La bandera es una elección personal y no acredita la ubicación ni la nacionalidad.",
+      "saved": "Bandera actualizada.",
+      "removed": "Bandera eliminada."
+    },
+    "fr": {
+      "page-title": "Drapeaux des membres",
+      "your-flag": "Votre drapeau",
+      "choose": "Choisir un drapeau",
+      "save": "Enregistrer le drapeau",
+      "remove": "Retirer le drapeau",
+      "privacy": "Votre choix peut être public dans l’annuaire, sur votre profil et dans vos messages. Vous pouvez le retirer ici à tout moment.",
+      "private": "Pour partager un drapeau, rendez votre profil visible et activez les statistiques publiques dans les paramètres du compte.",
+      "popular": "Drapeaux les plus populaires",
+      "browse": "Parcourir les drapeaux",
+      "empty": "Aucun drapeau pour le moment.",
+      "note": "Le drapeau est un choix personnel. Il ne confirme ni la localisation ni la nationalité.",
+      "saved": "Drapeau mis à jour.",
+      "removed": "Drapeau retiré."
+    },
+    "it": {
+      "page-title": "Bandiere degli utenti",
+      "your-flag": "La tua bandiera",
+      "choose": "Scegli una bandiera",
+      "save": "Salva bandiera",
+      "remove": "Rimuovi bandiera",
+      "privacy": "La tua scelta può essere pubblica nella directory, nel profilo e nei messaggi. Puoi rimuoverla qui in qualsiasi momento.",
+      "private": "Per condividere una bandiera, rendi visibile il tuo profilo e abilita le statistiche pubbliche nelle impostazioni dell’account.",
+      "popular": "Bandiere più popolari",
+      "browse": "Sfoglia le bandiere",
+      "empty": "Ancora nessuna bandiera.",
+      "note": "La bandiera è una scelta personale. Non conferma la posizione né la nazionalità.",
+      "saved": "Bandiera aggiornata.",
+      "removed": "Bandiera rimossa."
+    },
+    "nl": {
+      "page-title": "Vlaggen van leden",
+      "your-flag": "Je vlag",
+      "choose": "Kies een vlag",
+      "save": "Vlag opslaan",
+      "remove": "Vlag verwijderen",
+      "privacy": "Je keuze kan openbaar worden weergegeven in de ledenlijst, op je profiel en bij berichten. Je kunt de vlag hier altijd verwijderen.",
+      "private": "Maak je profiel zichtbaar en schakel openbare statistieken in bij je accountinstellingen om een vlag te delen.",
+      "popular": "Populairste vlaggen",
+      "browse": "Bekijk vlaggen",
+      "empty": "Nog geen vlaggen.",
+      "note": "Een vlag is een persoonlijke keuze en bevestigt geen locatie of nationaliteit.",
+      "saved": "Vlag bijgewerkt.",
+      "removed": "Vlag verwijderd."
+    },
+    "pt": {
+      "page-title": "Bandeiras dos membros",
+      "your-flag": "A sua bandeira",
+      "choose": "Escolha uma bandeira",
+      "save": "Guardar bandeira",
+      "remove": "Remover bandeira",
+      "privacy": "A sua escolha pode ser pública no diretório, no perfil e nas mensagens. Pode removê-la aqui a qualquer momento.",
+      "private": "Para partilhar uma bandeira, torne o perfil visível e ative as estatísticas públicas nas definições da conta.",
+      "popular": "Bandeiras mais populares",
+      "browse": "Ver bandeiras",
+      "empty": "Ainda não há bandeiras.",
+      "note": "A bandeira é uma escolha pessoal e não confirma a localização nem a nacionalidade.",
+      "saved": "Bandeira atualizada.",
+      "removed": "Bandeira removida."
+    },
+    "pl": {
+      "page-title": "Flagi użytkowników",
+      "your-flag": "Twoja flaga",
+      "choose": "Wybierz flagę",
+      "save": "Zapisz flagę",
+      "remove": "Usuń flagę",
+      "privacy": "Twój wybór może być widoczny publicznie w katalogu, na profilu oraz przy postach. Tu możesz usunąć flagę w dowolnym momencie.",
+      "private": "Aby udostępnić flagę, włącz widoczność profilu i publiczne statystyki w ustawieniach konta.",
+      "popular": "Najpopularniejsze flagi",
+      "browse": "Przeglądaj flagi",
+      "empty": "Nie ma jeszcze żadnych flag.",
+      "note": "Flaga to osobisty wybór. Nie potwierdza lokalizacji ani narodowości.",
+      "saved": "Zaktualizowano flagę.",
+      "removed": "Usunięto flagę."
+    },
+    "tr": {
+      "page-title": "Üye bayrakları",
+      "your-flag": "Bayrağın",
+      "choose": "Bayrak seç",
+      "save": "Bayrağı kaydet",
+      "remove": "Bayrağı kaldır",
+      "privacy": "Seçimin üye listesinde, profilinde ve gönderilerinde herkese açık olarak görünebilir. İstediğin zaman buradan kaldırabilirsin.",
+      "private": "Bir bayrak paylaşmak için hesap ayarlarından profil görünürlüğünü ve herkese açık istatistikleri etkinleştir.",
+      "popular": "En popüler bayraklar",
+      "browse": "Bayraklara göz at",
+      "empty": "Henüz bayrak yok.",
+      "note": "Bayrak kişisel bir seçimdir. Konumu veya uyruğu doğrulamaz.",
+      "saved": "Bayrak güncellendi.",
+      "removed": "Bayrak kaldırıldı."
+    },
+    "ja": {
+      "page-title": "メンバーの旗",
+      "your-flag": "あなたの旗",
+      "choose": "旗を選択",
+      "save": "旗を保存",
+      "remove": "旗を削除",
+      "privacy": "選んだ旗は一覧、プロフィール、投稿で公開される場合があります。いつでもここで削除できます。",
+      "private": "旗を共有するには、アカウント設定でプロフィールと統計を公開してください。",
+      "popular": "人気の旗",
+      "browse": "旗の一覧",
+      "empty": "表示する旗はまだありません。",
+      "note": "旗は本人が選んだもので、所在地や国籍を証明するものではありません。",
+      "saved": "旗を更新しました。",
+      "removed": "旗を削除しました。"
+    },
+    "pt-BR": {
+      "page-title": "Bandeiras dos membros",
+      "your-flag": "Sua bandeira",
+      "choose": "Escolha uma bandeira",
+      "save": "Salvar bandeira",
+      "remove": "Remover bandeira",
+      "privacy": "Sua escolha pode aparecer publicamente no diretório, no seu perfil e nas publicações. Você pode removê-la aqui a qualquer momento.",
+      "private": "Para compartilhar uma bandeira, torne seu perfil visível e ative as estatísticas públicas nas configurações da conta.",
+      "popular": "Bandeiras mais populares",
+      "browse": "Ver bandeiras",
+      "empty": "Ainda não há bandeiras.",
+      "note": "A bandeira é uma escolha pessoal e não confirma localização ou nacionalidade.",
+      "saved": "Bandeira atualizada.",
+      "removed": "Bandeira removida."
+    }
+  }
+}
