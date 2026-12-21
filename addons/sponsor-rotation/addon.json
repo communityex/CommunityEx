@@ -1,0 +1,165 @@
+{
+  "id": "sponsor-rotation",
+  "api": 1,
+  "name": "Sponsor rotation",
+  "summary": "Show one of two text sponsors per page without tracking. Enter a sponsor name and HTTPS link to start. Equal weights give equal chances. Dates are optional. A single matching campaign gets every placement.",
+  "version": "1.0.0",
+  "minimum": "0.3.33",
+  "hooks": [
+    "home.top",
+    "board.top",
+    "topic.top"
+  ],
+  "settings": {
+    "a-sponsor": {
+      "type": "text",
+      "label": "A · Sponsor name",
+      "max": 80,
+      "optional": true,
+      "default": ""
+    },
+    "a-message": {
+      "type": "text",
+      "label": "A · Message (optional)",
+      "max": 180,
+      "optional": true,
+      "default": ""
+    },
+    "a-url": {
+      "type": "url",
+      "label": "A · Direct HTTPS link",
+      "optional": true,
+      "default": ""
+    },
+    "a-button": {
+      "type": "text",
+      "label": "A · Link label (optional)",
+      "max": 36,
+      "optional": true,
+      "default": ""
+    },
+    "a-placement": {
+      "type": "choice",
+      "label": "A · Show on",
+      "items": {
+        "all": "Directory, forums and topics",
+        "home": "Forum directory only",
+        "discussion": "Forums and their topics",
+        "board": "Forum listings only",
+        "topic": "Topics only"
+      },
+      "default": "all"
+    },
+    "a-audience": {
+      "type": "choice",
+      "label": "A · Within the package audience",
+      "items": {
+        "everyone": "Everyone in this audience",
+        "guests": "Guests only",
+        "members": "Signed-in members only"
+      },
+      "default": "everyone"
+    },
+    "a-board": {
+      "type": "integer",
+      "label": "A · Forum ID (0 for all, specific IDs exclude the directory)",
+      "min": 0,
+      "max": 999999999,
+      "default": "0"
+    },
+    "a-weight": {
+      "type": "integer",
+      "label": "A · Rotation weight (0 pauses this campaign)",
+      "min": 0,
+      "max": 100,
+      "default": "1"
+    },
+    "a-start": {
+      "type": "date",
+      "label": "A · First day (UTC, inclusive)",
+      "optional": true,
+      "default": ""
+    },
+    "a-end": {
+      "type": "date",
+      "label": "A · Last day (UTC, inclusive)",
+      "optional": true,
+      "default": ""
+    },
+    "b-sponsor": {
+      "type": "text",
+      "label": "B · Sponsor name",
+      "max": 80,
+      "optional": true,
+      "default": ""
+    },
+    "b-message": {
+      "type": "text",
+      "label": "B · Message (optional)",
+      "max": 180,
+      "optional": true,
+      "default": ""
+    },
+    "b-url": {
+      "type": "url",
+      "label": "B · Direct HTTPS link",
+      "optional": true,
+      "default": ""
+    },
+    "b-button": {
+      "type": "text",
+      "label": "B · Link label (optional)",
+      "max": 36,
+      "optional": true,
+      "default": ""
+    },
+    "b-placement": {
+      "type": "choice",
+      "label": "B · Show on",
+      "items": {
+        "all": "Directory, forums and topics",
+        "home": "Forum directory only",
+        "discussion": "Forums and their topics",
+        "board": "Forum listings only",
+        "topic": "Topics only"
+      },
+      "default": "all"
+    },
+    "b-audience": {
+      "type": "choice",
+      "label": "B · Within the package audience",
+      "items": {
+        "everyone": "Everyone in this audience",
+        "guests": "Guests only",
+        "members": "Signed-in members only"
+      },
+      "default": "everyone"
+    },
+    "b-board": {
+      "type": "integer",
+      "label": "B · Forum ID (0 for all, specific IDs exclude the directory)",
+      "min": 0,
+      "max": 999999999,
+      "default": "0"
+    },
+    "b-weight": {
+      "type": "integer",
+      "label": "B · Rotation weight (0 pauses this campaign)",
+      "min": 0,
+      "max": 100,
+      "default": "1"
+    },
+    "b-start": {
+      "type": "date",
+      "label": "B · First day (UTC, inclusive)",
+      "optional": true,
+      "default": ""
+    },
+    "b-end": {
+      "type": "date",
+      "label": "B · Last day (UTC, inclusive)",
+      "optional": true,
+      "default": ""
+    }
+  }
+}
