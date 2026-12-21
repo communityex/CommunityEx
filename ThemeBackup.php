@@ -37,6 +37,14 @@ final class ThemeBackup {
         'scheme'=>['defaultscheme','colorscheme','scheme']
     ];
     private array $sets=[],$fields=[],$overrides=[],$settings=[],$defaults=[];
+    // V4 FLine uses separate upload settings for its header, guest panel
+    // and slides. Only these static images can stand in for an absent banner.
+    private const COVER_SLOTS=[
+        'veilon_header_background_image'=>null,
+        'veilon_guestmessage_cover'=>'veilon_guestmessage',
+        'veilon_s1i'=>'veilon_slider_enable'
+    ];
+    private array $coverValues=[];
     private array $languageCounts=[],$localizedNames=[];
     private ?PDO $prepared=null;
     private array $report=['sourceThemes'=>0,'themes'=>0,'mappedSettings'=>0,'contrastAdjustments'=>0,
@@ -167,10 +175,17 @@ final class ThemeBackup {
         $paths=[];
         foreach (['front','front-dark','mobile','mobile-dark'] as $variant) {
             $value=$map[$variant]??null;
-            if (is_array($value)) $value=$value['path']??$value['file']??$value['location']??null;
+            // v4 also stores a relative filename under "url". It goes through
+            // the same local path checks as every other logo. Never fetch it.
+            if (is_array($value)) $value=$value['path']??$value['file']??$value['location']??$value['url']??null;
             if (is_string($value) && $value!=='' && strlen($value)<=1024) $paths[$variant]=$value;
         }
         return $paths;
+    }
+    private static function coverValue(string $value): string {
+        if ($value==='0' || $value==='1') return $value;
+        return preg_match('~^monthly_[0-9]{4}_(?:0[1-9]|1[0-2])/[a-z0-9_()-][a-z0-9_. ()-]{0,249}\.(?:png|gif|webp|jpe?g)$~iD',$value)
+            ?$value:'';
     }
     // The localized title can be the only name in newer backups. The
     // language table is shared with the forum, group and menu imports.
@@ -205,7 +220,7 @@ final class ThemeBackup {
                 if (($r['app_directory']??null)==='core' && preg_match('/^([45])\./',$r['app_version']??'',$m))
                     ensure($m[1]===$version,'Theme source version mismatch.');
             };
-            if ($table===$prefix.'core_themes') return function(array $r) {
+            if ($table===$prefix.'core_themes') return function(array $r) use ($version) {
                 $id=self::number($r['set_id']??null);
                 ensure($id && !isset($this->sets[$id]),'Invalid or duplicate theme ID.');
                 if (($r['set_is_default']??'')==='1') $this->defaults[]=$id;
@@ -221,11 +236,17 @@ final class ThemeBackup {
                     $values[$mode]=($values[$mode]??[])+$custom['colors'];
                     unset($custom['colors']);
                 }
-                $this->sets[$id]=compact('name','values','parent','paths','custom');
+                // Automatic SQL imports supply the table shape before version detection.
+                $classicFields=$version==='4' || ($version==='' && array_key_exists('set_skin_gen_data',$r)
+                    && !array_key_exists('set_css_variables',$r));
+                $this->sets[$id]=compact('name','values','parent','paths','custom','classicFields');
             };
             if ($table===$prefix.'core_theme_settings_values') return function(array $r) {
                 $id=self::number($r['sv_id']??null);
                 $value=$r['sv_value']??'';
+                // Values may precede the field table. A cleared, invalid or
+                // ambiguous upload must not revive an old default picture.
+                if ($id) $this->coverValues[$id]=isset($this->coverValues[$id])?'':self::coverValue($value);
                 if ($id && strlen($value)<=160 && preg_match('/^[a-z0-9 %,#()_"\'-]+$/iD',$value)) {
                     ensure(!isset($this->overrides[$id]),'Duplicate theme value reference.');
                     $this->overrides[$id]=$value;
@@ -236,10 +257,21 @@ final class ThemeBackup {
                 return function(array $r) use ($base) {
                     $set=self::number($r[$base.'set_id']??null);
                     $key=$r[$base.'key']??'';
+                    if ($base==='sc_') {
+                        if ($key==='body_font') $key='font';
+                        if ($key==='theme_width' || preg_match('/^(?:[a-z0-9]{1,32}_)?layout_container_max_width$/D',$key)) $key='width';
+                    }
                     $type=strtolower($r[$base.'type']??'');
-                    if (!$set || !self::slot($key,'light') || !in_array($type,['color','colour','text','number','select','radio','range','font','size'],true)) return;
                     $id=self::number($r[$base.'id']??null);
                     $default=$r[$base.'default']??'';
+                    if ($set && $id && $base==='sc_' && (
+                        ($type==='upload' && array_key_exists($key,self::COVER_SLOTS)) ||
+                        (in_array($type,['other','yesno'],true) && in_array($key,self::COVER_SLOTS,true)))) {
+                        ensure(!isset($this->fields[$id]),'Duplicate theme field ID.');
+                        $this->fields[$id]=['set'=>$set,'key'=>$key,'default'=>self::coverValue($default),'cover'=>true];
+                        return;
+                    }
+                    if (!$set || !self::slot($key,'light') || !in_array($type,['color','colour','text','number','select','radio','range','font','size'],true)) return;
                     if (strlen($default)>160) $default='';
                     if ($base==='sc_' && $id) {
                         ensure(!isset($this->fields[$id]),'Duplicate theme field ID.');
@@ -259,10 +291,37 @@ final class ThemeBackup {
         $lang=(int)(getenv('CX_LANGUAGE_ID')?:array_key_first($this->languageCounts));
         foreach ($this->localizedNames[$lang]??[] as $id=>$title)
             if (isset($this->sets[$id])) $this->sets[$id]['name']=$title;
+        $bySet=$covers=[];
         foreach ($this->fields as $id=>$field) {
-            $set=$field['set'];
+            if (isset($field['cover'])) {
+                $set=$field['set'];$slot=$field['key'];
+                if (!empty($this->sets[$set]['classicFields'])) {
+                    $covers[$set][$slot]=isset($covers[$set][$slot])?'':($this->coverValues[$id]??$field['default']);
+                }
+                continue;
+            }
+            $bySet[$field['set']][$field['key']]=$this->overrides[$id]??$field['default'];
+        }
+        foreach ($covers as $set=>$slots) foreach (self::COVER_SLOTS as $slot=>$gate) {
+            if ($gate!==null && ($slots[$gate]??'')!=='1') continue;
+            if (str_starts_with($slots[$slot]??'','monthly_')) $this->sets[$set]['covers'][]=$slots[$slot];
+        }
+        foreach ($bySet as $set=>$settings) {
             $this->settings[$set]??=[];
-            self::collect($this->settings[$set],$field['key'],$this->overrides[$id]??$field['default']);
+            $mode='light';
+            if (!empty($this->sets[$set]['classicFields']) && isset($settings['page_background'],$settings['area_background'],$settings['text_color'])) {
+                // In a single v4 palette, light/dark text and surface fields
+                // are secondary shades, not alternate display modes.
+                unset($settings['text_light'],$settings['text_dark'],$settings['area_background_light'],$settings['area_background_dark']);
+                if (isset($settings['primary_button'])) unset($settings['brand_primary']);
+                $page=$settings['page_background'];
+                if (!isset($this->sets[$set]['values']['layout']) && preg_match('/^#[0-9a-f]{6}$/iD',$page)
+                    && paletteContrast($page,'#ffffff')>paletteContrast($page,'#000000')) {
+                    $mode='dark';
+                    $this->settings[$set]['layout']='midnight';
+                }
+            }
+            foreach ($settings as $key=>$value) self::collect($this->settings[$set],$key,$value,$mode);
         }
         foreach ($this->sets as $id=>$set)
             $this->sets[$id]['values']=array_replace_recursive($this->settings[$id]??[],$set['values']);
@@ -280,7 +339,7 @@ final class ThemeBackup {
                 'Keep logos separate from the application and database.');
         return $root;
     }
-    private static function logo(string $root,string $relative): ?string {
+    private static function logo(string $root,string $relative,bool $cover=false): ?string {
         if (!preg_match('~\.(png|gif|webp|jpe?g)$~iD',$relative,$match)) return null;
         $path=$root;
         foreach (explode('/',$relative) as $part) {
@@ -302,9 +361,21 @@ final class ThemeBackup {
             if (!is_string($bytes) || strlen($bytes)!==$stat['size']) return null;
         } finally {fclose($fp);}
         $ext=strtolower($match[1]);
-        if ((@getimagesizefromstring($bytes)['mime']??'')!=='image/'.($ext==='jpg'?'jpeg':$ext)) return null;
+        $info=@getimagesizefromstring($bytes);
+        if (($info['mime']??'')!=='image/'.($ext==='jpg'?'jpeg':$ext)) return null;
+        if ($cover && ($info[0]<320 || $info[1]<80)) return null;
         try {
             $image=galleryNormalize($bytes);
+            // A fully transparent spacer must not replace the site's title.
+            // Inspect only the bounded, normalized truecolor output.
+            if ($image['mime']==='image/png') {
+                $png=@imagecreatefromstring($image['photo']);
+                if (!$png) return null;
+                $visible=false;
+                for ($y=0;$y<$image['height'];$y++) for ($x=0;$x<$image['width'];$x++)
+                    if ((imagecolorat($png,$x,$y)>>24)<127) {$visible=true;break 2;}
+                if (!$visible) return null;
+            }
             return artwork('data:'.$image['mime'].';base64,'.base64_encode($image['photo']));
         } catch (Problem) {return null;}
     }
@@ -350,6 +421,12 @@ final class ThemeBackup {
         } elseif ($paths) $this->report['logosNotRequested']++;
         $custom=$this->sets[$id]['custom']??[];
         $logo??=$custom['logo']??null;
+        if ($root && empty($custom['banner'])) {
+            foreach ($this->sets[$id]['covers']??[] as $path) {
+                $banner=self::logo($root,$path,true);
+                if ($banner) {$custom['banner']=$banner;break;}
+            }
+        }
         if (!$mapped && !$logo && !$custom) {$this->report['unsupportedThemes']++;return null;}
         return compact('palette','mapped','adjusted','layout','logo')+$custom;
     }
@@ -425,6 +502,7 @@ final class ThemeBackup {
                     $this->report['logos']++;
                 }
                 if (!empty($design['banner'])) {
+                    if ($version==='4') add('theme_fields',['theme'=>$local,'name'=>'import_header','value'=>'cover']);
                     add('theme_fields',['theme'=>$local,'name'=>'art_banner','value'=>$design['banner']]);
                     add('theme_fields',['theme'=>$local,'name'=>'art_banner_key','value'=>substr(hash('sha256',$design['banner']),0,16)]);
                 }

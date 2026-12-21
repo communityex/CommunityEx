@@ -118,11 +118,23 @@
         displaySource();
     }
     const designs = byId('invision-settings');
+    const themeOptions = byId('import-designs');
+    const smfOptions = byId('smf-settings');
     if (platform && designs) {
         const updateOptions = () => {
             const visible = platform.value === 'auto' || platform.value.startsWith('invision');
             designs.hidden = !visible;
             designs.disabled = !visible;
+            if (smfOptions) {
+                const supported = platform.value === 'auto' || platform.value === 'smf';
+                smfOptions.hidden = !supported;
+                smfOptions.disabled = !supported;
+            }
+            if (themeOptions) {
+                const supported = visible || platform.value === 'smf';
+                themeOptions.hidden = !supported;
+                themeOptions.disabled = !supported;
+            }
             const skip = preview.elements.skip_themes;
             if (skip) preview.elements.activate_theme.disabled = skip.checked;
         };

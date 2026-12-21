@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/LinkedImages.php';
 
 const POST_IMAGE_MIMES=['jpg'=>'image/jpeg','jpeg'=>'image/jpeg','png'=>'image/png','gif'=>'image/gif','webp'=>'image/webp'];
 const POST_IMAGE_FILTERS=['all'=>'All images','visible'=>'Not hidden','hidden'=>'Hidden images'];
@@ -41,6 +42,7 @@ function postImageBytes(array $file): string {
 
 function postImageOrPreview(int $id): never {
     global $staff;
+    if (isset($_GET['illustration'])) LinkedImages::serve($id);
     // Avatars, private messages and download screenshots keep their own
     // permission checks and separate preview behaviour.
     if (!value('SELECT post FROM files WHERE id=?',[$id])) previewImage($id);

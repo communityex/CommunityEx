@@ -299,6 +299,9 @@ try {
             redirectTo(atomic(function(){refreshViewer();return pickTheme();}));
         }
         if (in_array($action,['login','register'],true)) {
+            // Only a form that passed the request and CSRF gates may retry
+            // inline. OAuth callbacks and administrator unlocks stay separate.
+            $loginForm=$action==='login' && !isset($_POST['identity_login']);
             if ($action==='login') applyFloodRule('login-ip',$remote);
             else throttle('registration-ip:'.$remote,20,600);
             if ($action==='register') throttle('signup:'.$remote,6,3600);
@@ -391,7 +394,8 @@ try {
     if ($_SERVER['REQUEST_METHOD']==='GET' && $me && $me['seen']<time()-300) query('UPDATE users SET seen=? WHERE id=?',[time(),$me['id']]);
     if ($route==='sitemap') serveSeoSitemap();
     if ($route==='rss') serveSeoRss();
-    if (in_array($route,['art','gallery-file','file','preview','theme-css','profile-cover'],true)) header('X-Robots-Tag: noindex, nofollow');
+    if (in_array($route,['art','gallery-file','file','preview','theme-css','profile-cover','event-cover'],true)) header('X-Robots-Tag: noindex, nofollow');
+    if ($route==='event-cover') serveEventCover($id);
     if ($route==='block-html') serveRawBlock($id);
     if ($route==='art') serveArt(param('slot'));
     if ($route==='theme-css') themeStylesheet($id);
@@ -441,6 +445,23 @@ try {
         echo json_encode(['error'=>mb_substr($msg,0,200)],JSON_INVALID_UTF8_SUBSTITUTE);
         exit;
     }
-    echo '<!doctype html><html lang="'.cxLocale().'"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CommunityEx</title><link rel="stylesheet" href="theme.css"><main class="wrap narrow"><section class="card pad"><h1>'.cxHtml($msg).'</h1><p><a href="./">'.cxHtml('Back to forums').'</a> &nbsp; <a href="?p=login">'.cxHtml('Sign in').'</a></p></section></main></html>';
+    if (!empty($loginForm) && $e instanceof Problem && in_array($status,[403,422,429],true)) {
+        $level=ob_get_level();
+        try {
+            // Keep the original failure status, audit event and Retry-After.
+            // Login forms POST to the root, so restore the login widget policy.
+            $loginError=$msg;
+            $route='login';
+            forumBaseCsp(challengeCsp($route));
+            header('Content-Language: '.cxLocale());
+            render($route,0);
+            $renderedLogin=true;
+        } catch (Throwable) {
+            while (ob_get_level()>$level) ob_end_clean();
+            ob_clean();
+            forumBaseCsp();
+        }
+    }
+    if (empty($renderedLogin)) echo '<!doctype html><html lang="'.cxLocale().'"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CommunityEx</title><link rel="stylesheet" href="theme.css"><main class="wrap narrow"><section class="card pad"><h1>'.cxHtml($msg).'</h1><p><a href="./">'.cxHtml('Back to forums').'</a> &nbsp; <a href="?p=login">'.cxHtml('Sign in').'</a></p></section></main></html>';
 }
 echo forumContentPolicy(FriendlyUrls::html(ob_get_clean()));

@@ -215,23 +215,32 @@ function top(string $title,string $route,int $id,?array $homepage=null): string 
     $open=!Assurance::restricted() && !maintenanceActive() && setting('registration')==='open';
     $midnight=themeValue('layout')==='midnight';
     $logo=artUrl('logo');
+    $art=artUrl('banner');
+    $mast=$art && in_array(themeValue('import_header'),['mast','cover'],true);
     ?><!doctype html>
 <html lang="<?=cxLocale()?>"<?=cxScriptLabels()?><?=$midnight && !artUrl('banner')?' data-night':''?> data-layout="<?=$midnight?'midnight':'classic'?>" data-theme="<?=$midnight?'dark':'light'?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?=esc($title)?> · <?=esc($site)?></title>
 <?php $social=seoHead($route,$id,$page,$homepage,$title);?>
-<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=20"><link rel="stylesheet" href="editor.css?v=6"><link rel="stylesheet" href="panels.css?v=2"><?php themeHead($route);
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=22"><link rel="stylesheet" href="editor.css?v=6"><link rel="stylesheet" href="panels.css?v=2"><?php themeHead($route);
 if (in_array($route,['chat','chat-admin'],true)) echo '<link rel="stylesheet" href="chat.css?v=2"><script src="chat.js?v=1" defer></script>';
 if ($route==='chat' && chatVoiceNotes()) echo '<script src="voice-notes.js?v=1" defer></script>';
 if ($route==='chat' && chatCalls()) echo '<script src="turn-relay.js?v=1" defer></script><script src="voice-calls.js?v=1" defer></script>';
 echo '<link rel="stylesheet" href="addons.css?v=1">';
 if (in_array($route,['gallery','album','photo','gallery-review','post-images'],true)) echo '<link rel="stylesheet" href="gallery.css?v=1"><script src="gallery.js?v=1" defer></script>';
-if ($admin && $route==='imports') echo '<script src="import.js?v=3" defer></script>';
+if ($admin && $route==='imports') echo '<script src="import.js?v=4" defer></script>';
 if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css?v=3">';?><script src="app.js?v=10" defer></script><script src="editor.js?v=7" defer></script></head>
 <body><a class="skip" href="#main"><?=cxHtml('Skip to content')?></a>
 <?php themePreviewNotice(); supportBar();?>
-<header><div class="wrap row mast" data-menu-label="<?=cxHtml('Menu')?>">
+<header><?php if($mast):?>
+<a href="./" class="source-mast <?=esc(themeValue('import_header'))?>-art">
+    <img src="<?=$art?>" alt="" class="source-back" fetchpriority="high">
+    <span class="wrap"><?php if ($logo):?><img class="source-mark" alt="<?=esc($site)?>" src="<?=$logo?>"><?php else:?><?=esc($site)?><?php endif;?></span>
+</a>
+<?php endif;?><div class="wrap row mast" data-menu-label="<?=cxHtml('Menu')?>">
+<?php if(!$mast):?>
 <a href="./" class="brand"><?php if($logo):?><img class="wordmark" src="<?=$logo?>" alt="<?=esc($site)?>"><?php if (themeValue('strapline')):?><small><?=esc(themeValue('strapline'))?></small><?php endif;?>
 <?php else:?><img src="mark.svg" width="35" height="35" alt=""><?php if ($site==='CommunityEx'): ?>Community<span>Ex</span><?php else: ?><?=esc($site)?><?php endif;endif;?></a>
+<?php endif;?>
 <?php siteNavigation($route,$homepage);?>
 <?php ob_start();?><form method="get" class="search"><?=icon('search',18)?><input name="p" type="hidden" value="search"><input id="forum-search" aria-label="<?=cxHtml('Search forums')?>" type="search" name="q" maxlength="150" placeholder="<?=cxHtml('Search forums')?>" value="<?=esc(param('q'))?>" required><kbd>/</kbd></form><?php $search=ob_get_clean(); if (!$midnight) echo $search;?>
 <div class="userbar row">

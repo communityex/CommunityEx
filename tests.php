@@ -149,14 +149,26 @@ function sqlTests(string $dir): void {
     global $db;
     foreach ([4,5] as $v) {
         $source="$dir/source$v.sql".($v===4?'.gz':'');
-        $sql=sqlFixture($v,'demo_');
+        $sql=sqlFixture($v,'demo_')."INSERT INTO demo_forums_topics(tid,forum_id,title,approved,start_date,state,moved_to)
+            VALUES (10,1,'Moved',1,1460000000,'closed','9&2');\n";
         file_put_contents($source,$v===4?gzencode($sql):$sql);
         $snapshot="$dir/sql$v";
         (new Backup())->convert((string)$v,$source,$snapshot,'demo_');
         check(!str_contains(file_get_contents("$snapshot/members.jsonl"),'DO-NOT-MIGRATE'),'exclude credentials');
         $db=connect(true,"$dir/sql$v.sqlite");
         add('users',['name'=>'Owner','role'=>'admin','joined'=>1]);
-        (new Migrator())->run($snapshot,false);
+        foreach (['missing'=>'NULL','wrong-board'=>"'9&1'"] as $case=>$target) {
+            file_put_contents("$dir/$case.sql",str_replace("'9&2'",$target,$sql));
+            $bad="$dir/sql$v-$case";
+            (new Backup())->convert((string)$v,"$dir/$case.sql",$bad,'demo_');
+            rejects(fn()=>(new Migrator())->run($bad,false),'Missing posts for topic 10');
+            check(!value('SELECT count(*) FROM topics'),'broken topic import rolls back');
+        }
+        $report=(new Migrator())->run($snapshot,false);
+        check(value('SELECT count(*) FROM topics')===1 && value('SELECT count(*) FROM posts')===2
+            && value("SELECT 1 FROM legacy WHERE kind='topics' AND source_id='10' AND local_id IS NULL")
+            && ($report['review']['postless topic redirects retained in migration records only']??0)===1,
+            'verified move marker is preserved without a duplicate topic or invented post');
         check(value('SELECT COUNT(*) FROM users')===3 && value('SELECT COUNT(*) FROM boards')===2,'SQL users and forums');
         check(value('SELECT title FROM topics')==="It's a test",'escaped apostrophe');
         check(value('SELECT name FROM users WHERE id=2')==="Eli O'Brian",'escaped backslash');
@@ -588,6 +600,15 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         themeImportTests($dir);
         require_once __DIR__.'/AdminImportTests.php';
         adminImportTests($dir);
+        foreach (['SmfEligibility','SmfTheme','SmfDownloads','SmfGallery','SmfPages','SmfBoardRights'] as $component) {
+            require_once __DIR__.'/'.$component.'Tests.php';
+            $fixture=$dir.'/'.$component.'-'.bin2hex(random_bytes(6));
+            ensure(mkdir($fixture,0700),'Cannot create SMF test workspace.');
+            try {(lcfirst($component).'Tests')($fixture);}
+            finally {clearTestDir($fixture);}
+        }
+        require_once __DIR__.'/SearchIndexTests.php';
+        searchIndexTests($dir);
         require_once __DIR__.'/PhpBBLiveTests.php';
         phpBBLiveTests($dir);
         require_once __DIR__.'/ForumRootTests.php';

@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/GroupQuotas.php';
+require_once __DIR__.'/Embeds.php';
 
 /**
  * Experimental MySQL adapters. Column allowlists prevent password hashes,
@@ -40,7 +41,9 @@ final class OtherForums {
         'ban_items'=>'id_member',
         'categories'=>'id_cat name cat_order',
         'boards'=>'id_board id_cat id_parent name description board_order redirect',
-        'topics'=>'id_topic id_board id_first_msg locked is_sticky num_views approved id_redirect_topic',
+        'topics'=>'id_topic id_board id_first_msg locked is_sticky num_views approved id_redirect_topic id_poll',
+        'polls'=>'id_poll question max_votes hide_results',
+        'poll_choices'=>'id_poll id_choice label votes',
         'messages'=>'id_msg id_topic id_member poster_name poster_time subject body modified_time approved',
         'log_notify'=>'id_member id_topic id_board',
         'attachments'=>'id_attach id_msg id_folder attachment_type filename file_hash size approved'
@@ -82,8 +85,11 @@ final class OtherForums {
     private array $options=[];
     private bool $sharedAttachmentLimits=false;
     private bool $smfDat=false;
+    private ?bool $smf20=null;
     private string $prefix;
-    public function __construct(private readonly string $family,?string $prefix=null,private readonly ?ImportMediaHints $hints=null) {
+    public function __construct(private readonly string $family,?string $prefix=null,private readonly ?ImportMediaHints $hints=null,
+        private readonly ?SmfTheme $theme=null,private readonly array $smfModules=[],
+        private readonly ?SmfBoardRights $smfRights=null) {
         $this->map=match ($family) {
             'phpbb'=>self::PHPBB,'xenforo'=>self::XF,'smf'=>self::SMF,'mybb'=>self::MYBB,
             default=>throw new Problem('Choose phpbb, xenforo, smf or mybb.')
@@ -98,16 +104,44 @@ final class OtherForums {
         }
     }
     private function prepare(string $table,array $fields): ?Closure {
+        $core=$this->prepareCore($table,$fields);
+        if (!$this->smfRights || $this->family!=='smf') return $core;
+        // ACL records overlap the ordinary board, member, and settings rows.
+        // Observe both during one pass of the exact same SQL stream.
+        $rights=$this->smfRights->reader($table,$fields);
+        if (!$core || !$rights) return $core??$rights;
+        return static function(#[SensitiveParameter] array $row)use($core,$rights): void {
+            $core($row);
+            $rights($row);
+        };
+    }
+    private function prepareCore(string $table,array $fields): ?Closure {
         if (!str_starts_with($table,$this->prefix)) return null;
         $name=substr($table,strlen($this->prefix));
+        // Selected SMF modules own separate tables. Read them once alongside
+        // the forum, without storing the add-ons' raw payloads in the snapshot.
+        if ($this->family==='smf') {
+            if ($name==='themes') return $this->theme?->reader($table,$this->prefix);
+            if ($name!=='settings') foreach ($this->smfModules as $module) {
+                if ($read=$module->reader($table,$this->prefix)) return $read;
+            }
+        }
         [$config,$key,$value,$allowed]=self::OPTIONS[$this->family];
         if ($name===$config) {
             if (array_diff([$key,$value],$fields)) return null;
             return function(array $r) use($key,$value,$allowed): void {
                 $option=$r[$key]??null;
                 if ($this->hints && is_string($option)) $this->hints->setting($this->family,$option,$r[$value]??null);
-                if ($this->family==='smf' && $option==='smfVersion')
+                if ($this->family==='smf' && is_string($option)) {
+                    $this->theme?->setting($option,$r[$value]??null);
+                    foreach ($this->smfModules as $module)
+                        if ($module instanceof SmfGallery || $module instanceof SmfPages) $module->setting($option,$r[$value]??null);
+                }
+                if ($this->family==='smf' && $option==='smfVersion') {
                     $this->smfDat=(bool)preg_match('/^2\.1(?:\.|$)/D',(string)($r[$value]??''));
+                    // Only one explicit 2.0 version can select the legacy naming convention.
+                    $this->smf20=$this->smf20===null && preg_match('/^2\.0(?:\.[0-9]+)?$/D',(string)($r[$value]??''));
+                }
                 if (!in_array($option,$allowed,true)) return;
                 // Reject duplicate keys rather than taking the last row.
                 $this->options[$option]=array_key_exists($option,$this->options)?null:self::quantity($r[$value]);
@@ -136,8 +170,25 @@ final class OtherForums {
         return $text===''?[]:['signature'=>$text];
     }
 
+    /** Old SMF add-ons stored either a video ID or a URL. Only the ID survives
+     * validation. The reader's normal embed settings still govern playback. */
+    private static function smfVideo(string $source,bool $allowId=false): string {
+        $source=trim($source);
+        if ($allowId && preg_match('/^[A-Za-z0-9_-]{11}$/D',$source)) $id=$source;
+        else {
+            if (strlen($source)>2048 || !preg_match('~^(?:https?:)?//([a-z0-9.-]+)/(.+)$~iD',$source,$m)) return '';
+            // Historical regional and Gaming share links use the same video IDs.
+            $host=strtolower($m[1]);
+            if (in_array($host,['se.youtube.com','au.youtube.com','gaming.youtube.com'],true)) $host='www.youtube.com';
+            // Older /v/ links used an ampersand before the first option.
+            $path=preg_replace('~^v/([A-Za-z0-9_-]{11})&~','v/$1?',$m[2]);
+            $id=PostEmbeds::video('https://'.$host.'/'.$path);
+        }
+        return $id===''?'':'https://www.youtube.com/watch?v='.$id;
+    }
+
     /** Convert the source's text syntax, never run a source formatter or fetch media. */
-    private static function postText(string $raw,bool $phpbb=false): string {
+    private static function postText(string $raw,bool $phpbb=false,bool $smf=false): string {
         $raw=str_replace(["\r\n","\r"],"\n",$raw);
         $s9e=$phpbb && preg_match('~^\s*<[rt]>~',$raw);
         // s9e stores the original opening/closing BBCode in <s>/<e> text.
@@ -151,22 +202,31 @@ final class OtherForums {
         if (str_contains($text,'[') && !($s9e && str_starts_with(ltrim($raw),'<t>'))) {
             // Older phpBB versions suffix tag names with a per-post UID.
             if ($phpbb) $text=preg_replace('~\[(/?(?:[bius*]|url|quote|list|code|img)(?:=[^\]\n]{1,2048})?):[a-z0-9]{5,12}\]~i','[$1]',$text)??$text;
-            $text=self::bbText($text);
+            if ($smf && stripos($text,'youtu')!==false && preg_match('~\x60{3}|‵‵‵~',$text)) {
+                // Leave literal fenced samples alone, including unclosed fences.
+                $parts=preg_split('~(^[ \t]*(?:\x60{3}|‵‵‵)[a-z0-9_+.-]{0,24}[ \t]*$)~im',$text,-1,PREG_SPLIT_DELIM_CAPTURE);
+                foreach ($parts as $i=>$part) if ($i%4===0) $parts[$i]=self::bbText($part,true);
+                $text=implode('',$parts);
+            } else $text=self::bbText($text,$smf);
         }
-        // Standalone remote URLs must stay links even when video cards are on.
-        if (stripos($text,'http')!==false) {
+        // Other remote URLs must stay links even when video cards are on.
+        if (stripos($text,'http')!==false || ($smf && stripos($text,'youtu')!==false)) {
             $fenced=false;
-            $blocks='~^[ \t]*(?:(?:\x60{3}|‵‵‵)[a-z0-9_+.-]{0,24}|(https?://[^\s<>]{1,2048}))[ \t]*$~im';
-            $text=preg_replace_callback($blocks,static function(array $m) use (&$fenced):string {
+            $blocks='~^[ \t]*(?:(?:\x60{3}|‵‵‵)[a-z0-9_+.-]{0,24}|((?:https?:)?//[^\s<>]{1,2048}))[ \t]*$~im';
+            $text=preg_replace_callback($blocks,static function(array $m) use (&$fenced,$smf):string {
                 if (!isset($m[1])) $fenced=!$fenced;
-                return !$fenced && isset($m[1])?'Link: '.$m[1]:$m[0];
+                if ($fenced || !isset($m[1])) return $m[0];
+                if ($smf && ($video=self::smfVideo($m[1]))!=='') return $video;
+                return str_starts_with($m[1],'//')?$m[0]:'Link: '.$m[1];
             },$text)??$text;
         }
         // Snapshot content is passed through importedPostText once more.
         return htmlspecialchars($text,ENT_QUOTES|ENT_SUBSTITUTE|ENT_HTML5,'UTF-8');
     }
-    private static function bbText(string $text): string {
-        $pattern='~\[(/?)(b|i|u|s|strike|del|list|li|\*|quote|code|url|img|media|video|youtube|size|color|font|center)([ =][^\]\n]{0,2048})?\]~i';
+    private static function bbText(string $text,bool $smf=false): string {
+        $extra=$smf?'|iurl|move|glow|shadow|sup|sub|table|tr|td|hr|me':'';
+        if ($smf && stripos($text,'youtu')!==false) $extra.='|php|nobbc';
+        $pattern='~\[(/?)(b|i|u|s|strike|del|list|li|\*|quote|code|url|img|media|video|youtube|size|color|font|center'.$extra.')([ =][^\]\n]{0,2048})?\]~i';
         $marks=['b'=>'**','i'=>'*','u'=>'++','s'=>'~~','strike'=>'~~','del'=>'~~'];
         $out='';$cursor=0;$number=0;$quoteDepth=0;
         $fence=str_repeat(chr(96),3);
@@ -178,18 +238,43 @@ final class OtherForums {
             $tag=strtolower($m[2][0]);$end=$m[1][0]==='/';
             $option=trim($m[3][0]??''," =\"'");
             if (isset($marks[$tag])) $out.=$marks[$tag];
-            elseif ($tag==='code' && !$end) {
-                $stop=stripos($text,'[/code]',$cursor);
+            elseif (in_array($tag,['code','php','nobbc'],true) && !$end) {
+                $close='[/'.$tag.']';
+                $stop=stripos($text,$close,$cursor);
                 if ($stop===false) return $out.$literal.substr($text,$cursor);
                 $out.="\n".$fence."\n".substr($text,$cursor,$stop-$cursor)."\n".$fence."\n";
-                $cursor=$stop+7;
-            } elseif ($tag==='url' && !$end) {
-                if (!preg_match('~\G([^\[\]\n]{1,2048})\[/url\]~i',$text,$url,0,$cursor)) continue;
+                $cursor=$stop+strlen($close);
+            } elseif ($smf && !$end && in_array($tag,['youtube','media','video'],true)) {
+                if (!preg_match('~\G([^\[\]]{1,2048})\[/'.$tag.'\]~i',$text,$clip,0,$cursor)) continue;
+                $video=self::smfVideo($clip[1],$tag==='youtube' || strtolower($option)==='youtube');
+                if ($video==='') continue;
+                $cursor+=strlen($clip[0]);
+                if (!$quoteDepth && $out!=='' && !str_ends_with($out,"\n")) $out.="\n";
+                $out.=$video;
+                if (!$quoteDepth && isset($text[$cursor]) && $text[$cursor]!=="\n") $out.="\n";
+            } elseif (($tag==='url' || $tag==='iurl') && !$end) {
+                if (!preg_match('~\G([^\[\]\n]{1,2048})\[/'.$tag.'\]~i',$text,$url,0,$cursor)) continue;
                 $cursor+=strlen($url[0]);
                 $label=trim($url[1]);$href=$option?:$label;
+                if ($smf && ($video=self::smfVideo($href))!=='') {
+                    if ($label===$href || self::smfVideo($label)===$video) {
+                        $out.=$video;
+                        continue;
+                    }
+                    $href=$video;
+                }
                 $out.=strlen($label)<=300 && strlen($href)<=2048 && preg_match('~^https?://[^\s<>"()\\\\]+$~iD',$href)
                     && filter_var($href,FILTER_VALIDATE_URL) && parse_url($href,PHP_URL_USER)===null
                     ?'['.$label.']('.$href.')':$label;
+            } elseif ($tag==='table' || $tag==='tr') {
+                // Preserve readable rows without importing HTML or presentation effects.
+                if ($out!=='' && !str_ends_with($out,"\n")) $out.="\n";
+            } elseif ($tag==='td' && $end && preg_match('~\G[ \t]*\[td\]~i',$text,$next,0,$cursor)) {
+                $out.=' | ';
+            } elseif ($tag==='hr' && !$end) {
+                $out.="\n---\n";
+            } elseif ($tag==='me' && !$end) {
+                $out.='* '.($option!==''?$option.' ':'');
             } elseif ($tag==='list') {
                 $number=!$end && in_array(strtolower($option),['1','a','decimal','type=decimal'],true)?1:0;
                 if ($end && isset($text[$cursor]) && $text[$cursor]!=="\n") $out.="\n";
@@ -327,6 +412,17 @@ final class OtherForums {
                 WHERE COALESCE(t.discussion_type,'')<>'redirect'");
         }
     }
+    private static function smfLegacySuffix(?string $filename): ?string {
+        if ($filename===null || strlen($filename)>255) return null;
+        $name=html_entity_decode($filename,ENT_QUOTES|ENT_HTML5,'UTF-8');
+        if (!preg_match('~^[\x20-\x7e]+$~D',$name) || preg_match('~[\\\\/:?<>|*"]~',$name)
+            || str_contains($name,'..') || str_starts_with($name,'.') || $name!==trim($name)) return null;
+        $stem=str_replace(' ','_',preg_replace('~[^a-zA-Z0-9._ -]~','',$name));
+        if (!preg_match('/[a-zA-Z0-9]/',$stem)) return null;
+        // SMF used MD5 of the normalized filename as part of the storage key.
+        // The media scanner checks the actual bytes separately.
+        return str_replace('.','_',$stem).md5($stem);
+    }
     private function media(): Generator {
         $query=match ($this->family) {
             'smf'=>"SELECT a.id_attach id,a.id_msg parent,a.filename,a.size bytes,a.file_hash,a.id_folder
@@ -343,8 +439,9 @@ final class OtherForums {
         if ($this->family==='smf') {
             // Preserve the flat layout on single-folder installations. A copy
             // from multiple directories is staged beneath numeric folder IDs.
+            $legacy=$this->smf20?" OR file_hash=''":'';
             $folders=(int)$this->scan("SELECT count(DISTINCT id_folder) FROM ($query)
-                WHERE length(file_hash)=40 AND file_hash NOT GLOB '*[^0-9A-Fa-f]*'
+                WHERE ((length(file_hash)=40 AND file_hash NOT GLOB '*[^0-9A-Fa-f]*')$legacy)
                 AND id_folder<>'' AND id_folder NOT GLOB '*[^0-9]*'")->fetchColumn();
             $multi=$folders>1;
             if ($multi) $this->skipped['SMF upload folders to arrange by ID']=$folders;
@@ -361,7 +458,13 @@ final class OtherForums {
             $path=$r['path']??'';
             $extra=[];
             if ($this->family==='smf') {
-                if (!preg_match('/^[a-f0-9]{40}$/iD',$r['file_hash']??'')) {
+                $suffix=null;
+                if (preg_match('/^[a-f0-9]{40}$/iD',$r['file_hash']??'')) {
+                    $suffix=$r['file_hash'].($this->smfDat?'.dat':'');
+                } elseif ($this->smf20 && $r['file_hash']==='') {
+                    $suffix=self::smfLegacySuffix($r['filename']);
+                }
+                if ($suffix===null) {
                     $this->recordSkip('legacy filenames');
                     continue;
                 }
@@ -370,7 +473,7 @@ final class OtherForums {
                     $this->recordSkip('invalid SMF attachment folders');
                     continue;
                 }
-                $path=($multi?$folder.'/':'').$r['id'].'_'.$r['file_hash'].($this->smfDat?'.dat':'');
+                $path=($multi?$folder.'/':'').$r['id'].'_'.$suffix;
                 $extra=['sourceFolder'=>$folder];
             } elseif ($this->family==='xenforo') {
                 // Native originals live under internal_data/attachments.
@@ -451,6 +554,40 @@ final class OtherForums {
             yield ['id'=>$id,'item'=>$id,'dataset'=>'calendar_events','data'=>$info];
         }
     }
+    // The normal importer stages these totals for review. No voter or ballot
+    // records enter the snapshot, even for public results.
+    private function smfPoll(string $id): ?array {
+        if (!self::quantity($id)) return null;
+        $poll=$this->db->prepare('SELECT question,max_votes,hide_results FROM src_polls WHERE id_poll=?
+            AND (SELECT count(*) FROM src_topics WHERE id_poll=?)=1 LIMIT 2');
+        $poll->execute([$id,$id]);
+        $polls=$poll->fetchAll();
+        if (count($polls)!==1 || $polls[0]['hide_results']!=='0') return null;
+        $question=$polls[0]['question']??'';
+        $max=self::quantity($polls[0]['max_votes']);
+        if (!$max || mb_strlen($question)>2000 || plain($question)==='') return null;
+        $labels=$votes=[];
+        $choices=$this->db->prepare('SELECT id_choice,label,votes FROM src_poll_choices WHERE id_poll=?
+            ORDER BY CAST(id_choice AS INTEGER) LIMIT 501');
+        $choices->execute([$id]);
+        foreach ($choices as $row) {
+            $key=self::quantity($row['id_choice']);
+            $n=self::quantity($row['votes']);
+            $label=$row['label']??'';
+            if ($key===null || isset($labels[$key]) || $n===null || $n>2147483647 ||
+                mb_strlen($label)>3000 || plain($label)==='') return null;
+            $labels[$key]=$label;
+            $votes[$key]=$n;
+        }
+        if (count($labels)<max(2,$max) || count($labels)>500) return null;
+        return ['choices'=>[['question'=>$question,'multi'=>$max>1,
+            'choice'=>array_values($labels),'votes'=>array_values($votes)]]];
+    }
+    // SMF stores display labels as HTML entities. Decode exactly once here.
+    // All renderers still escape these values as ordinary text.
+    public static function smfTitle(string $name): string {
+        return html_entity_decode($name,ENT_QUOTES|ENT_HTML5,'UTF-8');
+    }
     private function smfAndMybb(string $kind): Generator {
         $smf=$this->family==='smf';
         switch ($kind) {
@@ -460,7 +597,10 @@ final class OtherForums {
             case 'groups':
                 $q=$smf?'SELECT id_group id,group_name name,max_messages FROM src_membergroups':
                     'SELECT gid id,title name,maxposts,attachquota,pmquota,maxpmrecipients,canpostattachments FROM src_usergroups';
-                foreach ($this->scan($q) as $r) if ((int)$r['id']>0) yield $this->groupRecord($r);
+                foreach ($this->scan($q) as $r) if ((int)$r['id']>0) {
+                    if ($smf) $r['name']=self::smfTitle($r['name']);
+                    yield $this->groupRecord($r);
+                }
                 return;
             case 'members':
                 $q=$smf?
@@ -499,11 +639,11 @@ final class OtherForums {
                     // board IDs, then assign category IDs above the largest board ID.
                     $base=(int)$this->scan('SELECT max(CAST(id_board AS INTEGER)) FROM src_boards')->fetchColumn();
                     foreach ($this->scan('SELECT * FROM src_categories') as $r)
-                        yield ['id'=>$base+(int)$r['id_cat'],'type'=>'category','name'=>$r['name'],'position'=>(int)$r['cat_order'],'sourceCategory'=>$r['id_cat']];
+                        yield ['id'=>$base+(int)$r['id_cat'],'type'=>'category','name'=>self::smfTitle($r['name']),'position'=>(int)$r['cat_order'],'sourceCategory'=>$r['id_cat']];
                     foreach ($this->scan('SELECT * FROM src_boards') as $r) {
                         $parent=(int)$r['id_parent'];
                         ensure($parent>=0 && $parent<=$base && ($parent>0 || (int)$r['id_cat']>0),'Invalid SMF board hierarchy.');
-                        yield ['id'=>$r['id_board'],'name'=>$r['name'],'description'=>$r['description'],'position'=>(int)$r['board_order'],
+                        yield ['id'=>$r['id_board'],'name'=>self::smfTitle($r['name']),'description'=>$r['description'],'position'=>(int)$r['board_order'],
                             'parentId'=>$parent?:$base+(int)$r['id_cat'],'readonly'=>!empty($r['redirect'])];
                     }
                 } else {
@@ -515,16 +655,26 @@ final class OtherForums {
                 return;
             case 'topics':
                 if ($smf) {
+                    if (in_array('id_poll',$this->found['topics'],true)) {
+                        foreach (['topics','polls','poll_choices'] as $table)
+                            $this->db->exec("CREATE INDEX poll_$table ON src_$table (id_poll)");
+                    }
                     // The subject, date and author belong to the opening message.
                     $q='SELECT t.*,m.subject,m.poster_time,m.poster_name,m.approved first_approved,u.id_member author
                         FROM transfer_topics t LEFT JOIN src_messages m ON m.id_msg=t.id_first_msg AND m.id_topic=t.id_topic
                         LEFT JOIN src_members u ON u.id_member=m.id_member';
                     foreach ($this->scan($q) as $r) {
                         ensure(isset($r['subject'],$r['poster_time']),'Missing SMF first message for topic '.$r['id_topic'].'.');
-                        yield ['id'=>$r['id_topic'],'forum'=>$r['id_board'],'title'=>plain($r['subject']),'date'=>(int)$r['poster_time'],
+                        $topic=['id'=>$r['id_topic'],'forum'=>$r['id_board'],'title'=>plain($r['subject']),'date'=>(int)$r['poster_time'],
                             'author'=>['id'=>(int)$r['author'],'name'=>$r['poster_name']],'firstPost'=>['id'=>$r['id_first_msg']],
                             'locked'=>$r['locked']!=='0','pinned'=>!empty($r['is_sticky']),'views'=>(int)$r['num_views'],
                             'hidden'=>$r['approved']!=='1' || $r['first_approved']!=='1'];
+                        if (!empty($r['id_poll'])) {
+                            $poll=$topic['hidden']?null:$this->smfPoll($r['id_poll']);
+                            if ($poll===null) $this->recordSkip('hidden or invalid SMF polls');
+                            else $topic['poll']=$poll;
+                        }
+                        yield $topic;
                     }
                 } else {
                     foreach ($this->scan('SELECT t.*,u.uid author FROM transfer_topics t LEFT JOIN src_users u ON t.uid=u.uid') as $r)
@@ -541,7 +691,7 @@ final class OtherForums {
                      FROM transfer_posts p LEFT JOIN src_users u ON u.uid=p.uid';
                 foreach ($this->scan($q) as $r)
                     yield ['id'=>$r['id'],'item_id'=>$r['topic'],'author'=>['id'=>(int)$r['author'],'name'=>$r['name']],
-                        'date'=>(int)$r['created'],'edited'=>(int)$r['edited']?:null,'content'=>self::postText((string)$r['body']),'hidden'=>$r['visible']!=='1'];
+                        'date'=>(int)$r['created'],'edited'=>(int)$r['edited']?:null,'content'=>self::postText((string)$r['body'],smf:$smf),'hidden'=>$r['visible']!=='1'];
                 return;
             case 'follows':
                 yield from $this->scan($smf?
@@ -656,6 +806,7 @@ final class OtherForums {
         ensure($dest!=='' && !file_exists($dest) && mkdir($dest,0700,true),'Supply a new snapshot directory.');
         ensure(!str_starts_with(strtolower(realpath($dest).DIRECTORY_SEPARATOR),strtolower(__DIR__.DIRECTORY_SEPARATOR.'public'.DIRECTORY_SEPARATOR)),'Choose a private directory.');
         $digest=(new DumpReader())->read($input,$this->prepare(...));
+        if ($this->family==='smf') $this->smfRights?->seal($digest);
         $this->validateTables();
         $this->db->commit();
         $version=match($this->family){'phpbb'=>3,'mybb'=>1,default=>2};

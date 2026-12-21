@@ -30,9 +30,11 @@ function boardList(?int $parent=null): void {
         unset($groups[0]);
         $groups[0]=$loose;
     }
-    // One aggregate pass serves the directory. Hidden rows never enter the public counts.
-    $counts=array_column(rows("SELECT t.board,count(DISTINCT t.id) topics,count(p.id) posts FROM topics t
-        LEFT JOIN posts p ON p.topic=t.id AND p.hidden=0 WHERE t.hidden=0 AND t.board IN ($scope) GROUP BY t.board"),null,'board');
+    // Count each visible topic once. The (topic,hidden) index answers the
+    // post counts without expanding all replies and sorting away duplicate topics.
+    $counts=array_column(rows("SELECT t.board,count(*) topics,
+        sum((SELECT count(*) FROM posts p WHERE p.topic=t.id AND p.hidden=0)) posts
+        FROM topics t WHERE t.hidden=0 AND t.board IN ($scope) GROUP BY t.board"),null,'board');
     foreach ($groups as $key=>$items) {
         $group=$boards[$key]??null;
         ?><section class="card boards"><div class="sectiontitle"><h2><?=$group?'<a href="?p=board&amp;id='.$key.'">'.esc($group['name']).'</a>':cxHtml('Forums')?></h2>
@@ -50,7 +52,7 @@ function boardList(?int $parent=null): void {
             <?php if ($b['access']!=='public') echo icon('lock',13);?>
             <div class="muted description"><?=esc($b['description'])?></div>
             <?php if (isset($byParent[$id])): ?><div class="sub"><?php foreach ($byParent[$id] as $child):?><a href="?p=board&amp;id=<?=$child['id']?>"><?=esc($child['name'])?></a><?php endforeach;?></div><?php endif;?>
-            </div></div><span class="count"><?=number_format($counts[$id]['topics']??0)?></span><span class="count"><?=number_format($counts[$id]['posts']??0)?></span>
+            </div></div><span class="count"><?=number_format((int)($counts[$id]['topics']??0))?></span><span class="count"><?=number_format((int)($counts[$id]['posts']??0))?></span>
             <div class="row last"><?php if ($last):?><?=avatar($last['username']??'Guest',$last['author']??0)?><div>
             <a class="clip" href="?p=jump&amp;id=<?=$last['id']?>"><?=esc($last['title'])?></a><div class="muted clip"><?=personLink($last)?> · <?=ago($last['created'])?></div></div>
             <?php else:?><span class="muted"><?=cxHtml('No posts yet')?></span><?php endif;?></div>
@@ -59,8 +61,13 @@ function boardList(?int $parent=null): void {
 }
 function latestActivityPanel(string $title): void {
     global $scope,$boards;
+    // For a large directory, read the most recent topics in order instead
+    // of sorting every visible board to produce five rows.
+    $recent=!isServerDb($GLOBALS['db']) && count($boards)>5
+        && value("SELECT 1 FROM sqlite_master WHERE type='index' AND name='latest' AND tbl_name='topics'")
+        ?' INDEXED BY latest':'';
     $latest=rows("SELECT t.id,t.title,t.updated,t.board
-        FROM topics t WHERE t.board IN ($scope) AND t.hidden=0 AND EXISTS(SELECT 1 FROM posts WHERE topic=t.id AND hidden=0) ORDER BY t.updated DESC,t.id DESC LIMIT 5");
+        FROM topics t$recent WHERE t.board IN ($scope) AND t.hidden=0 AND EXISTS(SELECT 1 FROM posts WHERE topic=t.id AND hidden=0) ORDER BY t.updated DESC,t.id DESC LIMIT 5");
     ?><section class="card pad highlights"><h2><?=icon('activity')?><?=esc($title)?></h2>
     <?php if (!$latest) echo '<p class="muted">'.cxHtml('New topics will appear here.').'</p>';
     foreach ($latest as $t):?>
@@ -95,6 +102,7 @@ function homePage(): void {
         echo '<section class="card pad"><h2>'.($admin?'Set up your community':'No visible forums yet').'</h2><p>'.($admin?'Create a category and a discussion forum.':'Check back later or sign in to see member areas.').'</p><a class="btn primary" href="?p='.($admin?'admin':'login').'">'.($admin?'Manage forums':'Sign in').'</a></section>';
     }
     ?></div><?php if ($sidebar!=='') echo $sidebar.'</div>';
+    echo sideBar('bottom');
 }
 function forumBoardPage(int $id,string $title): void {
     $sidebar=sideBar('board');
@@ -146,7 +154,6 @@ function topicsPage(string $route,int $id,string $title): void {
     if ($route==='board') {
         echo '<p class="muted">'.esc($b['description']).'</p>';
         boardList($id);
-        if ($b['kind']==='category') return;
     }
     if ($route==='activity' && $me) {
         echo '<div class="tools filters">';
@@ -154,7 +161,11 @@ function topicsPage(string $route,int $id,string $title): void {
             echo '<a href="?p=activity&amp;filter='.$key.'" class="btn '.(param('filter')===$key?'primary':'soft').'">'.cxHtml($label).'</a>';
         echo '</div>';
     }
-    $pages=pageCount($matches??value("SELECT COUNT(*) FROM topics t WHERE $cond",$params));
+    $total=$matches??value("SELECT COUNT(*) FROM topics t WHERE $cond",$params);
+    // A former discussion board can retain topics after becoming a category.
+    // Only show its topic list if the current viewer can read something in it.
+    if ($route==='board' && $b['kind']==='category' && !$total) return;
+    $pages=pageCount($total);
     $listOffset=isset($matches)?0:$offset;
     pagination($pages,'Top');
     $list=rows("SELECT t.*,u.name username,(SELECT COUNT(*) FROM posts p WHERE p.topic=t.id AND p.hidden=0) n
@@ -269,7 +280,7 @@ function discussion(int $id): void {
         if ($t['answer']===$pid) echo '<span class="badge">'.cxHtml('Solution').'</span>';?>
         <div class="muted"><?=ago($p['created'])?><?=$p['edited']?' · '.cxHtml('Edited'):''?></div></div>
         <a class="muted" href="?p=jump&amp;id=<?=$pid?>">#<?=$offset+$idx+1?></a></div>
-        <div class="body"><?=forumBodyHtml($p['body'],$layouts[$pid]??null)?></div>
+        <div class="body"><?=LinkedImages::render(forumBodyHtml($p['body'],$layouts[$pid]??null),$pid)?></div>
         <?php renderAttachmentList('post',$files[$pid]??[]);
         echo addonRender('post.footer',['post'=>$p]);
         if ($signatures && !$p['hidden'] && $p['signature']!==null) echo profileSignatureHtml($p['signature']);?>
@@ -298,8 +309,29 @@ function discussion(int $id): void {
 }
 
 function authPage(string $route): void {
+    global $loginError;
     $new=$route==='register';
-    $download=param('next')==='download'?returnDownloadId(param('id')):0;
+    $retry=!$new && isset($loginError);
+    $identity='';
+    // An explicit zero opens the board chooser for a new topic.
+    $newBoard=static fn(mixed $v):?int=>$v==='0'?0:(returnDownloadId($v)?:null);
+    if ($retry) {
+        // Rebuild only the local destinations accepted by authenticate().
+        // Neither the identifier nor the failure is saved in a URL or session.
+        $value=$_POST['email']??null;
+        if (is_string($value) && strlen($value)<=1016 && mb_check_encoding($value,'UTF-8')
+            && mb_strlen($value)<=254 && !preg_match('/[\x00-\x1f\x7f]/',$value)) $identity=trim($value);
+        $reply=returnDownloadId($_POST['reply']??null);
+        $create=$reply?null:$newBoard($_POST['new']??null);
+        $page=returnDownloadId($_POST['page']??null);
+        $download=$reply || $create!==null?0:returnDownloadId($_POST['return_download']??null);
+    } else {
+        $next=param('next');
+        $reply=!$new && $next==='reply'?returnDownloadId(param('id')):0;
+        $create=!$new && $next==='new'?$newBoard(param('id')):null;
+        $page=$reply?returnDownloadId(param('page')):1;
+        $download=$next==='download'?returnDownloadId(param('id')):0;
+    }
     $back=$download?'&amp;next=download&amp;id='.$download:'';
     $open=!Assurance::restricted() && !maintenanceActive() && setting('registration')==='open';
     ensure(!$new || $open,'Registration is closed.',403);
@@ -320,6 +352,7 @@ function authPage(string $route): void {
     $hint=$new?SocialLogin::signupHint():null;
     if ($new) SocialLogin::choices(true,$download);
     echo form($route);
+    if ($retry) echo '<p class="notice" id="login-error" role="alert">'.cxHtml($loginError).'</p>';
     if ($download) echo '<input type="hidden" name="return_download" value="'.$download.'">';
     if ($hint) {
         echo '<input type="hidden" name="social_finish" value="1"><p class="notice">Connected to '.esc(ProviderClient::NAMES[$hint['provider']]).
@@ -328,17 +361,17 @@ function authPage(string $route): void {
     if ($new) echo SignupPolicies::form();
     if ($new) echo input('name','Display name','','text',40);
     $mode=$new?'email':loginIdentityMode();
-    if ($mode==='email') echo input('email','Email address',$hint['email']??'','email',254);
+    if ($mode==='email') echo input('email','Email address',$hint['email']??$identity,'email',254);
     else echo '<label>'.cxHtml(loginIdentityChoices()[$mode]).
-        '<input type="text" name="email" maxlength="254" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>';
-    ?><label><?=cxHtml('Password')?><input name="password" type="password" <?=$new?'minlength="15" ':''?>maxlength="512" autocomplete="<?=$new?'new':'current'?>-password" required></label>
+        '<input type="text" name="email" value="'.esc($identity).'" maxlength="254" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>';
+    ?><label><?=cxHtml('Password')?><input name="password" type="password" <?=$new?'minlength="15" ':''?>maxlength="512" autocomplete="<?=$new?'new':'current'?>-password" <?=$retry?'aria-describedby="login-error" ':''?>required></label>
     <?php if ($new) {
         echo '<small>'.cxHtml('Use a unique passphrase of at least 15 characters.').'</small>';
         echo '<label class="trap" aria-hidden="true">Leave empty<input name="contact_site" tabindex="-1" autocomplete="off"></label>';
     }
     echo challengeMarkup($route);
-    if (!$new && param('next')==='reply') echo '<input type="hidden" name="reply" value="'.(int)param('id').'"><input type="hidden" name="page" value="'.max(1,(int)param('page')).'">';
-    if (!$new && param('next')==='new') echo '<input type="hidden" name="new" value="'.(int)param('id').'">';
+    if ($reply) echo '<input type="hidden" name="reply" value="'.$reply.'"><input type="hidden" name="page" value="'.max(1,min(1000000,$page)).'">';
+    if ($create!==null) echo '<input type="hidden" name="new" value="'.$create.'">';
     ?><button class="primary"><?=cxHtml($new?'Create account':'Sign in')?></button><?php if (!$new) SocialLogin::choices(false);?></form>
     <?php if ($new) echo '<p>'.cxHtml('Already registered?').' <a href="?p=login'.$back.'">'.cxHtml('Sign in').'</a></p>';
     elseif ($open) echo '<p>'.cxHtml('New here?').' <a href="?p=register'.$back.'">'.cxHtml('Create an account').'</a></p>';

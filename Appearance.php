@@ -173,6 +173,15 @@ function nightBanner(): void {
 
 function featureBanner(): void {
     global $me,$admin;
+    // Imported masthead art already spans the navigation. Avoid a second crop.
+    if (artUrl('banner') && in_array(themeValue('import_header'),['mast','cover'],true)) {
+        echo '<div class="row toolbar source-title"><h1>'.cxHtml('Forums').'</h1><div class="tools">';
+        if (boardChoices()) echo newTopic();
+        if ($admin) echo ' <a class="btn soft" href="?p=admin">'.cxHtml('Manage').'</a>';
+        echo '</div></div>';
+        if (($intro=setting('intro'))!=='') echo '<p class="source-intro">'.esc($intro).'</p>';
+        return;
+    }
     echo '<section class="spotlight card">';
     if ($url=artUrl('banner')) echo '<img alt="" src="'.$url.'">';
     echo '<div><b>'.esc(themeValue('eyebrow')).'</b><h1>'.cxHtml('Forums').'</h1>';

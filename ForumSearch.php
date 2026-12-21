@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/SearchIndex.php';
 
 // Build the menu from this request's authorized manifest data. A stored value
 // or a bookmarked field name alone never makes an add-on searchable.
@@ -109,8 +110,21 @@ function forumSearch(string $scope): array {
         $params[]=$q;
     }
     if ($q!=='' && $area!=='titles') {
-        $matches[]='EXISTS(SELECT 1 FROM posts p WHERE p.topic=t.id AND p.hidden=0 AND instr(lower(p.body),lower(?)))';
-        $params[]=$q;
+        // Default SQLite LIKE folds ASCII just as lower() does, but avoids a
+        // lowercase copy of each post. Escape all pattern syntax so a search
+        // remains a literal substring. Keep custom collations on the original path.
+        if (($phrase=SearchIndex::phrase($q))!==null) {
+            $matches[]="t.id IN (SELECT p.topic FROM cx_post_terms f JOIN posts p ON f.rowid=p.id
+                WHERE cx_post_terms MATCH ? AND p.hidden=0)";
+            $params[]=$phrase;
+        } elseif (!isServerDb($GLOBALS['db']) && !str_contains($q,"\0") &&
+            value("SELECT 'a' LIKE 'A' AND 'æ' NOT LIKE 'Æ' AND lower('Æ')='Æ'")) {
+            $matches[]="EXISTS(SELECT 1 FROM posts p WHERE p.topic=t.id AND p.hidden=0 AND p.body LIKE ? ESCAPE '!')";
+            $params[]='%'.strtr($q,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
+        } else {
+            $matches[]='EXISTS(SELECT 1 FROM posts p WHERE p.topic=t.id AND p.hidden=0 AND instr(lower(p.body),lower(?)))';
+            $params[]=$q;
+        }
     }
     if ($matches) $where.=' AND ('.implode(' OR ',$matches).')';
     $sort=match($order) {'newest'=>'created DESC,id DESC','oldest'=>'created,id',default=>'updated DESC,id DESC'};

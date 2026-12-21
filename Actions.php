@@ -59,6 +59,10 @@ function authenticate(string $action): string {
             throw new Problem('Sign-in details were not accepted.',403);
         }
         $user=$activated;
+    } elseif (str_starts_with($hash,'cx-smf20:') && getenv('CX_LOCAL_ONLY')==='1') {
+        require_once __DIR__.'/SmfLegacyLogin.php';
+        ensure(SmfLegacyLogin::exchange($user,$password),'Sign-in details were not accepted.',403);
+        $hash=null; // The exchange already installed the current password format.
     } else {
         ensure(password_verify($password,$hash) && !$user['blocked'],'Sign-in details were not accepted.',403);
     }

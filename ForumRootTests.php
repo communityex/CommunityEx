@@ -80,7 +80,9 @@ SQL
         $hints=new ImportMediaHints();
         (new OtherForums($platform,'demo_',$hints))->convert($dest.'.sql',$dest);
         $target=$platform==='xenforo'?$internal:$posts;
-        check(ForumRoot::plan($platform,$old,$dest,$hints->paths())===['uploads'=>$target],"$platform uses the matching approved external library");
+        $expected=['uploads'=>$target];
+        if ($platform==='smf') $expected['downloads']=realpath($old.'/downloads');
+        check(ForumRoot::plan($platform,$old,$dest,$hints->paths())===$expected,"$platform uses the matching approved external library");
     }
 
     $hints=new ImportMediaHints();
@@ -166,7 +168,9 @@ function forumRootTests(string $dir): void {
         rejects(fn()=>$plan('mybb',$old),'approved');
         putenv('CX_FORUM_ROOT='.$old);
         check(ForumRoot::options()===[$root],'operator environment accepted');
-        foreach (['smf'=>'attachments','xenforo'=>'internal_data/attachments','phpbb'=>'files','mybb'=>'uploads'] as $driver=>$sub)
+        check($plan('smf',$old.'/')===['uploads'=>realpath($old.'/attachments'),'downloads'=>realpath($old.'/downloads')],
+            'SMF attachments and Downloads System packages have separate roots');
+        foreach (['xenforo'=>'internal_data/attachments','phpbb'=>'files','mybb'=>'uploads'] as $driver=>$sub)
             check($plan($driver,$old.'/')===['uploads'=>realpath($old.'/'.$sub)],'forum media layout '.$driver);
         foreach (['invision4','invision5'] as $driver) {
             check($plan($driver,$old)===['uploads'=>$uploads,'downloads'=>realpath($old.'/downloads'),

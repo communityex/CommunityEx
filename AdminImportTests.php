@@ -282,6 +282,72 @@ function adminCollisionTests(string $dir,array $examples): void {
     }
 }
 
+function smfModuleImportTests(string $dir,string $sql): void {
+    global $db,$admin;
+    require_once __DIR__.'/GalleryTests.php';
+    $site=$dir.'/smf-modules';
+    foreach (['data/import-inbox','forum/attachments','forum/downloads/0','forum/gallery/1'] as $sub)
+        ensure(mkdir($site.'/'.$sub,0700,true),'Cannot create the SMF module fixture.');
+    putenv('CX_DATA='.$site.'/data');
+    $db=connect(true);
+    add('users',['name'=>'Installer','role'=>'admin','joined'=>1]);
+    configure('registration','closed');
+    $admin=true;
+    $_SERVER['REQUEST_METHOD']='POST';
+    $_SESSION=['uid'=>1,'version'=>1,'csrf'=>bin2hex(random_bytes(32))];
+    $root=realpath($site.'/forum');
+    file_put_contents(dataDir().'/forum-roots.json',json_encode([$root],JSON_THROW_ON_ERROR));
+    $package=$root.'/downloads/0/9_1_2_3_4_5_6';
+    file_put_contents($package,'Packet');
+    $photo=galleryTestPng(180,90);
+    $size=strlen($photo);
+    file_put_contents($root.'/gallery/1/art.png',$photo);
+    $sql.="\n".<<<SQL
+        INSERT INTO smf_settings (variable,value) VALUES ('smfVersion','2.0.19'),('theme_guests','1');
+        INSERT INTO smf_themes (id_member,id_theme,variable,value) VALUES (0,1,'name','Sky'),(0,1,'text_color','#242424');
+        INSERT INTO smf_gallery_cat (ID_CAT,ID_PARENT,title,description) VALUES (1,0,'Art','');
+        INSERT INTO smf_gallery_pic (ID_PICTURE,ID_MEMBER,ID_CAT,USER_ID_CAT,approved,mature,type,filename,filesize,title,date)
+            VALUES (1,9,1,0,1,0,0,'1/art.png',$size,'Picture',14);
+        INSERT INTO smf_down_cat (ID_CAT,ID_PARENT,title) VALUES (1,0,'Media');
+        INSERT INTO smf_down_file (ID_FILE,ID_MEMBER,ID_CAT,date,title,type,approved,filename,orginalfilename,filesize)
+            VALUES (1,9,1,14,'Artwork',0,1,'0/9_1_2_3_4_5_6','packet.zip',6);
+        INSERT INTO smf_sp_blocks (id_block,label,type,state) VALUES (1,'Links','sp_html',1);
+        INSERT INTO smf_sp_parameters (id_block,variable,value) VALUES (1,'content','<a href="https://www.example.org/">Reference</a>');
+        SQL;
+    file_put_contents(dataDir().'/import-inbox/site.sql',$sql);
+    $preview=static function(array $flags=[])use($root): array {
+        $_POST=$flags+['csrf'=>$_SESSION['csrf'],'backup'=>'site.sql','platform'=>'auto',
+            'file_source'=>'folder','forum_root'=>$root,'activate_theme'=>'on'];
+        adminImportAction('import-preview');
+        $state=AdminImport::preview();
+        check($state['platform']==='smf' && AdminImport::ready(),'auto-detected SMF preview rolls back');
+        $_POST=['csrf'=>$_SESSION['csrf'],'ticket'=>$state['ticket'],'digest'=>$state['digest'],'confirm'=>'on'];
+        return $state;
+    };
+    $skip=$preview(['skip_smf_downloads'=>'on','skip_smf_gallery'=>'on','skip_smf_portal'=>'on','skip_themes'=>'on']);
+    check(!$skip['extras']['smfCounts'] && !$skip['extras']['designs'],'SMF add-ons can be omitted independently of the forum');
+    $review=$preview();
+    $counts=$review['extras']['smfCounts'];
+    check($counts['downloads']['matched']===1 && $counts['portal']['links']===1 &&
+        $counts['gallery']['photos']===(int)galleryGdReady() && $review['extras']['designs']['themes']===1,
+        'selected SMF add-ons and theme share one preview');
+    $html=adminImportPageHtml();
+    check(str_contains($html,'SimplePortal') && str_contains($html,'files verified') && !str_contains($html,'packet.zip'),
+        'render only aggregate SMF preview statistics');
+    file_put_contents($package,'Parcel');
+    rejects(fn()=>adminImportAction('import-apply'),'changed');
+    check(AdminImport::ready() && !value("SELECT 1 FROM settings WHERE name='smf_portal_import'"),
+        'a same-size package replacement cannot change a reviewed migration');
+    file_put_contents($package,'Packet');
+    $preview();
+    adminImportAction('import-apply');
+    check(value('SELECT COUNT(*) FROM downloads')===1 && value("SELECT COUNT(*) FROM site_pages WHERE state='draft'")===1
+        && value('SELECT count(*) FROM gallery_images')===(int)galleryGdReady() && !collectionsFor(null)
+        && value("SELECT sha256 FROM media WHERE root='downloads'")===hash('sha256','Packet') &&
+        !rows('PRAGMA foreign_key_check'),'verified SMF packages, private imagery and draft pages commit together');
+    $db=null;
+}
+
 function adminImportTests(string $dir,bool $web=true): void {
     global $admin,$db;
     $old=[getenv('CX_DATA'),$admin??null,$_SESSION??null,$_POST,$_SERVER['REQUEST_METHOD']??null];
@@ -508,6 +574,12 @@ SQL
             verifyDatabase();
             $db=null;
         }
+        // Even when this suite runs beside the source tree, use a separate
+        // approved forum root outside both the application and database.
+        $mediaDir=sys_get_temp_dir().DIRECTORY_SEPARATOR.'cx-smf-modules-'.bin2hex(random_bytes(8));
+        ensure(mkdir($mediaDir,0700),'Cannot create SMF forum root.');
+        try {smfModuleImportTests($mediaDir,$examples['smf']);}
+        finally {$db=null;clearTestDir($mediaDir);}
         adminOwnerRightsTests($dir,$web);
         adminCollisionTests($dir,$examples);
         $sample="<p>\n\t<strong>Start</strong><br>\n\tCafé&nbsp;雪<br>\n\t<br>\n\tNext\n</p>\n\n<p>\n\tEnd\n</p>";

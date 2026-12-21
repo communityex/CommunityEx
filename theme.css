@@ -635,3 +635,55 @@ header .mast[data-nav=compact] #site-navigation .drop>.card a{font-size:14px;fon
 .file-readers small{display:block;margin-top:5px}
 .file-readers .more{margin-top:12px}
 @media(max-width:800px){.file-layout{grid-template-columns:minmax(0,1fr);gap:14px}.trail .trail-file{flex-basis:50%}.trail .search{flex:1 1 150px}}
+.event-cover {display:block;width:100%;max-height:clamp(14rem,38vw,30rem);object-fit:contain;border-radius:.65rem;margin-bottom:1.15rem;background:var(--shade)}
+/* Picker labels keep their natural width. Let the select shrink or move the whole form. */
+footer.wrap .theme-picker {
+  display:flex; flex:0 1 auto; flex-wrap:nowrap; min-width:0; max-width:100%;
+  align-items:center; gap:.6rem; overflow-wrap:normal; word-break:normal;
+}
+footer.wrap .theme-picker label {
+  display:flex; flex:1 1 auto; align-items:center; flex-wrap:nowrap;
+  min-width:0; gap:.45rem; white-space:nowrap; overflow-wrap:normal; word-break:normal;
+}
+footer.wrap .theme-picker label select {
+  flex:1 1 12.5rem; width:12.5rem; min-width:0; max-width:100%; text-overflow:ellipsis;
+}
+footer.wrap .theme-picker button {flex:none; white-space:nowrap}
+@media(max-width:48rem) {
+  footer.wrap.row {display:flex; height:auto; flex-wrap:wrap; gap:1rem; padding-block:1.35rem}
+  footer.wrap .theme-picker {flex:1 0 100%; width:100%; justify-content:space-between}
+  footer.wrap .theme-picker label {flex:1 1 0}
+  footer.wrap .theme-picker label select {max-width:none; width:0; min-height:42px}
+  footer.wrap .theme-picker button {min-height:42px}
+}
+@media(max-width:26rem) {
+  footer.wrap .theme-picker {align-items:flex-end}
+  footer.wrap .theme-picker label {flex-wrap:wrap; row-gap:.35rem}
+  footer.wrap .theme-picker label select {flex:0 0 100%; width:100%}
+}
+/* Keep an imported header's mark at its natural aspect ratio. Its landscape
+   background can crop independently without taking the lettering with it. */
+.source-mast{display:grid;position:relative;isolation:isolate;overflow:hidden;min-height:clamp(142px,15vw,228px);align-items:center;background:#080d18;color:white}
+.source-mast:is(:hover,:focus-visible){color:white;text-decoration:none}
+.source-mast .source-back,.source-mast:before{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 50%;z-index:-2}
+.source-mast:before{content:"";z-index:-1;background:linear-gradient(90deg,#04081280,transparent 70%)}
+.source-mast .wrap{display:block;padding-block:18px;font:800 clamp(30px,4vw,62px)/1.05 system-ui,sans-serif;letter-spacing:-.04em;text-shadow:0 2px 14px #05070f;overflow-wrap:anywhere}
+.source-mast .source-mark{display:block;max-width:min(92%,510px);width:auto;height:auto;max-height:142px;object-fit:contain;filter:drop-shadow(0 2px 5px #050813)}
+.cover-art .source-back{object-position:50% 51%}
+.cover-art:before{background:linear-gradient(90deg,#090c11aa,transparent 55%),linear-gradient(0deg,#02050b66,transparent 54%)}
+.source-mast+.mast .tabs{margin-inline-start:0}
+header .source-mast+.mast[data-nav=compact] .nav-toggle{margin-inline-start:0}
+.source-title h1{margin:0;font-weight:750}
+.source-intro{margin:0;color:var(--dim);line-height:1.55}
+.body .linked-illustration img{display:block;max-width:100%;width:auto;max-height:70vh;object-fit:contain;border-radius:8px;margin:.5em 0}
+.home-bottom{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr));gap:18px;margin-block:22px;align-items:stretch}
+.home-bottom>*{min-width:0;overflow-wrap:anywhere}
+.home-bottom .body>ul:only-child{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));gap:6px 14px;list-style:none;padding:0}
+.home-bottom .body>ul:only-child a{display:block;padding:.4em 0;border-bottom:1px solid var(--line);text-decoration:none}
+.home-bottom .body>ul:only-child a:hover{text-decoration:underline}
+@media(max-width:700px){
+  .source-mast{min-height:116px}
+  .source-mast .wrap{text-align:center}
+  .source-mast .source-mark{margin:auto;max-width:84%;max-height:94px}
+  .source-mast+.mast{justify-content:space-between}
+}

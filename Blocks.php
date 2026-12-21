@@ -8,7 +8,7 @@ const BLOCK_PRESETS=[
     'downloads'=>['Top Downloads','trend'],
     'stats'=>['Member Statistics','members'],
 ];
-const BLOCK_PLACEMENTS=['home'=>'Home page','board'=>'Forum pages','both'=>'Home and forum pages'];
+const BLOCK_PLACEMENTS=['home'=>'Home page sidebar','bottom'=>'Bottom of home page','board'=>'Forum pages','both'=>'Home and forum pages'];
 const BLOCK_AUDIENCES=['everyone'=>'Everyone','guests'=>'Guests only','members'=>'Signed-in members',
     'staff'=>'Moderators and administrators','admin'=>'Administrators only'];
 const BLOCK_LIMIT=24;
@@ -109,7 +109,9 @@ function blockAudienceOptions(): array {
 function blockVisible(array $item,string $placement,array $groups): bool {
     global $me,$admin,$staff;
     if (($item['format']??'')==='raw' && Assurance::restricted()) return false;
-    if (!$item['enabled'] || !in_array($item['placement'],[$placement,'both'],true) || blockWindow($item)!=='') return false;
+    // "Both" means the two existing sidebars. A bottom block must opt in.
+    $shown=$item['placement']===$placement || ($item['placement']==='both' && in_array($placement,['home','board'],true));
+    if (!$item['enabled'] || !$shown || blockWindow($item)!=='') return false;
     return match ($item['audience']) {
         'everyone'=>true,'guests'=>!$me,'members'=>(bool)$me,'staff'=>$staff,'admin'=>$admin,
         default=>$me && isset($groups[$item['audience']]),
@@ -145,7 +147,7 @@ function serveRawBlock(int $id): never {
     if ($placement==='board') {
         $forum=(int)$board;
         ensure($forum>0 && (string)$forum===$board && isset($boards[$forum]) && $boards[$forum]['kind']!=='redirect',$error,404);
-    } else ensure($placement==='home' && $board==='',$error,404);
+    } else ensure(in_array($placement,['home','bottom'],true) && $board==='',$error,404);
 
     // Evaluate the current saved configuration and the viewer on this request.
     // A bookmarked frame cannot bypass a hidden block or revoked membership.
@@ -230,6 +232,7 @@ function sideBar(string $placement='home'): string {
         foreach ($items as $item) if (blockVisible($item,$placement,$groups)) renderSidebarBlock($item,$placement);
         $html=$aside.trim(ob_get_contents());
     } finally {ob_end_clean();}
+    if ($placement==='bottom') return $html===''?'':'<div class="home-bottom">'.$html.'</div>';
     return $html===''?'':'<aside class="stack" aria-label="'.cxHtml('Community sidebar').'">'.$html.'</aside>';
 }
 

@@ -200,7 +200,10 @@ function signupGuardHttpTests(): void {
             $owner->action('guard',['captcha_mode'=>'turnstile','challenge_login'=>1]+$select);
             check(str_contains($guest->request('?p=login'),'data-action="login"')
                 && str_contains($guest->headers,'challenges.cloudflare.com'),'optional sign-in uses the newly selected provider');
-            $guest->action('login',$login,422);
+            $retry=$guest->action('login',$login,422);
+            check(str_contains($retry,'id="login-error"') && str_contains($retry,'data-action="login"')
+                && str_contains($guest->headers,'challenges.cloudflare.com') && !str_contains($retry,$login['password']),
+                'A failed sign-in refreshes the verification widget with its own policy and an empty password');
             $guest->request('?p=admin',null,403);
             check(!str_contains($guest->request(),'cloud-public') && !str_contains($guest->headers,'challenges.cloudflare.com'),
                 'unrelated pages have no provider script or CSP');

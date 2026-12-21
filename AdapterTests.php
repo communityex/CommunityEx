@@ -14,9 +14,9 @@ INSERT INTO smf_members (id_member,member_name,real_name,email_address,date_regi
  (32,'awaiting','Awaiting','awaiting@example.test',111,0,0,'',0,0,'secret-marker'),
  (33,'Guestbook','','guestbook@example.test',112,0,0,'',0,1,'secret-marker');
 INSERT INTO smf_ban_items (id_member) VALUES (31);
-INSERT INTO smf_categories (id_cat,name,cat_order) VALUES (4,'Lobby',2);
+INSERT INTO smf_categories (id_cat,name,cat_order) VALUES (4,'Lobby &#38; News',2);
 INSERT INTO smf_boards (id_board,id_cat,id_parent,name,description,board_order,redirect) VALUES
- (4,4,0,'Main','Introduction',12,''),(7,4,4,'Subforum','Details',13,'');
+ (4,4,0,'Gallery &amp; Photography','Introduction',12,''),(7,4,4,'Subforum','Details',13,'');
 INSERT INTO smf_topics (id_topic,id_board,id_first_msg,locked,is_sticky,num_views,approved,id_redirect_topic) VALUES
  (6,7,8,2,1,11,1,0),(10,4,11,0,0,3,0,0),(99,7,12,0,0,0,1,6);
 INSERT INTO smf_messages (id_msg,id_topic,id_member,poster_name,poster_time,subject,body,modified_time,approved) VALUES
@@ -93,7 +93,9 @@ SQL
         check($reader['joined']===101 && $reader['seen']===151 && $reader['email']==='reader@example.test' && !$reader['blocked'],"$family member fields");
         check(value('SELECT count(*) FROM membership WHERE user=?',[$reader['id']])===2 && value('SELECT sum(main) FROM membership WHERE user=?',[$reader['id']])===1,"$family group memberships");
         $board=one("SELECT s.id,s.position,b.name parent,c.name category,c.kind FROM boards s JOIN boards b ON s.parent=b.id JOIN boards c ON b.parent=c.id WHERE s.name='Subforum'");
-        check($board && $board['position']===13 && $board['parent']==='Main' && $board['category']==='Lobby' && $board['kind']==='category',"$family nested forum");
+        check($board && $board['position']===13 && $board['parent']===($smf?'Gallery & Photography':'Main')
+            && $board['category']===($smf?'Lobby & News':'Lobby') && $board['kind']==='category',"$family nested forum");
+        if ($smf) check(OtherForums::smfTitle('AT&amp;T &amp;amp; &#039;A&#039;')==="AT&T &amp; 'A'",'SMF labels decode once');
         $topic=one("SELECT * FROM topics WHERE title='Cats & dogs'");
         check($topic && $topic['board']===$board['id'] && $topic['created']===145 && $topic['author']===$reader['id'],"$family topic ownership");
         check($topic['pinned'] && $topic['locked'] && $topic['views']===11 && !$topic['hidden'],"$family topic moderation");
@@ -127,6 +129,42 @@ SQL
         check(filesize("$limited/media.jsonl")===0,"$family only approved files");
         echo "$family snapshot checks passed.\n";
     }
+    $decorated='[move][glow=red]News[/glow][/move][hr][table][tr][td]A[/td][td]B[/td][/tr][tr][td]C[/td][td]D[/td][/tr][/table]'.
+        '[iurl=https://example.org/help]Help[/iurl][iurl=javascript:noop]plain[/iurl][code][move]literal[/move][/code]';
+    file_put_contents("$dir/styled.sql",str_replace('The first ☃',$decorated,$samples['smf']));
+    (new OtherForums('smf'))->convert("$dir/styled.sql","$dir/styled");
+    $body=array_column(iterator_to_array(readLines("$dir/styled/posts.jsonl"),false),'content','id')[8];
+    check(str_contains($body,"News\n---\nA | B\nC | D\n") && str_contains($body,'[Help](https://example.org/help)plain')
+        && !str_contains($body,'javascript:') && str_contains($body,'[move]literal[/move]'),'SMF table rows, legacy styling, safe links and literal code');
+    $id='ABc_d-12345';$url='https://www.youtube.com/watch?v='.$id;
+    $legacy="http://www.youtube.com/watch?feature=player&amp;v=$id";
+    $oldPlayer="http://www.youtube.com/v/$id&amp;hl=en";
+    $fence=str_repeat(chr(96),3);
+    $videos=implode('<br />',[
+        "Start[youtube]{$id}[/youtube]End","[center][youtube]{$legacy}[/youtube][/center]",
+        "[url]{$oldPlayer}[/url]","[media=youtube]{$id}[/media]","[video]https://youtu.be/{$id}[/video]",
+        "http://m.youtube.com/watch?v=$id","See [url=$legacy]this film[/url] for details.",
+        "http://se.youtube.com/watch?v=$id","//au.youtube.com/watch?v=$id","http://gaming.youtube.com/watch?v=$id",
+        "[quote][youtube]{$id}[/youtube][/quote]","[code][youtube]{$id}[/youtube][/code]",
+        $fence,"[youtube]{$id}[/youtube]",$fence,"[nobbc]{$legacy}[/nobbc]",
+        "http://www.youtube.com.invalid/watch?v=$id","http://www.youtube.com@invalid.test/watch?v=$id",
+        "https://youtube.com/watch?v=$id&amp;v=$id","[youtube]wrong[/youtube]",
+        '[youtube]javascript:alert(1)[/youtube]','<script>bad()</script>','http://example.test/file'
+    ]);
+    file_put_contents("$dir/videos.sql",str_replace('The first ☃',$videos,$samples['smf']));
+    (new OtherForums('smf'))->convert("$dir/videos.sql","$dir/videos");
+    $db=connect(true,"$dir/videos.sqlite");
+    add('users',['name'=>'Owner','role'=>'admin','joined'=>1]);
+    (new Migrator())->run("$dir/videos",false);
+    $body=value('SELECT body FROM posts WHERE id=(SELECT local_id FROM legacy WHERE kind=? AND source_id=?)',['posts','8']);
+    check(count(array_filter(explode("\n",$body),fn($s)=>$s===$url))===9
+        && str_starts_with($body,"Start\n$url\nEnd"),'SMF YouTube IDs, player URLs, mobile links and wrapped media on separate lines');
+    check(str_contains($body,"See [this film]($url) for details.") && str_contains($body,"> $url"),'SMF named and quoted video links keep their context');
+    check(substr_count($body,"[youtube]{$id}[/youtube]")===2 && str_contains($body,"$fence\nhttp://www.youtube.com/watch?feature=player&v=$id\n$fence"),
+        'SMF literal BBCode and native fences stay literal');
+    check(substr_count($body,$url)===11 && str_contains($body,'Link: http://example.test/file') && !str_contains($body,'bad()')
+        && !str_contains($body,'v=wrong'),'SMF rejects duplicate IDs, fake hosts, scripts and invalid video IDs');
+    $db=null;
     file_put_contents("$dir/missing-first.sql",str_replace('(6,7,8,2,1,11,1,0)','(6,7,42,2,1,11,1,0)',$samples['smf']));
     rejects(fn()=>(new OtherForums('smf'))->convert("$dir/missing-first.sql","$dir/bad-smf"),'Missing SMF first message');
     file_put_contents("$dir/missing-board.sql",str_replace('(6,7,8,2,1,11,1,0)','(6,11,8,2,1,11,1,0)',$samples['smf']));
@@ -237,6 +275,70 @@ SQL,["0/999-$key.data","1/1000-$hash.data"]]
             }
             $db=null;
         }
+        $base="$dir/polls-smf";
+        $pollSql=str_replace(['approved,id_redirect_topic','1,11,1,0)','0,3,0,0)','0,0,1,6)'],
+            ['approved,id_redirect_topic,id_poll','1,11,1,0,41)','0,3,0,0,42)','0,0,1,6,0)'],$samples['smf']).<<<'SQL'
+
+INSERT INTO smf_polls (id_poll,question,max_votes,hide_results,poster_name) VALUES
+ (41,'Pick two',2,0,'secret-marker'),(42,'private-marker',1,0,'secret-marker');
+INSERT INTO smf_poll_choices (id_poll,id_choice,label,votes) VALUES
+ (41,10,'Third',3),(41,2,'Second',0),(41,0,'First',1),(42,0,'A',2),(42,1,'B',2);
+INSERT INTO smf_log_polls (id_poll,id_member,voter) VALUES (41,19,'secret-marker');
+SQL;
+        file_put_contents($base.'.sql',$pollSql);
+        (new OtherForums('smf'))->convert($base.'.sql',$base);
+        check(!str_contains(file_get_contents("$base/topics.jsonl"),'-marker'),'SMF excludes voters and hidden topic polls');
+        $db=connect(true,$base.'.sqlite');
+        add('users',['name'=>'Owner','role'=>'admin','joined'=>1]);
+        $report=(new Migrator())->run($base);
+        check($report['polls']['votes']===4 && !value('SELECT count(*) FROM topic_polls'),'SMF poll preview rolls back');
+        (new Migrator())->run($base,false);
+        $polls=rows('SELECT * FROM topic_polls');
+        $q=json_decode($polls[0]['questions'],true,16,JSON_THROW_ON_ERROR)[0];
+        check(count($polls)===1 && $polls[0]['state']==='pending' && $polls[0]['imported']===1 &&
+            $q['title']==='Pick two' && $q['multi'] && array_column($q['choices'],'votes')===[1,0,3] &&
+            array_column($q['choices'],'text')===['First','Second','Third'],'SMF pending historical totals in numeric choice order');
+        $db=null;
+        foreach (['hidden'=>['two\',2,0','two\',2,1'],'duplicate'=>['41,10,','41,2,'],'negative'=>["'Third',3","'Third',-1"]] as $kind=>[$from,$to]) {
+            file_put_contents($base.'.sql',str_replace($from,$to,$pollSql));
+            (new OtherForums('smf'))->convert($base.'.sql',"$base-$kind");
+            check(!str_contains(file_get_contents("$base-$kind/topics.jsonl"),'"poll":'),"SMF excludes $kind results");
+        }
+        $base="$dir/files-smf-old";
+        $legacySql=$samples['smf'].<<<'SQL'
+
+INSERT INTO smf_settings (variable,value) VALUES ('smfVersion','2.0.15');
+INSERT INTO smf_attachments (id_attach,id_msg,id_folder,attachment_type,filename,file_hash,size,approved) VALUES
+ (60,9,5,0,'A &amp; B-(V1).txt','',4,1),(61,8,5,0,'wrong.txt','broken',4,1),
+ (62,8,5,0,'../secret-marker','',4,1),(63,8,5,0,'dir&#47;private-marker','',4,1),
+ (64,8,5,0,'missing.txt',NULL,4,1),(65,8,5,0,'hidden.txt','',4,0);
+SQL;
+        file_put_contents($base.'.sql',$legacySql);
+        (new OtherForums('smf'))->convert($base.'.sql',$base);
+        $paths=array_column(iterator_to_array(readLines("$base/media.jsonl"),false),'path','id');
+        $legacyPath='5/60_A__B-V1_txt18d20d88b42d577bf1b8d10c2568e285';
+        check(count($paths)===3 && $paths[55]==="2/55_$smfHash" &&
+            $paths[58]==='2/58_old_pngd931be854dc98769d5ff2e35fe25e1ec' && $paths[60]===$legacyPath,
+            'SMF 2.0 mixed legacy and modern names, folder IDs, unsafe names and invalid hashes');
+        $db=connect(true,$base.'.sqlite');
+        add('users',['name'=>'Owner','role'=>'admin','joined'=>1]);
+        (new Migrator())->run($base,false);
+        $root=$base.'-uploads';
+        mkdir("$root/5",0700,true);
+        putenv('CX_UPLOADS='.$root);
+        file_put_contents("$root/$legacyPath",'test');
+        $scan=checkMedia(true)['uploads'];
+        check($scan['verified']===1 && $scan['missing']===2,'SMF legacy file verified by the normal scanner');
+        $file=one("SELECT f.* FROM files f JOIN media m ON m.file=f.id JOIN posts p ON p.id=f.post
+            WHERE m.relative_path=? AND p.body='A reply'",[$legacyPath]);
+        [$handle,$length]=openLinkedFile($file);
+        try {check($length===4 && stream_get_contents($handle)==='test','SMF legacy attachment opens on the original post');}
+        finally {fclose($handle);}
+        $db=null;
+        file_put_contents($base.'.sql',str_replace('2.0.15','2.1.8',$legacySql));
+        (new OtherForums('smf'))->convert($base.'.sql',$base.'-modern');
+        $paths=array_column(iterator_to_array(readLines("$base-modern/media.jsonl"),false),'path','id');
+        check($paths===[55=>"55_$smfHash.dat"],'SMF 2.1 never infers legacy names from missing or malformed hashes');
         $base="$dir/files-xf-old";
         file_put_contents($base.'.sql',$xf."\nINSERT INTO xf_attachment_data (data_id,filename,file_size,file_hash)
             VALUES (999,'sample.png',65,'$hash');");

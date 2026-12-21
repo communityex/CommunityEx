@@ -137,6 +137,9 @@ CommunityEx • PHP forum software
   capture 4|5 API_URL DIR [--messages]    Capture official REST data with CX_API_KEY
   mysql 4|5 FILE DIR [PREFIX]     Convert MySQL dump or @mysql to a snapshot
   other FAMILY FILE DIR [PREFIX]  Core imports for phpbb, xenforo, smf or mybb
+  smf-theme FILE [PREFIX] [--root DIRECTORY] [--activate] [--apply]  Restore an imported SMF design
+  mirror-image URL FILE SHA256   Approve a reviewed public illustration for inline posts
+  search-index build|remove      Enable or remove fast SQLite substring search
   storage KIND PATH               Approve and select a private media folder
   native-storage ALIAS PATH       Approve a private folder before setup or for File storage
   security-check                                      Review restricted deployment settings
@@ -273,6 +276,22 @@ TXT;
                 $result=privacyErasure((int)$args[2],isset($args[3]),getenv('CX_ERASURE_CONFIRM')?:null);
             }
             echo json_encode($result,JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
+            break;
+        case 'search-index':
+            ensure(count($args)===3 && in_array($args[2],['build','remove'],true),'Choose build or remove.');
+            require_once __DIR__.'/SearchIndex.php';
+            SearchIndex::rebuild($args[2]==='build');
+            echo SearchIndex::available($db)?"Search index ready.\n":"Standard search active.\n";
+            break;
+        case 'mirror-image':
+            ensure(count($args)===5,'Provide the original URL, local path and reviewed SHA-256.');
+            require_once __DIR__.'/PostImages.php';
+            LinkedImages::approve($args[2],$args[3],$args[4]);
+            echo "Private illustration saved.\n";
+            break;
+        case 'smf-theme':
+            require_once __DIR__.'/SmfTheme.php';
+            echo json_encode(smfThemeCommand(array_slice($args,2)),JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
             break;
         case 'theme-backup':
             require_once __DIR__.'/ThemeBackup.php';

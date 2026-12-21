@@ -128,7 +128,7 @@ final class ForumRoot {
                 'downloads'=>['downloads','uploads','uploads/downloads'],
                 'screenshots'=>['screenshots','uploads','uploads/screenshots','downloads/screenshots']
             ],
-            'smf'=>['uploads'=>['attachments']],
+            'smf'=>['uploads'=>['attachments'],'downloads'=>['downloads']],
             'mybb'=>['uploads'=>['uploads']],
             'phpbb'=>['uploads'=>['files']],
             'xenforo'=>['uploads'=>['internal_data/attachments']],

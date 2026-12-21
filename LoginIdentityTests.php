@@ -84,6 +84,11 @@ function loginIdentityTests(string $dir): void {
                 $before=$client->cookie;
                 $result=$client->action('login',['email'=>$identifier,'password'=>$password??$pass],$status);
                 if ($status===303) check($client->cookie!==$before,'Login rotates the session');
+                if ($status===403 || $status===429) {
+                    check(str_contains($result,'id="login-error" role="alert"') && str_contains($result,'name="action" value="login"')
+                        && str_contains($result,'name="email" value="'.htmlspecialchars(trim($identifier),ENT_QUOTES,'UTF-8').'"')
+                        && !str_contains($result,$password??$pass),'Failed sign-in preserves the identifier only, including during throttling');
+                }
                 if ($status===403) {
                     check(str_contains($result,'Sign-in details were not accepted.'),'All unavailable accounts use the same refusal');
                     $client->request('?p=settings',null,403);
@@ -92,7 +97,34 @@ function loginIdentityTests(string $dir): void {
             };
             $form=new TestClient($base);
             check(str_contains($form->request('?p=login'),'type="email" name="email"'),'Original email input retained');
+            check(str_contains($form->request('?p=login&next=new&id=0'),'name="new" value="0"'),'A new topic can start at the board chooser');
             check(!str_contains($form->request('?p=login'),'Moved here from another forum?'),'No migration banner on a new site');
+            $invalid=['email'=>'sample@example.test','password'=>bin2hex(random_bytes(20))];
+            $html=$form->request('',['action'=>'login','csrf'=>'stale']+$invalid,403);
+            check(!str_contains($html,'login-error') && !str_contains($html,$invalid['email']) && !str_contains($html,$invalid['password']),
+                'CSRF failures never reflect submitted form values');
+            $html=$form->action('login',['email'=>str_repeat('z',255),'password'=>$invalid['password']],422);
+            check(str_contains($html,'id="login-error"') && !str_contains($html,str_repeat('z',255)) && !str_contains($html,$invalid['password']),
+                'Oversized identifiers are discarded on the retry form');
+            foreach ([
+                [['reply'=>'23','page'=>'4'],'?p=topic&id=23&page=4#reply'],
+                [['new'=>'15'],'?p=new&id=15'],
+                [['new'=>'0'],'?p=new&id=0'],
+                [['return_download'=>'36'],'?p=downloads&id=36']
+            ] as [$destination,$expected]) {
+                $retry=new TestClient($base);
+                $retry->request('?p=login');
+                $token=$retry->csrf;
+                $html=$retry->action('login',['email'=>'reader@example.test','password'=>$invalid['password']]+$destination,403);
+                check(str_contains($html,'name="csrf" value="'.$token.'"') && $retry->location===''
+                    && str_contains($html,'aria-describedby="login-error"') && !str_contains($html,$invalid['password'])
+                    && stripos($retry->headers,'no-store')!==false,'The retry is rendered immediately with the existing CSRF token');
+                preg_match_all('~name="(reply|new|page|return_download)" value="([0-9]+)"~',$html,$hidden);
+                $fields=array_combine($hidden[1],$hidden[2]);
+                check($fields===$destination,'Only the requested local destination is kept');
+                $retry->action('login',['email'=>'reader@example.test','password'=>$pass]+$fields);
+                check($retry->location===$expected,'A successful retry returns to the intended destination');
+            }
             add('imports',['source'=>'mysql-backup','version'=>5,'digest'=>str_repeat('a',64),'completed'=>time()]);
             $report=static fn(array $counts)=>json_encode(['Sign-ins'=>['status'=>'included','counts'=>$counts]],JSON_THROW_ON_ERROR);
             configure('invision_report',$report(['held'=>7,'installer'=>1,'members'=>0]));
@@ -111,6 +143,14 @@ function loginIdentityTests(string $dir): void {
             $page=$form->request('?p=login');
             check(str_contains($page,'Username<input type="text" name="email"') && str_contains($page,'autocomplete="username"'),
                 'Username login uses a text input with password-manager hints');
+            $unsafe='Reader "<demo> & test';
+            $html=$form->action('login',['email'=>$unsafe,'password'=>$invalid['password'],'new'=>'//bad.test',
+                'reply'=>'-5','return_download'=>'3x','next'=>'https://bad.test/'],403);
+            check(str_contains($html,'name="email" value="Reader &quot;&lt;demo&gt; &amp; test"') && !str_contains($html,$unsafe)
+                && !str_contains($html,'bad.test') && !preg_match('~name="(?:reply|new|return_download)"~',$html),
+                'Escaped username and invalid destinations cannot alter form markup');
+            $fresh=$form->request('?p=login');
+            check(!str_contains($fresh,'login-error') && !str_contains($fresh,'&lt;demo&gt;'),'Retry state is request-local');
             check(str_contains($form->request('?p=register'),'type="email" name="email"'),'Registration still requires email');
             $form->action('register',['email'=>'More Readers','name'=>'New User','password'=>$pass],422);
             $attempt('  FORUM READER  ')->request('?p=settings');

@@ -404,7 +404,7 @@ final class Migrator {
         }
         $this->remember($kind,$link?"row-$line":(string)$id,$local,$r);
     }
-    private function finish(): void {
+    private function finish(string $source): void {
         if ($n=linkMenuParents()) $this->report['review']['menu parents requiring review']=$n;
         foreach ($this->collectionParents as $local=>$ref)
             query('UPDATE collections SET parent=? WHERE id=?',[$this->mapped('collections',$ref,true),$local]);
@@ -413,18 +413,35 @@ final class Migrator {
             $parent=asId($ref)>0?$this->mapped('forums',$ref):null;
             query('UPDATE boards SET parent=? WHERE id=?',[$parent,$local]);
         }
+        $redirects=[];
         foreach (query("SELECT local_id,original FROM legacy WHERE kind='topics'") as $row) {
             $r=json_decode($row['original'],true,128,JSON_THROW_ON_ERROR);
             $topic=$row['local_id'];
             $answer=$this->mapped('posts',$r['bestAnswer']??null,true);
             if ($answer) ensure(value('SELECT 1 FROM posts WHERE id=? AND topic=?',[$answer,$topic]),'Answer belongs to another topic.');
             $first=one('SELECT * FROM posts WHERE topic=? ORDER BY created,id LIMIT 1',[$topic]);
+            // Invision can leave a postless move marker in the old forum.
+            // Keep its source record only if the exact destination has posts.
+            if (!$first && $source==='mysql-backup' && !empty($r['hidden']) && !isset($r['firstPost']['id'])
+                && is_string($r['movedTo']??null) && preg_match('/^([1-9][0-9]*)&([1-9][0-9]*)$/D',$r['movedTo'],$target)
+                && value("SELECT 1 FROM legacy l JOIN topics t ON t.id=l.local_id
+                    JOIN legacy b ON b.local_id=t.board AND b.kind='forums'
+                    WHERE l.kind='topics' AND l.source_id=? AND b.source_id=?
+                    AND EXISTS(SELECT 1 FROM posts p WHERE p.topic=t.id)",[$target[1],$target[2]])) {
+                $redirects[]=$topic;
+                continue;
+            }
             ensure($first,'Missing posts for topic '.$r['id']);
             if (isset($r['firstPost']['id'])) ensure(value('SELECT 1 FROM posts WHERE id=? AND topic=?',[$this->mapped('posts',$r['firstPost']),$topic]),'Missing first post.');
             if (isset($r['posts']) && (int)$r['posts']!==(int)value('SELECT COUNT(*) FROM posts WHERE topic=?',[$topic])) $this->warn('topic counts differ from API totals');
             query('UPDATE topics SET answer=?,created=?,author=COALESCE(author,?),guest=CASE WHEN author IS NULL THEN ? ELSE guest END WHERE id=?',
                 [$answer,$first['created'],$first['author'],$first['guest'],$topic]);
             updateTopic($topic);
+        }
+        foreach ($redirects as $topic) {
+            query("UPDATE legacy SET local_id=NULL WHERE kind='topics' AND local_id=?",[$topic]);
+            query('DELETE FROM topics WHERE id=? AND hidden=1',[$topic]);
+            $this->warn('postless topic redirects retained in migration records only');
         }
         query('UPDATE threads SET updated=COALESCE((SELECT MAX(created) FROM messages WHERE thread=threads.id),updated)');
         $pending=value('SELECT COUNT(*) FROM threads WHERE NOT EXISTS(SELECT 1 FROM participants WHERE thread=threads.id)');
@@ -481,7 +498,7 @@ final class Migrator {
                 $this->report['rows'][$kind]=$count;
             }
             if (class_exists('ImportJobs',false)) ImportJobs::progress('Verifying database');
-            $this->finish();
+            $this->finish($m['source']);
             add('imports',['source'=>$m['source'],'version'=>$m['version'],'digest'=>$digest,'completed'=>time()]);
             if ($m['source']==='mysql-backup' && isset($m['inputSha256'])) {
                 ensure(is_string($m['inputSha256']) && preg_match('/^[a-f0-9]{64}$/D',$m['inputSha256']) &&

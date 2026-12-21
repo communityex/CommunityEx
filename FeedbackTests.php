@@ -50,6 +50,26 @@ function feedbackHistoryTests(): void {
         check(array_sum(restoreApprovedDownloads())===0,'preserve moderator decisions');
     },true);
     check(importFeedback(true)['already_staged']===6 && value('SELECT count(*) FROM audit')===1,'repeat import leaves reviewed entries alone');
+    atomic(static function() use($history,$comment) {
+        foreach ([
+            30=>'<p><img src="https://media.example.test/remote.gif" alt="Great work &amp; thanks!" onload="bad()"></p>',
+            31=>'<img src="https://media.example.test/remote.gif" alt="remote.gif">',
+            32=>'<img src="x" alt="https://media.example.test">',
+            33=>'<script><img src="x" alt="not a comment"></script>',
+            34=>'<img src="x" alt="&lt;script&gt;">',
+            35=>'<img src="x" alt=":smile:">',
+            36=>'<p>Regular text<img src="x" alt="ignored"></p>',
+        ] as $id=>$html) {
+            $history('calendar_event_comments',$id,['comment_id'=>$id,'comment_eid'=>99,'comment_text'=>$html,
+                'comment_approved'=>1,'comment_is_anon'=>1]+$comment);
+        }
+        $stats=stageImportedFeedback();
+        check($stats['calendar_event_comments']===3,'do not import unsafe or missing image labels');
+        $items=rows("SELECT body,source_note FROM feedback WHERE source_dataset='calendar_event_comments'
+            AND source_id>=30 AND state='pending' ORDER BY source_id");
+        check(array_column($items,'body')===['Great work & thanks!',':smile:','Regular text'] &&
+            $items[0]['source_note']!=='' && $items[2]['source_note']==='','image-only event comments retain safe alternate text for review');
+    },true);
     atomic(static function() use($history,$comment,$first) {
         add('legacy',['kind'=>'members','source_id'=>'80','local_id'=>1,'original'=>'{"id":80,"name":"Owner"}']);
         query('UPDATE downloads SET author=4 WHERE id=1');

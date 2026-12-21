@@ -1,4 +1,4 @@
-# CommunityEx 0.3.28 administrator guide
+# CommunityEx 0.3.29 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
@@ -30,7 +30,7 @@ The administrator controls community settings in the browser. The server operato
 
 **Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Pause traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy before upgrading the real site.
 
-For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.28 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command prepares schema 22, chat storage and web assets. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
+For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.29 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command prepares schema 22, chat storage and web assets. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
 
 **Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only. Invision add-ons cannot run here. The importer does not convert plugin code. Identify which functions you still need, find or commission a [native package](ADDONS.md) and arrange separate data mapping where necessary.
 
@@ -45,6 +45,21 @@ For a manual upgrade, set `CX_DATA` to the existing private directory. From the 
 
 - During upload, select the unchanged file with the same name in the same browser profile within 24 hours of its last accepted piece. Resuming after a reload requires browser storage.
 - After queuing a preview or import, check **Import forums** for the result. The worker can keep running while you are away. [Check interrupted jobs](MIGRATION.md#recover-an-interrupted-job) before retrying.
+
+### Import Simple Machines Forum 2.0 or 2.1
+
+Select the original forum folder, including `Themes`, `attachments`, `gallery` and `downloads` where available. In **Advanced settings**, choose which add-ons to include and whether to activate the guest theme. CommunityEx converts supported colours, layout, logos and banners into editable designs. A database alone may supply only a theme name.
+
+- **Board permissions** start off. With the worker running, select **Restore verified SMF board access and posting permissions** to preview guest access, group access, topics and replies. Applying opens eligible public boards immediately. If post-count permissions are enabled or records are incomplete, import privately and configure access manually. Check mixed memberships separately.
+- **SimplePortal** automatically displays eligible guest-visible link lists and arcade titles at the bottom of the home page without further approval. Edit or disable them in **Blocks**. Restricted blocks, draft pages and menus stay private. Game executables and plug-in code do not transfer.
+- **Downloads System** stages categories, listings, verified local packages and feedback. **Gallery** needs PHP GD to convert eligible local images. Review category and album audiences before sharing. Board permissions are separate.
+- **Accounts** require verified recovery unless an operator uses the [temporary password bridge](PASSWORD-IMPORT.md) for eligible SMF 2.1 bcrypt accounts. The web importer does not transfer SMF passwords or private messages.
+
+### Optional tools after migration
+
+On SQLite 3.43+ with FTS5, run `php console.php search-index build` to speed up post searches. Changes update the index automatically. Use `php console.php search-index remove` to restore standard search.
+
+To display a public illustration you have permission to reuse, run `php console.php mirror-image URL FILE SHA256` with the exact original HTTPS or legacy HTTP image URL, a reviewed local JPEG, PNG, GIF or WebP file up to 4 MiB and its lowercase SHA-256 checksum. CommunityEx stores a private copy and displays it on matching posts. It never fetches the URL. If you confirm that a linked image is gone, you can put the lowercase SHA-256 hash of the exact URL on its own line in `linked-images/unavailable.txt` under the private data directory. The post shows an unavailable image label. A verified local copy takes precedence.
 
 ## Prepare the database
 

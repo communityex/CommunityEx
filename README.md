@@ -1,8 +1,8 @@
 # CommunityEx
 
-**Free, open-source, self-hosted PHP forum software · 0.3.28**
+**Free, open-source, self-hosted PHP forum software · 0.3.29**
 
-[Administrator manual](ADMINISTRATOR.md) · [Developer manual](DEVELOPER.md) · [Try the public demo](https://communityex.org/) · [Languages](#languages) · [Install](#install-communityex) · [Upgrade](UPGRADE.md) · [Import a forum](#import-a-forum) · [Security](SECURITY.md) · [Review and testing](#what-was-reviewed-and-what-worked)
+[Administrator manual](ADMINISTRATOR.md) · [Developer manual](DEVELOPER.md) · [Try the public demo](https://communityex.org/) · [Download the latest release](https://communityex.org/pages/communityex-download/) · [Languages](#languages) · [Install](#install-communityex) · [Upgrade](UPGRADE.md) · [Import a forum](#import-a-forum) · [Security](SECURITY.md) · [Review and testing](#what-was-reviewed-and-what-worked)
 
 CommunityEx brings discussions, private messages, [member chat](CHAT.md), events, downloads and publishing together on a site you host. [Social registration and sign-in](SOCIAL-LOGIN.md) support Google, Facebook and GitHub as optional providers. **SQLite is the default**, so you can run a forum without installing a database server. MySQL, MariaDB and PostgreSQL are also available.
 
@@ -18,7 +18,7 @@ The public demo is a shared sandbox with sample content and limited features. Us
 
 A forum with ten years of activity is running very well on CommunityEx after a single import from Invision Community 5.
 
-Do you run **Invision Community 4**? We’re especially looking for administrators who can test an import from a real v4 forum. We also welcome testers using **Invision Community 5**, **phpBB 3.x**, **Simple Machines Forum 2.x (SMF)**, **MyBB 1.8** or **XenForo 2.x**.
+We’ve rehearsed an import from a real **Invision Community 4.5.4.2** backup. We’d like help testing other v4 releases, themes and storage setups. We also welcome testers using **Invision Community 5**, **phpBB 3.x**, **Simple Machines Forum 2.x (SMF)**, **MyBB 1.8** or **XenForo 2.x**.
 
 [Try an import](#import-a-forum) on a private, empty installation using a copy of your backup. Compare topic and post counts, open a few attachments and check which forums guests and members can see.
 
@@ -174,7 +174,7 @@ Sign in to the forum with an administrator account and select **Administration**
 
 **Back up with the installed release before connecting newer code.** Pause traffic and jobs. For SQLite, run `php console.php backup /private/before.sqlite` with a new private filename. For a server database, use the [native backup and restore tools](UPGRADE.md#server-database-snapshot). Save external media, configuration, keys and the matching code separately. Rehearse a restore. Even the first SQLite connection from a newer release can change the database.
 
-CommunityEx 0.3.28 keeps schema 22 from 0.3.27. The published 0.3.25 and 0.3.26 packages use schema 21. For a manual upgrade, set `CX_DATA` to your existing private directory. From the new release run `php console.php upgrade-existing --backup-confirmed`, then `php console.php check`. Keep the existing database driver and skip the fresh installer and core import. See [Upgrade and rollback](UPGRADE.md) for checks before reopening.
+CommunityEx 0.3.29 keeps schema 22 used by 0.3.27 and 0.3.28. The published 0.3.25 and 0.3.26 packages use schema 21. For a manual upgrade, set `CX_DATA` to your existing private directory. From the new release run `php console.php upgrade-existing --backup-confirmed`, then `php console.php check`. Keep the existing database driver and skip the fresh installer and core import. See [Upgrade and rollback](UPGRADE.md) for checks before reopening.
 
 Schedule `php console.php download-prune` daily for the default 30-day retention. Full-history imports explicitly retain member receipts.
 
@@ -188,12 +188,12 @@ Start with one empty installation, a trusted UTF-8 MySQL or MariaDB backup and m
 | --- | --- |
 | Invision Community 4 and 5 | SQL backup or restored local database. Members, groups, nested forums, topics, posts, reactions, follows, supported private conversations, download listings and file references. Pages start as drafts and menu items start disabled. The web preview can convert supported themes, restore approved download feedback and publish approved events on open calendars. |
 | Invision REST API | Groups, members, forums, topics and posts. Optional `--messages` requires additional access. Use SQL for media references, Downloads, Pages, events and source permissions. |
-| Simple Machines Forum 2.x | Experimental core import, categories, subscriptions, calendar drafts and supported post attachments |
+| Simple Machines Forum 2.x | Core forum data, subscriptions, calendar drafts and attachments. [SMF options](ADMINISTRATOR.md#import-simple-machines-forum-20-or-21) include verified board permissions, theme settings, Downloads System, Gallery and SimplePortal blocks. |
 | MyBB 1.8 | Experimental core import, subscriptions, reputation, non-private calendar drafts and supported post attachments |
 | phpBB 3.x | Experimental core import, bookmarks, board subscriptions, global announcements and supported post attachments. Bot accounts are excluded. |
 | XenForo 2.x | Experimental core import, nodes, secondary groups, forum watches and saved topics. Supported post attachments from standard storage layouts. |
 
-The experimental adapters cover members, groups, boards, topics, posts, moderation flags and topic subscriptions. They exclude private messages, plug-ins and custom permissions. Accounts start without usable passwords or staff privileges unless an eligible migration option is explicitly selected.
+The experimental adapters cover members, groups, boards, topics, posts, moderation flags and topic subscriptions. Private messages and plug-in code stay out of these snapshots. The SMF importer can restore supported board permissions when explicitly selected. Review other custom permissions separately. Accounts start without usable passwords or staff privileges unless an eligible migration option is explicitly selected.
 
 **Group quota imports** use SQL data. The preview shows how many groups have limits and which rules need review. Invision imports cover supported posting and messaging caps, attachment space, daily, weekly and monthly download counts, transfer volume and minimum posts. [Review coverage for each platform](GROUP-LIMITS.md#import-group-quotas) and [update a previous SQL import](GROUP-LIMITS.md#existing-imports). Usage history starts fresh.
 
@@ -305,11 +305,30 @@ Under **Administration → Publishing → Blocks**, use [Safe HTML](BLOCKS.md#sa
 
 ## What was reviewed and what worked
 
+### Real forum import checks for 0.3.29
+
+On Windows with PHP 8.5.14, the application suite passed 20,742 assertions. A separate suite passed 439 security checks. These are project tests. They do not establish regulatory compliance or cover every configuration.
+
+We tested copies of existing communities and compared the results with the source data. These figures describe the backups we used. Check your own permissions, counts and media before switching sites.
+
+| Source | What we verified | Limits of this test |
+| --- | --- | --- |
+| Invision Community 4.5.4.2 | 47,708 member records, 73 forums, 190,849 posts, 2,322 download listings and 242 events. The importer mapped five theme records. | The test copy excluded original passwords, private messages and billing. Some source media was missing. One source topic row had no corresponding destination topic. |
+| Invision Community 5 | The migration covered over 65,000 member records, 24,400 topics and 208,000 posts, plus downloads, events and theme settings. We checked guest and restricted areas separately. | The site used linked media. This rehearsal did not verify every file. Custom extensions, branding and access policies need site-specific comparison. |
+| Simple Machines Forum 2.0.15 | A separate historical backup yielded 498 members, 1,234 topics and 30,172 posts. | The structural comparison covered forum records. It did not establish coverage for every add-on. |
+| Simple Machines Forum 2.0.19 | We tested an archived community with attachments, polls, themes, downloads, gallery albums and SimplePortal content. | Remote images need an accessible original or a matching local copy. The web import excludes legacy passwords. |
+| Simple Machines Forum 2.1.8 | We upgraded a separate copy of the older forum in SMF and imported it again. CommunityEx imported 505 member records, 1,233 topics and 30,181 posts. Both sites showed guests 22 boards, 362 topics and 6,220 posts. | This comparison used a guest view and a separate test owner. It excluded original logins and private messages. |
+
+The SMF media check matched **3,610 attachments** and **187 of 188 download files**. Two attachment files were missing and two were empty. The gallery contained 228 photos across 45 albums. See the [SMF import options](ADMINISTRATOR.md#import-simple-machines-forum-20-or-21) and [migration checklist](MIGRATION.md).
+
+We also restored 177 linked images from a local archive. All 185 placements visible to guests rendered in the test copy. The other 12 remained restricted. When the original host has disappeared and there is no copy, the importer cannot recover the image from its URL alone. The [administrator manual](ADMINISTRATOR.md#optional-tools-after-migration) covers local copies and missing links.
+
+
 ### Import checks for 0.3.26
 
 On PHP 8.3, 94 migration checks passed against Invision 4 and 5 fixtures. They covered access rules, member sign-ins, store offers, download history, review authors and privacy notices. A separate SQLite run passed 129 chat checks. The import tests used test credentials for checkout and made no live charges. Back up your files and database before trying the importer on your own site.
 
-A private migration rehearsal used an Invision Community 5.1.1 backup. Other source adapters were exercised with synthetic fixtures. Windows testing with PHP 8.5 covered installation, imports, rollback, member and administrator workflows, private conversations, file permissions and moderation. Earlier layout checks used Chromium at widths from 320 to 1440 pixels and included editor testing in Brave. Browser coverage varies by feature.
+A private migration rehearsal used an Invision Community 5.1.1 backup. Tests also used real backups, fresh forum installations and synthetic fixtures as described above. Windows testing with PHP 8.5 covered installation, imports, rollback, member and administrator workflows, private conversations, file permissions and moderation. Earlier layout checks used Chromium at widths from 320 to 1440 pixels and included editor testing in Brave. Browser coverage varies by feature.
 
 The 0.3.2 suite included synthetic checks for forum search permissions, post validation, sign-in and publishing limits, administrator review queues, guest statistics caching and opt-in email delivery. Notification tests capture messages in memory. Earlier tests covered a schema 16 upgrade, UTC download history, reader-specific topic cards, site controls and local HTTP requests. Stripe Checkout and Stripe Tax tests used simulated provider responses and signed test events. No live charges were made. Provider configuration, real webhook delivery and tax treatment still require operator verification.
 
@@ -359,7 +378,7 @@ The Windows integration runs with PHP 8.5.14 and GD passed 838 checks on SQLite,
 
 ### Release checks for 0.3.14
 
-The PHP 8.5.14 regression suite with GD passed 16,520 assertions on Windows. The security flow suite passed 439 checks. Additional suites checked extension lifecycle changes, package integrity, audience restrictions, chat access, stale credentials, voice-note validation, call consent and invalidation. These are development checks, not an independent audit or certification.
+An earlier PHP 8.5.14 regression run with GD passed 16,520 assertions on Windows. The security flow suite passed 439 checks. Additional suites checked extension lifecycle changes, package integrity, audience restrictions, chat access, stale credentials, voice-note validation, call consent and invalidation. These are development checks, not an independent audit or certification.
 
 | Local database | Installation and forum HTTP checks | Chat backend checks |
 | --- | ---: | ---: |

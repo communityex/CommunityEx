@@ -272,11 +272,14 @@ final class AdminImport {
             }
         } else {
             $options=['rights'=>($_POST['source_rights']??'')==='on',
+                'smf_rights'=>($_POST['smf_board_rights']??'')==='on',
                 'navigation'=>($_POST['restore_navigation']??'')==='on',
                 'portraits'=>($_POST['show_portraits']??'')==='on',
                 'directory'=>($_POST['directory_names']??'')==='on','feedback'=>($_POST['approved_feedback']??'')==='on','activate'=>($_POST['activate_theme']??'')==='on',
                 'youtube'=>($_POST['load_youtube']??'')==='on',
                 'events'=>($_POST['public_events']??'')==='on','themes'=>!isset($_POST['skip_themes'])];
+            foreach (['downloads','gallery','portal'] as $module)
+                $options['smf_'.$module]=!isset($_POST['skip_smf_'.$module]);
             if (($_POST['invision_full']??'')==='on') {
                 $options['complete']=true;
                 $options['readers']=($_POST['invision_readers']??'')==='on';
@@ -382,6 +385,13 @@ final class AdminImport {
                 ensure(PHP_SAPI==='cli','Full migrations need the private import worker. Start the worker and retry.',409);
             $hints=$root!=='' || !empty($options['detect_root'])?new ImportMediaHints():null;
             $themes=null;
+            $smfModules=[];
+            $smfRights=null;
+            if ($platform==='smf' && !empty($options['smf_rights'])) {
+                ensure(PHP_SAPI==='cli','Start the private import worker to restore SMF permissions.',409);
+                require_once __DIR__.'/SmfBoardRights.php';
+                $smfRights=new SmfBoardRights($prefix);
+            }
             $snapshot=$work.'/snapshot';
             ImportJobs::progress('Reading SQL');
             require_once __DIR__.'/Import.php';
@@ -400,7 +410,25 @@ final class AdminImport {
                     $inventory=(new Backup())->convert($platform==='invision'?'auto':substr($platform,-1),$work.'/copy.sql',$snapshot,$prefix,$hints,$themes);
                     $review=$inventory['review']??[];
                 } else {
-                    $inventory=(new OtherForums($platform,$prefix,$hints))->convert($work.'/copy.sql',$snapshot);
+                    if ($platform==='smf' && !empty($options['themes'])) {
+                        require_once __DIR__.'/SmfTheme.php';
+                        $themes=new SmfTheme();
+                    }
+                    if ($platform==='smf') {
+                        if ($options['smf_downloads']??true) {
+                            require_once __DIR__.'/SmfDownloads.php';
+                            $smfModules['downloads']=new SmfDownloads();
+                        }
+                        if ($options['smf_gallery']??true) {
+                            require_once __DIR__.'/SmfGallery.php';
+                            $smfModules['gallery']=new SmfGallery();
+                        }
+                        if ($options['smf_portal']??true) {
+                            require_once __DIR__.'/SmfPages.php';
+                            $smfModules['portal']=new SmfPages();
+                        }
+                    }
+                    $inventory=(new OtherForums($platform,$prefix,$hints,$themes,$smfModules,$smfRights))->convert($work.'/copy.sql',$snapshot);
                     $review=$inventory['skipped']??[];
                 }
                 $manifest=file_get_contents($snapshot.'/manifest.json');
@@ -410,6 +438,7 @@ final class AdminImport {
                 ensure(isset(self::PLATFORMS[$platform]),self::FAILED);
             } catch (Throwable $error) {
                 if ($error instanceof Problem && $error->getMessage()===Backup::NEED_VERSION) throw $error;
+                if ($smfRights) throw new Problem('Cannot verify SMF records and permissions together. Check the backup or turn off SMF board access and preview a private import.',409);
                 throw new Problem(self::FAILED,422);
             } finally {ob_end_clean();}
             $digest=hash('sha256',$manifest);
@@ -423,8 +452,20 @@ final class AdminImport {
                 $plan=$selection['plan']??[];
             } else $plan=$root===''?[]:ForumRoot::plan($platform,$root,$snapshot,$hints?->paths()??[]);
             if ($apply) ensure($plan===($state['plan']??[]),self::CHANGED,409);
-            $themeDigest=$themes?->prepare($plan['uploads']??null,$metadata['inputSha256']??null)??'';
+            // SMF keeps Themes beside attachments. Only use the approved forum
+            // root, never an absolute path supplied by the source database.
+            $artRoot=$platform==='smf'?($root!==''?$root:null):($plan['uploads']??null);
+            $themeDigest=$themes?->prepare($artRoot,$metadata['inputSha256']??null)??'';
             if ($apply) ensure($themeDigest===($state['themeDigest']??''),self::CHANGED,409);
+            $smfDigests=[];
+            foreach ($smfModules as $key=>$module) {
+                ImportJobs::progress('Checking Simple Machines '.ucfirst($key));
+                $input=$metadata['inputSha256']??null;
+                $smfDigests[$key]=$key==='downloads'
+                    ?$module->prepare(isset($plan['downloads'])?$artRoot:null,$input,$plan['downloads']??null)
+                    :$module->prepare($artRoot,$input);
+            }
+            if ($apply) ensure($smfDigests===($state['smfDigests']??[]),self::CHANGED,409);
             ImportJobs::progress($apply?'Importing records':'Validating records');
             // The second authorization and emptiness checks share the write lock
             // with the import. A concurrent setup action cannot be overwritten.
@@ -450,14 +491,28 @@ final class AdminImport {
                 if ($apply && $ownerConflict) ensure(isset($options['owner']) && $options['owner']===($state['options']['owner']??null),
                     'Choose what to do with the matching account and review the preview first.',409);
                 if ($apply) ensure(($state['extras']['owner']??null)===$owner,self::CHANGED,409);
-                $finish=static function() use($platform,$apply,$themes,$options,$owner,$invision,$state,$plan,$work,$prefix,$inventory): array {
+                $finish=static function() use($platform,$apply,$themes,$smfModules,$smfRights,$options,$owner,$invision,$state,$plan,$work,$prefix,$inventory): array {
+                    // Resolve the real member and board mappings under the
+                    // migration lock before inventorying any package copies.
+                    $smfCounts=[];
+                    foreach ($smfModules as $key=>$module) {
+                        $counts=$module->save($apply);
+                        unset($counts['status'],$counts['galleryDigest']);
+                        $smfCounts[$key]=$counts;
+                    }
+                    if ($apply) ensure($smfCounts===($state['extras']['smfCounts']??[]),self::CHANGED,409);
                     $copyLocal=!empty($options['copy_local']);
                     ensure(!$copyLocal || $plan,'No approved local libraries to copy. Select the original forum folder.',409);
                     $remote=ImportJobs::remotePlan($copyLocal?array_fill_keys(array_keys($plan),null):($options['remote']??[]));
                     if ($state) ensure(($state['extras']['remote']??[])===$remote,self::CHANGED,409);
                     $rights=$invision && !empty($options['rights'])?restoreImportedForumRights():null;
+                    if ($smfRights) {
+                        $rights=$smfRights->save($apply);
+                        unset($rights['status']);
+                        if ($apply) ensure($rights===($state['extras']['rights']??null),self::CHANGED,409);
+                    }
                     $navigation=$invision && !empty($options['navigation'])?restoreImportedNavigation(!empty($options['packages'])):null;
-                    $designs=$themes?->save(substr($platform,-1),$apply,!empty($options['activate']));
+                    $designs=$themes?->save($platform==='smf'?'smf':substr($platform,-1),$apply,!empty($options['activate']));
                     $public=str_starts_with($platform,'invision') && !empty($options['events'])?restorePublicCalendar():0;
                     $events=(int)value('SELECT COUNT(*) FROM events WHERE source_id IS NOT NULL');
                     // This site setting is part of the previewed import transaction.
@@ -488,7 +543,7 @@ final class AdminImport {
                         $modules=InvisionMigration::run((int)substr($platform,-1),$work.'/copy.sql',$prefix,$inventory,$options,$owner);
                         if ($apply) ensure($modules===($state['extras']['modules']??null),'The module results changed. Run a new preview.',409);
                     }
-                    return compact('designs','public','events','feedback','directory','owner','rights','navigation','remote','modules');
+                    return compact('designs','public','events','feedback','directory','owner','rights','navigation','remote','modules','smfCounts');
                 };
                 $result=(new Migrator($owner['id']??null))->run($snapshot,!$apply,$guard,$finish);
             } catch (Throwable $error) {
@@ -496,7 +551,7 @@ final class AdminImport {
                 throw new Problem(self::FAILED,422);
             }
             if ($apply) return ['digest'=>$digest];
-            return compact('uid','platform','name','prefix','source','digest','root','plan','version','databases','options','themeDigest')+[
+            return compact('uid','platform','name','prefix','source','digest','root','plan','version','databases','options','themeDigest','smfDigests')+[
                 'extras'=>$result['extras'],'ownerConflict'=>$ownerConflict,
                 'ticket'=>bin2hex(random_bytes(24)),'expires'=>time()+3600,
                 'rows'=>$result['rows'],'review'=>array_filter($review+$result['review']),
@@ -600,6 +655,17 @@ function adminImportsPage(): void {
     <p><?=esc(STORAGE[$kind])?> · <?=esc($copy['profile']??'Original folder')?> (<?=esc(strtoupper($copy['protocol']))?>) · <?=number_format($copy['paths'])?> files · <?=number_format($copy['expected_bytes'])?> known bytes · <?=number_format($copy['unresolved'])?> need review</p>
     <?php if ($copy['protocol']==='ftp'):?><strong>Plain FTP sends credentials and media without encryption.</strong><?php endif;?>
     <?php endforeach; endif;
+    if (!empty($extra['smfCounts'])): ?>
+    <h3>Simple Machines add-ons</h3>
+    <?php foreach ($extra['smfCounts'] as $module=>$counts): ?>
+    <p><strong><?=esc(['downloads'=>'Downloads System','gallery'=>'Gallery','portal'=>'SimplePortal'][$module])?></strong>
+    <?php $shown=false; foreach ($counts as $key=>$count): if (!$count) continue; $shown=true; ?>
+    · <?=number_format($count)?> <?=esc(['sourcePhotos'=>'source photos','matched'=>'files verified','unavailable'=>'unavailable',
+        'labelsOnly'=>'labels without links','games'=>'game titles','unmappedAuthors'=>'unmatched authors'][$key]??$key)?>
+    <?php endforeach; if (!$shown): ?> · No matching records<?php endif;?></p>
+    <?php endforeach; ?>
+    <p>Public SimplePortal link and arcade lists appear automatically at the bottom of the home page. Edit or disable them in Blocks. Restricted lists, menus, pages, albums and categories stay private. Games import as titles only.</p>
+    <?php endif;
     if (!empty($extra['modules'])): ?>
     <h3>Full migration</h3>
     <?php foreach ($extra['modules'] as $module=>$result): ?>
@@ -616,6 +682,9 @@ function adminImportsPage(): void {
     <a class="more" href="?p=imports&amp;review=account#review">Change account choice</a>
     <?php endif; if (isset($extra['rights'])): ?>
     <h3>Forum access</h3><p><?=$extra['rights']['public']?> public · <?=$extra['rights']['groups']?> group-restricted · <?=$extra['rights']['admin']?> held for administrator review. Counts include categories.</p>
+    <?php if ($state['platform']==='smf'): ?>
+    <p>Verified SMF groups can start topics in <?=(int)$extra['rights']['post']?> forums and reply in <?=(int)$extra['rights']['reply']?>. Public forums become readable as soon as you apply. Review posting rules, attachments and restricted forums before inviting members.</p>
+    <?php endif; ?>
     <?php endif;
     if (isset($extra['navigation'])): $nav=$extra['navigation'];?>
     <h3>Navigation and visibility</h3>
@@ -667,7 +736,7 @@ function adminImportsPage(): void {
     <input type="hidden" name="ticket" value="<?=esc($state['ticket'])?>">
     <input type="hidden" name="digest" value="<?=esc($state['digest'])?>">
     <label class="check"><input type="checkbox" name="confirm" required><?=cxHtml('I reviewed the counts and have a separate backup.')?></label>
-    <button class="primary"><?=cxHtml('Apply private import')?></button></form></section>
+    <button class="primary"><?=$state['platform']==='smf' && !empty($extra['rights'])?'Apply import with reviewed permissions':cxHtml('Apply private import')?></button></form></section>
     <?php endif;?>
     <section class="card pad"><h2><?=cxHtml($state?'Start another preview':'Choose your backup')?></h2>
     <?php if (!$ready):?>
@@ -748,6 +817,20 @@ function adminImportsPage(): void {
     <?=input('prefix','Custom table prefix',$state['prefix']??'','text',64,false)?>
     <small><?=cxHtml('Leave blank to detect the table prefix automatically.')?></small>
     <?=box('unprefixed','Use no prefix when blank',isset($state) && $state['prefix']==='')?>
+    <fieldset class="stack" id="import-designs"><legend>Invision and Simple Machines themes</legend>
+    <?=box('activate_theme','Use the original default theme when available',$state['options']['activate']??$local)?>
+    <small>Supported colours, layout and logos are converted to editable designs. Activating a default hides the other themes until you offer them in Administration → Themes.</small>
+    <small>For Simple Machines, select the original forum folder including Themes and attachments. A database backup alone may contain only the theme name.</small>
+    <?=box('skip_themes','Skip all theme imports',isset($state['options']) && empty($state['options']['themes']))?>
+    </fieldset>
+    <fieldset class="stack" id="smf-settings"><legend>Simple Machines add-ons</legend>
+    <?=box('smf_board_rights','Restore verified SMF board access and posting permissions',!empty($state['options']['smf_rights']))?>
+    <small>Optional. Public forums become readable immediately after import. Keep this off for a private review. Requires the import worker and a complete SMF 2.0 or 2.1 backup. Boards with unclear access stay restricted. Check custom groups and attachment permissions before opening the site.</small>
+    <small>Public SimplePortal link and arcade lists appear below the forums automatically. You can change them in Blocks. Restricted blocks, page drafts and menus stay private. Use the worker to process gallery images.</small>
+    <?=box('skip_smf_downloads','Skip Downloads System categories, packages and feedback',!($state['options']['smf_downloads']??true))?>
+    <?=box('skip_smf_gallery','Skip Gallery albums and photos',!($state['options']['smf_gallery']??true))?>
+    <?=box('skip_smf_portal','Skip SimplePortal pages, links, arcade titles and menu entries',!($state['options']['smf_portal']??true))?>
+    </fieldset>
     <fieldset class="stack" id="invision-settings"><legend>Invision</legend>
     <?=box('directory_names','Match display names to the original search permissions',$state['options']['directory']??$local)?>
     <small>Uses the standard guest and member groups. Excludes blocked users, hidden primary groups and names containing @. Profiles stay private.</small>
@@ -757,9 +840,6 @@ function adminImportsPage(): void {
     <small>Guests can read verified public forums immediately. Passwords, clubs and uncertain access rules require administrator review.</small>
     <?=box('restore_navigation','Restore menus, public pages and download listings',$state['options']['navigation']??$local)?>
     <small>Use the original guest and group permissions. Review public page contents first. File packages stay restricted until reviewed separately.</small>
-    <?=box('activate_theme','Use the original default theme when available',$state['options']['activate']??$local)?>
-    <small>Supported colours, layout and logos are converted to editable designs. Activating a default hides the other themes until you offer them in Administration → Themes.</small>
-    <?=box('skip_themes','Skip all theme imports',isset($state['options']) && empty($state['options']['themes']))?>
     <?=box('public_events','Show approved events on public calendars',$state['options']['events']??$local)?>
     <small>Club events, unknown permissions and schedules needing review stay in administrator drafts. Check the counts before applying.</small>
     <?=box('load_youtube','Enable click-to-load YouTube players on this site',$state['options']['youtube']??($local && setting('embed_youtube','unset')==='unset'))?>
@@ -774,7 +854,7 @@ function adminImportsPage(): void {
     <p>Preview checks relationships and rolls back the import. Applying checks the snapshot again. Forums stay private unless you choose to restore access. If your email is in the backup, you’ll be asked how to handle it.</p></section>
     <?php endif;?>
     <section class="card pad"><h2><?=cxHtml('What transfers')?></h2>
-    <p><?=cxHtml('Simple Machines Forum, MyBB, XenForo and phpBB support experimental core imports of members, groups, forums, topics and posts. Their private messages, themes and permissions require separate migration.')?></p>
+    <p><?=cxHtml('Simple Machines Forum, MyBB, XenForo and phpBB support experimental core imports of members, groups, forums, topics and posts. Their private messages require separate migration. Simple Machines also supports optional board permissions and conversion of the default design. Review all other permissions manually.')?></p>
     <p><?=cxHtml('Invision 4 and 5 backups can also include private messages, downloads and other supported content. Review the migration guide before selecting a backup. Media files stay in their original storage.')?></p></section>
     <section class="card pad"><h2>Attachments and original files</h2>
     <p>Keep a matching files backup. Choose the original forum root above to find the media folders automatically. For other locations, configure each library separately in <a class="more" href="?p=storage">File storage</a>.</p>

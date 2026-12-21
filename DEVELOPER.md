@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.28 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.29 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 When changing [interface translations](LANGUAGES.md), keep catalog columns aligned with `UiLanguage::NAMES` and preserve interpolation tokens. Run `php tests.php` to check each picker choice, regional matching, translated editor labels and the unchanged member content. The regional identifier `pt-BR` must survive both the cookie and the HTML language attribute.
 
@@ -55,6 +55,14 @@ Follow the [operator setup](MIGRATION.md#2-import-from-administration) with an i
 - [ImportMediaHints.php](ImportMediaHints.php) extracts selected storage hints from database rows. [ForumRoot.php](ForumRoot.php) compares them and sampled files against operator-approved candidates, including [siblings and exported directory constants](FORUM-ROOT.md#media-outside-the-forum-root). An old host path cannot add filesystem permissions. Never read or execute the source application's PHP. Test missing samples, ties, approval removal and a changed plan between passes. The media configuration and imported records must commit together.
 
 Include the [single-root cases](ForumRootTests.php) alongside [transfer](ImportUploadTests.php), [archive](ImportArchiveTests.php), [queue](ImportJobsTests.php) and [administration](AdminImportTests.php) tests.
+
+### Test SMF permissions and content
+
+[OtherForums.php](OtherForums.php) feeds the same SQL stream to selected readers. Keep preview and apply inside the migration transaction. Run `php SmfBoardRightsTests.php` for SMF 2.0 and 2.1. The opt-in [board reader](SmfBoardRights.php) checks ancestors, explicit denies, profiles and the 2.1 visibility table. It maps primary group zero separately from post ranks and writes local team IDs to `source_board_writes`. Keep ambiguous grants closed and test guest, member and restricted access separately.
+
+Exercise [themes](SmfThemeTests.php), [downloads](SmfDownloadsTests.php), [gallery](SmfGalleryTests.php) and [SimplePortal](SmfPagesTests.php) with synthetic files. Convert static design attributes only. Sanitized lists with verified guest access appear at the bottom automatically. Keep other portal content, albums and download categories private. [SmfLegacyLogin.php](SmfLegacyLogin.php) is a local-only 2.0.19 helper outside the web importer. Use the [operator bridge](PASSWORD-IMPORT.md) for supported 2.1 credentials.
+
+Run `php tests.php` for the [search-index checks](SearchIndexTests.php). Compare indexed results with standard search, including hidden posts and restricted boards. Short or non-ASCII searches use the fallback. For `mirror-image`, [LinkedImages.php](LinkedImages.php) maps the exact URL to a verified local copy. Test checksum rejection and access after a post is hidden or its link removed.
 
 ### Verify import rendering
 

@@ -148,6 +148,15 @@ function stageImportedFeedback(): array {
         if (!$target) {$counts['unmapped_targets']++;continue;}
         $notes=[];
         $body=feedbackSourceText($get($prefix.'text'),100000,$notes,!$event);
+        // Some older calendar comments consist entirely of an image or an
+        // emoticon. Keep the editor's short alt text for review, never its src.
+        if ($event && $body==='' && !$notes && stripos($get('comment_text'),'<img')!==false) {
+            $label=feedbackSourceText($get('comment_text'),100000,$notes,true);
+            if ($label!=='' && mb_strlen($label)<=160 && !preg_match('~[<>/\\\\\[\]{}\x00-\x1f]|(?:https?:|www\.)~iu',$label)) {
+                $body=$label;
+                $notes[]='Only the image description was retained. Check the original comment before publishing.';
+            }
+        }
         $rating=$response=$version=null;
         if ($review) {
             $stars=$get('review_rating');

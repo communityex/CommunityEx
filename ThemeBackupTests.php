@@ -84,6 +84,89 @@ function themeBackupFixture(string $site,string $version,bool $gd): int {
     return $row['id'];
 }
 
+function classicThemeBackupFixture(string $site,bool $gd): void {
+    if ($gd) {
+        $spacer=imagecreatetruecolor(4,12);
+        imagealphablending($spacer,false);
+        imagesavealpha($spacer,true);
+        imagefill($spacer,0,0,imagecolorallocatealpha($spacer,0,0,0,127));
+        imagepng($spacer,$site.'/logos/spacer.png');
+    }
+    $sql=<<<'SQL'
+        INSERT INTO core_themes (set_id,set_name,set_is_default,set_skin_gen_data,set_logo_data) VALUES
+            (20,'Charcoal',1,NULL,'{"front":{"url":"spacer.png"},"mobile":{"url":"brand/dark.png"}}'),
+            (21,'Remote',0,NULL,'{"front":{"url":"https://example.test/logo.png"}}');
+        INSERT INTO core_theme_settings_fields (sc_id,sc_set_id,sc_key,sc_type,sc_default) VALUES
+            (1,20,'page_background','Color','#101318'),(2,20,'area_background','Color','#1a1e22'),
+            (3,20,'text_color','Color','#c1c5c8'),(4,20,'text_dark','Color','#000000'),
+            (5,20,'text_light','Color','#eeeeee'),(6,20,'area_background_light','Color','#bbbbbb'),
+            (7,20,'primary_button','Color','#fac000'),(8,20,'brand_primary','Color','#002266'),
+            (9,20,'sample_layout_container_max_width','Number','1260'),(10,20,'body_font','Select','Arial'),
+            (11,20,'link','Color','#cadfef');
+        SQL;
+    $file=$site.'/classic.sql';
+    file_put_contents($file,$sql);
+    $root=$gd?realpath($site.'/logos'):null;
+    $args=['4',$file];
+    if ($root) array_push($args,'--logos',$root);
+    $preview=themeBackupCommand($args);
+    check($preview['themes']===1 && $preview['logos']===($gd?1:0),'v4 URL fields accept only local logo files');
+    // The combined importer may read the theme tables before the version is known.
+    $reader=new ThemeBackup();
+    (new DumpReader())->read($file,fn($table)=>$reader->reader($table,''));
+    $reader->prepare($root);
+    atomic(fn()=>$reader->save('4',true));
+    $id=value("SELECT id FROM themes WHERE name='Charcoal'");
+    $palette=json_decode(value('SELECT palette FROM themes WHERE id=?',[$id]),true);
+    check(value("SELECT value FROM theme_fields WHERE theme=? AND name='layout'",[$id])==='midnight'
+        && $palette['dark']===['base'=>'#101318','paper'=>'#1a1e22','ink'=>'#c1c5c8','accent'=>'#cadfef','button'=>'#fac000']
+        && $palette['width']===1260 && $palette['font']==='system','v4 primary palette and layout survive secondary shades');
+    if ($gd) {
+        $logo=value("SELECT value FROM theme_fields WHERE theme=? AND name='art_logo'",[$id]);
+        check(getimagesizefromstring(base64_decode(explode(',',$logo,2)[1],true))[0]===64,'transparent spacer falls back to visible local logo');
+        classicCoverFixture($root);
+    }
+}
+
+function classicCoverFixture(string $root): void {
+    $folder='monthly_2020_02/';
+    ensure(mkdir($root.'/'.$folder,0700),'Cannot create cover fixture.');
+    file_put_contents($root.'/'.$folder.'cover.png',galleryTestPng(640,240,'private metadata'));
+    file_put_contents($root.'/'.$folder.'slide.png',galleryTestPng(480,160));
+    file_put_contents($root.'/'.$folder.'icon.png',galleryTestPng(32,32));
+    $probe=static function(array $values,string $version='') use($root,$folder): int {
+        $reader=new ThemeBackup();
+        $reader->reader('core_themes','',$version)(['set_id'=>'93','set_name'=>'Example','set_skin_gen_data'=>null,
+            'set_view_options'=>'{"width":"1260px"}']);
+        $field=$reader->reader('core_theme_settings_fields','',$version);
+        $value=$reader->reader('core_theme_settings_values','',$version);
+        foreach (['guestmessage','guestmessage_cover','slider_enable','s1i','header_background_image','navbar_image_1'] as $i=>$slot) {
+            $id=(string)($i+1);
+            $value(['sv_id'=>$id,'sv_value'=>$values[$i]??'']);
+            $field(['sc_id'=>$id,'sc_set_id'=>'93','sc_key'=>'veilon_'.$slot,
+                'sc_type'=>in_array($i,[0,2],true)?'other':'Upload','sc_default'=>$i===1?$folder.'cover.png':'']);
+        }
+        $reader->prepare($root);
+        return atomic(function()use($reader): int {
+            $reader->save('4',false);
+            $data=value("SELECT f.value FROM theme_fields f JOIN legacy l ON l.local_id=f.theme
+                WHERE f.name='art_banner' AND l.kind='theme-design' AND l.source_id='93'");
+            if (!$data) return 0;
+            $bytes=base64_decode(explode(',',$data,2)[1],true);
+            check(!str_contains($bytes,'private metadata'),'v4 covers are normalized before storing');
+            return getimagesizefromstring($bytes)[0];
+        },true);
+    };
+    $cover=$folder.'cover.png';$slide=$folder.'slide.png';
+    check($probe(['1',$cover,'1',$slide])===640,'autodetected v4 guest cover has priority over the first slide');
+    check($probe(['1',$cover,'0','',$slide],'4')===480,'explicit v4 header has priority over the guest cover');
+    check($probe(['0',$cover,'1',$slide])===480,'slider fallback requires an enabled slider');
+    check($probe(['0',$cover,'0',$slide,'',$cover])===0,'disabled panels and unrelated uploads are ignored');
+    check($probe(['1',$cover],'5')===0,'v4 cover fields are not mapped for v5');
+    foreach (['','https://example.invalid/'.$cover,'../'.$cover,$folder.'icon.png',$folder.'cover.png?x','data:image/png;base64,AAAA'] as $unsafe)
+        check($probe(['1',$unsafe])===0,'cleared, tiny or invalid cover cannot revive an old default');
+}
+
 function themeBackupTests(string $dir): void {
     global $db;
     require_once __DIR__.'/ThemeBackup.php';
@@ -107,6 +190,7 @@ function themeBackupTests(string $dir): void {
         foreach (['4','5'] as $version) {
             $db=connect(true,$version==='4'?$site.'/earlier.sqlite':null);
             $id=themeBackupFixture($site,$version,$gd);
+            if ($version==='4') classicThemeBackupFixture($site,$gd);
         }
         $password=bin2hex(random_bytes(20));
         $hash=passwordFor($password);

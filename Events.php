@@ -194,8 +194,26 @@ function importedEventRule(string $rule,string $end,DateTimeImmutable $start): ?
     return ['recurrence'=>$frequency,'repeat_every'=>(int)$interval,'until_date'=>$until];
 }
 function eventCoverPath(string $path): string {
-    if (strlen($path)>512 || !preg_match('~^(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-][A-Za-z0-9_. -]*\.(?:png|jpe?g|webp|gif)$~iD',$path)) return '';
+    if (strlen($path)>512 || !preg_match('~^(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.() -]*\.(?:png|jpe?g|webp|gif)$~iD',$path)) return '';
     return $path;
+}
+// Only the event ID crosses the request boundary. Recheck its audience on
+// every image request, including after a calendar is made private.
+function eventCoverFile(array $event): ?string {
+    if (empty($event['source_id']) || empty($event['cover_path'])) return null;
+    $path=eventCoverPath($event['cover_path']);
+    return $path!=='' ? mediaPath('uploads',$path) : null;
+}
+function serveEventCover(int $id): never {
+    $file=eventCoverFile(eventRecord($id));
+    ensure($file,'Cover unavailable.',404);
+    session_write_close();
+    $limit=12*1024*1024;
+    $data=@file_get_contents($file,false,null,0,$limit+1);
+    ensure(is_string($data) && strlen($data)<=$limit,'Cover unavailable.',404);
+    header('Cache-Control: private, no-store');
+    header('X-Content-Type-Options: nosniff');
+    serveRasterPreview($data,false);
 }
 function importedEventText(string $raw,bool $videos=true): string {
     $source=$videos?importedVideoMarkup($raw):$raw;
@@ -467,6 +485,7 @@ function eventDetail(int $id): void {
     if ($admin) $actions.='<a class="btn primary" href="?p=event-edit&amp;id='.$id.'">'.cxHtml('Edit event').'</a>';
     titleBar($row['title'],$actions);
     echo '<article class="card pad">';
+    if (eventCoverFile($row)) echo '<img class="event-cover" src="?p=event-cover&amp;id='.$id.'" alt="" decoding="async">';
     if ($admin && $row['hidden']) echo '<p class="notice">Administrator preview · Draft</p>';
     echo '<div class="row">'.eventTile($slot['start']).'<div><b>'.eventWhen($event).'</b>';
     if ($event['recurrence']!=='none') echo '<div class="muted">'.eventRepeat($event).'</div>';

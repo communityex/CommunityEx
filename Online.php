@@ -19,8 +19,15 @@ function importedDirectoryPolicy(): string {
 // opening the member's full profile or allowing raw file downloads.
 function importedPortraitVisible(int $id): bool {
     global $me,$boards;
-    if ($id<=1 || !$boards || setting('imported_portraits','0')!=='1') return false;
-    $mode=importedDirectoryPolicy();
+    if ($id<=1 || !$boards) return false;
+    // One read-only page can render hundreds of names. Read the two switches
+    // once for that page only. The current viewer and board checks stay below.
+    static $pagePolicy=null;
+    $read=PHP_SAPI!=='cli' && ($_SERVER['REQUEST_METHOD']??'')==='GET';
+    if (!$read || $pagePolicy===null) {
+        $mode=setting('imported_portraits','0')==='1'?importedDirectoryPolicy():'private';
+        if ($read) $pagePolicy=$mode;
+    } else $mode=$pagePolicy;
     if ($mode!=='public' && !($mode==='members' && $me)) return false;
     $scope=implode(',',array_map('intval',array_keys($boards)));
     // The same author may appear in many posts. Keep this lookup within
