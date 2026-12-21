@@ -48,7 +48,7 @@ function themePicker(): void {
 function themeHead(string $route): void {
     $theme=currentTheme();
     if ($theme['palette']) echo '<link rel="stylesheet" href="?p=theme-css&amp;id='.$theme['id'].'&amp;v='.$theme['revision'].'">';
-    if ($route==='appearance') echo '<link rel="stylesheet" href="theme-studio.css?v=5"><script src="theme-studio.js?v=3" defer></script>';
+    if ($route==='appearance') echo '<link rel="stylesheet" href="theme-studio.css?v=5"><script src="theme-studio.js?v=4" defer></script>';
 }
 function themeStylesheet(int $id): never {
     session_write_close();
@@ -62,7 +62,7 @@ function themePreviewNotice(): void {
     global $admin;
     if (!$admin || !(int)param('preview_theme')) return;
     $t=currentTheme();
-    echo '<div class="notice row"><strong class="grow">Previewing '.esc($t['name']).'</strong><a class="btn soft" href="?p=appearance&amp;id='.$t['id'].'">Edit theme</a><a class="btn soft" href="./">Exit preview</a></div>';
+    echo '<div class="notice row theme-preview-notice"><strong class="grow">Previewing '.esc($t['name']).'</strong><a class="btn soft" href="?p=appearance&amp;id='.$t['id'].'">Edit theme</a><a class="btn soft" href="./">Exit preview</a></div>';
 }
 function themeName(int $id=0): string {
     $name=field('theme_name',60);

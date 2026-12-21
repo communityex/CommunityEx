@@ -1,4 +1,4 @@
-# CommunityEx 0.3.33 administrator guide
+# CommunityEx 0.3.34 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
@@ -66,7 +66,7 @@ Open **General settings → Search engines**. Set the public HTTPS installation 
 
 **Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Pause traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy before upgrading the real site.
 
-For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.33 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command prepares schema 22, chat storage and web assets. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
+For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.34 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command prepares schema 22, chat storage and web assets. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
 
 **Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only. Invision add-ons cannot run here. The importer does not convert plugin code. Identify which functions you still need, find or commission a [native package](ADDONS.md) and arrange separate data mapping where necessary.
 
@@ -99,7 +99,7 @@ Open **Administration → Configuration → Add-ons**. Search by package name or
 
 Switch between the saved and edited previews to compare a change without losing it. Expand the change list to check individual values before saving.
 
-In **Administration → Themes**, make a private copy before experimenting with a live design. Select **Customize** under **Colors & typography**. Compare forum and topic layouts in light and dark modes at phone and desktop widths. Adjust font size, line height, button and avatar corners, page width, card corners and row spacing. Clear a dimension to inherit the layout value.
+In **Administration → Themes**, make a private copy before experimenting with a live design. Select **Edit**, then **Customize** under **Colors & typography**. You can enter a hexadecimal color even if your browser lacks a color picker. Compare forum and topic layouts in light and dark modes at phone and desktop widths. Adjust font size, line height, button and avatar corners, page width, card corners and row spacing. Clear a dimension to inherit the layout value.
 
 **Undo** and **Redo** apply to unsaved palette edits. **Restore saved** returns to the saved values. The sample uses saved artwork. Save the copy and preview it on the full site to check newly uploaded artwork and real content. Check contrast in both modes before offering a theme to members. Server validation still applies with JavaScript disabled.
 

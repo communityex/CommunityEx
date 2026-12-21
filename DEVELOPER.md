@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.33 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.34 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 Run `php showcase.php --check` to build and validate the [sample forum](SHOWCASE.md) without listening on a port. [DemoSample.php](DemoSample.php) seeds the fictional discussions and [DemoShowcase.php](DemoShowcase.php) adds the project guides and Exchange design. The loopback router and its assets are independent of the production entry point.
 

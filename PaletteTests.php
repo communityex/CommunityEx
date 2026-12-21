@@ -27,6 +27,7 @@ function paletteTests(string $dir): void {
         $empty=$controls([]);
         check(str_contains($empty,'data-palette-enable>') && !str_contains($empty,'data-palette-enable checked'),'palette controls opt in');
         check(substr_count($empty,'type="color"')===10 && substr_count($empty,'data-palette-mode=')===2,'pickers for both appearances');
+        check(preg_match_all('/<input type="color"[^>]* hidden>/', $empty)===10 && substr_count($empty,'data-color=')===10,'each swatch starts with one editable hex field until native color support is detected');
         check(substr_count($empty,'data-palette-preset=')===count($presets),'all starters are presented');
         check(!preg_match('/<(script|style|form)\b|\s(?:style|on\w+)=/i',$empty),'no inline styles, scripts, handlers or nested forms');
         check(abs(paletteContrast('#ffffff','#000000')-21)<1e-8,'contrast of black and white');

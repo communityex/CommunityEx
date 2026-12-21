@@ -50,6 +50,7 @@ function themeTests(string $dir): void {
         $owner->action('appearance',$patch,409);
         $preview=$owner->request('?p=home&preview_theme='.$id);
         check(str_contains($preview,'Ocean testing') && str_contains($preview,'Previewing Coast'),'admin preview');
+        check(str_contains($preview,'theme-preview-notice') && str_contains($preview,'Edit theme') && str_contains($preview,'Exit preview'),'responsive preview notice includes both controls');
         check(!str_contains($owner->request(),'Ocean testing'),'preview isolated from browsing');
         check(!str_contains($guest->request('?p=home&preview_theme='.$id),'Ocean testing'),'private preview remains private');
         check(setting('eyebrow')==='Existing' && setting('art_logo')===$art,'original unchanged');

@@ -253,7 +253,8 @@
         }
         fields.forEach(input => {
             const picker=input.parentElement.querySelector('[type=color]');
-            picker.hidden=false;
+            // Unsupported color inputs become duplicate text fields beside the hex value.
+            picker.hidden=picker.type!=='color';
             for (const event of ['input','change']) picker.addEventListener(event,() => { input.value=picker.value; });
             input.addEventListener('change',() => {
                 if (/^[0-9a-f]{6}$/i.test(input.value)) input.value='#'+input.value;

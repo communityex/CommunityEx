@@ -530,7 +530,7 @@ try {
                 // A missing or unavailable theme must not hide the original error.
             }
         }
-        echo '<!doctype html><html lang="'.cxLocale().'" data-layout="'.$layout.'" data-theme="'.($layout==='midnight'?'dark':'light').'"'.$night.'><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'.$status.' · CommunityEx</title><link rel="stylesheet" href="theme.css?v=25">'.$palette.'</head><body><main class="wrap narrow request-error"><section class="card pad"><strong class="muted">'.$status.'</strong><h1>'.cxHtml($msg).'</h1><div class="row"><a class="btn primary" href="./">'.cxHtml('Back to forums').'</a>';
+        echo '<!doctype html><html lang="'.cxLocale().'" data-layout="'.$layout.'" data-theme="'.($layout==='midnight'?'dark':'light').'"'.$night.'><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'.$status.' · CommunityEx</title><link rel="stylesheet" href="theme.css?v=26">'.$palette.'</head><body><main class="wrap narrow request-error"><section class="card pad"><strong class="muted">'.$status.'</strong><h1>'.cxHtml($msg).'</h1><div class="row"><a class="btn primary" href="./">'.cxHtml('Back to forums').'</a>';
         if (empty($me)) echo '<a href="?p=login">'.cxHtml('Sign in').'</a>';
         echo '</div></section></main></body></html>';
     }

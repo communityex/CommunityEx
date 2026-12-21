@@ -275,7 +275,7 @@ function top(string $title,string $route,int $id,?array $homepage=null,?array $t
 <html lang="<?=cxLocale()?>"<?=cxScriptLabels()?><?=$midnight && !artUrl('banner')?' data-night':''?> data-layout="<?=$midnight?'midnight':'classic'?>" data-theme="<?=$midnight?'dark':'light'?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?=esc($title)?> · <?=esc($site)?></title>
 <?php $social=seoHead($route,$id,$page,$homepage,$title);?>
-<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=25"><link rel="stylesheet" href="editor.css?v=9"><link rel="stylesheet" href="panels.css?v=2"><?php themeHead($route);
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=26"><link rel="stylesheet" href="editor.css?v=9"><link rel="stylesheet" href="panels.css?v=2"><?php themeHead($route);
 if (in_array($route,['chat','chat-admin'],true)) echo '<link rel="stylesheet" href="chat.css?v=3"><script src="chat.js?v=1" defer></script>';
 if ($route==='chat' && chatVoiceNotes()) echo '<script src="voice-notes.js?v=1" defer></script>';
 if ($route==='chat' && chatCalls()) echo '<script src="turn-relay.js?v=1" defer></script><script src="voice-calls.js?v=1" defer></script>';

@@ -101,6 +101,10 @@ footer{height:88px}footer b{color:var(--ink)}
 .crumb{display:flex;gap:7px;align-items:center;margin-bottom:20px}.crumb svg{flex:none}
 .narrow{max-width:790px;margin-inline:auto}.auth{max-width:435px;margin:64px auto}
 .notice{color:var(--accent);padding:14px;background:var(--soft);border-radius:10px}
+@media(max-width:600px){
+    .theme-preview-notice{flex-wrap:wrap}
+    .theme-preview-notice>.grow{flex-basis:100%}
+}
 .badge{display:inline-block;border-radius:6px;font-size:12px;background:var(--soft);color:var(--accent);padding:2px 7px;margin-left:5px;font-weight:620}
 .empty{padding:24px;text-align:center;color:var(--dim)}.filters{margin:14px 0}
 /* Reserve the full action label before sharing the rest between the fields. */
