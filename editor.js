@@ -634,8 +634,8 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
         });
         document.addEventListener('selectionchange',()=>{if (remember()) notify();});
 
-        function reload() {
-            if (internal || body.value===value) return;
+        function reload(force=false) {
+            if (internal || (!force && body.value===value)) return;
             value = body.value;
             rows = parse(value,links);
             selected = caret(lastPoint());
@@ -663,7 +663,8 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
         body.before(element);
         body.hidden = true;
         queueMicrotask(notify);
-        return {element, command, setActive, reload, focus, selected:()=>{remember();return selectionText();}, sync, state};
+        return {element, command, setActive, reload, focus, selected:()=>{remember();return selectionText();}, sync, state,
+            get composing() { return composing; }};
     };
 })();
 
@@ -678,7 +679,7 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
         ['✅','Done'], ['⚠️','Warning'], ['📌','Pin'], ['🎮','Gamepad'], ['🕹️','Joystick'], ['🏆','Trophy']
     ];
 
-    function chunkUploader(area,form,input,count,error,size,t) {
+    function chunkUploader(area,form,input,count,error,size,t,lockPicker) {
         const panel = area.querySelector('.compose-transfer');
         const csrf = form.elements.namedItem('csrf');
         const piece = Number(input.dataset.chunkSize);
@@ -707,10 +708,8 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
             request(job,data,{keepalive:true}).catch(() => {});
         }
         function busy(value) {
-            input.disabled = submit.disabled = value;
-            for (const button of area.querySelectorAll('[data-files] button')) button.disabled = value;
-            area.classList.toggle('is-uploading',value);
-            area.querySelector('[data-files]').setAttribute('aria-busy',String(value));
+            submit.disabled = value;
+            lockPicker(value);
         }
         function ready(message=null) {
             const files = Array.from(input.files);
@@ -806,6 +805,9 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
                 cancel.hidden = true;
                 status.textContent = t('Submitting…');
                 form.requestSubmit();
+                // A live POST takes ownership of the batch and cancels native
+                // navigation. Keep the token until that POST has an outcome.
+                if (job.sent) return;
                 if (!job.event || job.event.defaultPrevented) throw new Error();
                 job.sent = true;
             } catch {
@@ -841,13 +843,20 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
         retry.addEventListener('click',() => { if (!active) form.requestSubmit(); });
         form.addEventListener('reset',() => stop(''));
         window.addEventListener('pagehide',() => stop(''));
-        window.addEventListener('pageshow',event => {
-            if (!event.persisted || !active?.sent) return;
+        form.addEventListener('cx:reply-sending',() => {
+            if (active?.final) active.sent = true;
+        });
+        function finish(event) {
+            if (!active?.sent) return;
+            if (event.type==='cx:reply-failed') release(active);
             active.token.remove();
             active = null;
             busy(false);
             ready();
-        });
+        }
+        form.addEventListener('cx:reply-sent',finish);
+        form.addEventListener('cx:reply-failed',finish);
+        window.addEventListener('pageshow',event => { if (event.persisted) finish(event); });
         return {ready,stop};
     }
 
@@ -868,7 +877,13 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
         error.setAttribute('role','alert');
         area.insertBefore(error,list);
         list.setAttribute('aria-live','polite');
-        const uploader = chunkUploader(area,form,input,count,error,size,t);
+        function lockPicker(value) {
+            input.disabled = value;
+            for (const button of list.querySelectorAll('button')) button.disabled = value;
+            area.classList.toggle('is-uploading',value);
+            list.setAttribute('aria-busy',String(value));
+        }
+        const uploader = chunkUploader(area,form,input,count,error,size,t,lockPicker);
         const max = Number(uploader ? input.dataset.chunkCount : input.dataset.count);
         const perFile = Number(uploader ? input.dataset.chunkBytes : input.dataset.bytes);
         const total = Number(uploader ? input.dataset.chunkTotal : input.dataset.total);
@@ -1005,6 +1020,16 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
             render();
             if (!input.files.length) count.value = '';
         },0));
+        // Also cover direct multipart replies. Only the file controls need
+        // locking after FormData captures the selection.
+        form.addEventListener('cx:reply-sending',() => lockPicker(true));
+        form.addEventListener('cx:reply-failed',() => lockPicker(false));
+        form.addEventListener('cx:reply-sent',() => {
+            lockPicker(false);
+            input.value = '';
+            render();
+            count.value = '';
+        });
         area.classList.toggle('has-picker',editable);
         if (input.files.length) render();
     }
@@ -1369,7 +1394,7 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
         });
 
         let pending;
-        function mode(reading, editor = editing) {
+        function mode(reading, editor = editing, focus = true) {
             closePanels();
             if (rich && editor !== editing) {
                 // Rich history belongs to the rendered document. Source history
@@ -1388,9 +1413,10 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
             box.classList.toggle('is-source',editing==='source');
             if (!reading) {
                 pending?.abort();
+                output.removeAttribute('aria-busy');
                 output.replaceChildren();
                 refresh();
-                focusEdit();
+                if (focus) focusEdit();
             }
         }
         write.addEventListener('click', () => mode(false,'write'));
@@ -1465,10 +1491,12 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
         }
         const selector = privateMessage ? '[data-message-quote]' : '[data-quote]';
         if (privateMessage || box.closest('#reply')) {
+            const enabled = new WeakSet();
             function enableQuote(trigger) {
                 const source = trigger.closest('article');
                 const content = source?.querySelector('.body');
-                if (!content) return;
+                if (!content || enabled.has(trigger)) return;
+                enabled.add(trigger);
                 // A card title can depend on the reader's permissions. Restore
                 // the original posted links before constructing a public quote.
                 const cards = content.querySelectorAll('[data-embed-source]');
@@ -1515,6 +1543,19 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
             });
         }
         attachmentPicker(box,form,t);
+
+        // The user can keep editing while a reply is in flight. An IME may
+        // already have new text on screen before it reaches the textarea.
+        const canClearReply = event => event.detail?.unchanged && !rich?.composing;
+        form.addEventListener('cx:reply-sent',event => {
+            if (!canClearReply(event)) return;
+            body.value = '';
+            undo.length = redo.length = 0;
+            typingUntil = 0;
+            rich?.reload(true);
+            status();
+            mode(false,editing,false);
+        });
 
         // Storage requires explicit consent on a public post. The server omits
         // these controls and the session-bound draft key from private forms.
@@ -1580,7 +1621,10 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
             fields.forEach(field => field.addEventListener('input',store));
             board?.addEventListener('change', () => { status(); reset(); });
             form.addEventListener('submit',event => {
-                if (!event.defaultPrevented && keep.checked) clearDraft();
+                if (!event.defaultPrevented && !form.dataset.liveReply && keep.checked) clearDraft();
+            });
+            form.addEventListener('cx:reply-sent',event => {
+                if (canClearReply(event) && keep.checked) clearDraft();
             });
             reset();
         }

@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.39 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.40 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 Run `php showcase.php --check` to build and validate the [sample forum](SHOWCASE.md) without listening on a port. [DemoSample.php](DemoSample.php) seeds the fictional discussions and [DemoShowcase.php](DemoShowcase.php) adds the project guides and Exchange design. The loopback router and its assets are independent of the production entry point.
 
@@ -126,7 +126,9 @@ The [complete migration fixtures](InvisionMigrationTests.php) exercise categorie
 
 The page renderer emits a session-bound discussion key and a visible entry ID. The browser checks the current URL using a same-origin GET with an X-CommunityEx-Watch header. The router rechecks the session, deployment profile, board or participant membership and visibility on each request. A quiet poll returns 204. A change returns the destination page number. Loading that page reuses the standard renderer and read tracking, without incrementing topic views or extending session idle time. Keep each response private and uncached.
 
-Run **php EditorTests.php** to check reader isolation, withheld content, activity links, message read status and access revocation. The browser replaces only the reply list and navigation, then emits the `cx:discussion` event to bind quoting and copy actions in the new articles. Copy the server-rendered post link so search parameters and page state stay out of the clipboard. Keep editors and upload queues outside the replaced element.
+Run **php EditorTests.php** to check reader isolation, withheld content, message read status and revoked access. The browser posts the normal form with the session-bound discussion key in the X-CommunityEx-Reply header. A successful transaction returns a permalink or an approval notice. A second authorized read uses the permalink to get the correct page. Background reads defer the read receipt until the visible cursor catches up. Keep these requests uncached.
+
+The stream keeps existing articles mounted when appending replies on the same page, then emits `cx:discussion` for quote and copy controls. The form emits `cx:reply-sending`, then `cx:reply-sent` or `cx:reply-failed`. Use the success event’s `detail.unchanged` flag before clearing text. Keep the composer and upload queues outside the stream.
 
 ## Trace a chat request
 

@@ -312,15 +312,17 @@ function discussionStream(string $kind,int $id,int $pages,int $shown,?int $repli
     $latest=$page===$pages?$shown:latestDiscussionEntry($kind,$id);
     $url='?p='.$kind.'&id='.$id.'&page='.$page;
     if ($kind==='inbox') $url.='&from='.max(1,(int)param('from','1'));
-    $delay=$kind==='inbox'?9:($me?15:35);
+    $delay=$kind==='inbox'?6:($me?10:25);
     echo '<div class="cx-stream" data-watch="'.discussionWatchKey($kind,$id).'" data-latest="'.$latest.
         '" data-page="'.$page.'"'.($replies!==null?' data-replies="'.number_format($replies).'"':'').' data-delay="'.$delay.'" data-address="'.esc(FriendlyUrls::location($url)).
-        '" data-update="'.cxHtml($kind==='inbox'?'Show new messages':'Show new replies').
+        '" data-pages="'.$pages.'" data-update="'.cxHtml($kind==='inbox'?'Show new messages':'Show new replies').
+        '" data-sent="'.cxHtml('Reply posted.').'" data-view="'.cxHtml('View reply').
+        '" data-failure="'.cxHtml('Could not confirm your reply. Check the discussion before trying again.').
         '" data-again="'.cxHtml('Check for updates again').'">';
 }
 
 function watchDiscussion(string $kind,int $id): never {
-    global $page,$staff;
+    global $page,$staff,$me;
     ensure($id>0 && in_array($kind,['topic','inbox'],true) &&
         hash_equals(discussionWatchKey($kind,$id),$_SERVER['HTTP_X_COMMUNITYEX_WATCH']),'Reload this page.',403);
     // Perform the same authorization checks on every poll and again when
@@ -332,8 +334,23 @@ function watchDiscussion(string $kind,int $id): never {
     $after=$_SERVER['HTTP_X_COMMUNITYEX_AFTER']??'';
     ensure(preg_match('/^[0-9]{1,19}$/D',$after),'Invalid cursor.',400);
     $latest=latestDiscussionEntry($kind,$id);
-    if ($latest<=(int)$after) { http_response_code(204); exit; }
-    if (($_SERVER['HTTP_X_COMMUNITYEX_LOAD']??'')!=='1') {
+    $load=$_SERVER['HTTP_X_COMMUNITYEX_LOAD']??'';
+    // Off-screen appends stay unread until the reader reaches them. Never
+    // mark a message delivered after the browser's visible cursor as read.
+    if ($me && $latest>0 && $latest===(int)$after && ($_SERVER['HTTP_X_COMMUNITYEX_VIEWED']??'')==='1') {
+        if ($kind==='inbox') {
+            query('UPDATE participants SET seen=1 WHERE thread=? AND user=? AND seen=0
+                AND (SELECT id FROM messages WHERE thread=? ORDER BY created DESC,id DESC LIMIT 1)=?',
+                [$id,$me['id'],$id,$latest]);
+        } else {
+            query('INSERT INTO reads(topic,user,last_post) VALUES(?,?,?) ON CONFLICT(topic,user) DO UPDATE SET last_post=max(last_post,excluded.last_post)',
+                [$id,$me['id'],$latest]);
+        }
+    }
+    // A just-posted reply has a precise page, even if a second writer has
+    // since opened another one. Preserve that page for the sender.
+    if ($load!=='posted' && $latest<=(int)$after) { http_response_code(204); exit; }
+    if (!in_array($load,['1','posted','background'],true)) {
         $source=$kind==='topic'?'posts WHERE topic=?'.($staff?'':' AND hidden=0'):'messages WHERE thread=?';
         $size=$kind==='topic'?postsPerPage():PAGE;
         $last=max(1,(int)ceil((int)value("SELECT COUNT(*) FROM $source",[$id])/$size));
@@ -342,7 +359,7 @@ function watchDiscussion(string $kind,int $id): never {
     }
     // Reuse the normal paged renderer including files, signatures and
     // moderation controls. pageCount clamps to the current final page.
-    $page=1000000;
+    if ($load!=='posted') $page=1000000;
     primeDisplaySettings();
     ob_start();
     if ($kind==='topic') discussion($topic,true);
@@ -427,7 +444,7 @@ function discussion(array $t,bool $refresh=false): void {
     $ids=array_column($visible,'id');
     discussionStream('topic',$id,$pages,(int)end($ids),$replies);
     pagination($pages,'Top');
-    if (($_SERVER['REQUEST_METHOD']??'')==='GET') {
+    if (($_SERVER['REQUEST_METHOD']??'')==='GET' && (!$refresh || ($_SERVER['HTTP_X_COMMUNITYEX_LOAD']??'')!=='background')) {
         if (!$refresh && $page===1) query('UPDATE topics SET views=views+1 WHERE id=?',[$id]);
         if ($me && $ids) query('INSERT INTO reads(topic,user,last_post) VALUES(?,?,?) ON CONFLICT(topic,user) DO UPDATE SET last_post=max(last_post,excluded.last_post)',[$id,$me['id'],max($ids)]);
     }
@@ -707,7 +724,8 @@ function messagesPage(string $route,int $id,bool $refresh=false): void {
         discussionStream('inbox',$id,$pages,(int)($messages[min(PAGE,count($messages))-1]['id']??0));
         pagination($pages,'Top');
         // A concurrent reply after the last row we rendered must stay unread.
-        if (!$t['viewer_seen'] && ($_SERVER['REQUEST_METHOD']??'')==='GET' && $messages && count($messages)<=PAGE) {
+        if (!$t['viewer_seen'] && ($_SERVER['REQUEST_METHOD']??'')==='GET' && $messages && count($messages)<=PAGE
+            && (!$refresh || ($_SERVER['HTTP_X_COMMUNITYEX_LOAD']??'')!=='background')) {
             $last=end($messages);
             query('UPDATE participants SET seen=1 WHERE thread=? AND user=? AND seen=0
                 AND NOT EXISTS (SELECT 1 FROM messages WHERE thread=? AND (created,id)>(?,?))',

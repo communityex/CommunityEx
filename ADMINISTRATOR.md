@@ -1,4 +1,4 @@
-# CommunityEx 0.3.39 administrator guide
+# CommunityEx 0.3.40 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
@@ -66,7 +66,7 @@ Open **General settings → Search engines**. Set the public HTTPS installation 
 
 **Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Pause traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy before upgrading the real site.
 
-For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.39 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command checks for exclusive access and builds the web assets before preparing schema 22 and chat storage. If the upload form warns that a ZIP exceeds the PHP limits, choose installation from GitHub or use the console. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
+For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.40 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command checks for exclusive access and builds the web assets before preparing schema 22 and chat storage. If the upload form warns that a ZIP exceeds the PHP limits, choose installation from GitHub or use the console. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
 
 **Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only. Invision add-ons cannot run here. The importer does not convert plugin code. Identify which functions you still need, find or commission a [native package](ADDONS.md) and arrange separate data mapping where necessary.
 
@@ -383,7 +383,7 @@ These controls also apply to imports. Trash retains the source mapping, replies 
 
 ### Follow an open conversation
 
-Visible private conversations check for updates every 9 seconds. Open topics check every 15 seconds for members and every 35 seconds for guests. Hidden tabs pause and failed requests slow down. When you’re already at the last visible reply on the same page, new content can appear in place. When you’re typing, reading older replies or crossing a page boundary, choose **Show new replies** or **Show new messages** to catch up. Reload normally if JavaScript is disabled or you change accounts.
+The current conversation checks for replies every 6 seconds. Topics check every 10 seconds for members and every 25 seconds for guests. Background tabs pause and network failures slow the checks. New replies appear in place. Readers on an earlier page can choose **Show new replies** or **Show new messages** to jump to the latest page. Approval rules and attachment limits apply as usual. The editor keeps your text if submission fails. If the site cannot confirm delivery, check for your reply before sending again. With JavaScript disabled, the standard submit and page navigation still work.
 
 ## Run the community
 

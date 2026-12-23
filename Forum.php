@@ -117,6 +117,7 @@ $importPoll=($_SERVER['REQUEST_METHOD']??'')==='POST' && ($_POST['action']??'')=
 $backgroundChat=($_GET['p']??'')==='chat-poll' || in_array($_POST['action']??'',['chat-read','chat-typing'],true)
     || (($_POST['action']??'')==='chat-call' && ($_POST['command']??'')==='status');
 $watchRequest=isset($_SERVER['HTTP_X_COMMUNITYEX_WATCH']) && $_SERVER['REQUEST_METHOD']==='GET';
+$inlineReply=isset($_SERVER['HTTP_X_COMMUNITYEX_REPLY']) && $_SERVER['REQUEST_METHOD']==='POST';
 if (!$backgroundChat && !$importPoll && !$watchRequest) $_SESSION['touched']=time();
 $_SESSION['csrf']??=bin2hex(random_bytes(32));
 $me=null; $boards=[]; $admin=$staff=false; $scope='0'; $site='CommunityEx';
@@ -304,6 +305,12 @@ try {
     if ($_SERVER['REQUEST_METHOD']==='POST') {
         ensure(is_string($_POST['csrf']??null) && hash_equals($_SESSION['csrf'],$_POST['csrf']),'Form expired. Reload and try again.',403);
         $action=field('action',40);
+        if ($inlineReply) {
+            $thread=(int)field('id',16);
+            ensure($thread>0 && in_array($action,['reply','send'],true) &&
+                hash_equals(discussionWatchKey($action==='send'?'inbox':'topic',$thread),$_SERVER['HTTP_X_COMMUNITYEX_REPLY']),
+                'Form expired. Reload and try again.',403);
+        }
         Assurance::gate($action,true);
         if ($action==='admin-unlock' || $action==='admin-lock') AdminSession::change($action,Traffic::address($_SERVER['REMOTE_ADDR']));
         $importTransport=str_starts_with($action,'import-upload-') || in_array($action,['import-job-status','import-job-preview','import-job-apply'],true);
@@ -397,6 +404,18 @@ try {
             if (!in_array($action,['chat-read','chat-typing'],true)) Assurance::event($action,$actor,$target);
             return $inlineChoice?topicChoiceResult($action,$target,$actor):$next;
         });
+        if ($inlineReply) {
+            // Acknowledge only after the ordinary post transaction commits.
+            // Pending replies have no public permalink or visible body yet.
+            $response=['next'=>FriendlyUrls::location($dest)];
+            if ($action==='reply' && !str_contains($dest,'#post-')) {
+                $response['pending']=cxText('Your reply is awaiting administrator approval.');
+                unset($_SESSION['notice']);
+            }
+            header('Content-Type: application/json; charset=UTF-8');
+            echo json_encode($response,JSON_THROW_ON_ERROR|JSON_HEX_TAG);
+            exit;
+        }
         if ($inlineChoice) {
             header('Content-Type: application/json; charset=UTF-8');
             header('Cache-Control: private, no-store');
@@ -493,7 +512,7 @@ try {
     http_response_code($status);
     header('X-Robots-Tag: noindex, nofollow');
     $msg=$e instanceof Problem ? $e->getMessage() : 'Something went wrong. Please try again.';
-    if ($importPoll || uploadResponse($action??'') || str_starts_with($action??'','import-job-') || str_starts_with($action??'','import-upload-') || in_array($action??'',['attachment-chunk','attachment-cancel'],true)) {
+    if ($inlineReply || $importPoll || uploadResponse($action??'') || str_starts_with($action??'','import-job-') || str_starts_with($action??'','import-upload-') || in_array($action??'',['attachment-chunk','attachment-cancel'],true)) {
         header('Content-Type: application/json; charset=UTF-8');
         echo json_encode(['error'=>mb_substr($msg,0,200)],JSON_INVALID_UTF8_SUBSTITUTE);
         exit;

@@ -183,17 +183,42 @@ function editorWatchTests(TestClient $actor,TestClient $guest): void {
         check(preg_match('/data-watch="([a-f0-9]{64})" data-latest="(\d+)"/',$html,$m)===1,'discussion cursor');
         return [$m[1],$m[2]];
     };
-    $poll=static function(TestClient $viewer,string $path,array $marker,int $expected,bool $load=false): string {
+    $poll=static function(TestClient $viewer,string $path,array $marker,int $expected,bool|string $load=false,bool $viewed=false): string {
         $ch=curl_init($viewer->origin.'/'.$path);
         curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_COOKIE=>$viewer->cookie,CURLOPT_PROXY=>'',
             CURLOPT_TIMEOUT=>10,CURLOPT_HTTPHEADER=>['X-CommunityEx-Watch: '.$marker[0],'X-CommunityEx-After: '.$marker[1],
-                'X-CommunityEx-Load: '.(int)$load]]);
+                'X-CommunityEx-Load: '.(is_string($load)?$load:(int)$load),'X-CommunityEx-Viewed: '.(int)$viewed]]);
         $response=curl_exec($ch);
         check(is_string($response) && curl_getinfo($ch,CURLINFO_RESPONSE_CODE)===$expected,'discussion poll '.$path.' '.$expected);
         return $response;
     };
     $thread='?p=inbox&id=1';
     $topic='?p=topic&id=1';
+    $send=static function(string $action,string $watch,int $status,string $csrf,string $body) use($actor): array {
+        $ch=curl_init($actor->origin.'/');
+        curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_COOKIE=>$actor->cookie,CURLOPT_PROXY=>'',
+            CURLOPT_TIMEOUT=>10,CURLOPT_HTTPHEADER=>['X-CommunityEx-Reply: '.$watch],
+            CURLOPT_POSTFIELDS=>['action'=>$action,'id'=>'1','csrf'=>$csrf,'body'=>$body]]);
+        $json=curl_exec($ch);
+        check(curl_getinfo($ch,CURLINFO_RESPONSE_CODE)===$status && str_starts_with((string)curl_getinfo($ch,CURLINFO_CONTENT_TYPE),'application/json'),
+            'JSON reply status '.$status.' for '.$action);
+        return json_decode($json,true,flags:JSON_THROW_ON_ERROR);
+    };
+    $writer=$key($actor->request($topic));
+    $conversation=$key($actor->request($thread));
+    $total=value('SELECT COUNT(*) FROM posts');
+    $send('reply',$conversation[0],403,$actor->csrf,'Wrong stream');
+    $send('reply',$writer[0],403,'expired','Old page');
+    $send('reply',$writer[0],422,$actor->csrf,'');
+    check($total===value('SELECT COUNT(*) FROM posts'),'failed inline replies do not write');
+    foreach (['reply'=>[$writer,$topic,'post'],'send'=>[$conversation,$thread,'message']] as $action=>[$marker,$path,$prefix]) {
+        $text='Submitted inline to '.$prefix;
+        $result=$send($action,$marker[0],200,$actor->csrf,$text);
+        check(preg_match('/#'.$prefix.'-([0-9]+)$/D',$result['next'],$match)===1,'committed reply destination');
+        $fragment=json_decode($poll($actor,$path,[$marker[0],$match[1]],200,'posted'),true)['html'];
+        check(substr_count($fragment,$text)===1 && str_contains($fragment,'id="'.substr($match[0],1).'"') &&
+            !str_contains($fragment,'data-composer'),'one in-place reply, including at the same cursor');
+    }
     $conversation=$key($actor->request($thread));
     $public=$key($guest->request($topic));
     $visits=value('SELECT views FROM topics WHERE id=1');
@@ -217,6 +242,13 @@ function editorWatchTests(TestClient $actor,TestClient $guest): void {
     add('messages',['thread'=>1,'author'=>2,'created'=>time()+2,'body'=>'New private response']);
     $poll($actor,$thread,$conversation,200);
     check(!value('SELECT seen FROM participants WHERE thread=1 AND user=?',[$uid]),'poll preserves unread messages');
+    $offscreen=json_decode($poll($actor,$thread,$conversation,200,'background'),true)['html'];
+    check(!value('SELECT seen FROM participants WHERE thread=1 AND user=?',[$uid]),'offscreen appends preserve unread messages');
+    $poll($actor,$thread,$conversation,200,false,true);
+    check(!value('SELECT seen FROM participants WHERE thread=1 AND user=?',[$uid]),'older visible cursor cannot acknowledge a newer message');
+    $poll($actor,$thread,$key($offscreen),204,false,true);
+    check((bool)value('SELECT seen FROM participants WHERE thread=1 AND user=?',[$uid]),'reaching the newest displayed message updates its receipt');
+    query('UPDATE participants SET seen=0 WHERE thread=1 AND user=?',[$uid]);
     $messages=json_decode($poll($actor,$thread,$conversation,200,true),true)['html'];
     check(str_contains($messages,'New private response') && value('SELECT seen FROM participants WHERE thread=1 AND user=?',[$uid]),
         'reading fresh private messages marks the visible page');

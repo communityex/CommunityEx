@@ -616,12 +616,18 @@ const cxAttachmentThumbnail = (() => {
     });
 })();
 
-// Poll only the open discussion. Fetch the normal authorized markup only
-// after a change, never replacing the composer, draft or file input.
-(() => {
-    let stream = document.querySelector('#main .cx-stream[data-watch]');
-    if (!stream || !window.fetch || !window.AbortController) return;
-    const delay = Number(stream.dataset.delay)*1000;
+// Live replies use the normal write transaction and the same authorized
+// page renderer as a first visit. Never replace the page or the composer.
+;(() => {
+    const stream = document.querySelector('#main .cx-stream[data-watch][data-pages]');
+    if (!stream || !window.fetch || !window.AbortController || !window.FormData) return;
+    const meta = stream.dataset;
+    const delay = Number(meta.delay)*1000;
+    const form = document.querySelector('#reply > form, #message-reply > form');
+    const submit = form?.querySelector('button[type=submit]');
+    const feedback = document.createElement('div');
+    feedback.className = 'cx-reply-feedback';
+    feedback.setAttribute('role','status');
     const notice = document.createElement('div');
     notice.className = 'cx-new';
     notice.setAttribute('role','status');
@@ -631,103 +637,251 @@ const cxAttachmentThumbnail = (() => {
     button.hidden = true;
     notice.append(button);
     document.body.append(notice);
-    let timer, running, paused = false, stopped = false, failures = 0;
-    function schedule(ms) {
-        clearTimeout(timer);
-        if (!paused && !stopped && !document.hidden && button.hidden && !running)
-            timer = setTimeout(() => check(false),ms);
-    }
-    function offer(label) {
-        button.textContent = label+' ↓';
-        button.hidden = false;
-    }
+    let timer, poll, sending = false, paused = false, stopped = false, failures = 0;
+    let unseen, remote = false, receipt = false, clearStatus;
+    const entries = list => [...list.querySelectorAll(':scope > article.post[id]')];
+    const editing = () => form && (form.contains(document.activeElement) || form.querySelector('.is-expanded'));
     function atEnd() {
         const last = stream.querySelector(':scope > article:last-of-type');
         const bottom = (last || stream).getBoundingClientRect().bottom;
-        return bottom >= 0 && bottom <= innerHeight+20 &&
-            !document.querySelector('dialog[open],.cx-stream details[open],.composer.is-expanded,.topic-choice[aria-busy]') &&
-            !document.activeElement?.closest('input,textarea,select,[contenteditable],.composer') &&
-            window.getSelection()?.isCollapsed !== false;
+        return bottom>=0 && bottom<=innerHeight+28;
     }
-    function apply(html,explicit) {
+    function offer(text,fetchPage = false) {
+        remote = fetchPage;
+        button.textContent = text+' ↓';
+        button.hidden = false;
+    }
+    function dismiss() {
+        button.hidden = true;
+        remote = false;
+        unseen = null;
+    }
+    function localUrl(value) {
+        const url = new URL(value,document.baseURI);
+        if (!value || url.origin!==location.origin || url.username || url.password) throw Error();
+        return url;
+    }
+    function reveal(item,focus) {
+        if (focus) {
+            item.tabIndex = -1;
+            item.focus({preventScroll:true});
+        }
+        item.scrollIntoView({block:item.offsetHeight>innerHeight*.7?'start':'nearest',
+            behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+    }
+    function schedule(ms) {
+        clearTimeout(timer);
+        if (!paused && !stopped && !sending && !poll && !document.hidden && !remote)
+            timer = setTimeout(() => check(false),ms);
+    }
+    function status(text,kind,next) {
+        clearTimeout(clearStatus);
+        feedback.replaceChildren(text);
+        feedback.dataset.state = kind;
+        if (next) {
+            const link = document.createElement('a');
+            link.href = next;
+            link.textContent = meta.view;
+            feedback.append(' ',link);
+        } else if (kind==='sent') clearStatus=setTimeout(()=>feedback.replaceChildren(),4200);
+    }
+
+    // Keep existing cards mounted on the normal append path. This preserves
+    // selections, open menus, media playback and unsent edits in the reader.
+    function apply(html,mode,anchor='') {
         const template = document.createElement('template');
         template.innerHTML = html;
         const fresh = template.content.firstElementChild;
-        if (!fresh?.matches('.cx-stream') || fresh.dataset.watch!==stream.dataset.watch ||
-            fresh.nextElementSibling || fresh.querySelector('script,base')) throw new Error();
-        const moved = fresh.dataset.page!==stream.dataset.page;
-        if (!explicit && (moved || !atEnd())) { offer(stream.dataset.update); return; }
-        const address = new URL(fresh.dataset.address,location.href);
-        if (address.origin!==location.origin || address.username || address.password) throw new Error();
-        const previous = new Set([...stream.querySelectorAll(':scope > article')].map(a => a.id));
-        const first = [...fresh.querySelectorAll(':scope > article')].find(a => !previous.has(a.id));
-        if (moved) history.replaceState(history.state,'',address);
-        stream.replaceWith(fresh);
-        stream = fresh;
-        const replyCount = document.querySelector('.topic-meta [data-reply-count]');
-        if (replyCount && fresh.dataset.replies) replyCount.textContent = fresh.dataset.replies;
-        stream.dispatchEvent(new Event('cx:discussion',{bubbles:true}));
-        if (first) first.classList.add('cx-arrived');
-        if (explicit) {
-            const focus = first || stream;
-            focus.tabIndex = -1;
-            focus.focus({preventScroll:true});
-            focus.scrollIntoView({block:'start'});
+        if (!fresh?.matches('.cx-stream') || fresh.dataset.watch!==meta.watch ||
+            fresh.nextElementSibling || fresh.querySelector('script,base')) throw Error();
+        const moved = fresh.dataset.page!==meta.page;
+        const old = entries(stream);
+        const rows = entries(fresh);
+        const ids = new Set(old.map(el=>el.id));
+        const added = rows.filter(el=>!ids.has(el.id));
+        if (anchor && !rows.some(el=>el.id===anchor)) throw Error();
+        const automatic = mode==='auto';
+        const busy = editing() || document.querySelector('dialog[open],.cx-stream details[open],.topic-choice[aria-busy]') ||
+            window.getSelection()?.isCollapsed===false;
+        const follow = atEnd() && !busy;
+        const append = !moved && old.every((el,i)=>rows[i]?.id===el.id);
+        if (automatic && !append && (!follow || meta.page!==meta.pages)) {
+            offer(meta.update,true);
+            return;
         }
-        button.hidden = true;
+        const address = localUrl(fresh.dataset.address);
+        if (anchor) address.hash = anchor;
+        if (anchor || moved) history.replaceState(history.state,'',address);
+        const pin = form && (editing() || mode==='draft') && form.getBoundingClientRect().top<innerHeight;
+        const top = pin && form.getBoundingClientRect().top;
+        if (append) {
+            const tail = old.at(-1);
+            if (tail) tail.after(...added);
+            else stream.prepend(...added);
+        } else stream.replaceChildren(...fresh.childNodes);
+        Object.assign(meta,fresh.dataset);
+        const count = document.querySelector('.topic-meta [data-reply-count]');
+        if (count && meta.replies) count.textContent = meta.replies;
+        stream.dispatchEvent(new Event('cx:discussion',{bubbles:true}));
+        for (const card of added) {
+            card.classList.add('cx-arrived');
+            setTimeout(()=>card.classList.remove('cx-arrived'),2600);
+        }
+        if (pin) window.scrollBy({top:form.getBoundingClientRect().top-top,behavior:'instant'});
+        const target = anchor ? rows.find(el=>el.id===anchor) : added[0];
+        if (mode==='draft' || (automatic && !follow)) {
+            unseen = unseen?.isConnected ? unseen : target;
+            if (unseen) offer(meta.update);
+        } else {
+            dismiss();
+            if (target) reveal(target,!automatic);
+        }
+    }
+
+    async function fetchUpdate(url,load,signal) {
+        const headers = {'X-CommunityEx-Watch':meta.watch,'X-CommunityEx-After':meta.latest};
+        if (load) headers['X-CommunityEx-Load']=load;
+        else if (receipt && !unseen && !remote) headers['X-CommunityEx-Viewed']='1';
+        const response = await fetch(url,{headers,signal,credentials:'same-origin',mode:'same-origin',
+            redirect:'error',cache:'no-store'});
+        if ([401,403,404,410].includes(response.status)) stopped=true;
+        if (response.status===204) return null;
+        if (!response.ok || !response.headers.get('content-type')?.startsWith('application/json')) throw Error();
+        return response.json();
     }
     async function check(explicit) {
-        if (running || paused || stopped || document.hidden) return;
-        const controller = running = new AbortController();
-        const timeout = setTimeout(() => controller.abort(),20000);
+        if (poll || sending || paused || stopped || document.hidden) return;
+        const job = poll = new AbortController();
+        const timeout = setTimeout(()=>job.abort(),20000);
         button.disabled = true;
+        const current = () => poll===job && !job.signal.aborted && !document.hidden && !paused;
         try {
-            const headers = {'X-CommunityEx-Watch':stream.dataset.watch,'X-CommunityEx-After':stream.dataset.latest};
-            for (const load of (explicit ? [true] : [false,true])) {
-                if (load) headers['X-CommunityEx-Load']='1';
-                const response = await fetch(location.href,{headers,signal:controller.signal,
-                    credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store'});
-                if (controller.signal.aborted || document.hidden || paused) return;
-                if ([401,403,404,410].includes(response.status)) {
-                    stopped = true;
-                    button.hidden = true;
+            if (!explicit) {
+                const result = await fetchUpdate(location.href,'',job.signal);
+                if (!current()) return;
+                failures = 0;
+                if (!result) {
+                    if (!unseen) receipt=false;
                     return;
                 }
-                if (response.status===204) { failures=0; button.hidden=true; return; }
-                if (!response.ok || !response.headers.get('content-type')?.startsWith('application/json')) throw new Error();
-                const result = await response.json();
-                if (controller.signal.aborted || document.hidden || paused) return;
-                if (load) {
-                    if (typeof result.html!=='string') throw new Error();
-                    apply(result.html,explicit);
-                } else if (result.page!==Number(stream.dataset.page) || !atEnd()) {
-                    offer(stream.dataset.update);
+                if (result.page!==Number(meta.page) && (meta.page!==meta.pages || !atEnd() || editing())) {
+                    offer(meta.update,true);
                     return;
                 }
             }
+            const background = !explicit && (!atEnd() || editing());
+            const result = await fetchUpdate(location.href,background?'background':'1',job.signal);
+            if (!current()) return;
+            if (!result) { dismiss(); return; }
+            if (typeof result.html!=='string') throw Error();
+            apply(result.html,explicit?'jump':'auto');
+            receipt = background;
             failures = 0;
         } catch {
-            if (!document.hidden && !paused) {
+            if (poll!==job) return;
+            if (stopped) dismiss();
+            else if (!document.hidden && !paused) {
                 failures++;
-                if (explicit) offer(stream.dataset.again);
+                if (explicit) offer(meta.again,true);
             }
         } finally {
             clearTimeout(timeout);
-            running = null;
-            button.disabled = false;
-            schedule(Math.min(120000,delay*2**Math.min(failures,4)));
+            if (poll===job) {
+                poll = null;
+                button.disabled = false;
+                schedule(Math.min(120000,delay*2**Math.min(failures,4)));
+            }
         }
     }
-    button.addEventListener('click',() => check(true));
-    document.addEventListener('visibilitychange',() => {
-        if (document.hidden) { clearTimeout(timer); running?.abort(); }
-        else schedule(1100);
+    function pausePoll() {
+        clearTimeout(timer);
+        poll?.abort();
+        poll = null;
+        button.disabled = false;
+    }
+    function viewed() {
+        if (button.hidden || remote || !unseen || document.hidden || editing() || !atEnd()) return;
+        dismiss();
+        if (receipt) schedule(300);
+    }
+    button.addEventListener('click',() => {
+        if (remote) { check(true); return; }
+        if (unseen?.isConnected) reveal(unseen,true);
+        dismiss();
+        if (receipt) schedule(300);
     });
-    window.addEventListener('pagehide',() => { paused=true; clearTimeout(timer); running?.abort(); });
-    window.addEventListener('pageshow',e => { if (e.persisted) { paused=false; schedule(1100); } });
+    window.addEventListener('scroll',viewed,{passive:true});
+    document.addEventListener('visibilitychange',() => {
+        if (document.hidden) pausePoll();
+        else schedule(900);
+    });
+    window.addEventListener('pagehide',() => { paused=true; pausePoll(); });
+    window.addEventListener('pageshow',e => { if (e.persisted) { paused=false; schedule(900); } });
     schedule(delay);
-})();
 
+    if (!submit || !form.querySelector('textarea[name=body]')) return;
+    const endpoint = localUrl(form.getAttribute('action'));
+    form.dataset.liveReply='1';
+    form.append(feedback);
+    // Listen after validation and the chunk uploader. Its final requestSubmit
+    // is the only submit that carries the completed attachment references.
+    document.addEventListener('submit',async event => {
+        if (event.target!==form || event.defaultPrevented) return;
+        event.preventDefault();
+        if (sending) return;
+        sending = true;
+        pausePoll();
+        const data = new FormData(form);
+        const image = !!data.get('sample_image[]')?.name;
+        if (image) data.set('sample_image_expected','1');
+        const body = form.querySelector('textarea[name=body]');
+        const unchanged = () => body.value===data.get('body');
+        const job = new AbortController();
+        const timeout = setTimeout(()=>job.abort(),90000);
+        let accepted = false, next, error = meta.failure;
+        form.setAttribute('aria-busy','true');
+        submit.disabled = true;
+        form.dispatchEvent(new Event('cx:reply-sending'));
+        feedback.replaceChildren();
+        try {
+            const response = await fetch(endpoint,{method:'POST',body:data,credentials:'same-origin',
+                mode:'same-origin',redirect:'error',cache:'no-store',signal:job.signal,
+                headers:{'X-CommunityEx-Reply':meta.watch}});
+            if (!response.headers.get('content-type')?.startsWith('application/json')) throw Error();
+            const result = await response.json();
+            if (!response.ok) {
+                if (typeof result.error==='string' && result.error) error=result.error;
+                throw Error();
+            }
+            if (typeof result.pending==='string' && result.pending) {
+                accepted=true;
+                status(result.pending,'pending');
+                return;
+            }
+            next = localUrl(result.next);
+            if (!/^#(?:post|message)-[1-9]\d*$/.test(next.hash)) throw Error();
+            // Never replay a committed POST, even if the subsequent read fails.
+            accepted = true;
+            const page = await fetchUpdate(next,'posted',job.signal);
+            if (typeof page?.html!=='string') throw Error();
+            apply(page.html,unchanged()?'sent':'draft',next.hash.slice(1));
+            status(meta.sent,'sent');
+            receipt=false;
+        } catch {
+            if (accepted) status(meta.sent,'sent',next);
+            else status(error,'error');
+        } finally {
+            clearTimeout(timeout);
+            const detail = {unchanged:unchanged(),image};
+            if (accepted && detail.unchanged && !form.querySelector('[data-composer].is-interactive')) body.value='';
+            form.removeAttribute('aria-busy');
+            submit.disabled = false;
+            form.dispatchEvent(new CustomEvent(accepted?'cx:reply-sent':'cx:reply-failed',{detail}));
+            sending = false;
+            schedule(delay);
+        }
+    });
+})();
 // Measure the actual translated links, account controls and artwork together.
 // Delegate to the page so newly arrived replies also work. If the server
 // cannot confirm a change, leave the original state and draft untouched.

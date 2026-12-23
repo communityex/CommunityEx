@@ -261,7 +261,7 @@ function composerAssets(string $html): string {
     if (!str_contains($html,'<div class="composer" data-composer') &&
         !preg_match('~<[a-zA-Z][^<>]*\sdata-composer(?=[\s=>])~',$html)) return $html;
     $head=strpos($html,'</head>');
-    return $head===false?$html:substr_replace($html,'<script src="editor.js?v=12" defer></script>',$head,0);
+    return $head===false?$html:substr_replace($html,'<script src="editor.js?v=13" defer></script>',$head,0);
 }
 
 function top(string $title,string $route,int $id,?array $homepage=null,?array $thread=null): string {
@@ -275,7 +275,7 @@ function top(string $title,string $route,int $id,?array $homepage=null,?array $t
 <html lang="<?=cxLocale()?>"<?=cxScriptLabels()?><?=$midnight && !artUrl('banner')?' data-night':''?> data-layout="<?=$midnight?'midnight':'classic'?>" data-theme="<?=$midnight?'dark':'light'?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?=esc($title)?> · <?=esc($site)?></title>
 <?php $social=seoHead($route,$id,$page,$homepage,$title);?>
-<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=27"><link rel="stylesheet" href="editor.css?v=9"><link rel="stylesheet" href="panels.css?v=2"><?php themeHead($route);
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=28"><link rel="stylesheet" href="editor.css?v=9"><link rel="stylesheet" href="panels.css?v=2"><?php themeHead($route);
 if (in_array($route,['chat','chat-admin'],true)) echo '<link rel="stylesheet" href="chat.css?v=3"><script src="chat.js?v=1" defer></script>';
 if ($route==='chat' && chatVoiceNotes()) echo '<script src="voice-notes.js?v=1" defer></script>';
 if ($route==='chat' && chatCalls()) echo '<script src="turn-relay.js?v=1" defer></script><script src="voice-calls.js?v=1" defer></script>';
@@ -284,7 +284,7 @@ if (in_array($route,['gallery','album','photo','gallery-review','post-images'],t
 if ($admin && $route==='imports') echo '<script src="import.js?v=5" defer></script>';
 if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css?v=8">';
 if (class_exists(ScheduledTasks::class,false)) ScheduledTasks::hint($route);
-?><script src="app.js?v=17" defer></script></head>
+?><script src="app.js?v=18" defer></script></head>
 <body><a class="skip" href="#main"><?=cxHtml('Skip to content')?></a>
 <?php themePreviewNotice(); supportBar();?>
 <header><?php if($mast):?>

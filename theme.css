@@ -136,9 +136,23 @@ form.row.filters>button{flex:none;white-space:nowrap;overflow-wrap:normal;min-he
 .cx-new{position:fixed;bottom:max(1rem,env(safe-area-inset-bottom));inset-inline:0;z-index:30;text-align:center;pointer-events:none}
 .cx-new button[hidden]{display:none}
 .cx-new button{pointer-events:auto;max-width:90vw;min-height:44px;padding-inline:1.25rem;border-radius:999px;box-shadow:0 4px 22px #07133044}
-.cx-stream .cx-arrived{border-inline-start:4px solid var(--accent);scroll-margin-block-start:5rem}
+.cx-stream>.post{scroll-margin-block:5rem 1rem}
+.cx-stream>.cx-arrived{outline:2px solid var(--accent);outline-offset:-2px}
+.cx-reply-feedback{overflow-wrap:anywhere;line-height:1.45}
+.cx-reply-feedback:empty{display:none}
+.cx-reply-feedback:not(:empty){font-weight:600;font-size:.92rem;border-inline-start:3px solid var(--accent);padding:.5rem .8rem;background:var(--shade);border-radius:5px}
+.cx-reply-feedback[data-state=error]{border-color:#d45c53}
+.cx-reply-feedback[data-state=sent]::before{content:"✓";margin-inline-end:.5em;color:var(--accent)}
+.cx-reply-feedback a{margin-inline-start:.4em;text-decoration:underline}
+form[data-live-reply][aria-busy=true] button[type=submit]{cursor:progress;opacity:.77}
 @media(prefers-reduced-motion:no-preference){
-  .cx-new button:not([hidden]),.cx-arrived{animation:cx-reveal .18s ease-out}
+  .cx-new button:not([hidden]),.cx-reply-feedback:not(:empty){animation:cx-reply-notice .24s cubic-bezier(.2,.75,.3,1)}
+  .cx-stream>.cx-arrived{animation:cx-reply-enter .34s cubic-bezier(.18,.8,.32,1),cx-reply-glow 2.4s ease-out forwards}
+  form[data-live-reply][aria-busy=true] button[type=submit]::after{content:"";display:inline-block;width:.85em;height:.85em;margin-inline-start:.4em;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:cx-reply-ring .75s linear infinite}
+  @keyframes cx-reply-notice{from{opacity:0;transform:translateY(7px)}}
+  @keyframes cx-reply-enter{from{opacity:.1;transform:translateY(12px) scale(.996)}}
+  @keyframes cx-reply-glow{0%,22%{outline-color:var(--accent);box-shadow:inset 0 0 0 90rem color-mix(in srgb,var(--accent) 9%,transparent)}100%{outline-color:transparent}}
+  @keyframes cx-reply-ring{to{transform:rotate(1turn)}}
 }
 .body{white-space:pre-wrap;margin:21px 0;line-height:1.72;font-size:16px}
 .body .post-prose{margin:0;line-height:1.6}
