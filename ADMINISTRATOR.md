@@ -1,4 +1,4 @@
-# CommunityEx 0.3.37 administrator guide
+# CommunityEx 0.3.38 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
@@ -66,7 +66,7 @@ Open **General settings → Search engines**. Set the public HTTPS installation 
 
 **Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Pause traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy before upgrading the real site.
 
-For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.37 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command checks for exclusive access and builds the web assets before preparing schema 22 and chat storage. If the upload form warns that a ZIP exceeds the PHP limits, choose installation from GitHub or use the console. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
+For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.38 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command checks for exclusive access and builds the web assets before preparing schema 22 and chat storage. If the upload form warns that a ZIP exceeds the PHP limits, choose installation from GitHub or use the console. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
 
 **Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only. Invision add-ons cannot run here. The importer does not convert plugin code. Identify which functions you still need, find or commission a [native package](ADDONS.md) and arrange separate data mapping where necessary.
 
