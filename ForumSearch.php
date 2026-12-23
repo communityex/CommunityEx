@@ -39,6 +39,46 @@ function forumSearchFieldMatch(string $key,array $spec,string $phrase,array &$pa
     return "EXISTS(SELECT 1 FROM settings sf WHERE sf.name=$name AND $condition)";
 }
 
+// Related results are independent of the topic count and pagination. Match
+// only published pages and visible, free listings. Never build excerpts from
+// raw page markup, which can contain link targets and internal identifiers.
+function forumResourceResults(string $phrase): bool {
+    global $me;
+    $viewer=(int)($me['id']??0);
+    $audience="access='public'";
+    $params=[];
+    if ($viewer) {
+        $audience.=" OR access='members' OR (access='groups' AND team IN (SELECT team FROM membership WHERE user=?))";
+        $params[]=$viewer;
+    }
+    array_push($params,$phrase,$phrase);
+    $pages=rows("SELECT title,slug FROM site_pages WHERE state='published' AND ($audience)
+        AND (instr(lower(title),lower(?)) OR instr(lower(body),lower(?)))
+        ORDER BY updated DESC,id DESC LIMIT 5",$params);
+    $scope=implode(',',array_map('intval',array_keys(collectionsFor($me))));
+    $downloads=[];
+    if ($scope!=='') {
+        $params=[];
+        $match=downloadSearchClause($phrase,$params);
+        $downloads=rows("SELECT id,title,version FROM downloads WHERE collection IN ($scope)
+            AND hidden=0 AND paid=0 AND $match ORDER BY updated DESC,id DESC LIMIT 6",$params);
+    }
+    if (!$pages && !$downloads) return false;
+    echo '<section class="card list" id="resource-results">';
+    foreach ($pages as $row) {
+        echo '<a class="line row" href="?p=page&amp;slug='.rawurlencode($row['slug']).'"><span class="tile">'.icon('book').
+            '</span><span class="grow"><b>'.esc($row['title']).'</b><br><span class="muted">'.cxHtml('Pages').'</span></span>'.icon('next',16).'</a>';
+    }
+    foreach (array_slice($downloads,0,5) as $row) {
+        echo '<a class="line row" href="?p=downloads&amp;id='.(int)$row['id'].'"><span class="tile">'.icon('layers').
+            '</span><span class="grow"><b>'.esc($row['title']).'</b> '.esc($row['version']??'').'<br><span class="muted">'.
+            cxHtml('Downloads').'</span></span>'.icon('next',16).'</a>';
+    }
+    if (count($downloads)>5) echo '<a class="line row" href="?p=downloads&amp;q='.rawurlencode($phrase).'">'.cxHtml('All downloads').' →</a>';
+    echo '</section>';
+    return true;
+}
+
 // The initial scope comes from accessible() on every request. A forum filter
 // can only narrow it. Do not use staff-only or hidden content in public search.
 function forumSearch(string $scope): array {
@@ -176,7 +216,10 @@ function forumSearch(string $scope): array {
         if (count($filters)>1) echo '<a class="more" href="'.$reset.'">'.cxHtml('Clear filters').'</a>';
         echo '</div>';
     }
+    $resources=$q!=='' && $area==='all' && $forum==='0' && $when==='0' && $author==='' && $field==='' && $order==='latest'
+        && ($offset===0 || $count<=PAGE) && forumResourceResults($q);
     if (!$count) {
+        if ($resources) return [];
         echo '<section class="card pad query-empty">'.icon('search',26).'<h2>'.cxHtml('No topics found.').'</h2>'.
             '<p class="muted">'.cxHtml('Try fewer words or check the spelling.').'</p><div class="tools">';
         if ($q!=='' && ($area!=='all' || $forum!=='0' || $when!=='0' || $author!=='' || $field!==''))

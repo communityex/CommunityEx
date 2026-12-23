@@ -206,6 +206,13 @@ function fileReaders(int $id): void {
     echo '</details>';
 }
 
+// Only search fields displayed on a download listing. File metadata, external
+// package URLs and private paths are never part of a search match.
+function downloadSearchClause(string $phrase,array &$params): string {
+    array_push($params,$phrase,$phrase,$phrase);
+    return '(instr(lower(title),lower(?)) OR instr(lower(version),lower(?)) OR instr(lower(description),lower(?)))';
+}
+
 function catalogPage(int $id): void {
     global $me,$admin,$offset,$boards;
     $collections=collectionsFor($me);
@@ -276,7 +283,7 @@ function catalogPage(int $id): void {
     $cond=$cat?'collection=?':"collection IN ($scope)";
     $params=$cat?[$cat]:[];
     $cond.=$admin?' AND hidden<>4':' AND hidden=0 AND paid=0';
-    if ($q!=='') {$cond.=' AND instr(lower(title),lower(?))';$params[]=$q;}
+    if ($q!=='') $cond.=' AND '.downloadSearchClause($q,$params);
     $featured=param('filter')==='featured';
     if ($featured) $cond.=" AND $feature=1";
     $toggle=['p'=>'downloads'];

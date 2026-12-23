@@ -33,6 +33,20 @@ function searchFloodTests(string $dir): void {
             add('posts',['topic'=>$topic,'created'=>$now+$i,'author'=>2,'body'=>'Report on the local show']);
         }
         add('posts',['topic'=>1,'created'=>$now,'author'=>2,'body'=>'Unpublished response','hidden'=>1]);
+        $team=add('teams',['name'=>'Authors']);
+        add('membership',['user'=>2,'team'=>$team]);
+        foreach (['published'=>'public','draft'=>'public','archived'=>'public','team'=>'groups','staff'=>'admin','member'=>'members'] as $slug=>$access) {
+            add('site_pages',['title'=>'Guide '.$slug,'body'=>'See GitHub','slug'=>'help-'.$slug,'team'=>$team,
+                'state'=>in_array($slug,['draft','archived'],true)?$slug:'published','access'=>$access,'updated'=>$now]);
+        }
+        $open=add('collections',['name'=>'Downloads','access'=>'public']);
+        $private=add('collections',['name'=>'Unlisted','access'=>'admin']);
+        $child=add('collections',['name'=>'Under admin','access'=>'public','parent'=>$private]);
+        foreach (['Free','Hidden','Paid','Restricted child'] as $title) {
+            add('downloads',['collection'=>$title==='Restricted child'?$child:$open,'title'=>$title.' package',
+                'version'=>'5.4.3','description'=>'Available on GitHub','created'=>$now,'updated'=>$now,
+                'hidden'=>(int)($title==='Hidden'),'paid'=>(int)($title==='Paid')]);
+        }
         withServer($site,static function($base)use($secret){
             $guest=new TestClient($base);
             $owner=new TestClient($base);
@@ -82,6 +96,19 @@ function searchFloodTests(string $dir): void {
                 query("UPDATE posts SET body='Report on the local show' WHERE topic=1 AND hidden=0");
                 check(str_contains($guest->request($unicode),'No topics found.'),'indexed search excludes hidden matching reply after an edit');
             }
+            $resources=$guest->request('?p=search&q=github');
+            check(str_contains($resources,'Guide published') && str_contains($resources,'Free package')
+                && !str_contains($resources,'No topics found.'),'resource results without discussions');
+            foreach (['Guide archived','Guide draft','Guide staff','Guide member','Guide team','Paid package','Hidden package','Restricted child package'] as $deny)
+                check(!str_contains($resources,$deny),'excluded resource '.$deny);
+            $mine=$user->request('?p=search&q=github');
+            check(str_contains($mine,'Guide team') && str_contains($mine,'Guide member') && !str_contains($mine,'Guide staff'),'page audience follows membership');
+            check(!str_contains($helper->request('?p=search&q=github'),'Guide team'),'other groups excluded');
+            check(!str_contains($guest->request('?p=search&q=github&forum=1'),'resource-results'),'board filter narrows search');
+            check(str_contains($guest->request('?p=downloads&q=5.4.3'),'Free package'),'version in catalog');
+            check(str_contains($guest->request('?p=downloads&q=github'),'Free package'),'description in catalog');
+            // Start the independent flood-limit fixture with a fresh time window.
+            query('UPDATE limits SET expires=0');
             $settings=['search_min_chars'=>'3','flood_search-guest_hits'=>'2','flood_search-guest_seconds'=>'150',
                 'flood_search-member_hits'=>'1','flood_publish_hits'=>'2','flood_publish_seconds'=>'180',
                 'flood_login-ip_hits'=>'2','flood_login-ip_seconds'=>'42','flood_login-email_hits'=>'1',

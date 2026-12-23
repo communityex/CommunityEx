@@ -175,6 +175,8 @@ function groupLimitImportTests(string $dir): void {
             'group limits never open forums or grant credentials');
         $reader=(int)value("SELECT id FROM users WHERE name='Reader'");
         $secondary=(int)value("SELECT local_id FROM legacy WHERE kind='groups' AND source_id='22'");
+        check($secondary===22 && (int)value("SELECT local_id FROM legacy WHERE kind='groups' AND source_id='1'")>29 &&
+            !value('SELECT 1 FROM membership WHERE team=1'),'a collision preserves later IDs and grants no local memberships');
         check((int)value('SELECT COUNT(*) FROM membership WHERE user=?',[$reader])===2 &&
             (int)value('SELECT SUM(main) FROM membership WHERE user=?',[$reader])===1 &&
             (int)value('SELECT main FROM membership WHERE user=? AND team=?',[$reader,$secondary])===0,'secondary membership deduplicated');
@@ -265,9 +267,9 @@ function groupLimitImportTests(string $dir): void {
         check(str_contains($applied,'Import complete.') && str_contains($applied,'"downloads_weekly": 3') &&
             (int)value('SELECT COUNT(*) FROM group_limits')===6 && memberGroupLimits(2)['posts']===1 &&
             groupQuotasFor(2)['downloads_weekly']===5,'CLI apply materializes both policy stores');
-        query('UPDATE group_limits SET posts=0,revision=revision+1 WHERE team=2');
-        configure('group_attachment_2','{"attachment_count":0}');
-        configure('group_quota_2','{"downloads_weekly":0}');
+        query('UPDATE group_limits SET posts=0,revision=revision+1 WHERE team=22');
+        configure('group_attachment_22','{"attachment_count":0}');
+        configure('group_quota_22','{"downloads_weekly":0}');
         $repeat=quotaImportConsole([$snapshot,'--apply']);
         check(str_contains($repeat,'already imported') && memberGroupLimits(2)['posts']===0 &&
             postUploadLimits(2)['count']===0 && groupQuotasFor(2)['downloads_weekly']===0,

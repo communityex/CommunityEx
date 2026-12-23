@@ -5,10 +5,13 @@ require_once __DIR__.'/UpgradeRelease.php';
 final class UpgradeAdmin {
     private const RELEASE='https://github.com/communityex/CommunityEx/releases/tag/v';
 
+    private static function supported():bool {
+        return Assurance::validProfile() && !Assurance::restricted()
+            && !defined('HOSTED_GAME') && !defined('HOSTED_PATH');
+    }
     private static function permitted():bool {
         global $admin;
-        return $admin && Assurance::validProfile() && !Assurance::restricted()
-            && !defined('HOSTED_GAME') && !defined('HOSTED_PATH');
+        return $admin && self::supported();
     }
     private static function state():array {
         $meta=json_decode(setting('update_release','{}'),true,4);
@@ -26,10 +29,14 @@ final class UpgradeAdmin {
     private static function automatic():bool {
         return setting('update_checks','1')==='1';
     }
-    private static function check(bool $explicit):void {
+    private static function due():bool {
+        if (!self::online() || !self::automatic() || !is_file(__DIR__.'/ReleaseFiles.json')) return false;
+        [, $last]=self::state();
+        return max($last,(int)setting('update_attempt','0'))<=time()-86400;
+    }
+    private static function check(bool $explicit,bool $background=false):void {
         if (!$explicit) {
-            if (!self::online() || !self::automatic() || !is_file(__DIR__.'/ReleaseFiles.json')
-                || ($_SERVER['REQUEST_METHOD']??'')!=='GET') return;
+            if ((!$background && ($_SERVER['REQUEST_METHOD']??'')!=='GET') || !self::due()) return;
             // Claim a check briefly under the write lock. Never hold a DB
             // transaction while waiting for the release service.
             $due=atomic(static function(){
@@ -57,11 +64,30 @@ final class UpgradeAdmin {
         return form('update-hide',0,'inline').'<input type="hidden" name="version" value="'.esc($version).'">'.
             '<button class="soft">Hide this release</button></form>';
     }
+    private static function visibleRelease():string {
+        [$version]=self::state();
+        return $version!=='' && version_compare($version,VERSION,'>') && setting(self::hiddenKey())!==$version?$version:'';
+    }
+    // An ordinary administrator session can read release metadata and dismiss
+    // its own banner. All installation and configuration actions stay locked.
+    public static function forumNotice():void {
+        if (!AdminSession::eligible() || !self::supported()) return;
+        $version=self::visibleRelease();
+        $due=($_SERVER['REQUEST_METHOD']??'')==='GET' && self::due();
+        if ($version==='' && !$due) return;
+        echo '<aside class="notice" data-release-banner'.($due?' data-check-release':'').($version===''?' hidden':'').'>'.
+            '<div class="tools"><strong data-release-label>'.($version!==''?'CommunityEx '.esc($version).' is available':'').'</strong>'.
+            '<a class="btn soft" href="?p=updates">Review update</a>'.form('update-dismiss',0,'inline').
+            '<input type="hidden" name="version" value="'.esc($version).'">';
+        foreach (UiLanguage::route($_GET) as $key=>$value)
+            echo '<input type="hidden" name="back['.$key.']" value="'.esc($value).'">';
+        echo '<button class="soft">Hide this release</button></form></div></aside>';
+    }
     public static function notice():void {
         if (!self::permitted()) return;
         self::check(false);
-        [$version]=self::state();
-        if ($version==='' || !version_compare($version,VERSION,'>') || setting(self::hiddenKey())===$version) return;
+        $version=self::visibleRelease();
+        if ($version==='') return;
         echo '<section class="card pad stack"><h2>CommunityEx '.esc($version).' is available</h2>'.
             '<p>You are running '.esc(VERSION).'. Review the release and back up the forum before upgrading.</p>'.
             '<div class="tools"><a class="btn primary" href="?p=updates">Review update</a>'.self::dismiss($version).'</div></section>';
@@ -99,8 +125,8 @@ final class UpgradeAdmin {
         elseif (setting('update_failure')==='1') echo '<p class="notice">The latest check failed. Previously saved information may be out of date.</p>';
         echo '<div class="tools">';
         if (self::online()) echo actionBtn('update-check',0,'Check GitHub now');
-        if ($new) echo $hidden?actionBtn('update-show',0,'Show this release on my dashboard'):self::dismiss($version);
-        echo '</div>'.form('update-settings').box('checks','Check GitHub daily when an administrator visits the dashboard',self::automatic()).
+        if ($new) echo $hidden?actionBtn('update-show',0,'Show this release again'):self::dismiss($version);
+        echo '</div>'.form('update-settings').box('checks','Check GitHub daily when an administrator visits the forum or dashboard',self::automatic()).
             '<small>GitHub receives the server IP and a request for the public release. Checks never install updates. Hiding a notice applies to your account for this version only.</small>'.
             '<button class="soft">Save update settings</button></form></section>';
         echo '<section class="card pad stack"><h2>Before installing</h2>'.
@@ -123,6 +149,25 @@ final class UpgradeAdmin {
     }
     public static function action(string $action):never {
         global $me,$db;
+        if ($action==='update-browse' || $action==='update-dismiss') {
+            ensure(AdminSession::eligible() && self::supported(),'Administrator access required.',403);
+            if ($action==='update-browse') {
+                header('Cache-Control: private, no-store');
+                header('Content-Type: application/json; charset=UTF-8');
+                self::check(false,true);
+                echo json_encode(['version'=>self::visibleRelease()],JSON_THROW_ON_ERROR);
+                exit;
+            }
+            $back=UiLanguage::route(is_array($_POST['back']??null)?$_POST['back']:[]);
+            atomic(static function(){
+                refreshViewer();
+                ensure(AdminSession::eligible() && self::supported(),'Administrator access required.',403);
+                $version=self::visibleRelease();
+                ensure($version!=='' && $version===field('version',17),'The available release changed. Reload the page.',409);
+                configure(self::hiddenKey(),$version);
+            });
+            redirectTo($back?'?'.http_build_query($back,'','&',PHP_QUERY_RFC3986):'');
+        }
         ensure(self::permitted(),'Administrator access required.',403);
         $uid=member();
         if ($action==='update-check') {

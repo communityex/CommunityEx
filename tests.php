@@ -105,7 +105,8 @@ function importTests(string $dir): void {
         query("UPDATE boards SET access='public' WHERE name='Child'");
         check(!accessible(null),'parent ACL cannot be bypassed');
         query("UPDATE boards SET access='groups' WHERE name='Main'");
-        add('grants',['board'=>2,'team'=>1]);
+        check((int)value("SELECT local_id FROM legacy WHERE kind='groups' AND source_id='12'")===12,'snapshot group number preserved');
+        add('grants',['board'=>2,'team'=>12]);
         check(count(accessible(['id'=>2,'role'=>'member']))===2 && !accessible(['id'=>200,'role'=>'member']),'group membership inheritance');
         verifyDatabase();
         echo "Invision $v snapshot checks passed.\n";

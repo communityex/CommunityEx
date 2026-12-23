@@ -284,7 +284,7 @@ if (in_array($route,['gallery','album','photo','gallery-review','post-images'],t
 if ($admin && $route==='imports') echo '<script src="import.js?v=5" defer></script>';
 if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css?v=8">';
 if (class_exists(ScheduledTasks::class,false)) ScheduledTasks::hint($route);
-?><script src="app.js?v=16" defer></script></head>
+?><script src="app.js?v=17" defer></script></head>
 <body><a class="skip" href="#main"><?=cxHtml('Skip to content')?></a>
 <?php themePreviewNotice(); supportBar();?>
 <header><?php if($mast):?>
@@ -331,6 +331,8 @@ $chatPolicy=chatSettings();?>
 <?php if ($admin && maintenanceActive()):?><p class="notice">Maintenance mode is on. <a href="?p=general">Reopen the forum</a></p><?php endif;?>
 <?php if (!maintenanceActive() && ($announcement=setting('announcement'))!==''):?><p class="notice"><?=esc($announcement)?></p><?php endif;?>
 <?php if (!empty($_SESSION['notice'])) { echo '<p class="notice">'.cxHtml($_SESSION['notice']).'</p>'; unset($_SESSION['notice']); }
+    if (AdminSession::eligible() && !maintenanceActive() && !in_array($route,['admin','updates'],true))
+        UpgradeAdmin::forumNotice();
     if (!$midnight && $route!==($homepage?'homepage':'home')) {
         echo '<div class="crumb" role="navigation" aria-label="Breadcrumb"><a href="./">'.cxHtml('Home').'</a>'.sectionTrail($route,$id,$title,$thread).'</div>';
     }

@@ -63,7 +63,9 @@ SQL
         check($preview['groupLimits']===$report['groupLimits'] && $report['groupLimits']['reviewGroups']>0,"$family quota review parity");
         $team=(int)value("SELECT id FROM teams WHERE name='Readers'");
         $uid=(int)value("SELECT id FROM users WHERE name='Reader'");
-        check($team>0 && $team!==83 && $uid>0,"$family local identities");
+        check($team===83 && $uid>0 && (int)value('SELECT team FROM membership WHERE user=? AND main=1',[$uid])===83,
+            "$family original group number and membership");
+        check(add('teams',['name'=>'New local group'])>max(array_keys($groups)),"$family next group ID stays free");
         $limits=memberGroupLimits($uid);
         $files=decodePostLimits(setting('group_attachment_'.$team,'{}'));
         $quotas=groupQuotasFor($uid);

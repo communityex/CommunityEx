@@ -60,12 +60,32 @@ function upgradeAdminTests(string $dir): void {
             $owner=$login($base,'first');
             $other=$login($base,'second');
             $release($version);
+            foreach ([$guest,$member] as $visitor) {
+                check(!str_contains($visitor->request(),'data-release-banner'),'no forum notice for non-admins');
+                $visitor->action('update-dismiss',['version'=>$version],403);
+                $visitor->action('update-browse',[],403);
+            }
+            $home=$owner->request();
+            check(str_contains($home,$notice) && str_contains($home,'value="update-dismiss"')
+                && !str_contains($home,'data-check-release'),'locked administrator sees the cached notice without an offline refresh');
+            $owner->request('',['action'=>'update-dismiss','csrf'=>'bad','version'=>$version],403);
+            $owner->action('update-dismiss',['version'=>'0.90.2'],409);
+            check(json_decode($owner->action('update-browse',[],200),true)['version']===$version,'refresh returns only the current version');
+            $owner->action('update-dismiss',['version'=>$version,'back[p]'=>'activity','back[url]'=>'https://example.test/','back[token]'=>'secret']);
+            check($owner->location==='?p=activity' && !str_contains($owner->request(),$notice)
+                && str_contains($other->request(),$notice),'forum dismissal returns safely and applies to only one administrator');
+            check(json_decode($owner->action('update-browse',[],200),true)['version']==='','dismissed version stays hidden');
+            $release('0.90.2');
+            check(str_contains($owner->request(),'CommunityEx 0.90.2 is available'),'later release resurfaces outside administration');
+            configure('update_hidden_1','');
+            $release($version);
             foreach ([$guest,$member] as $user) {
                 $denied=$user->request('?p=updates',null,403);
                 check(!str_contains($denied,$notice) && !str_contains($denied,'update-upload'),'no update details for visitors');
             }
             $challenge=$owner->request('?p=updates');
-            check(str_contains($challenge,'admin-unlock') && !str_contains($challenge,'update-upload'),'separate administrator sign-in');
+            check(str_contains($challenge,'admin-unlock') && str_contains($challenge,'value="updates"')
+                && !str_contains($challenge,'update-upload'),'separate administrator sign-in preserves update destination');
             $actions=['update-check','update-hide','update-show','update-settings','update-upload','update-github'];
             foreach ([$guest,$member,$owner] as $user) foreach ($actions as $action)
                 $user->action($action,['version'=>$version],403);
@@ -94,7 +114,9 @@ function upgradeAdminTests(string $dir): void {
             $owner->action('update-hide',['version'=>$version]);
             check(!str_contains($owner->request('?p=admin'),$notice) && str_contains($other->request('?p=admin'),$notice),'dismissal scoped to current administrator');
             check(str_contains($owner->request('?p=updates'),'value="update-show"'),'restore notice control');
+            check(!str_contains($owner->request(),$notice),'dashboard dismissal hides forum banner');
             $owner->action('update-show');
+            check(str_contains($owner->request(),$notice),'dashboard restore applies to the forum');
             check(str_contains($owner->request('?p=admin'),$notice),'restore notice');
             $owner->action('update-hide',['version'=>$version]);
             $release('0.90.2',3145728);

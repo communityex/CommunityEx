@@ -13,6 +13,27 @@ if (taskWakeup && document.currentScript?.src) {
     }, {once: true});
 }
 
+// A due release lookup runs after rendering. No GitHub request originates
+// from the reader's browser, and an offline check leaves the cached notice.
+const releaseBanner = document.querySelector('main > aside[data-check-release]');
+if (releaseBanner) {
+    window.addEventListener('load', async () => {
+        const form = releaseBanner.querySelector('form');
+        try {
+            const body = new URLSearchParams({action: 'update-browse', csrf: form.elements.csrf.value});
+            const response = await fetch(form.action, {method: 'POST', body, mode: 'same-origin',
+                credentials: 'same-origin', redirect: 'error', referrerPolicy: 'no-referrer'});
+            if (!response.ok) return;
+            const {version} = await response.json();
+            if (version === '') { releaseBanner.hidden = true; return; }
+            if (typeof version !== 'string' || !/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(version)) return;
+            releaseBanner.querySelector('[data-release-label]').textContent = 'CommunityEx ' + version + ' is available';
+            form.elements.version.value = version;
+            releaseBanner.hidden = false;
+        } catch { /* Keep the last verified version visible. */ }
+    }, {once: true});
+}
+
 // Localized strings stay in text-only properties. Missing labels use English.
 function cxLabelsFor(element) {
     let labels;

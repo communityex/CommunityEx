@@ -36,7 +36,7 @@ final class AdminSession {
         header('X-Robots-Tag: noindex, nofollow');
         header('Content-Language: '.cxLocale());
         $title=cxHtml('Administrator sign-in');
-        $next=['imports'=>'Import forums','migration'=>'Migration review','tasks'=>'Scheduled tasks','setup-guides'=>'Setup guides'];
+        $next=['imports'=>'Import forums','migration'=>'Migration review','tasks'=>'Scheduled tasks','setup-guides'=>'Setup guides','updates'=>'Software updates'];
         if ($route==='admin-forums' && ($_GET['edit']??'')==='add') {
             $route='new-forum';
             $next[$route]='Add forum';
@@ -82,7 +82,7 @@ final class AdminSession {
         if ($listing) redirectTo('?p=downloads&id='.$listing.'&readers=1#readers');
         redirectTo(match($_POST['destination']??'') {
             'imports'=>'?p=imports','migration'=>'?p=migration','tasks'=>'?p=tasks','setup-guides'=>'?p=setup-guides',
-            'new-forum'=>'?p=admin-forums&edit=add',default=>'?p=admin'
+            'new-forum'=>'?p=admin-forums&edit=add','updates'=>'?p=updates',default=>'?p=admin'
         });
     }
 

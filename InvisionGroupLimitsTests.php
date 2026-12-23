@@ -78,6 +78,8 @@ function invisionGroupLimitsTests(string $dir): void {
                 'downloads_weekly'=>11,'downloads_monthly'=>25,'download_day_kib'=>2401,'download_week_kib'=>7001,
                 'download_month_kib'=>9102,'download_min_posts'=>2],"Invision $version transfers all supported download and storage quotas");
             $team=(int)value('SELECT team FROM membership WHERE user=?',[$member]);
+            check($team===7 && (int)value("SELECT local_id FROM legacy WHERE kind='groups' AND source_id='7'")===7,
+                "Invision $version keeps original group IDs for membership and limits");
             check(in_array('Temporary limits kept until manual review',GroupLimitImport::reviewForTeam($team),true)
                 && $migrator->run($snapshot,false)['status']==='already imported',
                 "Invision $version keeps source caveats and is idempotent");

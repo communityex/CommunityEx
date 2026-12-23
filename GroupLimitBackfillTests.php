@@ -47,6 +47,15 @@ function groupLimitBackfillTests(string $dir): void {
             $save($m);
             rejects(fn()=>GroupLimitBackfill::run($snapshot),'matching forum import');
             (new Migrator())->run($snapshot,false);
+            // Recreate a pre-preservation import so the backfill still exercises
+            // unequal source and destination IDs without changing a live site.
+            check((int)value("SELECT local_id FROM legacy WHERE kind='groups' AND source_id='47'")===47 &&
+                (int)value("SELECT local_id FROM legacy WHERE kind='groups' AND source_id='12'")===12,
+                $source.' fresh import preserves sparse IDs');
+            foreach ([47=>2,12=>3] as $oldId=>$newId) {
+                query('UPDATE teams SET id=? WHERE id=?',[$newId,$oldId]);
+                query("UPDATE legacy SET local_id=? WHERE kind='groups' AND source_id=?",[$newId,(string)$oldId]);
+            }
             $history=rows('SELECT * FROM legacy ORDER BY kind,source_id');
             $imports=rows('SELECT * FROM imports');
             query('UPDATE posts SET body=? WHERE id=1',['Later edit']);

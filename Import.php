@@ -221,6 +221,9 @@ final class Migrator {
     private array $parents=[];
     private string $dir;
     private array $collectionParents=[];
+    private array $unavailableTeams=[];
+    private int $nextTeam=0;
+    private int $highestTeam=0;
     public function __construct(private readonly ?int $ownerSource=null) {}
     private function mapped(string $kind,mixed $ref,bool $optional=false): ?int {
         $id=asId($ref);
@@ -283,6 +286,50 @@ final class Migrator {
     private function warn(string $message): void {
         $this->report['review'][$message]=1+($this->report['review'][$message]??0);
     }
+    private function prepareTeams(): void {
+        $this->nextTeam=$this->highestTeam=0;
+        $this->unavailableTeams=array_fill_keys(array_column(rows('SELECT id FROM teams'),'id'),true);
+        // Do not inherit an orphaned policy or an older import's identity.
+        foreach (rows("SELECT local_id FROM legacy WHERE kind='groups'") as $row)
+            $this->unavailableTeams[(int)$row['local_id']]=true;
+        foreach (rows("SELECT name FROM settings WHERE name LIKE 'group_%'") as $row)
+            if (preg_match('/^group_(?:attachment|quota)_([1-9][0-9]*)$/D',$row['name'],$m))
+                $this->unavailableTeams[(int)$m[1]]=true;
+    }
+    private function insertTeam(int $id,string $name): int {
+        global $db;
+        // Keep ordinary source IDs, but never let a backup exhaust an identity
+        // column. PostgreSQL reservations are separately bounded below.
+        $limit=isPgsql($db)?1_000_000:4_294_967_295;
+        if ($id>$limit || isset($this->unavailableTeams[$id])) {
+            if (!$this->nextTeam) {
+                // Reserve later groups too, so a collision cannot displace a
+                // perfectly usable source ID further down the same snapshot.
+                $this->nextTeam=1;
+                foreach (readLines($this->dir.'/groups.jsonl') as $group) {
+                    $source=asId($group['id']??null);
+                    if ($source<=$limit) $this->nextTeam=max($this->nextTeam,$source+1);
+                }
+            }
+            while (isset($this->unavailableTeams[$this->nextTeam])) ++$this->nextTeam;
+            $id=$this->nextTeam++;
+        }
+        query('INSERT INTO teams(id,name) VALUES(?,?)',[$id,$name]);
+        $this->highestTeam=max($this->highestTeam,$id);
+        return $id;
+    }
+    private function reserveTeamSequence(): void {
+        global $db;
+        if (!$this->highestTeam || !isPgsql($db)) return;
+        // Explicit PostgreSQL identities do not advance their default sequence.
+        // Consume only missing numbers, without resetting or rewinding it.
+        $used=(int)value("SELECT nextval(pg_get_serial_sequence('teams','id'))");
+        if ($used<$this->highestTeam) {
+            $used=(int)value("SELECT MAX(nextval(pg_get_serial_sequence('teams','id')))
+                FROM generate_series(1,CAST(? AS INTEGER))",[$this->highestTeam-$used]);
+        }
+        ensure($used>=$this->highestTeam,'Could not reserve imported group numbers.',500);
+    }
     private function reaction(int $post,mixed $member,string $label): void {
         $user=$this->mapped('members',$member,true);
         // Older databases can contain multiple historical ratings for one person and post.
@@ -301,7 +348,7 @@ final class Migrator {
         $local=null;
         switch ($kind) {
             case 'groups':
-                $local=add('teams',['name'=>$r['name']]);
+                $local=$this->insertTeam($id,$r['name']);
                 GroupLimitImport::apply($local,$r,$this->report);
                 break;
             case 'members':
@@ -471,7 +518,7 @@ final class Migrator {
         $this->collectionParents=[];
         $this->report=['version'=>$m['version'],'rows'=>[],'review'=>[],
             'groupLimits'=>GroupLimitImport::summary()];
-        return atomic(function() use($m,$files,$digest,$beforeImport,$afterImport) {
+        return atomic(function() use($m,$files,$digest,$beforeImport,$afterImport,$preview) {
             // The administrator may lose access while a large snapshot is being prepared.
             if ($beforeImport) $beforeImport($digest);
             if ($existing=one('SELECT * FROM imports')) {
@@ -484,6 +531,7 @@ final class Migrator {
                 if (class_exists('ImportJobs',false)) ImportJobs::progress('Processing '.$kind,0,(int)$files[$kind]['rows']);
                 $path=$this->dir.'/'.$kind.'.jsonl';
                 ensure(is_file($path) && !is_link($path) && hash_file('sha256',$path)===($files[$kind]['sha256']??null),"Bad checksum or missing $kind.");
+                if ($kind==='groups') $this->prepareTeams();
                 $count=0;
                 foreach (readLines($path) as $n=>$row) {
                     try {$this->row($kind,$row,$n);}
@@ -492,6 +540,9 @@ final class Migrator {
                     if ($count%1000===0 && class_exists('ImportJobs',false)) ImportJobs::progress('Processing '.$kind,$count,(int)$files[$kind]['rows']);
                 }
                 ensure(($files[$kind]['rows']??null)===$count && hash_file('sha256',$path)===$files[$kind]['sha256'],"Count mismatch or changed $kind.");
+                // SMF can create additional local access teams in its preview
+                // callback too. Reserve their sequence before that callback.
+                if ($kind==='groups' && (!$preview || $afterImport)) $this->reserveTeamSequence();
                 $this->report['rows'][$kind]=$count;
             }
             if (class_exists('ImportJobs',false)) ImportJobs::progress('Verifying database');

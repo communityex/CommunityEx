@@ -1,11 +1,15 @@
 # Forum search, posting and flood control
 
-## Find a discussion
+## Find pages, downloads and discussions
+
+The default search also shows up to five recent published pages and five visible free download listings that match your phrase. It checks page titles and text, plus download titles, versions and descriptions. These results appear separately from the discussion count. Use the Downloads filter to browse all matching listings.
+
+Choose a specific forum, title or post search, activity range, starter, custom field or a different sort order to search discussions alone.
 
 Enter a single phrase in the forum search box. Open **Search options** to narrow the results. For example, to find a recent reply containing a device name, choose **Post text**, select the support forum and set **Activity** to **Last 7 days**.
 
 - **Search in** checks titles and tags, post text or both. Matching uses a literal substring up to 150 characters. Quotes and wildcard characters are literal. SQLite's default case matching covers ASCII. Try the original capitalization for other characters.
-- **Forum** searches all accessible forums or one discussion board. Parent restrictions still apply. Hidden topics and hidden post text are excluded, including for staff. Private messages, downloads and other modules are outside forum search.
+- **Forum** searches all accessible forums or one discussion board. Parent restrictions still apply. Hidden topics and hidden post text are excluded, including for staff. Private messages, file contents and unpublished pages stay out of search.
 - **Topic starter** takes a full display name up to 40 characters. It identifies who started the topic, even when a reply contains the matching phrase.
 - **Activity** uses the topic's last update. Choose any time or the past 24 hours, 7 days, 30 days or 365 days. An older matching reply can appear in a recently updated topic.
 - **Order** sorts topics by latest activity or creation date, newest or oldest first. Each topic appears once. **Clear filters** restores the site defaults.

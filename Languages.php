@@ -81,7 +81,7 @@ final class UiLanguage {
 
     // Only rebuild known navigation parameters. Do not carry tokens or
     // arbitrary return URLs from a form, an activation link or a Referer.
-    private static function route(array $source): array {
+    public static function route(array $source): array {
         $dest=[];
         foreach (['p','id','slug','page','category','q','filter','from','area','forum','days','sort','started_by'] as $key) {
             $v=$source[$key]??null;
