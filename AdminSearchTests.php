@@ -38,6 +38,7 @@ function adminSearchTests(string $dir): void {
                 'forum access'=>'admin-forums','permissions matrix'=>'admin-forums','friendly URLs'=>'general',
                 'palette'=>'appearance#customize','turnstile'=>'guard','notifications'=>'email#mail-updates',
                 'privacy policy'=>'guard#signup-notices','paypal'=>'commerce-admin#payment-setup','voice calls'=>'chat-admin#call-setup',
+                'yearly donation'=>'commerce-plans','recurring plans'=>'commerce-products',
                 'albums'=>'gallery&filter=albums','calendar'=>'events&filter=all','phpBB'=>'imports','cache'=>'site-cache',
                 'fictional private value'=>''] as $query=>$expected) {
                 $body=$client->request($url.rawurlencode($query));

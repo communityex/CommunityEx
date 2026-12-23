@@ -382,6 +382,38 @@ final class UpgradeEngine {
         return $clean;
     }
 
+    // A fresh source directory still shares the original site's data. Both
+    // upgrade methods must exclude requests and workers using that same data.
+    private static function exclusiveLock(string $data) {
+        $lockPath=$data.self::LOCK;
+        $marker=$data.self::MARKER;
+        self::need(!is_link($lockPath) && !is_link($marker) && !file_exists($marker),'An upgrade requires recovery. Check the private maintenance marker.');
+        if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
+        if (is_resource(self::$shared)) {fclose(self::$shared);self::$shared=null;}
+        $lock=@fopen($lockPath,'c+b');
+        self::need($lock && @flock($lock,LOCK_EX|LOCK_NB),'Close active requests and jobs. Retry as the site owner.');
+        clearstatcache(true);
+        self::need(!file_exists($marker) && !is_link($marker) && !is_link($lockPath) && fstat($lock)['nlink']===1,
+            'Check maintenance and upgrade lock files.');
+        return $lock;
+    }
+
+    /** Hold the exclusive lock to CLI shutdown, including the final checks. */
+    public static function prepareExisting(): void {
+        self::need(PHP_SAPI==='cli','Use the upgrade console.');
+        $data=self::directory(self::root());
+        self::$shared=self::exclusiveLock($data);
+        $file=$data.'/community.sqlite';
+        $config=$data.'/database.json';
+        self::need(!is_link($file) && !is_link($config) && file_exists($file)!==file_exists($config),
+            'Select one installed database in CX_DATA.');
+        $path=file_exists($file)?$file:$config;
+        self::need(is_file($path) && @lstat($path)['nlink']===1,'Check the existing database file or configuration.');
+        require_once __DIR__.'/InstallRequirements.php';
+        $problem=InstallRequirements::problem(DatabaseConfig::driver());
+        self::need($problem==='',$problem);
+    }
+
     /** Apply one already authenticated stage under this site's private directory. */
     public static function apply(string $stage,string $version,array $files,bool $backupConfirmed): array {
         self::need($backupConfirmed,'Back up and verify the database, application, configuration and uploads first.');
@@ -403,17 +435,10 @@ final class UpgradeEngine {
         $self->cli=$cli;
         $self->id=bin2hex(random_bytes(16));
         $self->recovery=$upgrades.'/recovery-'.$self->id;
-        $lockPath=$self->data.self::LOCK;
         $marker=$self->data.self::MARKER;
-        self::need(!is_link($lockPath) && !is_link($marker) && !file_exists($marker),'An upgrade requires recovery. Check the private maintenance marker.');
-        if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
-        if (is_resource(self::$shared)) {fclose(self::$shared);self::$shared=null;}
-        $lock=@fopen($lockPath,'c+b');
-        self::need($lock && @flock($lock,LOCK_EX|LOCK_NB),'Close active requests and jobs. Retry as the site owner.');
+        $lock=self::exclusiveLock($self->data);
         $mask=umask(0077);
         try {
-            clearstatcache(true);
-            self::need(!file_exists($marker) && !is_link($marker) && fstat($lock)['nlink']===1,'Check maintenance and upgrade lock files.');
             self::need(@mkdir($self->recovery,0700),'Cannot prepare a private recovery directory.');
             $fp=@fopen($marker,'xb');
             self::need($fp,'Cannot enter maintenance.');

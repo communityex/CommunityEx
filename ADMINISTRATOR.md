@@ -1,4 +1,4 @@
-# CommunityEx 0.3.34 administrator guide
+# CommunityEx 0.3.35 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
@@ -66,7 +66,7 @@ Open **General settings → Search engines**. Set the public HTTPS installation 
 
 **Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Pause traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy before upgrading the real site.
 
-For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.34 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command prepares schema 22, chat storage and web assets. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
+For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.35 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command checks for exclusive access and builds the web assets before preparing schema 22 and chat storage. If the upload form warns that a ZIP exceeds the PHP limits, choose installation from GitHub or use the console. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
 
 **Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only. Invision add-ons cannot run here. The importer does not convert plugin code. Identify which functions you still need, find or commission a [native package](ADDONS.md) and arrange separate data mapping where necessary.
 
@@ -338,6 +338,8 @@ Look for **By** on download details, listings and Top Downloads. The displayed n
 
 Check the first navigation link if the original store had a Donate category. An imported public Donate entry can show a read-only list of eligible one-time contribution names. Disable its menu entry to hide the information page. Configure a campaign and review store access separately before accepting contributions.
 
+Open **Commerce → Products** and choose **Recurring plans** to review monthly and yearly offers. Select a row to open its plan editor. Use **Catalog imports** to narrow the list to imported items. A [full Invision import](COMMERCE-IMPORT.md) keeps the original category name even when every offer in the category renews. Listing a plan does not enable payments or transfer existing subscriptions.
+
 ## Set audiences and publish
 
 In **Administration → Appearance → Optional header links**, set **Support text** and **Support heading link** to make the heart and caption one link. A matching imported donation category leads to the local page with all available choices. The one-time and yearly buttons lead to individual offers. Check the links using a guest session after changing store visibility.
@@ -356,6 +358,8 @@ In **Administration → Appearance → Optional header links**, set **Support te
 ### Navigation
 
 Use **Navigation menus** to choose standard links, custom links or both. Custom-only navigation replaces the standard links as soon as a visitor can see any custom item. Check the audience of each dropdown and each child as a guest. **More** skips destinations already present in visible custom links. Long menus move to a dedicated row under the header. On phones and narrow screens, select **Menu** and expand each group. Escape closes a group first, then the menu.
+
+Menu transitions follow each visitor’s reduced motion preference. When checking a theme, try a narrow screen and keyboard navigation with reduced motion enabled.
 
 ### External downloads
 

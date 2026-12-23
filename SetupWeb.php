@@ -318,7 +318,7 @@ final class CommunitySetup {
         ?><!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?=esc($heading)?> · CommunityEx</title>
-<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=26">
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=27">
 <?php if ($step===2): ?><script src="app.js?v=15" defer></script><?php endif;?></head>
 <body><header><div class="wrap narrow row mast"><div class="brand"><img src="mark.svg" width="35" height="35" alt="">Community<span>Ex</span></div></div></header>
 <main class="wrap narrow stack">

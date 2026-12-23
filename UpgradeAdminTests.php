@@ -17,8 +17,24 @@ function upgradeAdminTests(string $dir): void {
         putenv($value===null?$key:$key.'='.$value);
     }
     try {
+        require_once __DIR__.'/UpgradeAdmin.php';
+        require_once __DIR__.'/Installer.php';
+        require_once __DIR__.'/GroupLimits.php';
+        $advice=static fn(...$args)=>(new ReflectionMethod(UpgradeAdmin::class,'uploadAdvice'))->invoke(null,...$args);
+        $mib=1048576;
+        $small=$advice(2*$mib,8*$mib,2300000,true,true);
+        check(str_contains($small,'2 MiB') && str_contains($small,'8 MiB') && str_contains($small,'exceeds')
+            && str_contains($small,'Install from GitHub'),'small PHP file limit suggests another route');
+        $request=$advice(10*$mib,3*$mib,3*$mib,true,false);
+        check(str_contains($request,'3 MiB') && str_contains($request,'exceeds') && str_contains($request,'console')
+            && !str_contains($request,'GitHub'),'offline multipart body needs room for fields');
+        $wide=$advice(32*$mib,0,0,true,false);
+        check(str_contains($wide,'16 MiB') && !str_contains($wide,'exceeds') && !str_contains($wide,'latest release ZIP'),
+            'application limit and legacy cache without a size');
+        check(str_contains($advice(0,0,0,false,false),'disabled'),'disabled PHP uploads explained');
         ensure(is_file(__DIR__.'/public/index.php'),'Build the application before testing updates.');
         $db=connect(true);
+        rejects(fn()=>installerDirectory($site),'UPGRADE.md');
         $secret=bin2hex(random_bytes(24));
         $hash=passwordFor($secret);
         foreach (['first'=>'admin','second'=>'admin','reader'=>'member'] as $name=>$role)
@@ -31,7 +47,8 @@ function upgradeAdminTests(string $dir): void {
         };
         $version='0.90.1';
         $notice="CommunityEx $version is available";
-        $release=static fn(string $v)=>configure('update_release',json_encode(['checked'=>time(),'version'=>$v],JSON_THROW_ON_ERROR));
+        $release=static fn(string $v,int $size=0)=>configure('update_release',json_encode(['checked'=>time(),'version'=>$v]+
+            ($size?['size'=>$size]:[]),JSON_THROW_ON_ERROR));
         $bytes="This is not a valid archive.\n";
         $upload=static fn()=>['version'=>$version,'backup'=>'on','password'=>$secret,
             'package'=>new CURLStringFile($bytes,"CommunityEx-$version.zip",'application/zip')];
@@ -62,6 +79,8 @@ function upgradeAdminTests(string $dir): void {
                 'name="backup" required','name="password"','name="package"','enctype="multipart/form-data"',
                 'name="checks"','value="update-hide"','value="update-upload"','Online checks are disabled'] as $item)
                 check(str_contains($html,$item),'update screen includes '.$item);
+            check(str_contains($html,'type="text" name="version" value="'.$version.'"') && str_contains($html,'ZIP limit')
+                && !str_contains($html,'latest release ZIP is'),'legacy cache prefills the editable version without guessing ZIP size');
             check(!str_contains($html,'value="update-check"') && !str_contains($html,'value="update-github"'),'offline actions hidden');
             foreach ($actions as $action)
                 $owner->request('',['action'=>$action,'csrf'=>'invalid','version'=>$version],403);
@@ -78,11 +97,15 @@ function upgradeAdminTests(string $dir): void {
             $owner->action('update-show');
             check(str_contains($owner->request('?p=admin'),$notice),'restore notice');
             $owner->action('update-hide',['version'=>$version]);
-            $release('0.90.2');
+            $release('0.90.2',3145728);
             check(str_contains($owner->request('?p=admin'),'CommunityEx 0.90.2 is available'),'a later release resurfaces');
-            foreach ([VERSION,'0.2.0','bad-version'] as $v) {
+            $next=$owner->request('?p=updates');
+            check(str_contains($next,'latest release ZIP is 3 MiB') && str_contains($next,'type="text" name="version" value="0.90.2"'),
+                'release size and version match the latest check');
+            foreach ([VERSION,'0.2.0','bad-version','00.90.2'] as $v) {
                 $release($v);
                 check(!str_contains($owner->request('?p=admin'),'value="update-hide"'),'only a valid newer version is offered');
+                check(str_contains($owner->request('?p=updates'),'type="text" name="version" value=""'),'no prefill for an unusable version');
             }
             $release($version);
             $owner->action('update-show');

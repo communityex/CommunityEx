@@ -56,11 +56,48 @@ final class UpgradeEngineTests {
         $out=stream_get_contents($pipes[1]);
         fclose($pipes[1]);
         $status=proc_close($p);
-        self::ok(($status===0)===$ok,"CLI result ($status) ".substr($out,0,220));
+        self::ok(($status===0)===$ok,"CLI result ($status) ".substr(str_replace($env['CX_PASSWORD'],'[redacted]',$out),-360));
         self::ok(!preg_match('/PHP (Warning|Deprecated|Fatal|Notice)/',$out),'CLI diagnostics');
         return $out;
     }
+    private static function manualUpgrade(string $root): void {
+        self::cloneRelease(__DIR__,$root);
+        self::process($root,['console.php','install','test@example.test','Test Owner','Upgrade test'],true);
+        $data=$root.'/data';
+        $file=$data.'/community.sqlite';
+        // Recreate the last schema boundary on a new, disposable database.
+        $db=new PDO('sqlite:'.$file);
+        $db->exec('DROP TABLE feedback_replies; PRAGMA user_version=21');
+        $db=null;
+        $before=hash_file('sha256',$file);
+        $cmd=['console.php','upgrade-existing','--backup-confirmed'];
+        $refuse=static function(string $reason)use($root,$cmd,$file,$before): void {
+            self::ok(str_contains(self::process($root,$cmd,false),$reason),'refused '.$reason);
+            self::ok(hash_file('sha256',$file)===$before,'failed preflight left database untouched');
+        };
+        self::ok(str_contains(self::process($root,['console.php','upgrade-existing'],false),'backup'),'require backup');
+        $lock=fopen($data.'/.cx-upgrade.lock','cb');
+        self::ok(flock($lock,LOCK_SH|LOCK_NB),'active reader on manual upgrade');
+        try {$refuse('Close active requests');} finally {fclose($lock);}
+        file_put_contents($data.'/database.json','{}');
+        $refuse('Select one installed database');
+        unlink($data.'/database.json');
+        unlink($root.'/public/theme.css');
+        mkdir($root.'/public/theme.css');
+        $refuse('conflicting assets');
+        rmdir($root.'/public/theme.css');
+        for ($i=0;$i<2;$i++) {
+            self::ok(str_contains(self::process($root,$cmd,true),'Upgraded existing database'),'manual upgrade and retry');
+            self::ok(str_contains(self::process($root,['console.php','check'],true),'Integrity OK'),'manual integrity');
+        }
+        self::ok(is_file($root.'/public/theme.css'),'rebuilt missing assets');
+        $db=new PDO('sqlite:'.$file);
+        self::ok((int)$db->query('PRAGMA user_version')->fetchColumn()>=22,'manual migration completed');
+        self::ok((int)$db->query("SELECT count(*) FROM users WHERE role='admin' AND email='test@example.test'")->fetchColumn()===1,
+            'original owner preserved');
+    }
     private static function exercise(string $dir,string $source): void {
+        if ($source===__DIR__) self::manualUpgrade($dir.'/manual');
         $current=$dir.'/site a';
         $baseline=self::cloneRelease($source,$current);
         if (!isset($baseline['UpgradeEngine.php'])) {

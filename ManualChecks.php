@@ -18,7 +18,15 @@ function checkCommunityManuals(): int {
             if (preg_match('~^https?://~i',$link)) continue;
             $target=explode('#',$link,2)[0];
             if ($target==='') continue;
-            ensure(in_array($target,$files,true) && is_file(__DIR__.'/'.$target),'Missing reference in '.$name.' to '.$target);
+            // Follow nested example links with the same case checks on Windows and Linux.
+            $path=__DIR__;
+            foreach (explode('/',$target) as $part) {
+                $entries=$path===__DIR__?$files:(is_dir($path)?scandir($path):[]);
+                ensure($part!=='.' && $part!=='..' && in_array($part,$entries,true) && !is_link($path.'/'.$part),
+                    'Missing reference in '.$name.' to '.$target);
+                $path.='/'.$part;
+            }
+            ensure(is_file($path),'Missing reference in '.$name.' to '.$target);
             $links++;
         }
     }

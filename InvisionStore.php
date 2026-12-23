@@ -94,6 +94,8 @@ trait InvisionStore {
             if (isset($offer['cadence'])) {
                 if (!in_array('Stripe',$methods,true) || mb_strlen($name)>100 || mb_strlen($desc)>1200
                     || $offer['renew']!=$prices) continue;
+                // A group may contain only renewals, with no product to supply its label.
+                $listing['category_label']=$this->category($category);
                 $now=time();
                 $listing['plan']=add('billing_plans',compact('name','currency')+['price'=>$amount,'description'=>$desc,
                     'active'=>1,'cadence'=>$offer['cadence'],'interval_count'=>$offer['interval_count'],'created'=>$now,'updated'=>$now]);

@@ -134,12 +134,15 @@ final class DatabaseConfig {
                         && (string)$field[2]==='0','Unexpected column in the database upgrade.',503);
                 }
             }
-            // Reuse the exact receipt DDL from the installer for both engines.
-            $schemaSql=file_get_contents(__DIR__.($pg?'/PgSchema.sql':'/MysqlSchema.sql'));
-            $parts=explode('-- download receipts for schema 21',$schemaSql);
-            ensure(count($parts)===2,'Missing download receipt schema.',503);
-            foreach (preg_split('/^-- cx-statement\s*$/m',$parts[1]) as $statement) {
-                if (trim($statement)!=='') $db->exec($statement);
+            // MySQL can commit this CREATE before the version marker below.
+            // A retry may reuse only the empty table the installer would create.
+            if ($pg || !self::completedReceiptDdl($db)) {
+                $schemaSql=file_get_contents(__DIR__.($pg?'/PgSchema.sql':'/MysqlSchema.sql'));
+                $parts=explode('-- download receipts for schema 21',$schemaSql);
+                ensure(count($parts)===2,'Missing download receipt schema.',503);
+                foreach (preg_split('/^-- cx-statement\s*$/m',$parts[1]) as $statement) {
+                    if (trim($statement)!=='') $db->exec($statement);
+                }
             }
             $change=$db->prepare('UPDATE cx_install SET schema_version=21 WHERE id=1 AND site=? AND schema_version=20');
             $change->execute([$site]);
@@ -149,6 +152,42 @@ final class DatabaseConfig {
             if ($pg && $db->inTransaction()) $db->rollBack();
             throw $e;
         }
+    }
+
+    private static function completedReceiptDdl(PDO $db): bool {
+        $where="table_schema=DATABASE() AND table_name='download_receipts'";
+        $table=$db->query("SELECT table_type,engine FROM information_schema.tables WHERE $where")->fetch(PDO::FETCH_NUM);
+        if (!$table) return false;
+        $error='Unexpected download receipt table. Review the schema and backup before retrying.';
+        ensure($table===['BASE TABLE','InnoDB'] && !$db->query('SELECT 1 FROM download_receipts LIMIT 1')->fetchColumn(),$error,503);
+        $fields=$db->query("SELECT column_name,column_type,is_nullable,column_default,extra
+            FROM information_schema.columns WHERE $where ORDER BY ordinal_position")->fetchAll(PDO::FETCH_NUM);
+        // MariaDB reports numeric display widths. Unsigned and generated
+        // columns are not interchangeable with the original signed integers.
+        foreach ($fields as $i=>$field) $fields[$i][1]=preg_replace('/\(\d+\)$/D','',$field[1]);
+        ensure($fields===[
+            ['id','bigint','NO',null,'auto_increment'],['listing','bigint','NO',null,''],
+            ['reader_id','bigint','NO',null,''],['recorded','bigint','NO',null,''],['handoff','int','NO',null,'']
+        ],$error,503);
+        $indexes=$db->query("SELECT index_name,column_name,non_unique FROM information_schema.statistics
+            WHERE $where ORDER BY index_name,seq_in_index")->fetchAll(PDO::FETCH_NUM);
+        ensure($indexes===[
+            ['PRIMARY','id',0],['receipts_by_date','recorded',1],['receipts_by_listing','listing',1],
+            ['receipts_by_listing','recorded',1],['receipts_by_member','reader_id',1]
+        ],$error,503);
+        $foreign=$db->query("SELECT k.column_name,k.referenced_table_name,k.referenced_column_name,r.delete_rule
+            FROM information_schema.key_column_usage k JOIN information_schema.referential_constraints r
+            ON r.constraint_schema=k.table_schema AND r.table_name=k.table_name AND r.constraint_name=k.constraint_name
+            WHERE k.table_schema=DATABASE() AND k.table_name='download_receipts' AND k.referenced_table_schema=DATABASE()
+            ORDER BY k.column_name")->fetchAll(PDO::FETCH_NUM);
+        ensure($foreign===[['listing','downloads','id','CASCADE'],['reader_id','users','id','CASCADE']],$error,503);
+        $maria=stripos($db->getAttribute(PDO::ATTR_SERVER_VERSION),'mariadb')!==false;
+        $checks=$db->query("SELECT c.check_clause FROM information_schema.table_constraints t
+            JOIN information_schema.check_constraints c ON c.constraint_schema=t.constraint_schema AND c.constraint_name=t.constraint_name
+            WHERE t.table_schema=DATABASE() AND t.table_name='download_receipts' AND t.constraint_type='CHECK' AND ".
+            ($maria?'c.table_name=t.table_name':"t.enforced='YES'"))->fetchAll(PDO::FETCH_COLUMN);
+        ensure(count($checks)===1 && preg_match('/^\(*[`"]?handoff[`"]?\s+in\s*\(0,\s*1\)\)*$/iD',$checks[0]),$error,503);
+        return true;
     }
 
     // Keep the text and moderation state on the original feedback row. A

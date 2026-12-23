@@ -13,8 +13,9 @@ final class UpgradeAdmin {
     private static function state():array {
         $meta=json_decode(setting('update_release','{}'),true,4);
         $version=$meta['version']??'';
-        if (!is_string($version) || !preg_match('/^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$/D',$version)) $version='';
-        return [$version,(int)($meta['checked']??0)];
+        if (!is_string($version) || !preg_match('/^(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}$/D',$version)) $version='';
+        $bytes=$meta['size']??0;
+        return [$version,(int)($meta['checked']??0),is_int($bytes) && $bytes>0 && $bytes<=UpgradeRelease::MAX_ZIP?$bytes:0];
     }
     private static function hiddenKey():string {
         return 'update_hidden_'.member();
@@ -43,7 +44,8 @@ final class UpgradeAdmin {
             ensure(self::online(),'This site is offline for release checks. Ask the operator for a pinned ZIP.',403);
             $latest=UpgradeRelease::latest();
             atomic(static function()use($latest) {
-                configure('update_release',json_encode(['checked'=>time(),'version'=>$latest['version']],JSON_THROW_ON_ERROR));
+                // Size is only a display hint. Installation verifies the release independently.
+                configure('update_release',json_encode(['checked'=>time(),'version'=>$latest['version'],'size'=>$latest['size']],JSON_THROW_ON_ERROR));
                 configure('update_failure','0');
             });
         } catch (Throwable $e) {
@@ -68,10 +70,24 @@ final class UpgradeAdmin {
         return '<label class="check"><input type="checkbox" name="backup" required>I verified a restorable backup of the database, configuration, source and uploads, and paused jobs.</label>'.
             input('password','Confirm administrator password','','password',512);
     }
+    private static function uploadAdvice(int $file,int $body,int $bytes,bool $enabled,bool $github):string {
+        $alternative=$github?'Use Install from GitHub above or ask the operator to install the ZIP from the console.'
+            :'Ask the operator to install the ZIP from the console.';
+        if (!$enabled) return '<p class="notice">PHP file uploads are disabled. '.$alternative.'</p>';
+        // The request also carries the form fields and multipart boundaries.
+        $limit=min(UpgradeRelease::MAX_ZIP,$file>0?$file:PHP_INT_MAX);
+        $limits='ZIP limit on this site is '.postUploadSize($limit).'.';
+        if ($body>0) $limits.=' The entire request, including form data, must fit within '.postUploadSize($body).'.';
+        $limits.=' A web server or proxy may impose a lower limit.';
+        if ($bytes>0) $limits.=' The latest release ZIP is '.postUploadSize($bytes).'.';
+        $tooLarge=$bytes>$limit || ($body>0 && $bytes>=$body);
+        return '<p>'.$limits.'</p>'.($tooLarge?'<p class="notice">The latest ZIP exceeds the upload limits. '.$alternative.'</p>'
+            :'<small>ZIP too large? '.$alternative.'</small>');
+    }
     public static function page():void {
         ensure(self::permitted(),'Administrator access required on a standard installation.',403);
         self::check(false);
-        [$version,$checked]=self::state();
+        [$version,$checked,$bytes]=self::state();
         $new=$version!=='' && version_compare($version,VERSION,'>');
         $hidden=setting(self::hiddenKey())===$version && $new;
         titleBar('Software updates');
@@ -95,11 +111,15 @@ final class UpgradeAdmin {
         if ($new && self::online()) echo '<section class="card pad stack"><h2>Install from GitHub</h2>'.
             form('update-github').'<input type="hidden" name="version" value="'.esc($version).'">'.self::confirmation().
             '<button class="primary">Download and install '.esc($version).'</button></form></section>';
+        $enabled=(bool)ini_get('file_uploads') && (int)ini_get('max_file_uploads')>0;
         echo '<section class="card pad stack"><h2>Upload a release ZIP</h2>'.
-            '<p>Use the named CommunityEx release asset, up to 16 MiB. The SHA-256 digest must match GitHub or the server operator’s release pin. GitHub’s automatic source archives do not qualify.</p>'.
-            form('update-upload').input('version','Release version, for example 0.3.20','','text',17).
+            '<p>Choose the named CommunityEx release asset. The SHA-256 digest must match GitHub or the server operator’s release pin. GitHub’s automatic source archives do not qualify.</p>'.
+            self::uploadAdvice(ini_parse_quantity((string)ini_get('upload_max_filesize')),
+                ini_parse_quantity((string)ini_get('post_max_size')),$new?$bytes:0,$enabled,$new && self::online());
+        if ($enabled) echo form('update-upload').input('version','Release version (X.Y.Z)',$new?$version:'','text',17).
             '<label>CommunityEx release ZIP<input type="file" name="package" accept=".zip" required></label>'.
-            self::confirmation().'<button class="primary">Verify and install ZIP</button></form></section></div>';
+            self::confirmation().'<button class="primary">Verify and install ZIP</button></form>';
+        echo '</section></div>';
     }
     public static function action(string $action):never {
         global $me,$db;

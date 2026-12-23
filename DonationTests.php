@@ -104,6 +104,22 @@ function donationTests(string $dir): void {
                 !str_contains($page,'commerce-add') && !str_contains($page,'owner@example.test'),'private guest-safe campaign');
             $buyer->request('?p=commerce-donations',null,403);
             $buyer->action('commerce-donations-save',[],403);
+            $buyer->request('?p=commerce-products&filter=recurring',null,403);
+            $guest->request('?p=commerce-products',null,403);
+            $catalog=$owner->request('?p=commerce-products');
+            check(str_contains($catalog,'?p=commerce-products&amp;id=1"') && str_contains($catalog,'?p=commerce-plans&amp;id=1"')
+                && str_contains($catalog,'USD 20.00 every year'),'overlapping product and plan IDs link to separate editors with enrollment closed');
+            $annual=$owner->request('?p=commerce-products&filter=recurring&q=ANNUAL');
+            check(str_contains($annual,'Annual support') && str_contains($annual,'Disabled annual plan')
+                && !str_contains($annual,'Unrelated subscription') && !str_contains($annual,'Public support'),'search recurring offers including hidden plans');
+            check(str_contains($owner->request('?p=commerce-plans&id=1'),'Edit plan'),'recurring row opens plan editor');
+            $hidden=$owner->request('?p=commerce-products&filter=hidden');
+            check(str_contains($hidden,'Disabled annual plan') && str_contains($hidden,'Hidden gift') &&
+                !str_contains($hidden,'Annual support'),'hidden products and inactive plans');
+            foreach (['single','plans','imports','empty'] as $filter)
+                check(!str_contains($owner->request('?p=commerce-products&filter='.$filter),'Annual support'),'native plans excluded from '.$filter);
+            check(!str_contains($buyer->request('?p=shop'),'Annual support') &&
+                !str_contains($guest->request('?p=shop'),'Disabled annual plan'),'admin list leaves the storefront unchanged');
             $adminPage=$owner->request('?p=commerce-donations');
             check(str_contains($adminPage,'name="products[]"') && str_contains($adminPage,'Public support') &&
                 !str_contains($adminPage,'Hidden gift'),'admin sees only eligible choices');

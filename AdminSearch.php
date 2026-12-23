@@ -28,6 +28,8 @@ final class AdminSearch {
         'feedback-review'=>'download reviews comments stars ratings',
         'achievement-admin'=>'badges points leaderboard',
         'commerce-admin'=>'shop commerce currency tax sales geoip',
+        'commerce-products'=>'catalog imported products recurring plans',
+        'commerce-plans'=>'subscription renewal recurring yearly annual monthly donation',
         'commerce-orders'=>'customers invoices transactions payments',
         'commerce-donations'=>'donation contributions',
         'general'=>'friendly urls readable links rewrite htaccess apache nginx seo search engines sitemap rss feeds structured data public site address social links maintenance sign in email username login time zone timezone posts per page online announcement',

@@ -223,3 +223,17 @@
   .forum-comparison>div{grid-template-columns:minmax(0,1fr)}
   .forum-permission-editor .row{display:grid;grid-template-columns:minmax(0,1fr)}
 }
+
+@media (prefers-reduced-motion:no-preference) {
+  .admin-rail nav a,.admin-hits a,.admin-found a {
+    transition:background-color .14s ease,color .14s ease,box-shadow .16s ease;
+  }
+  .admin-hits:not([hidden]) {
+    transform-origin:top center;animation:cx-menu-in .16s cubic-bezier(.2,.78,.22,1);
+  }
+}
+@media (max-width:960px) and (prefers-reduced-motion:no-preference) {
+  .admin-rail details[open]+nav {
+    transform-origin:top center;animation:cx-menu-in .2s cubic-bezier(.2,.78,.22,1);
+  }
+}

@@ -64,6 +64,32 @@ function sqlTestImport(string $dir): void {
     verifyDatabase();
 }
 
+// Exercise an interrupted 20 -> 21 migration only inside this run's new,
+// disposable server database. The two ALTERs and receipt CREATE have committed.
+function sqlTestReceiptRetry(string $password): void {
+    global $db;
+    check(isMysql($db) && databaseSchemaVersion($db)===22 && DatabaseConfig::matches(dataDir())
+        && password_verify($password,value('SELECT password FROM users WHERE id=1'))
+        && !value('SELECT COUNT(*) FROM feedback_replies') && !value('SELECT COUNT(*) FROM download_receipts'),
+        'fresh server fixture for receipt retry');
+    $download=(int)value('SELECT id FROM downloads LIMIT 1');
+    $db->exec('DROP TABLE feedback_replies');
+    $db->exec('UPDATE cx_install SET schema_version=20 WHERE id=1');
+    rejects(fn()=>connect(),'selected database and application version');
+    $db->exec('ALTER TABLE download_receipts DROP INDEX receipts_by_date');
+    rejects(fn()=>connect(upgradeServer:true),'Unexpected download receipt table');
+    check(databaseSchemaVersion($db)===20,'incomplete receipt indexes stop the upgrade');
+    $db->exec('CREATE INDEX receipts_by_date ON download_receipts(recorded)');
+    query('INSERT INTO download_receipts(listing,reader_id,recorded,handoff) VALUES(?,1,42,0)',[$download]);
+    rejects(fn()=>connect(upgradeServer:true),'Unexpected download receipt table');
+    check(databaseSchemaVersion($db)===20 && value('SELECT recorded FROM download_receipts')===42,
+        'unexpected receipts are preserved without advancing the schema');
+    query('DELETE FROM download_receipts WHERE listing=? AND reader_id=1 AND recorded=42',[$download]);
+    child(['upgrade-existing','--backup-confirmed']);
+    check(databaseSchemaVersion($db)===22 && !value('SELECT COUNT(*) FROM feedback_replies')
+        && value('SELECT id FROM downloads LIMIT 1')===$download,'receipt retry finishes both migrations and preserves listings');
+}
+
 function sqlTestActivation(string $dir): void {
     require_once __DIR__.'/Actions.php';
     require_once __DIR__.'/AccountActivation.php';
@@ -700,6 +726,7 @@ function sqlTestRun(bool $sqlite): void {
         child(['check']);
         sqlTestImport($dir);
         if ($pdoDriver==='mysql') {
+            sqlTestReceiptRetry($password);
             require_once __DIR__.'/MysqlWritesTests.php';
             mysqlWritesTests();
         } elseif ($pdoDriver==='pgsql') {

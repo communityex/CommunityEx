@@ -31,7 +31,7 @@ function installerDirectory(string $path): string {
     $data=mb_strtolower(nativePathKey($full));
     $public=mb_strtolower(nativePathKey(__DIR__.'/public'));
     ensure(!str_starts_with($data,$public) && !str_starts_with($public,$data),'Keep data separate from the public directory.');
-    ensure(!DatabaseConfig::installed($full),'An installation already exists there. Choose another directory.');
+    ensure(!DatabaseConfig::installed($full),'An installation already exists there. To upgrade it, cancel setup and follow UPGRADE.md. For a new forum, choose another directory.');
     foreach (['','-wal','-shm','-journal'] as $tail) {
         $file=$full.'/community.sqlite'.$tail;
         ensure(!file_exists($file) && !is_link($file),'An installation or SQLite files already exist there. Choose another directory.');

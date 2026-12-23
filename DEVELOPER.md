@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.34 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.35 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 Run `php showcase.php --check` to build and validate the [sample forum](SHOWCASE.md) without listening on a port. [DemoSample.php](DemoSample.php) seeds the fictional discussions and [DemoShowcase.php](DemoShowcase.php) adds the project guides and Exchange design. The loopback router and its assets are independent of the production entry point.
 
@@ -114,7 +114,13 @@ The [CLI tools](ADDON-TOOLS.md) can scaffold and validate a package in a develop
 
 Declare lifecycle callbacks when installing, upgrading or uninstalling package data. Increment the package data schema when the stored format changes, provide an upgrade handler and rehearse restoration. Test publication events, optional pages and scheduled tasks separately. The operator runs `php console.php addon-tasks` to process due work. Make tasks safe to retry and never assume a signed-in browser or access to a member's session.
 
-Invision add-ons cannot run on CommunityEx. The importer does not convert plugin code. Implement equivalent behavior independently against the native API. For data migration, document each source field and target, remap member and group identifiers, preview skipped records and test rollback against a disposable database. Leave unmapped private content inaccessible.
+Add-ons from other forum platforms need a native implementation. The importer does not convert plugin code. Implement equivalent behavior independently against the native API. For data migration, document each source field and target, remap member and group identifiers, preview skipped records and test rollback against a disposable database. Leave unmapped private content inaccessible.
+
+## Test navigation and the store catalog
+
+Check navigation with touch, a mouse and a keyboard. Open a second menu before the first transition ends and verify that only the active menu accepts input. Repeat with `prefers-reduced-motion: reduce` and confirm that the same controls work without motion.
+
+The [complete migration fixtures](InvisionMigrationTests.php) exercise categories that contain only recurring plans. Keep the numeric source category ID separate from its display label. Product and plan IDs can overlap, so verify that each catalog row opens the correct editor.
 
 ## Trace a topic or conversation update
 
@@ -199,9 +205,9 @@ For a structural change, update the SQLite initializer and migrations, [MysqlSch
 
 Test query changes on each engine. Pay particular attention to generated IDs, Unicode comparisons, binary attachments, writes that touch unique keys, nested transactions and permission checks after a rollback. Only adapt application-owned SQL. SQL backup readers use local SQLite staging, so keep `pdo_sqlite` available even when testing a server destination. Run the importer against synthetic data with private temporary storage.
 
-The [complete Invision job](InvisionMigration.php) shares the main transaction and installation lock. Optional readers use savepoints. Unsupported data can hold one module for review. Unexpected failures abort the job. The [account reader](InvisionAccounts.php) checks the original backup digest and matches source identity, group grants and eligibility before storing hashes. Keep credential material out of portable snapshots, reports, tests and logs. Run `php InvisionMigrationTests.php` for both SQL versions, directory rules, owner choices, theme activation, file grants and rollback.
+The [complete community import](InvisionMigration.php) shares the main transaction and installation lock. Optional readers use savepoints. Unsupported data can hold one module for review. Unexpected failures abort the job. The [account reader](InvisionAccounts.php) checks the original backup digest and matches source identity, group grants and eligibility before storing hashes. Keep credential material out of portable snapshots, reports, tests and logs. Run `php InvisionMigrationTests.php` for both SQL versions, directory rules, owner choices, theme activation, file grants and rollback.
 
-Full store projection runs in the same transaction as the private catalog import. The standalone command remains private. Review InvisionMigrationTests for both SQL versions, confirmed bylines, receipt mapping, privacy text, login history and gateway-off behavior.
+Full store projection runs in the same transaction as the private catalog import. The standalone command remains private. Review [the migration tests](InvisionMigrationTests.php) for both SQL versions, confirmed bylines, receipt mapping, privacy text, login history and gateway-off behavior.
 
 Review [migration mapping](MIGRATION.md) and [password transfer](PASSWORD-IMPORT.md) before touching adapters. Use tiny synthetic fixtures for prefixed tables, special characters, deleted members, hidden content and unsupported records. Compare preview and apply counts. Reconcile rejected rows without publishing private identifiers. Verify historical commerce records remain separate from active orders, payment secrets and provider billing agreements. See [commerce imports](COMMERCE-IMPORT.md).
 
@@ -221,7 +227,7 @@ In [Catalog.php](Catalog.php), `downloadAccessNotice()` checks the package and i
 
 [UpgradeEngine.php](UpgradeEngine.php) coordinates maintenance, verifies the current installation, builds a private copy and checks core counts with the target release. It retains the previous managed files, a recovery plan and a SQLite snapshot when applicable. Review the [server database recovery procedure](UPGRADE.md#update-from-github-or-a-zip) before making changes to schema ownership or migrations.
 
-Run `php UpgradeReleaseTests.php`, `php UpgradeEngineTests.php` and `php UpgradeAdminTests.php` against disposable installations. Repeat the web upload with a pinned test package and test the upgrade command against a copy from the previous version. Use `CX_UPDATE_OFFLINE=1` for offline fixtures.
+Run `php UpgradeReleaseTests.php`, `php UpgradeEngineTests.php` and `php UpgradeAdminTests.php` against disposable installations. Repeat the web upload with a pinned test package and test the upgrade command against copies from each supported schema. For manual upgrades, test the existing database twice with the new release files. Verify that an active reader, an ambiguous data directory or a web asset collision stops the upgrade before any schema change. Use `CX_UPDATE_OFFLINE=1` for offline fixtures.
 
 ## Test and release
 

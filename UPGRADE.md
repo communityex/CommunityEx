@@ -1,4 +1,4 @@
-# Upgrading CommunityEx to 0.3.34
+# Upgrading CommunityEx to 0.3.35
 
 **Take the recovery snapshot with the currently installed release.** The first database connection from newer code can upgrade the database, even during `check`, `backup` or an import preview. Keep traffic and jobs stopped until a single operator has completed the upgrade.
 
@@ -7,8 +7,8 @@
 Releases through 0.3.18 predate the update screen. Use a verified release asset for the first upgrade. This procedure also works when PHP has read-only access to the installed source.
 
 1. Read the compatibility table below. Pause traffic and all jobs. Use the installed release to back up the database, private data, third-party packages, media, configuration and current source. Verify a restore before continuing.
-2. Obtain `CommunityEx-0.3.34.zip` and its checksum from [GitHub releases](https://github.com/communityex/CommunityEx/releases) or the maintainer. Verify the digest against a trusted copy. Extract the package into a fresh directory outside the old tree. Keep the original tree intact.
-3. Set `CX_DATA` to the existing private directory. Check the selected database, configuration and worker permissions. Run these commands from the new source directory.
+2. Obtain `CommunityEx-0.3.35.zip` and its checksum from [GitHub releases](https://github.com/communityex/CommunityEx/releases) or the maintainer. Verify the digest against a trusted copy. Extract the package into a fresh directory outside the old tree. Keep the original tree intact.
+3. Set `CX_DATA` to the absolute path of the existing private directory. Use the same database and credentials. Run the commands below from the new source directory. The first command requires exclusive access. It checks PHP and the selected database driver and builds public assets before migrating any records. If it reports a busy site, stop other requests and workers and retry. Older releases can lack this lock, so keep traffic paused even when the check passes.
 
 ```sh
 php console.php upgrade-existing --backup-confirmed
@@ -22,7 +22,7 @@ php console.php check
 Starting with 0.3.19, **Administration → Configuration → Software updates** checks the stable GitHub release when an unlocked administrator visits the dashboard or update page, at most once per day automatically. **Check GitHub now** refreshes it manually. The server sends a request to GitHub for public release metadata. It sends no forum accounts, topics or database settings. Disable daily checks in the panel or set `CX_UPDATE_OFFLINE=1` to block online release requests altogether. **Hide this release** applies only to the current administrator and version. Re-enable it in Software updates. A newer release appears again.
 
 1. Read the release notes. Verify your backups, including a native database snapshot on MySQL, MariaDB and PostgreSQL. Pause work queues, timers, imports and other requests. Allow only the upgrading administrator through your maintenance page. Confirm that you have room for two release trees, public assets and any SQLite snapshot.
-2. Choose **Install from GitHub** to fetch the current stable release, or upload the named `CommunityEx-X.Y.Z.zip` release asset and enter its version. Only newer stable versions qualify. The maximum ZIP size is 16 MiB. Lower PHP or proxy limits still apply. The automatic GitHub source archives have a different layout.
+2. Choose **Install from GitHub** to fetch the current stable release, or upload the named `CommunityEx-X.Y.Z.zip` release asset and enter its version. Only newer stable versions qualify. The maximum ZIP size is 16 MiB. The upload form shows the current PHP limits. If a release is too large, use GitHub installation or the console. A proxy can impose a lower limit. The automatic GitHub source archives have a different layout.
 3. Confirm a verified backup, re-enter the administrator password and start the update. Stay on the page and avoid parallel requests. Check the installed version and test accounts, files, add-ons and a new post before reopening. Reload workers if opcode caching requires it.
 
 **Host requirements.** Web upgrades require PHP Zip, process creation via `proc_open`, a writable installation and private data directory, and `CX_PHP_CLI` set to the absolute PHP CLI executable on Apache or FPM. Online use also requires cURL and a trusted CA bundle. Keep the web service account read-only on hosts that deploy through a separate operator. Use the console there. Restricted security mode and hosted demos exclude in-place updates.
@@ -38,8 +38,8 @@ php console.php upgrade X.Y.Z "/private/CommunityEx-X.Y.Z.zip" --backup-confirme
 **Windows CLI.** PHP for Windows can lock its main script while it runs. Use the following form for Windows upgrades, including from 0.3.31. Loading the console with `-r` lets the updater replace `console.php`. From the installed directory in PowerShell, after the same backup and verification steps, choose one command.
 
 ```powershell
-php -r "require 'console.php';" -- upgrade-github 0.3.34 --backup-confirmed
-php -r "require 'console.php';" -- upgrade 0.3.34 "C:\private\CommunityEx-0.3.34.zip" --backup-confirmed
+php -r "require 'console.php';" -- upgrade-github 0.3.35 --backup-confirmed
+php -r "require 'console.php';" -- upgrade 0.3.35 "C:\private\CommunityEx-0.3.35.zip" --backup-confirmed
 ```
 
 If an earlier attempt reported a file lock, check the recovery instructions below and confirm the original installation is intact before retrying.
@@ -50,20 +50,20 @@ If an earlier attempt reported a file lock, check the recovery instructions belo
 
 ## Compatibility
 
-**SQLite remains the default.** CommunityEx 0.3.34 uses schema 22 on SQLite, MySQL, MariaDB and PostgreSQL. Check SQLite’s `PRAGMA user_version` or the server database’s `cx_install.schema_version` on a backup before upgrading. Changing `CX_DB_DRIVER` or pointing setup at another directory does not convert an installed database. Preserve the original `CX_DATA` path during an upgrade.
+**SQLite remains the default.** CommunityEx 0.3.35 uses schema 22 on SQLite, MySQL, MariaDB and PostgreSQL. Check SQLite’s `PRAGMA user_version` or the server database’s `cx_install.schema_version` on a backup before upgrading. Changing `CX_DB_DRIVER` or pointing setup at another directory does not convert an installed database. Preserve the original `CX_DATA` path during an upgrade.
 
 | Starting point | Core schema | Upgrade path |
 | --- | --- | --- |
-| 0.1.0 or 0.2.0 | 8 | Upgrade directly to 0.3.34 using the existing database. |
+| 0.1.0 or 0.2.0 | 8 | Upgrade directly to 0.3.35 using the existing database. |
 | Earlier development database | 1–7 or 9–15 | The migrator recognizes these numbers. Rehearse against a copy and check for divergent development schemas. |
-| 0.3.0 | 16 | Upgrade directly to schema 22 with 0.3.34. Existing manual orders remain manual. |
-| 0.3.1 | 17 | Upgrade directly to schema 22 with 0.3.34. Existing follows stay in place. |
-| 0.3.2 or 0.3.3 | 18 | Upgrade directly to schema 22 with 0.3.34. |
-| 0.3.4 | 19 | Upgrade directly to schema 22 with 0.3.34. Preserve existing keys and sign-in settings. |
+| 0.3.0 | 16 | Upgrade directly to schema 22 with 0.3.35. Existing manual orders remain manual. |
+| 0.3.1 | 17 | Upgrade directly to schema 22 with 0.3.35. Existing follows stay in place. |
+| 0.3.2 or 0.3.3 | 18 | Upgrade directly to schema 22 with 0.3.35. |
+| 0.3.4 | 19 | Upgrade directly to schema 22 with 0.3.35. Preserve existing keys and sign-in settings. |
 | 0.3.5 or 0.3.6 | 20 | Upgrade the existing SQLite database to schema 22. Confirm the administrator password again on entering Administration. |
 | 0.3.7 through 0.3.24 | 20 | Keep your database and private configuration. The upgrade applies schemas 21 and 22 in sequence. |
 | Published 0.3.25 or 0.3.26 | 21 | Move directly to schema 22. For a manual upgrade, run `php console.php upgrade-existing --backup-confirmed` in the new tree after verifying the backup. |
-| 0.3.27 through 0.3.34 | 22 | Follow the normal upgrade procedure. The schema and existing forum permissions stay unchanged. |
+| 0.3.27 through 0.3.35 | 22 | Follow the normal upgrade procedure. The schema and existing forum permissions stay unchanged. |
 | Unknown, zero or newer than 22 | Outside this build's range | Stop. Identify the originating release and check the supported range in its `Database.php`. |
 
 The schema number is independent of the application version. Schemas 9–10 add the gallery and upload accounting. Schemas 11–12 add clubs, blogs, courses, feedback, commerce, achievements and participation. Schemas 13–16 add privacy cases, profile updates, assurance records and moderation cases respectively. An upgrade creates structures. Transferring optional legacy content is a separate decision.
@@ -76,13 +76,13 @@ The schema number is independent of the application version. Schemas 9–10 add 
 
 **Schema 20** adds member profile settings, Stripe subscription records, PayPal order processing, a private Commerce archive and donation campaigns. The migration keeps existing orders and sign-in credentials intact. It does not import purchases, enroll subscribers, initiate payments or publish signatures.
 
-**Schema 21** adds `users.last_login` and `downloads.views` with zero defaults, plus the private `download_receipts` table. Existing password and download records are preserved. An unknown login appears as “Not recorded”. Server upgrades from schema 20 require permission to alter both tables. Use a maintenance window and the confirmed command above. MySQL and MariaDB may commit each change independently. Investigate a failed operation before retrying. Keep the site offline until verification succeeds. Restore the matching application and database together if rollback is necessary.
+**Schema 21** adds `users.last_login` and `downloads.views` with zero defaults, plus the private `download_receipts` table. Existing password and download records are preserved. An unknown login appears as “Not recorded”. Server upgrades from schema 20 require permission to alter both tables. Use a maintenance window and the confirmed command above. MySQL and MariaDB may commit each change independently. After an interruption at schema 20, the upgrade can recognize an empty receipt table with the expected columns, indexes and constraints. It stops if the table differs or contains records. Keep any existing records intact and investigate a failed operation before retrying. Keep the site offline until verification succeeds. Restore the matching application and database together if rollback is necessary.
 
 **Schema 22** adds `feedback_replies` for download comments and reviews. It uses retained import history to link unambiguous quotes to earlier comments on the same download. Text, ratings and approval decisions stay intact. For a server database, arrange permission to create the table, indexes and foreign keys during the upgrade. Check access to the new table with the limited runtime account before reopening. The upgrade does not require a new forum import.
 
-## Review 0.3.34 defaults
+## Review 0.3.35 defaults
 
-The [Invision board password exemption rules](MIGRATION.md#password-protected-invision-boards) apply to new imports. For an earlier import, compare existing group permissions with the source separately. Leave the original import in place.
+The [board password exemption rules for the complete community import](MIGRATION.md) apply to new imports. For an earlier import, compare existing group permissions with the source separately. Leave the original import in place.
 
 Visit an imported download with a public listing and member-only files while signed out. Use **Sign in** to return to the same listing. Check the result with an eligible member and a member outside the permitted groups.
 
@@ -210,9 +210,9 @@ Use these only on a community already populated from the corresponding source. S
 | Input | Preview commands or arguments after `php console.php` |
 | --- | --- |
 | Preserved local import history | `clubs-import`, `polls-import`, `feedback-import` or `moderation-import` |
-| Existing Invision download comments | Review [missing owner names](FEEDBACK.md#restore-missing-owner-names) with `feedback-authors`. Use `feedback-format` only for an older text conversion. |
+| Download comments from a complete community import | Review [missing owner names](FEEDBACK.md#restore-missing-owner-names) with `feedback-authors`. Use `feedback-format` only for an older text conversion. |
 | Matching private SQL dump | Use `blog-import`, `cms-import`, `status-import`, `achievements-import` or `download-history` followed by `VERSION FILE [PREFIX]` |
-| Matching Invision Commerce dump | `commerce-import VERSION FILE [PREFIX] [--history]` for hidden one-time products and an optional [private financial archive](COMMERCE-IMPORT.md) |
+| Matching store dump for a complete community import | `commerce-import VERSION FILE [PREFIX] [--history]` for hidden one-time products and an optional [private financial archive](COMMERCE-IMPORT.md) |
 | Theme settings and optional local artwork | `theme-backup VERSION FILE [PREFIX] [--logos DIRECTORY]` |
 | Gallery plus matching local media | `gallery-import VERSION FILE MEDIA_DIR [PREFIX]` |
 

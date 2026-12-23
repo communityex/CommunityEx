@@ -1050,3 +1050,73 @@ header .mast[data-nav=compact] .menu[open] summary .avatar{outline:2px solid cur
 .request-error{margin-block:clamp(2rem,14vh,9rem)}
 .request-error h1{font-size:clamp(1.3rem,4vw,2rem);margin:8px 0 24px}
 .request-error .row{flex-wrap:wrap;gap:16px}
+
+/* Navigation motion */
+@media (prefers-reduced-motion:no-preference) {
+  header .mast {
+    --nav-ease:cubic-bezier(.2,.78,.22,1);
+  }
+  header .mast :is(.tabs a,.tabs summary,.panel a,.panel button,.glyph,.nav-toggle) {
+    transition:background-color .14s ease,color .14s ease,box-shadow .14s ease;
+  }
+  header .mast :is(.drop,.menu)>summary>svg:last-child {
+    transition:transform .2s var(--nav-ease);
+  }
+  header .mast :is(.drop,.menu)[open]>summary>svg:last-child {
+    transform:rotate(180deg);
+  }
+  header .mast .nav-toggle::before {
+    transition:box-shadow .16s ease,transform .2s var(--nav-ease);
+  }
+  header .mast .nav-toggle[aria-expanded=true]::before {transform:rotate(180deg)}
+
+  /* Draw the hover line inside the tab so it never affects navigation width. */
+  header .mast:not([data-nav=compact]) .tabs>a:not([aria-current])::before {
+    content:"";position:absolute;inset:auto 6% 0;height:3px;
+    background:currentColor;border-radius:3px;opacity:0;transform:scaleX(.25);
+    transition:opacity .14s ease,transform .2s var(--nav-ease);
+  }
+  header .mast:not([data-nav=compact]) .tabs>a:not([aria-current]):is(:hover,:focus-visible)::before {
+    opacity:.8;transform:scaleX(1);
+  }
+  @keyframes cx-menu-in {
+    from {opacity:0;translate:0 -7px;scale:.985}
+  }
+  header .mast .drop>.card {transform-origin:top left}
+  header .mast :is(.drop:last-child,.drop[data-align=right])>.card,
+  header .mast .menu>.panel {transform-origin:top right}
+  header .mast .drop[data-align=left]>.card {transform-origin:top left}
+  header .mast[data-nav=compact] .nav-toggle[aria-expanded=true]+#site-navigation {
+    transform-origin:top center;
+    animation:cx-menu-in .21s var(--nav-ease);
+  }
+  /* Delay hiding only on close. Keyboard focus needs visible content in
+     the same frame that ArrowDown opens a menu. */
+  @supports selector(details::details-content) and (transition-behavior:allow-discrete) {
+    header .mast :is(.drop,.menu):not([open])::details-content {
+      transition:content-visibility .13s allow-discrete;
+    }
+    header .mast :is(.drop>.card,.menu>.panel) {
+      transition:opacity .13s ease,translate .13s ease,scale .13s ease;
+    }
+    header .mast :is(.drop,.menu):not([open])>.card {
+      opacity:0;translate:0 -7px;scale:.985;pointer-events:none;interactivity:inert;
+    }
+    header .mast :is(.drop,.menu)[open]>.card {
+      transition-duration:.19s;transition-timing-function:var(--nav-ease);
+    }
+    @supports (interpolate-size:allow-keywords) {
+      header .mast[data-nav=compact] .drop::details-content {
+        interpolate-size:allow-keywords;overflow:clip;block-size:0;
+        transition:block-size .2s var(--nav-ease);
+      }
+      header .mast[data-nav=compact] .drop:not([open])::details-content {
+        transition:block-size .2s var(--nav-ease),content-visibility .2s allow-discrete;
+      }
+      header .mast[data-nav=compact] .drop[open]::details-content {block-size:auto}
+    }
+  }
+  @supports not (selector(details::details-content) and (transition-behavior:allow-discrete)) {
+    header .mast :is(.drop,.menu)[open]>.card {animation:cx-menu-in .19s var(--nav-ease)}
+  }
+}

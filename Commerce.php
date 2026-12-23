@@ -434,6 +434,31 @@ function shopProductForm(int $id): void {
     }
     echo '<section class="card pad"><h2>Manual fulfillment</h2><p>Describe what the member will receive. A membership records a term only. Staff fulfill any benefits separately.</p><p>Existing orders keep the name, price and duration accepted at checkout.</p></section></aside></div>';
 }
+// A renewal has its own plan ID. In older catalogs the source category name
+// lives only on the ordinary products imported from the same group.
+function shopImportedPlanCategories(): array {
+    $store=json_decode(setting('invision_store','{}'),true);
+    if (!is_array($store)) return [];
+    $categories=$groups=[];
+    foreach ($store as $link) {
+        if (!is_int($link['plan']??null) || $link['plan']<1 || !is_int($link['category']??null)) continue;
+        if (is_string($link['category_label']??null)) $categories[$link['plan']]=$link['category_label'];
+        else $groups[$link['plan']]=$link['category'];
+    }
+    if (!$groups) return $categories;
+    $names=[];
+    foreach (rows("SELECT id,source_id,category FROM shop_products WHERE source_id IS NOT NULL AND category<>''") as $row) {
+        $link=$store[$row['source_id']]??null;
+        if (($link['product']??null)!==$row['id'] || !is_int($link['category']??null)) continue;
+        $names[$link['category']][$row['category']]=true;
+    }
+    foreach ($groups as $id=>$group) {
+        $labels=$names[$group]??[];
+        $categories[$id]=count($labels)===1?(string)array_key_first($labels):'';
+    }
+    return $categories;
+}
+
 function shopCatalog(bool $manage): void {
     global $me,$admin,$offset;
     $actions=$manage?'<a class="btn primary" href="?p=commerce-products&amp;edit=new">Add product</a>':'';
@@ -446,32 +471,67 @@ function shopCatalog(bool $manage): void {
     $category=param('category');
     $filter=param('filter','all');
     $filters=['all'=>'All products','plans'=>'Memberships','single'=>'One-time items'];
-    if ($manage) $filters+=['hidden'=>'Hidden drafts','imports'=>'Catalog imports','empty'=>'Out of stock'];
+    if ($manage) $filters+=['recurring'=>'Recurring plans','hidden'=>'Hidden drafts','imports'=>'Catalog imports','empty'=>'Out of stock'];
     ensure(isset($filters[$filter]),'Unknown catalog filter.',404);
     $scope=$manage?'1':($me?"access IN ('members','public')":"access='public'");
-    $categories=[''=>cxText('All categories')];
+    $planCategories=$manage?shopImportedPlanCategories():[];
+    $categories=[];
     foreach (rows("SELECT DISTINCT category FROM shop_products WHERE $scope AND category<>'' ORDER BY category COLLATE NOCASE") as $row)
         $categories[$row['category']]=$row['category'];
+    if ($planCategories) {
+        foreach ($planCategories as $label) if ($label!=='') $categories[$label]=$label;
+        natcasesort($categories);
+    }
+    $categories=[''=>cxText('All categories')]+$categories;
     $p=$manage?'commerce-products':'shop';
     echo '<form class="tools filters browse-filters" method="get"><input type="hidden" name="p" value="'.$p.'">';
     echo '<label class="grow">'.cxHtml('Search').'<input type="search" name="q" maxlength="250" value="'.esc($q).'"></label>';
     echo '<label>'.cxHtml('Category').'<select name="category">'.options($categories,$category).'</select></label>';
     echo '<label>'.cxHtml('Show').'<select name="filter">'.options(array_map('cxText',$filters),$filter).'</select></label>';
     echo '<button class="primary">'.cxHtml('Filter').'</button><a class="btn soft" href="?p='.$p.'">'.cxHtml('Clear').'</a></form>';
-    $where=" FROM shop_products WHERE $scope";
+    // Keep public browsing and checkout product-only. Combine the two types
+    // before counting and paging so search results share a single stable order.
+    $fields='id,name,access,days,category,price,currency,stock';
+    $source='shop_products';
+    $order='name COLLATE NOCASE,id';
+    if ($manage) {
+        $source="(SELECT $fields,description,source_id,NULL AS cadence,NULL AS interval_count FROM shop_products
+            UNION ALL SELECT id,name,CASE WHEN active=1 THEN 'offered' ELSE 'hidden' END,NULL,'',price,currency,
+                NULL,description,NULL,cadence,interval_count FROM billing_plans) AS catalog";
+        $fields.=',cadence,interval_count';
+        $order.=',cadence';
+    }
+    $where=" FROM $source WHERE $scope";
     $args=[];
     if ($q!=='') {$where.=' AND (instr(lower(name),lower(?)) OR instr(lower(description),lower(?)))';$args=[$q,$q];}
-    if ($category!=='') {$where.=' AND category=?';$args[]=$category;}
+    if ($category!=='') {$args[]=$category;}
+    if ($category!=='' || $filter==='imports') {
+        $plans=$planCategories;
+        if ($category!=='') $plans=array_filter($plans,static fn($name)=>$name===$category);
+        $match=$category!==''?'category=?':'source_id IS NOT NULL';
+        if ($filter==='imports' && $category!=='') $match.=' AND source_id IS NOT NULL';
+        // Keys are validated positive integer plan IDs, never request text.
+        if ($plans) $match.=' OR (cadence IS NOT NULL AND id IN ('.implode(',',array_keys($plans)).'))';
+        $where.=' AND ('.$match.')';
+    }
     $where.=match($filter) {
         'plans'=>' AND days>0','single'=>' AND days=0','hidden'=>" AND access='hidden'",
-        'imports'=>' AND source_id IS NOT NULL','empty'=>' AND stock=0',default=>''
+        'recurring'=>' AND cadence IS NOT NULL','empty'=>' AND stock=0',default=>''
     };
     $count=value('SELECT count(*)'.$where,$args);
     $pages=pageCount($count);
     pagination($pages,'Top');
     echo '<div class="card list">';
     if (!$count) echo '<p class="empty">'.cxHtml('No matching products.').'</p>';
-    foreach (rows('SELECT id,name,access,days,category,price,currency,stock'.$where.' ORDER BY name COLLATE NOCASE,id LIMIT '.PAGE.' OFFSET '.$offset,$args) as $row) {
+    foreach (rows("SELECT $fields".$where." ORDER BY $order LIMIT ".PAGE.' OFFSET '.$offset,$args) as $row) {
+        if (isset($row['cadence'])) {
+            $label=$planCategories[$row['id']]??'';
+            $status=$row['access']==='hidden'?'Hidden':'Offered';
+            echo '<a class="line row" href="?p=commerce-plans&amp;id='.$row['id'].'"><div class="grow"><b>'.esc($row['name']).'</b>';
+            echo ' <span class="badge">'.cxHtml($status).'</span><div class="muted">'.($label!==''?esc($label).' · ':'').cxHtml('Recurring plan').'</div></div>';
+            echo '<b>'.billingTerms($row).'</b></a>';
+            continue;
+        }
         $url='?p='.($manage?'commerce-products':'product').'&amp;id='.$row['id'];
         echo '<a class="line row" href="'.$url.'"><div class="grow"><b>'.esc($row['name']).'</b>';
         if ($manage) echo ' <span class="badge">'.SHOP_ACCESS[$row['access']].'</span>';

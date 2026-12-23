@@ -24,16 +24,23 @@ require_once __DIR__.'/SetupWeb.php';
 
 function buildWeb(): void {
     $web = __DIR__.'/public';
-    if (!is_dir($web)) mkdir($web,0755);
+    if (!file_exists($web) && !is_link($web)) ensure(@mkdir($web,0755),'Cannot create web root.');
     ensure(is_dir($web) && !is_link($web),'Invalid web root.');
     $data = realpath(dataDir());
     $root = realpath($web);
     ensure(!$data || !str_starts_with(strtolower($data.DIRECTORY_SEPARATOR),strtolower($root.DIRECTORY_SEPARATOR)), 'Keep the data outside the public folder.');
     $index = "<?php\ndeclare(strict_types=1);\nrequire dirname(__DIR__).'/Forum.php';\n";
-    ensure(file_put_contents($web.'/index.php',$index)!==false,'Cannot build entry point.');
-    foreach (['import.js','theme.css','app.js','editor.js','editor.css','panels.css','theme-studio.css','theme-studio.js','admin.css','gallery.css','gallery.js','chat.css','chat.js',
-        'similar-topics.js','voice-notes.js','turn-relay.js','voice-calls.js','addons.css','landscape.svg','mark.svg'] as $name) {
-        ensure(copy(__DIR__.'/'.$name,$web.'/'.$name),'Cannot build static assets.');
+    $assets=['import.js','theme.css','app.js','editor.js','editor.css','panels.css','theme-studio.css','theme-studio.js','admin.css','gallery.css','gallery.js','chat.css','chat.js',
+        'similar-topics.js','voice-notes.js','turn-relay.js','voice-calls.js','addons.css','landscape.svg','mark.svg'];
+    foreach (['index.php',...$assets] as $name) {
+        $target=$web.'/'.$name;
+        ensure(!is_link($target) && (!file_exists($target) || (is_file($target) && @lstat($target)['nlink']===1)),
+            'Build into a clean web root without linked or conflicting assets.');
+        if ($name!=='index.php') ensure(is_file(__DIR__.'/'.$name) && !is_link(__DIR__.'/'.$name),'Missing release asset '.$name.'.');
+    }
+    ensure(file_put_contents($web.'/index.php',$index)===strlen($index),'Cannot build entry point.');
+    foreach ($assets as $name) {
+        ensure(@copy(__DIR__.'/'.$name,$web.'/'.$name),'Cannot build static asset '.$name.'. Check file permissions.');
         chmod($web.'/'.$name,0644);
     }
     chmod($web.'/index.php',0644);
@@ -76,14 +83,14 @@ function command(array $args): void {
     if ($cmd==='upgrade-existing') {
         ensure(count($args)===3 && $args[2]==='--backup-confirmed','Verify an external backup and pause all workers. Use upgrade-existing --backup-confirmed.');
         ensure(DatabaseConfig::installed(dataDir()),'Set CX_DATA to the existing site.');
-        // Bootstrap installations that predate the updater from an unpacked
-        // release. Keep the previous source tree available for recovery.
+        // Prove that the new code can build before it upgrades the old data.
+        UpgradeEngine::prepareExisting();
+        buildWeb();
         $db=connect(upgradeServer:true);
         require_once __DIR__.'/Chat.php';
         chatInstall($db);
         verifyDatabase();
         ensure(chatInstalled(),'Chat storage verification failed.');
-        buildWeb();
         echo 'Upgraded existing database and built CommunityEx '.VERSION.'. Verify the new web root before switching.'.PHP_EOL;
         return;
     }

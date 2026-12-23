@@ -44,7 +44,8 @@ function completeMigrationFixture(string $root,int $v):void {
 INSERT INTO demo_core_applications(app_directory,app_version,app_enabled,app_disabled_groups) VALUES('nexus','$v.0',1,NULL);
 INSERT INTO demo_core_sys_conf_settings(conf_key,conf_default,conf_value) VALUES ('nexus_store_online','1',''),('nexus_store_access','',''),('nexus_currency','USD','{"GBP":[],"USD":[1]}');
 INSERT INTO demo_nexus_paymethods(m_id,m_active,m_gateway,m_countries,m_settings) VALUES(7,1,'Stripe','*','secret-placeholder');
-INSERT INTO demo_nexus_package_groups(pg_id,pg_name,pg_parent) VALUES(4,'Ways to help',0);
+INSERT INTO demo_nexus_package_groups(pg_id,pg_name,pg_parent) VALUES(4,'Ways to help',0),(5,'nexus_pgroup_5',0);
+INSERT INTO demo_core_sys_lang_words(lang_id,word_key,word_custom) VALUES (1,'nexus_pgroup_5','Patrons & sponsors');
 INSERT INTO demo_nexus_packages(p_id,p_type,p_store,p_member_groups,p_group,p_name,p_desc,p_base_price,p_methods,p_stock,p_tax,p_renew_options) VALUES
 (2,'product',1,'*',4,'Annual gift','<p>For twelve months</p>','{"GBP":20,"USD":21}','7',-1,0,'[{"cost":{"GBP":20,"USD":21},"term":1,"unit":"y","add":false}]'),
 (18,'product',1,'*',4,'Lifetime gift','<p>First benefit</p><p>Second benefit</p>','{"GBP":40,"USD":41}','7',-1,0,''),
@@ -52,7 +53,8 @@ INSERT INTO demo_nexus_packages(p_id,p_type,p_store,p_member_groups,p_group,p_na
 (22,'product',1,'3',4,'Members only','x','{"GBP":80}','7',-1,0,''),
 (23,'product',1,'*',4,'Unknown billing','x','{"GBP":80}','7',-1,0,'1'),
 (24,'product',1,'*',4,'Different price','x','{"GBP":80}','7',-1,0,'[{"cost":{"GBP":20},"term":1,"unit":"y"}]'),
-(25,'product',1,'*',4,'Restricted method','x','{"GBP":80}','8',-1,0,'');
+(25,'product',1,'*',4,'Restricted method','x','{"GBP":80}','8',-1,0,''),
+(26,'product',1,'*',5,'Monthly pledge','Monthly support','{"GBP":5}','7',-1,0,'[{"cost":{"GBP":5},"term":1,"unit":"m","add":false}]');
 INSERT INTO demo_core_menu(id,app,extension,permissions,config,parent,position) VALUES (71,'core','CustomItem','*','{"menu_custom_item_url":"app=nexus&module=store&controller=store&cat=4"}',0,1);
 INSERT INTO demo_core_sys_lang_words(lang_id,word_key,word_default) VALUES (1,'menu_item_71','Donate');
 INSERT INTO demo_core_sys_conf_settings(conf_key,conf_default,conf_value) VALUES ('privacy_type','internal','');
@@ -188,6 +190,39 @@ SQL;
     });
     $items=importedStoreListings(4);
     check(count($items)===2 && isset($items[2]['plan'],$items[18]['product']),'only verified offers in category');
+    $prior=[$_GET,$GLOBALS['page']??1,$GLOBALS['offset']??0,$GLOBALS['route']??''];
+    try {
+        $GLOBALS['route']='commerce-products';
+        $GLOBALS['page']=1;
+        foreach (['all','imports','recurring'] as $filter) {
+            $_GET=['filter'=>$filter,'category'=>'Ways to help','q'=>'gift'];
+            ob_start();commercePage('commerce-products',0);$catalog=ob_get_clean();
+            check(substr_count($catalog,'Annual gift')===1 && str_contains($catalog,'?p=commerce-plans&amp;id='.$items[2]['plan'].'"')
+                && str_contains($catalog,'GBP 20.00 every year') && !str_contains($catalog,'commerce-add'),
+                'annual gift opens its local plan without a gateway in '.$filter);
+            check(str_contains($catalog,'Lifetime gift')===($filter!=='recurring'),'one-time gift filtered separately');
+        }
+        $_GET=['filter'=>'imports','category'=>'Different group'];
+        ob_start();commercePage('commerce-products',0);$catalog=ob_get_clean();
+        check(!str_contains($catalog,'Annual gift'),'only the original category matches the imported plan');
+        $_GET=['filter'=>'imports','category'=>'Patrons & sponsors'];
+        ob_start();commercePage('commerce-products',0);$catalog=ob_get_clean();
+        check(str_contains($catalog,'<option value="Patrons &amp; sponsors" selected>') &&
+            str_contains($catalog,'Patrons &amp; sponsors · Recurring plan') && str_contains($catalog,'GBP 5.00 every month') &&
+            substr_count($catalog,'Monthly pledge')===1 && !str_contains($catalog,'Annual gift'),
+            'a plan-only category retains its localized label and remains filterable');
+        check(!value('SELECT 1 FROM shop_products WHERE source_id IN (2,26)'),'no one-time product copies of recurring offers');
+        atomic(static function() use ($items) {
+            $links=json_decode(setting('invision_store'),true,flags:JSON_THROW_ON_ERROR);
+            unset($links[2]['category_label'],$links[26]['category_label']);
+            configure('invision_store',json_encode($links,JSON_THROW_ON_ERROR));
+            $labels=shopImportedPlanCategories();
+            check($labels[$items[2]['plan']]==='Ways to help' && $labels[$links[26]['plan']]==='',
+                'previous imports can recover a known group but never guess an unknown one');
+        },true);
+    } finally {
+        [$_GET,$GLOBALS['page'],$GLOBALS['offset'],$GLOBALS['route']]=$prior;
+    }
     check($items[2]['cadence']==='year' && $items[2]['price']===2000 && $items[18]['stock']===null,'rates and unlimited stock');
     check(importedSupportLink('support_url','https://example.test/forums/store/product/18-gift/',$info)==='?p=donate&id=18'
         && importedSupportLink('annual_url','https://example.test/forums/store/product/2-yearly/',$info)==='?p=donate&id=2'
