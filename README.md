@@ -1,6 +1,8 @@
-# CommunityEx
+# <img src="https://avatars.githubusercontent.com/u/370858280?s=160&amp;v=4" width="64" height="64" align="middle" alt=""> CommunityEx
 
 **Free, open-source, self-hosted PHP forum software · 0.3.37**
+
+<img src="https://avatars.githubusercontent.com/u/86566682?s=64&amp;v=4" width="28" height="28" align="middle" alt=""> Maintained by [communityex-dev](https://github.com/communityex-dev)
 
 [Administrator manual](ADMINISTRATOR.md) · [Developer manual](DEVELOPER.md) · [Try the public demo](https://communityex.org/) · [Download the latest release](https://communityex.org/pages/communityex-download/) · [Languages](#languages) · [Install](#install-communityex) · [Upgrade](UPGRADE.md) · [Import a forum](#import-a-forum) · [Security](SECURITY.md) · [Review and testing](#what-was-reviewed-and-what-worked)
 
