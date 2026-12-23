@@ -305,11 +305,10 @@ function eventGlyph(): string {
     return '<svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4m8-4v4M3 10h18M8 14h2m4 0h2m-8 3h2"/></svg>';
 }
 function eventMonthLabel(DateTimeImmutable $date): string {
-    return cxLocale()==='en'?$date->format('M'):mb_substr(cxText($date->format('F')),0,3);
+    return UiLanguage::date($date,'M');
 }
 function eventDateLabel(DateTimeImmutable $date): string {
-    if (cxLocale()==='en') return $date->format('M j, Y');
-    return $date->format('j ').eventMonthLabel($date).$date->format(' Y');
+    return UiLanguage::date($date,'M j, Y');
 }
 function eventTile(DateTimeImmutable $start): string {
     return '<span class="event-tile" aria-hidden="true"><span>'.esc(eventMonthLabel($start)).'</span><b>'.$start->format('d').'</b></span>';
@@ -319,7 +318,7 @@ function eventHref(array $event): string {
 }
 function eventWhen(array $event): string {
     $start=$event['start'];$end=$event['end'];
-    $when=cxText($start->format('D')).', '.eventDateLabel($start);
+    $when=UiLanguage::date($start,'D, M j, Y');
     if ($event['all_day']) {
         if (eventLastDay($start,$end)!==$start->format('Y-m-d')) $when.=' – '.eventDateLabel($end->modify('-1 day'));
         $when.=' · '.cxText('All day');
@@ -506,7 +505,7 @@ function eventMonth(string $month): void {
     $last=$first->format('Y-m-t');
     $prev=$first->modify('-1 month')->format('Y-m');
     $next=$first->modify('+1 month')->format('Y-m');
-    echo '<div class="bar"><h2>'.cxHtml($first->format('F')).$first->format(' Y').'</h2><div class="tools">';
+    echo '<div class="bar"><h2>'.esc(UiLanguage::date($first,'F Y')).'</h2><div class="tools">';
     if ($month!=='1000-01') echo '<a class="btn soft" rel="prev" href="?p=events&amp;view=month&amp;month='.$prev.'">← '.cxHtml('Previous').'</a>';
     echo '<a class="btn soft" href="?p=events&amp;view=month">'.cxHtml('This month').'</a>';
     if ($month!=='9999-12') echo '<a class="btn soft" rel="next" href="?p=events&amp;view=month&amp;month='.$next.'">'.cxHtml('Next').' →</a>';
@@ -518,7 +517,7 @@ function eventMonth(string $month): void {
         $finish=min($last,eventLastDay($event['start'],$event['end']));
         for ($day=(int)substr($begin,8);$day<=(int)substr($finish,8);$day++) $days[$day][]=$event;
     }
-    echo '<div class="card event-month" aria-label="'.cxHtml($first->format('F')).$first->format(' Y').'">';
+    echo '<div class="card event-month" aria-label="'.esc(UiLanguage::date($first,'F Y')).'">';
     foreach (['Mon','Tue','Wed','Thu','Fri','Sat','Sun'] as $weekday) echo '<b class="event-weekday">'.cxHtml($weekday).'</b>';
     echo str_repeat('<span class="event-blank"></span>',(int)$first->format('N')-1);
     for ($day=1;$day<=(int)$first->format('t');$day++) {

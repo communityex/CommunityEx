@@ -672,7 +672,7 @@ function peoplePage(string $route,int $id): void {
                     '</b><span class="badge">'.cxHtml('Imported').'</span></div>';
                 continue;
             }
-            echo '<a class="line row" href="?p=member&amp;id='.$u['id'].'">'.avatar($u['name'],$u['id']).'<b class="grow">'.esc($u['name']).'</b><span class="badge">'.($u['blocked']?cxHtml('Blocked'):(!$u['listed']?cxHtml('Unlisted'):cxHtml($u['role']))).'</span>'.($u['public_stats']?'<span class="muted">'.cxHtml('Joined').' '.siteDate('M Y',$u['joined']).'</span>':'').'</a>';
+            echo '<a class="line row" href="?p=member&amp;id='.$u['id'].'">'.avatar($u['name'],$u['id']).'<b class="grow">'.esc($u['name']).'</b><span class="badge">'.($u['blocked']?cxHtml('Blocked'):(!$u['listed']?cxHtml('Unlisted'):cxHtml($u['role']))).'</span>'.($u['public_stats']?'<span class="muted">'.cxHtml('Joined').' '.esc(siteDate('M Y',$u['joined'])).'</span>':'').'</a>';
         }
         echo '</section>';pagination($pages);
     }

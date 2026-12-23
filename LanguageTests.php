@@ -118,6 +118,21 @@ function languageTests(string $dir): void {
     try {
         if (!is_file(__DIR__.'/public/index.php')) child(['build']);
         $db=connect(true);
+        $december=new DateTimeImmutable('2024-12-17 20:34:56',new DateTimeZone('UTC'));
+        try {
+            foreach (['en'=>'Dec 17, 2024','de'=>'17. Dez. 2024','es'=>'17 dic 2024',
+                'fr'=>'17 déc. 2024','it'=>'17 dic 2024','nl'=>'17 dec 2024','pt'=>'17 dez. 2024',
+                'pl'=>'17 gru 2024','tr'=>'17 Ara 2024','ja'=>'2024年12月17日','pt-BR'=>'17 dez. 2024'] as $code=>$date) {
+                configure('interface_languages',json_encode(['default'=>$code,'enabled'=>[$code],'browser'=>false]));
+                UiLanguage::start(false,'/fixture/');
+                check(UiLanguage::date($december,'M j, Y')===$date,'Localized month and date order for '.$code);
+                check(UiLanguage::date($december,'Y-m-d H:i e')==='2024-12-17 20:34 UTC','Unchanged machine date for '.$code);
+                check(UiLanguage::date($december,'M j, Y H:i')===$date.' 20:34','Preserve display time for '.$code);
+            }
+        } finally {
+            configure('interface_languages','{}');
+            UiLanguage::start(false,'/');
+        }
         $pass=bin2hex(random_bytes(20));
         $hash=passwordFor($pass);
         $now=time();
@@ -165,6 +180,10 @@ function languageTests(string $dir): void {
                 check(str_contains($page,'href="#language-picker"') && str_contains($page,'name="language"')
                     && str_contains($page,'lang="'.$code.'" value="'.$code.'" selected>'.UiLanguage::NAMES[$code].'</option>')
                     && str_contains($page,'aria-label="'.$label('Search forums').'"'),'Selected language and translated controls for '.$code);
+                check(str_contains($page,'<label>'.$label('Theme').'<select name="choice">')
+                    && str_contains($page,'>'.$label('Site default').' · ')
+                    && substr_count($page,'<button class="soft">'.$label('Apply').'</button>')>=2,
+                    'Both footer pickers use the selected language for '.$code);
                 check(str_contains($page,'<h1>'.$title.'</h1>') && str_contains($page,
                     '<div class="body">Search forums'."\n".'<strong>Bold</strong> &amp; café 日本語 😀</div>'),
                     'Member content preserved for '.$code);

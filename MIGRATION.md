@@ -1,6 +1,6 @@
 # Migrating a self-hosted forum to CommunityEx
 
-For the CommunityEx 0.3.38 release, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in your selected database. SQLite is the installer default. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
+For the CommunityEx 0.3.39 release, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in your selected database. SQLite is the installer default. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
 
 **Group numbers.** New imports keep source group IDs when they are available and within the database safety limits. If an ID is reserved or too large, the importer assigns a free number and uses the saved mapping for permissions, memberships and limits. Upgrading a site does not renumber existing groups.
 
@@ -24,7 +24,7 @@ Each import targets **one empty installation**. There is no incremental merge or
 
 ## 1. Prepare a private installation
 
-For an existing CommunityEx site, follow the [upgrade procedure](UPGRADE.md). Back up with the installed release before opening the database with new code. Even a check can start an SQLite migration. CommunityEx 0.3.38 uses schema 22. A software upgrade keeps the existing forum and does not require a new import.
+For an existing CommunityEx site, follow the [upgrade procedure](UPGRADE.md). Back up with the installed release before opening the database with new code. Even a check can start an SQLite migration. CommunityEx 0.3.39 uses schema 22. A software upgrade keeps the existing forum and does not require a new import.
 
 Rehearse migrations in an isolated **standard** installation. Keep registration closed and outbound email disabled. The [restricted profile](SECURITY.md#standard-and-restricted-profiles) blocks browser setup and import routes and requires an enrolled second factor at sign-in. Prepare and verify the administrator’s access before selecting that profile.
 

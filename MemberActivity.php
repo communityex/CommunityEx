@@ -84,10 +84,11 @@ function memberTimeline(int $uid,bool $forumOnly=false): array {
 
 function memberDate(int $timestamp,bool $exact=false): string {
     if ($timestamp<=0 || $timestamp>time()) return cxHtml('Not recorded');
-    $date=static fn(string $format)=>function_exists('siteDate')?siteDate($format,$timestamp):gmdate($format,$timestamp);
+    $date=static fn(string $format)=>function_exists('siteDate')?siteDate($format,$timestamp):
+        UiLanguage::date(new DateTimeImmutable('@'.$timestamp),$format);
     // Never put a private sign-in time into a tooltip or machine-readable attribute.
     $iso=$date($exact?'c':'Y-m-d');
-    $format=cxLocale()==='en'?'M j, Y':'d.m.Y';
+    $format='M j, Y';
     return '<time datetime="'.esc($iso).'">'.esc($date($format.($exact?' · H:i:s T':''))).'</time>';
 }
 

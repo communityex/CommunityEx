@@ -62,6 +62,45 @@ final class UiLanguage {
     public static function current(): string {return self::$current;}
     public static function selectable(): bool {return count(self::$config['enabled'])>1;}
 
+    // Only format visible labels. ISO timestamps, route keys and storage dates
+    // keep PHP's exact format and the caller's timezone.
+    public static function date(DateTimeImmutable $date,string $format): string {
+        $lang=self::$current;
+        if ($lang==='en' || !preg_match('/\A(D, )?(M j, Y|F j, Y|j M Y|M Y|F Y|M)(?=$|[ ,])/D',$format,$m)) {
+            return $date->format($format);
+        }
+        // Abbreviations cannot reliably be made by cutting a full name to three letters.
+        static $short=[
+            'de'=>['Jan.','Feb.','März','Apr.','Mai','Juni','Juli','Aug.','Sept.','Okt.','Nov.','Dez.'],
+            'es'=>['ene','feb','mar','abr','may','jun','jul','ago','sept','oct','nov','dic'],
+            'fr'=>['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'],
+            'it'=>['gen','feb','mar','apr','mag','giu','lug','ago','set','ott','nov','dic'],
+            'nl'=>['jan','feb','mrt','apr','mei','jun','jul','aug','sep','okt','nov','dec'],
+            'pt'=>['jan.','fev.','mar.','abr.','mai.','jun.','jul.','ago.','set.','out.','nov.','dez.'],
+            'pl'=>['sty','lut','mar','kwi','maj','cze','lip','sie','wrz','paź','lis','gru'],
+            'tr'=>['Oca','Şub','Mar','Nis','May','Haz','Tem','Ağu','Eyl','Eki','Kas','Ara'],
+        ];
+        $month=(int)$date->format('n')-1;
+        $hasDay=str_contains($m[2],'j');
+        $full=str_contains($m[2],'F');
+        $year=$date->format('Y');
+        $day=$date->format('j');
+        $weekday=$m[1]!==''?self::text($date->format('D')):'';
+        if ($lang==='ja') {
+            $label=($m[2]==='M'?'':$year.'年').$date->format('n').'月'.($hasDay?$day.'日':'');
+            if ($weekday!=='') $label.='（'.$weekday.'）';
+        } else {
+            $name=$full?self::text($date->format('F')):$short[$lang==='pt-BR'?'pt':$lang][$month];
+            if ($full && $hasDay && $lang==='pl') {
+                $name=['stycznia','lutego','marca','kwietnia','maja','czerwca','lipca','sierpnia','września','października','listopada','grudnia'][$month];
+            }
+            $separator=$full && in_array($lang,['es','pt','pt-BR'],true)?' de ':' ';
+            $label=($weekday!==''?$weekday.', ':'').($hasDay?$day.($lang==='de'?'.':'').$separator:'').
+                $name.($m[2]==='M'?'':$separator.$year);
+        }
+        return $label.$date->format(substr($format,strlen($m[0])));
+    }
+
     public static function text(string $key,array $values=[]): string {
         $text=$key;
         if (self::$current!=='en') {

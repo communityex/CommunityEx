@@ -1,6 +1,6 @@
 # Regulatory engineering review
 
-CommunityEx 0.3.38 is self-hosted discussion software. This review maps engineering controls to questions for the operator, security team and regulatory advisers. It provides no certification, legal opinion, regulatory approval or validation of a deployed system. Sources reviewed in December 2026. Check the rules in force for the deployment date and jurisdiction.
+CommunityEx 0.3.39 is self-hosted discussion software. This review maps engineering controls to questions for the operator, security team and regulatory advisers. It provides no certification, legal opinion, regulatory approval or validation of a deployed system. Sources reviewed in December 2026. Check the rules in force for the deployment date and jurisdiction.
 
 **Deployment boundary.** Keep regulated source records, formal approvals, customer banking data and payment instructions in systems qualified for those uses. A restricted forum can still receive sensitive information through posts, messages, profiles, imports and support cases. Define permitted content, train staff and arrange a response for material submitted in error.
 

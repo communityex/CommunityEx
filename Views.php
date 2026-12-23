@@ -49,7 +49,7 @@ function ago(int $stamp): string {
     $s=match(true) {
         $d<60=>cxHtml('Just now'),$d<3600=>cxHtml('{n} min ago',['n'=>intdiv($d,60)]),
         $d<86400=>cxHtml('{n} hr ago',['n'=>intdiv($d,3600)]),
-        $d<172800=>cxHtml('Yesterday'),default=>siteDate(cxLocale()==='en'?'M j, Y':'d.m.Y',$stamp)
+        $d<172800=>cxHtml('Yesterday'),default=>esc(siteDate('M j, Y',$stamp))
     };
     return '<time datetime="'.gmdate('c',$stamp).'" title="'.esc(siteDate('Y-m-d H:i e',$stamp)).'">'.$s.'</time>';
 }

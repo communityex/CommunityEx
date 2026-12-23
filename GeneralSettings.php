@@ -17,7 +17,8 @@ function siteZone(): DateTimeZone {
     return $zone;
 }
 function siteDate(string $format,?int $stamp=null): string {
-    return (new DateTimeImmutable('@'.($stamp??time())))->setTimezone(siteZone())->format($format);
+    $date=(new DateTimeImmutable('@'.($stamp??time())))->setTimezone(siteZone());
+    return class_exists(UiLanguage::class,false)?UiLanguage::date($date,$format):$date->format($format);
 }
 function postsPerPage(): int {
     $size=(int)setting('posts_per_page',(string)PAGE);
