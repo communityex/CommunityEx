@@ -34,6 +34,7 @@ require_once __DIR__.'/Gallery.php';
 require_once __DIR__.'/PostImages.php';
 require_once __DIR__.'/Editor.php';
 require_once __DIR__.'/Accounts.php';
+require_once __DIR__.'/ScheduledTasks.php';
 require_once __DIR__.'/AccountActivation.php';
 require_once __DIR__.'/Clubs.php';
 require_once __DIR__.'/Courses.php';
@@ -308,6 +309,7 @@ try {
         $importTransport=str_starts_with($action,'import-upload-') || in_array($action,['import-job-status','import-job-preview','import-job-apply'],true);
         if ($importTransport) ensure($admin,'Administrator access required.',403);
         maintenanceGate($action,true);
+        if ($action==='task-tick') ScheduledTasks::visit();
         if ($importTransport) {
             $reply=str_starts_with($action,'import-upload-')?ImportUpload::handle($action):ImportJobs::handle($action);
             header('Content-Type: application/json; charset=UTF-8');

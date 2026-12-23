@@ -13,7 +13,7 @@ const ADMIN_NAV=[
         'clubs'=>'Clubs','blog-settings'=>'Blogs','blog-review'=>'Review entries','courses'=>'Courses'],
     'Moderation'=>['approvals'=>'Publishing approvals','moderation'=>'Case history','polls'=>'Polls','status-review'=>'Member updates','feedback-review'=>'Comments & ratings','achievement-admin'=>'Achievements'],
     'Commerce'=>['commerce-admin'=>'Store settings','commerce-products'=>'Products','commerce-orders'=>'Orders','commerce-plans'=>'Manage plans','commerce-subscriptions'=>'Subscriptions','commerce-history'=>'Imported history','commerce-donations'=>'Donate'],
-    'Configuration'=>['setup-guides'=>'Setup guides','general'=>'General settings','addons'=>'Add-ons','languages'=>'Languages','security-review'=>'Security review','privacy-admin'=>'Privacy & requests','guard'=>'Registration & spam','email'=>'Email settings',
+    'Configuration'=>['setup-guides'=>'Setup guides','tasks'=>'Scheduled tasks','general'=>'General settings','addons'=>'Add-ons','languages'=>'Languages','security-review'=>'Security review','privacy-admin'=>'Privacy & requests','guard'=>'Registration & spam','email'=>'Email settings',
         'posting-controls'=>'Search & flood control','site-cache'=>'Caching','crawlers'=>'AI crawler preferences','updates'=>'Software updates',
         'site-controls'=>'IP blocks & embeds','storage'=>'File storage','imports'=>'Import forums','rss-import'=>'Import RSS','migration'=>'Migration review','admin-audit'=>'Activity log']
 ];

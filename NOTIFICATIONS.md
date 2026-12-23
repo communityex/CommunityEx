@@ -1,5 +1,7 @@
 # Optional email updates
 
+For cron, site visits or both, choose **Configuration → [Scheduled tasks](TASKS.md)**. Enable the feature first and choose one scheduling method. The individual command below is the alternative for operators running separate jobs.
+
 Members already receive in-app alerts for replies and new topics in followed forums. **Following downloads** shows changes to listings they follow. Email delivery is a separate, optional digest. Installing or upgrading leaves it off. Imported follow lists never enroll anyone in email.
 
 ## For administrators

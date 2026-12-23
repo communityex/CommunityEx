@@ -1,5 +1,7 @@
 # Automatic RSS updates
 
+For cron, site visits or both, choose **Configuration → [Scheduled tasks](TASKS.md)**. Enable the feature first and choose one scheduling method. The individual command below is the alternative for operators running separate jobs.
+
 A site operator approves exact public feed addresses. Administrators can then subscribe a forum to an approved feed. Each subscription publishes under the approving administrator's name. Only subscribe to trusted sources that you may republish. Choose [manual preview](RssImport.md) when entries need individual review.
 
 ## Configure trusted sources

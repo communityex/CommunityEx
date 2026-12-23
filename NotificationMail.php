@@ -206,7 +206,7 @@ function notificationDownloadActivity(array $r,int $last): bool {
 
 function notificationMailClaim(int $uid,#[SensitiveParameter] ?array $verification): ?array {
     global $db;
-    ensure(PHP_SAPI==='cli' && $db->inTransaction(),'Use the notification worker.');
+    ensure((PHP_SAPI==='cli' || (class_exists(ScheduledTasks::class,false) && ScheduledTasks::executing('mail'))) && $db->inTransaction(),'Use the notification worker.');
     $now=time();
     $r=one("SELECT n.*,u.id,u.role,u.email,u.version FROM notification_mail n JOIN users u ON u.id=n.user
         WHERE n.user=? AND u.blocked=0 AND n.state IN ('pending','active') AND n.due<=?",[$uid,$now]);
@@ -250,7 +250,7 @@ function notificationMailClaim(int $uid,#[SensitiveParameter] ?array $verificati
 
 function processNotificationMail(?callable $deliver=null): array {
     global $db;
-    ensure(PHP_SAPI==='cli' && !$db->inTransaction(),'Run the email worker from the command line.');
+    ensure((PHP_SAPI==='cli' || ($deliver===null && class_exists(ScheduledTasks::class,false) && ScheduledTasks::executing('mail'))) && !$db->inTransaction(),'Run the email worker from the command line.');
     ensure(notificationMailProvisioned(),'Email updates are disabled or the public HTTPS address is missing.');
     $result=['checked'=>0,'sent'=>0,'failed'=>0,'skipped'=>0];
     // A deliberate administrator pause is a healthy no-op for scheduled jobs.
@@ -259,7 +259,7 @@ function processNotificationMail(?callable $deliver=null): array {
     if (!$deliver) siteSender();
     query("DELETE FROM notification_mail WHERE state<>'active' AND expires<=?",[time()]);
     $queue=rows("SELECT user,state FROM notification_mail WHERE state IN ('pending','active') AND due<=?
-        ORDER BY (state='pending') DESC,due,user LIMIT 100",[time()]);
+        ORDER BY (state='pending') DESC,due,user LIMIT ".(PHP_SAPI==='cli'?100:3),[time()]);
     foreach ($queue as $item) {
         $uid=$item['user'];$result['checked']++;
         try {

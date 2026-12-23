@@ -194,6 +194,7 @@ CommunityEx • PHP forum software
                                   SFTP/FTPS/FTP profile. See MEDIA-IMPORT.md before switching roots.
   import DIR [--apply]            Validate by default, or apply an offline snapshot
   group-limits-import DIR [--apply]  Preview or tighten quotas from a regenerated snapshot
+  tasks                           Run all due jobs configured for cron
   abuse-refresh                   Update enabled registration network lists
   check                           Run database consistency checks
   backup FILE                     Create a new SQLite snapshot
@@ -282,6 +283,13 @@ TXT;
             SocialLogin::install();
             echo "External sign-in storage ready. Enable configured providers under General settings.\n";
             break;
+        case 'tasks':
+            ensure(count($args)===2,'Use tasks without arguments.');
+            require_once __DIR__.'/ScheduledTasks.php';
+            $report=ScheduledTasks::run('cron');
+            echo json_encode($report,JSON_THROW_ON_ERROR).PHP_EOL;
+            ensure($report['status']!=='failed','Review failed jobs under Scheduled tasks.');
+            return;
         case 'abuse-refresh':
             ensure(count($args)===2,'Use abuse-refresh without arguments.');
             require_once __DIR__.'/SignupNetworks.php';

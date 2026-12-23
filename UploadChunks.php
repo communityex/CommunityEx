@@ -47,7 +47,7 @@ final class UploadChunks {
     }
 
     public static function purge(): int {
-        ensure(PHP_SAPI==='cli','Operator access required.',403);
+        ensure(PHP_SAPI==='cli' || (class_exists(ScheduledTasks::class,false) && ScheduledTasks::executing('uploads')),'Operator access required.',403);
         return self::locked(static fn($dir)=>self::sweep($dir)[2]);
     }
 

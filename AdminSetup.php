@@ -115,8 +115,9 @@ function adminSetupPage(): void {
                 <p><a href="?p=general">Maintenance mode</a> · <a href="?p=updates">Software updates</a></p>
             </details>
             <details>
-                <summary>Schedule email, RSS and signup list refreshes</summary>
-                <p>Enable only the services you need. In cron or Task Scheduler, use absolute paths and run one worker per job from the installation folder. These jobs can send mail, publish posts or fetch lists. Review their output privately.</p>
+                <summary>Schedule email, RSS, upload cleanup and signup list refreshes</summary>
+                <p>Open <a href="?p=tasks">Scheduled tasks</a> to choose web visits, a cron job or both. Enable each task on that page and save once. For cron, run <code>php console.php tasks</code> every five minutes.</p>
+                <p>The individual commands below are for separate workers. Avoid scheduling the same task twice. Imported account activation always runs separately. Use absolute paths and review the output privately.</p>
                 <ul>
                     <li><code>php console.php activation-mail</code> every minute for imported accounts with <code>CX_IMPORT_ACTIVATION=1</code>.</li>
                     <li><code>php console.php notification-mail</code> every five minutes for opted-in members with <code>CX_NOTIFICATION_MAIL=1</code>.</li>

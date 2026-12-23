@@ -3,8 +3,8 @@ declare(strict_types=1);
 require_once __DIR__.'/SiteControls.php';
 
 /**
- * Registration looks up a resolved client address locally. Only the explicit
- * CLI refresh can contact a provider, and it never receives applicant data.
+ * Registration looks up a resolved client address locally. Only an explicit
+ * refresh or an enabled scheduler can download the fixed public feeds.
  */
 final class SignupNetworks {
     private const AGE=72*3600;
@@ -116,7 +116,7 @@ final class SignupNetworks {
         ensure($ch!==false && curl_setopt_array($ch,[
             CURLOPT_PROTOCOLS_STR=>'https',CURLOPT_FOLLOWLOCATION=>false,
             CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,
-            CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>20,CURLOPT_USERAGENT=>'CommunityEx/'.VERSION.' signup list refresh',
+            CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>PHP_SAPI==='cli'?20:8,CURLOPT_USERAGENT=>'CommunityEx/'.VERSION.' signup list refresh',
             CURLOPT_HTTPHEADER=>['Accept: application/json, application/x-ndjson'],
             CURLOPT_WRITEFUNCTION=>static function($handle,string $chunk)use(&$body):int{
                 if (strlen($body)+strlen($chunk)>self::MAX_FEED) return 0;
@@ -128,13 +128,12 @@ final class SignupNetworks {
         return $body;
     }
     public static function refresh(?callable $fetch=null):array {
-        ensure(PHP_SAPI==='cli','Use the command line.',403);
-        if (setting('abuse_drop')!=='on') return ['status'=>'disabled'];
+        ensure(PHP_SAPI==='cli' || ($fetch===null && class_exists(ScheduledTasks::class,false) && ScheduledTasks::executing('drop')),'Use the command line.',403);
+        if (setting('abuse_drop')!=='on' || getenv('CX_TASKS_LOCAL_ONLY')==='1' || file_exists(dataDir().'/tasks-local-only') || is_link(dataDir().'/tasks-local-only')) return ['status'=>'disabled'];
         $path=dataDir().'/'.self::LOCK;
         ensure(!is_link($path) && (!file_exists($path) || is_file($path)),'Invalid list lock.');
         $file=@fopen($path,'c+b');
         ensure($file!==false,'Cannot open list lock.');
-        $tmp=null;
         try {
             ensure(flock($file,LOCK_EX|LOCK_NB),'List refresh is already running.');
             $last=trim((string)fread($file,64));
@@ -150,6 +149,32 @@ final class SignupNetworks {
             try { $all=self::pair($cache); }
             catch (JsonException|Problem) {throw new Problem('The provider returned invalid or outdated lists. Previous cache retained.');}
             $content=json_encode($cache,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+            self::publish($content);
+            return ['status'=>'updated','networks'=>count($all)];
+        } finally {fclose($file);}
+    }
+
+    /** A host-managed inbox is separate from the active reader cache. No HTTP here. */
+    public static function adopt(): array {
+        ensure(class_exists(ScheduledTasks::class,false) && ScheduledTasks::executing('drop'),'Use the scheduler.',403);
+        $path=dataDir().'/'.self::LOCK;
+        ensure(!is_link($path) && (!file_exists($path) || is_file($path)) && ($fp=@fopen($path,'c+b')),'Cannot open list lock.');
+        try {
+            ensure(flock($fp,LOCK_EX|LOCK_NB),'List refresh is already running.');
+            $content=self::privateFile('signup-drop.incoming',6*self::MAX_FEED);
+            $incoming=json_decode($content,true,8,JSON_THROW_ON_ERROR);
+            self::pair($incoming);
+            $current=null;
+            try {
+                $current=self::load('abuse_drop')[1];
+            } catch (Problem|JsonException) { /* A valid inbox can repair an expired cache. */ }
+            if ($current===null || $current<$incoming['fetched']) self::publish($content);
+            return ['status'=>'updated'];
+        } finally {fclose($fp);}
+    }
+    private static function publish(string $content): void {
+        $tmp=null;
+        try {
             $target=dataDir().'/'.self::CACHE;
             ensure(!is_link($target),'Invalid list cache.');
             $tmp=$target.'.'.bin2hex(random_bytes(12)).'.tmp';
@@ -160,10 +185,8 @@ final class SignupNetworks {
             } finally {fclose($out);}
             ensure(@rename($tmp,$target),'Cannot replace list cache.');
             $tmp=null;
-            return ['status'=>'updated','networks'=>count($all)];
         } finally {
             if ($tmp!==null && is_file($tmp)) @unlink($tmp);
-            fclose($file);
         }
     }
     public static function save():void {
@@ -186,7 +209,7 @@ final class SignupNetworks {
                     echo '<small>'.number_format(count($ranges)).' networks loaded'.($when?' · '.gmdate('Y-m-d H:i',$when).' UTC':'').'</small>';
                 } catch (Problem|JsonException) {echo '<p role="alert">This list is missing, invalid or expired. It is not blocking registrations.</p>';}
             }
-            if ($key==='abuse_drop') echo '<small>Review the <a href="https://www.spamhaus.org/drop/terms/" rel="noreferrer">Spamhaus Project terms</a> before enabling. Schedule <code>php console.php abuse-refresh</code> daily. Cached lists expire after 72 hours.</small>';
+            if ($key==='abuse_drop') echo '<small>Review the <a href="https://www.spamhaus.org/drop/terms/" rel="noreferrer">Spamhaus Project terms</a> before enabling. Choose cron or visits under <a href="?p=tasks">Scheduled tasks</a>, or run <code>php console.php abuse-refresh</code> daily. Cached lists expire after 72 hours.</small>';
         }
         echo '<label>Exceptions for these two lists<textarea rows="4" name="abuse_allow" maxlength="4500">'.esc(setting('abuse_allow')).'</textarea></label>';
         echo '<small>Enter up to 64 IP addresses or CIDR networks, one per line. Other registration rules and site-wide blocks still apply.</small></fieldset>';

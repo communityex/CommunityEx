@@ -409,6 +409,7 @@ function change(string $action,int $id): string {
         case 'forum-permissions':
             require_once __DIR__.'/ForumPermissions.php';
             return ForumPermissions::save($id,$uid);
+        case 'save-tasks': require_once __DIR__.'/ScheduledTasks.php';return ScheduledTasks::save();
         case 'guard': case 'approve-signup': case 'reject-signup': return registrationAdmin($action,$id);
         case 'event': return saveEvent($id);
         case 'save-page': return savePage($id);

@@ -595,6 +595,8 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         signupGuardTests();
         require_once __DIR__.'/SignupNetworksTests.php';
         signupNetworksTests($dir);
+        require_once __DIR__.'/ScheduledTasksTests.php';
+        scheduledTasksTests($dir);
         require_once __DIR__.'/TwoStepTests.php';
         twoStepTests($dir);
         require_once __DIR__.'/EditorTests.php';

@@ -427,7 +427,7 @@ function mailUpdateControls(): void {
             <summary><?=cxHtml('Set up the notification worker')?></summary>
             <ol>
                 <li><?=cxHtml('Set')?> <code>CX_NOTIFICATION_MAIL=1</code> <?=cxHtml('for both web and scheduled PHP processes. Use the same private data directory and mail configuration for both.')?></li>
-                <li><?=cxHtml('Schedule')?> <code>php console.php notification-mail</code> <?=cxHtml('every five minutes with cron or Task Scheduler. Run it from the installation folder using the site account. It can send real mail.')?></li>
+                <li><?=cxHtml('Enable notification email under')?> <a href="?p=tasks"><?=cxHtml('Scheduled tasks')?></a>. <?=cxHtml('This can send real mail. If you run a separate worker instead, schedule')?> <code>php console.php notification-mail</code> <?=cxHtml('every five minutes under the site account. Avoid scheduling both workers.')?></li>
                 <li><?=cxHtml('Check the job output for failures. In Account settings, choose your updates and request a code. Enter the code within 15 minutes of dispatch.')?></li>
             </ol>
         </details>

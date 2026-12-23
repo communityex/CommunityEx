@@ -1,4 +1,4 @@
-# CommunityEx 0.3.35 administrator guide
+# CommunityEx 0.3.36 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
@@ -66,7 +66,7 @@ Open **General settings → Search engines**. Set the public HTTPS installation 
 
 **Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Pause traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy before upgrading the real site.
 
-For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.35 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command checks for exclusive access and builds the web assets before preparing schema 22 and chat storage. If the upload form warns that a ZIP exceeds the PHP limits, choose installation from GitHub or use the console. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
+For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.36 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command checks for exclusive access and builds the web assets before preparing schema 22 and chat storage. If the upload form warns that a ZIP exceeds the PHP limits, choose installation from GitHub or use the console. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
 
 **Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only. Invision add-ons cannot run here. The importer does not convert plugin code. Identify which functions you still need, find or commission a [native package](ADDONS.md) and arrange separate data mapping where necessary.
 
@@ -280,6 +280,8 @@ Open **Moderation → Publishing approvals** and choose **Approval settings**. N
 
 ### Screen registrations by IP address
 
+To refresh Spamhaus DROP, choose a method for that task on the [scheduling page](#schedule-jobs-and-verify-delivery).
+
 Under **Configuration → Registration & spam**, optionally enable the [registration IP lists](ABUSE-LISTS.md). Both start off. The operator can provide `CX_DATA/signup-deny.txt` or schedule Spamhaus DROP updates. Verify the client address behind any proxy, save your choices and review the list status and refusal counts. Exceptions apply only to the two lists. Sign-in, site-wide IP blocks and the general spam filter retain their own settings.
 
 ## Social registration and sign-in
@@ -391,7 +393,11 @@ Visible private conversations check for updates every 9 seconds. Open topics che
 
 ## Schedule jobs and verify delivery
 
-Configure [mail](MAIL.md) for both PHP environments. Try each enabled command on an isolated installation with synthetic records and controlled recipients or sources. Schedule one worker per task using absolute paths and a low-privilege account. Keep worker output private.
+Open **Administration → Configuration → [Scheduled tasks](TASKS.md)**. Under **Run tasks using**, select **Web visits**, **Cron job** (the initial choice) or **Web visits and cron**. All four tasks start **Off**. Select **Use shared method** for each job you want to run, or choose a different method for an individual job. Select **Save schedules** once. Return to this page to check the last attempt and last success.
+
+If any job uses cron, [set up the worker on the server](TASKS.md#choose-how-to-run). Use cron for reliable timing on quiet sites. The web and command-line workers need the same configuration. Keep service opt-ins separate. Hosts that supply only local lists manage their own schedules.
+
+Configure [mail](MAIL.md) for both PHP environments. Try each enabled command on an isolated installation with synthetic records and controlled recipients or sources. Use absolute paths and a low-privilege account. Keep worker output private.
 
 | Command | When to enable | Check |
 | --- | --- | --- |
@@ -400,6 +406,7 @@ Configure [mail](MAIL.md) for both PHP environments. Try each enabled command on
 | `php console.php activation-mail` | Imported account activation with `CX_IMPORT_ACTIVATION=1` | Start with a one-minute schedule so codes arrive before expiry. |
 | `php console.php notification-mail` | [Opt-in digests](NOTIFICATIONS.md) with `CX_NOTIFICATION_MAIL=1` | Try every five minutes. Review failures and confirm a verified subscriber receives the digest. |
 | `php console.php rss-refresh` | [Scheduled feeds](RSS-SCHEDULES.md) after operator approval and forum selection | Check **Import RSS** for results. The first run can publish existing entries under the approving administrator’s name. |
+| `php console.php tasks` | [Scheduled tasks](TASKS.md) | Run every five minutes for all tasks using cron. Remove individual schedules for the same jobs. |
 | `php console.php abuse-refresh` | [Spamhaus DROP](ABUSE-LISTS.md#use-spamhaus-drop) enabled for new registrations | Run daily, at most once an hour. Review **Registration & spam** for status. CommunityEx skips this source if the cache is missing or older than 72 hours. |
 
 ## Recover safely

@@ -1,5 +1,18 @@
 'use strict';
 
+// Only a page with due work carries a one-use ticket. A worker never blocks rendering.
+const taskWakeup = document.head.querySelector('meta[name="cx-tasks"]');
+if (taskWakeup && document.currentScript?.src) {
+    // The script directory remains the application root on nested friendly URLs.
+    const url = new URL('./', document.currentScript.src);
+    window.addEventListener('load', () => {
+        if (url.origin !== location.origin) return;
+        const body = new URLSearchParams({action: 'task-tick', csrf: taskWakeup.dataset.csrf, ticket: taskWakeup.content});
+        fetch(url, {method: 'POST', body, mode: 'same-origin', redirect: 'error',
+            credentials: 'same-origin', referrerPolicy: 'no-referrer'}).catch(() => {});
+    }, {once: true});
+}
+
 // Localized strings stay in text-only properties. Missing labels use English.
 function cxLabelsFor(element) {
     let labels;

@@ -1,5 +1,7 @@
 # Registration IP lists
 
+For cron, site visits or both, choose **Configuration → [Scheduled tasks](TASKS.md)**. Enable the feature first and choose one scheduling method. The individual command below is the alternative for operators running separate jobs.
+
 CommunityEx can decline a **new registration** when the applicant’s IP address matches a network on a list. Both sources are off by default. Open **Administration → Configuration → Registration & spam** (`?p=guard`) and find **Registration network lists** to enable either source or both.
 
 | Source | Who maintains it | How the site gets it |

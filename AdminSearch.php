@@ -37,6 +37,7 @@ final class AdminSearch {
         'languages'=>'translation localization locale',
         'security-review'=>'audit two step authentication mfa security',
         'privacy-admin'=>'gdpr ccpa export deletion erase consent requests',
+        'tasks'=>'cron cronjob scheduled tasks automatic jobs web visits worker spam lists cleanup rss email updates shared method',
         'guard'=>'signup sign up captcha recaptcha turnstile cloudflare spamhaus abuse approval activation challenge bots',
         'email'=>'sender address mail delivery test',
         'posting-controls'=>'rate limits login search posting flood protection validation',

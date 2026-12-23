@@ -1,6 +1,6 @@
 # Security and deployment
 
-CommunityEx 0.3.35 uses schema 22. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
+CommunityEx 0.3.36 uses schema 22. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
 
 ## Deployment boundaries
 
@@ -169,6 +169,8 @@ Keep a working administrator session open. Test the challenge on an isolated HTT
 If the widget is missing, check the effective provider, PHP environment and any additional Content Security Policy sent by the proxy. Allow only the selected provider’s required origins. Check outbound HTTPS access and trusted certificates if verification is unavailable. Before enabling the optional login challenge, test an ordinary account and verify an administrator can still sign in.
 
 ### Registration and recovery
+
+Review [scheduled jobs](TASKS.md) and external connections before enabling them. Site visits use a single-use session ticket plus CSRF checks. Use cron-only mode if web workers cannot contact external services. Restricted mode disables web runs, notification mail and RSS publishing. Check the [regulatory review](REGULATORY-REVIEW.md) against your deployment.
 
 Registration starts closed. Review the [verification challenge](#verification-challenges) and [optional registration IP lists](ABUSE-LISTS.md) before opening it. Outside local preview the default signup mode requires manual review. Immediate access skips mailbox verification. Email confirmation needs a verified sender and [working mail transport](MAIL.md). The server’s `CX_MAIL_FROM` overrides the administrator’s sender selection. Confirmation codes are tied to the requesting browser for 15 minutes with up to five attempts.
 

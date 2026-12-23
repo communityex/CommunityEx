@@ -36,6 +36,7 @@ function adminSearchTests(string $dir): void {
             $client->request('?p=admin&settings_search[]=mail',null,400);
             foreach (['smtp'=>'email#mail-transport','telemetryxyz'=>'','x'=>'','forum permissions'=>'admin-forums',
                 'forum access'=>'admin-forums','permissions matrix'=>'admin-forums','friendly URLs'=>'general',
+                'web updates'=>'tasks','cronjob'=>'tasks','shared method'=>'tasks','scheduled tasks'=>'tasks',
                 'palette'=>'appearance#customize','turnstile'=>'guard','notifications'=>'email#mail-updates',
                 'privacy policy'=>'guard#signup-notices','paypal'=>'commerce-admin#payment-setup','voice calls'=>'chat-admin#call-setup',
                 'yearly donation'=>'commerce-plans','recurring plans'=>'commerce-products',

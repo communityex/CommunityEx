@@ -282,7 +282,9 @@ if ($route==='chat' && chatCalls()) echo '<script src="turn-relay.js?v=1" defer>
 echo '<link rel="stylesheet" href="addons.css?v=2">';
 if (in_array($route,['gallery','album','photo','gallery-review','post-images'],true)) echo '<link rel="stylesheet" href="gallery.css?v=2"><script src="gallery.js?v=1" defer></script>';
 if ($admin && $route==='imports') echo '<script src="import.js?v=5" defer></script>';
-if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css?v=8">';?><script src="app.js?v=15" defer></script></head>
+if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css?v=8">';
+if (class_exists(ScheduledTasks::class,false)) ScheduledTasks::hint($route);
+?><script src="app.js?v=16" defer></script></head>
 <body><a class="skip" href="#main"><?=cxHtml('Skip to content')?></a>
 <?php themePreviewNotice(); supportBar();?>
 <header><?php if($mast):?>
@@ -363,7 +365,7 @@ function render(string $route,int $id): void {
         'blogs'=>'Blogs','blog'=>'Blog entry','blog-editor'=>'Write entry','blog-review'=>'Blog review','blog-settings'=>'Blog settings',
         'gallery'=>'Gallery','album'=>galleryAlbum($id)['title'],'photo'=>'Image','gallery-review'=>'Gallery review',
         'admin-forums'=>'Manage forums','admin-audit'=>'Activity log','admin-members'=>'Manage members','admin-downloads'=>'Manage downloads',
-        'imports'=>'Import forums','setup-guides'=>'Setup guides','general'=>'General settings','email'=>'Email settings',
+        'imports'=>'Import forums','tasks'=>'Scheduled tasks','setup-guides'=>'Setup guides','general'=>'General settings','email'=>'Email settings',
         'activity'=>'Latest activity','search'=>'Search results','saved'=>'Saved topics','following'=>'Following',
         'members'=>'Members','member'=>'Member profile','admin'=>'Administration','reports'=>'Reports','edit'=>'Edit post',
         'login'=>'Sign in','register'=>'Create an account','settings'=>'Account settings','alerts'=>'Notifications',
@@ -452,6 +454,7 @@ function render(string $route,int $id): void {
         case 'email': emailSettingsPage();break;
         case 'events': eventsPage($id);break;
         case 'event-edit': editEventPage($id);break;
+        case 'tasks': require_once __DIR__.'/ScheduledTasks.php';ScheduledTasks::page();break;
         case 'guard': guardPage();break;
         case 'activate': case 'activate-confirm': activationPage($route);break;
         case 'second': case 'confirm': verificationPage($route);break;

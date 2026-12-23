@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.35 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.36 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 Run `php showcase.php --check` to build and validate the [sample forum](SHOWCASE.md) without listening on a port. [DemoSample.php](DemoSample.php) seeds the fictional discussions and [DemoShowcase.php](DemoShowcase.php) adds the project guides and Exchange design. The loopback router and its assets are independent of the production entry point.
 
@@ -189,7 +189,7 @@ Keep [SignupGuardTests.php](SignupGuardTests.php) independent of live credential
 
 Trace the [optional registration IP lists](ABUSE-LISTS.md) from `?p=guard` through `guardPage()` and `registrationAdmin()` in [Accounts.php](Accounts.php). The registration path calls `SignupNetworks::reason()` in [SignupNetworks.php](SignupNetworks.php) before the general spam switch. Both sources default to off. Keep address matching local to registration. An exception skips the two list checks only. Preserve site-wide blocks, ordinary registration safeguards and separate member and administrator authentication.
 
-Keep network access in `php console.php abuse-refresh`. Fetch only the fixed Spamhaus Project DROP IPv4 and IPv6 JSON feeds when enabled. Keep attribution and publication dates with cached data. Registration must work without a provider connection. The administration screen should report a missing or expired cache while other safeguards continue. Use the existing `guard_events` reason counts without recording applicant IPs or emails.
+Use the dedicated CLI refresh or the [scheduler](TASKS.md). Keep network requests outside signup processing. Run `php ScheduledTasksTests.php` to check triggered work, locks, local-only feeds, failure recovery, permissions and request tickets. Fetch only the fixed Spamhaus Project DROP IPv4 and IPv6 JSON feeds when enabled. Keep attribution and publication dates with cached data. Registration must work without a provider connection. The administration screen should report a missing or expired cache while other safeguards continue. Use the existing `guard_events` reason counts without recording applicant IPs or emails.
 
 Use synthetic addresses and fixture feeds in tests. Cover exact IPv4 and IPv6 matches, CIDR boundaries, exceptions, disabled sources, missing cache, expiry after 72 hours and independent spam checks. Confirm a listed client cannot create an account but an existing member on that network can still sign in. Keep production lists and real applicant data out of fixtures.
 

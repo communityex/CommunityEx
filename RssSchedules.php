@@ -79,6 +79,7 @@ function rssScheduleAction(string $action,int $id,int $uid): string {
 }
 function rssSchedulesPage(): void {
     echo '<section class="card pad stack"><h2>Automatic updates</h2>';
+    echo '<p>Choose how to check approved feeds on the <a href="?p=tasks">Scheduled tasks</a> page.</p>';
     foreach (rows('SELECT * FROM rss_schedules ORDER BY id') as $r) {
         echo '<div class="stat row"><span class="grow"><b>'.esc($r['source']).'</b> → Forum #'.$r['board'].' · every '.$r['hours'].' h<br>'.
             esc($r['result']).($r['checked']?' · '.gmdate('Y-m-d H:i',$r['checked']).' UTC':'').'</span>'.
@@ -86,7 +87,7 @@ function rssSchedulesPage(): void {
     }
     try {$sources=rssSources();} catch(Problem) {$sources=[];}
     if (!$sources || Assurance::restricted()) {
-        echo '<p>Automatic publishing is off. In standard mode an operator can register trusted feeds in the private rss-sources.json file and schedule the rss-refresh command.</p></section>';
+        echo '<p>Automatic publishing is off. In standard mode an operator can register trusted feeds in the private rss-sources.json file.</p></section>';
         return;
     }
     $choices=[];
@@ -111,10 +112,10 @@ function rssSubscriptionUrl(array $r): string {
     return $url;
 }
 function rssRefresh(?callable $reader=null): array {
-    ensure(PHP_SAPI==='cli','Use the command line.');
+    ensure(PHP_SAPI==='cli' || ($reader===null && class_exists(ScheduledTasks::class,false) && ScheduledTasks::executing('rss')),'Use the command line.');
     $result=['checked'=>0,'published'=>0,'failed'=>0];
     if (Assurance::restricted() || setting('maintenance')==='1') return $result;
-    foreach (rows('SELECT * FROM rss_schedules WHERE due<=? ORDER BY due,id LIMIT 10',[time()]) as $r) {
+    foreach (rows('SELECT * FROM rss_schedules WHERE due<=? ORDER BY due,id LIMIT '.(PHP_SAPI==='cli'?10:1),[time()]) as $r) {
         $id=$r['id'];
         $now=time();
         if (!query('UPDATE rss_schedules SET due=?,checked=?,result=? WHERE id=? AND due<=?',
