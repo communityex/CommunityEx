@@ -30,10 +30,15 @@ function seoLocation(string $base,bool $friendly,string $route,string $key='',in
     if ($route==='forums') return $base.($friendly?'forums/':'?p=home');
     $key=rawurlencode($key);
     if ($friendly) {
-        $prefix=match ($route) {'board'=>'forum','topic'=>'topic','page'=>'pages'};
+        $prefix=match ($route) {
+            'board'=>'forum','topic'=>'topic','page'=>'pages','downloads'=>'downloads','download-category'=>'downloads/category',
+            'album'=>'album','photo'=>'photo','blog'=>'blogs','blog-category'=>'blogs/category','club'=>'clubs','club-topic'=>'club-topics'
+        };
         return $base.$prefix.'/'.ReadableUrls::segment($route,$key).'/'.($page>1?'page/'.$page.'/':'');
     }
-    return $base.'?p='.$route.($route==='page'?'&slug=':'&id=').$key.($page>1?'&page='.$page:'');
+    $field=match($route) {'page'=>'slug','download-category','blog-category'=>'category',default=>'id'};
+    $target=match($route) {'download-category'=>'downloads','blog-category'=>'blogs',default=>$route};
+    return $base.'?p='.$target.'&'.$field.'='.$key.($page>1?'&page='.$page:'');
 }
 
 function seoSummary(string $body): string {
@@ -324,7 +329,7 @@ final class SocialLinks {
             WHERE e.id=? AND e.state='published' AND e.source_id IS NULL AND e.published<=? AND c.access='public'",[$id,time()]);
         if (!$entry) return '';
         $base=seoSiteUrl();
-        $address=$base===''?'':$base.(setting('friendly_urls')==='1'?'blogs/'.$id.'/':'?p=blog&id='.$id);
+        $address=$base===''?'':seoLocation($base,setting('friendly_urls')==='1','blog',(string)$id);
         $snippets=seoSnippetDirective(setting('seo_snippets','default'));
         return self::display('blog',$address,$entry['title'],$snippets==='nosnippet'?'':seoSummary($entry['body']));
     }

@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.41 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.42 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 Run `php showcase.php --check` to build and validate the [sample forum](SHOWCASE.md) without listening on a port. [DemoSample.php](DemoSample.php) seeds the fictional discussions and [DemoShowcase.php](DemoShowcase.php) adds the project guides and Exchange design. The loopback router and its assets are independent of the production entry point.
 
@@ -33,7 +33,7 @@ The setup wizard creates the administrator. The optional demo command seeds a bl
 | --- | --- |
 | [console.php](console.php) and [router.php](router.php) | Build the public entry point and assets, run commands and route local requests. |
 | [Forum.php](Forum.php) | Start the session, apply traffic and access policy, dispatch reads and writes, handle responses and failures. |
-| [FriendlyUrls.php](FriendlyUrls.php) | Map readable routes and generate local redirects. Preserve query-string routes for sites without rewriting. |
+| [FriendlyUrls.php](FriendlyUrls.php) | Map readable routes and generate local redirects. Preserve query-string routes for sites without rewriting. [ReadableUrls.php](ReadableUrls.php) batches title lookups by record type. Use guest access checks for slugs even on an administrator page. Run `php FriendlyUrlTests.php` after changing routes. |
 | [Database.php](Database.php) | Open the installed database, migrate older SQLite schemas, evaluate permissions and provide parameterized query and transaction helpers. |
 | [DatabaseConfig.php](DatabaseConfig.php) | Validate connection settings, provision an empty destination, publish private state and check the database identity. |
 | [MysqlConnection.php](MysqlConnection.php), [MysqlWrites.php](MysqlWrites.php) and [PgConnection.php](PgConnection.php) | Adapt application queries for MySQL, MariaDB and PostgreSQL while keeping values bound to parameters. |

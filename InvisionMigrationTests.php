@@ -78,7 +78,9 @@ INSERT INTO demo_core_validating (member_id,new_reg) VALUES (22,1);
 INSERT INTO demo_core_members_logins(member_id,member_timestamp) VALUES (21,1641000000),(21,1650000000),(21,99999999999),(29,1640000000);
 INSERT INTO demo_core_themes(set_id,set_name,set_is_default,set_custom_css,set_custom_header,set_css_variables)
 VALUES (44,'',1,'body{--test-logo:url("data:image/svg+xml;base64,$logo");--test-banner:url("data:image/svg+xml;base64,$logo");--test-title:#eee;--test-ink:#081020;--test-surface:#101928;--test-copy:#ffffff;--test-blue:#aaccee;--test-orange:#ffcc55;}',
-'<style>.ipsLogo .ipsLogo__text:has(.ipsLogo__name)::after { content: "Founded 1998"; display: block; }</style><a href="javascript:alert(1)">Help fund unsafe</a><a href="https://example.test/forums/store/category/4-projects/">♥ Help fund Tools &amp; Updates</a><a href="https://example.test/forums/store/product/18-gift/">Donate once</a><a href="https://example.test/forums/store/product/2-yearly/">Donate yearly</a><a href="https://example.test/">Project</a>',
+'<style>.ipsLogo .ipsLogo__text:has(.ipsLogo__name)::after { content: "Founded 1998"; display: block; }</style><a href="javascript:alert(1)">Help fund unsafe</a><a href="https://example.test/forums/store/category/4-projects/">♥ Help fund Tools &amp; Updates</a><a href="https://example.test/forums/store/product/18-gift/">Donate once</a><a href="https://example.test/forums/store/product/2-yearly/">Donate yearly</a><a href="https://example.test/">Project</a>
+<a href="https://EXAMPLE.test">Duplicate</a><a href="https://tools.example.test/" aria-label="Tools">↗</a>
+<a href="https://studio.example.test/"><img src="local-logo.svg" alt="Studio &amp; Co"></a><a href="https://extra.example.test/">Fourth site</a>',
 '{"set__i-default-scheme":"dark"}');
 INSERT INTO demo_core_sys_lang_words(lang_id,word_key,word_default) VALUES(1,'core_theme_set_title_44','Night Sky');
 INSERT INTO demo_downloads_downloads(dfid,dtime,dmid) VALUES(1,1641000000,21),(1,1641000010,0),(1,1641000020,987654);
@@ -146,6 +148,25 @@ SQL;
         setting('support_page_url')==='https://example.test/forums/store/category/4-projects/','separate heading link');
     check(setting('support_url')==='https://example.test/forums/store/product/18-gift/' &&
         setting('annual_url')==='https://example.test/forums/store/product/2-yearly/','header links');
+    check(setting('product')==='Project' && setting('product_url')==='https://example.test/' &&
+        setting('second')==='Tools' && setting('second_url')==='https://tools.example.test/' &&
+        setting('third')==='Studio & Co' && setting('third_url')==='https://studio.example.test/',
+        'three distinct header links preserve order, accessible names and original destinations');
+    $product='<a href="https://docs.example.test/" title="Docs"></a>';
+    foreach (['<nav aria-label="Products">','<div class="theme product-links">'] as $open) {
+        $strip='<a href="https://other.example.test/">Unrelated</a>'.$open.$product;
+        check(ThemeBackup::headerLinks($strip)===['product'=>'Docs','product_url'=>'https://docs.example.test/'],
+            'a clearly marked product strip can stand alone');
+    }
+    check(ThemeBackup::headerLinks('<nav>'.$product.'</nav>')===[],'ordinary navigation is not a product strip');
+    foreach (['http://example.test/','https://example.test/account','https://example.test/?x=1',
+        'https://example.test/#fragment','https://user@example.test/','javascript:alert(1)'] as $bad)
+        check(!ThemeBackup::headerLinks('<div class="product-bar"><a href="'.$bad.'" aria-label="Invalid"></a></div>'),
+            'untrusted or non-root product destinations stay out of the header');
+    foreach (['<script>'.$product.'</script>','<template>'.$product.'</template>','<!--'.$product.'-->',
+        '<div hidden>'.$product.'</div>','<div aria-hidden="true">'.$product.'</div>',
+        '<a href="https://example.test/" title="&lt;img&gt;"></a>'] as $bad)
+        check(!ThemeBackup::headerLinks('<div class="brand-links">'.$bad.'</div>'),'only plain visible product links are eligible');
     check(value('SELECT name FROM themes WHERE enabled=1')==='Night Sky','localized theme');
     check(!value("SELECT 1 FROM theme_fields WHERE value LIKE '%javascript:%'"),'unsafe header omitted');
     check(value("SELECT COUNT(*) FROM downloads WHERE paid=0 AND hidden=0")===3,'free listings');
@@ -188,6 +209,11 @@ SQL;
         $label='<a href="?p=donate"><span aria-hidden="true">♥</span> Help fund Tools &amp; Updates</a>';
         check(str_contains($header,$label) && str_contains($header,'href="?p=donate&amp;id=18"') &&
             str_contains($header,'href="?p=donate&amp;id=2"'),'category heading and independent offer links');
+        check(preg_match('~<span class="ribbon-products">(.*?)</span>~s',$header,$strip)
+            && preg_match_all('~<a class="product" href="([^"]+)"[^>]*>([^<]+)</a>~',$strip[1],$links)===3
+            && $links[1]===['https://example.test/','https://tools.example.test/','https://studio.example.test/']
+            && $links[2][2]==='Studio &amp; Co ↗' && !str_contains($header,'extra.example.test'),
+            'the live header shows a third escaped product link while respecting the limit');
         $landing=$guest->request('?p=donate');
         check(str_contains($landing,'One-time contribution') && str_contains($landing,'Recurring support'),'both options on the landing page');
         $theme=(int)setting('default_theme');

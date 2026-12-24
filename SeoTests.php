@@ -274,7 +274,7 @@ function seoTests(string $dir): void {
             $entry=add('blog_entries',['title'=>'Public journal','author'=>1,'body'=>'Public entry','state'=>'published',
                 'category'=>1,'published'=>5,'created'=>5,'updated'=>5]);
             $blog=$guest->request('?p=blog&id='.$entry);
-            check(str_contains($blog,'property="og:url" content="'.$base.'blogs/'.$entry.'/"') &&
+            check(str_contains($blog,'property="og:url" content="'.$base.'blogs/'.$entry.'-public-journal/"') &&
                 str_contains($blog,'name="twitter:description" content="Public entry"'),'published blog uses its canonical entry link and text');
             configure('seo_snippets','none');
             foreach ([$path,'?p=blog&id='.$entry] as $url) {

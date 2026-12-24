@@ -396,7 +396,7 @@ function catalogPage(int $id): void {
     echo '<form class="row filters"><input type="hidden" name="p" value="downloads">'.
         ($featured?'<input type="hidden" name="filter" value="featured">':'').
         (isset($toggle['period'])?'<input type="hidden" name="period" value="'.esc($toggle['period']).'">':'').
-        '<select id="catalog-search" aria-label="'.cxHtml('Category').'" name="category">'.options([0=>cxText('All categories')]+array_column($collections,'name','id'),$cat).'</select>'.
+        '<select id="catalog-search" aria-label="'.cxHtml('Category').'" name="category">'.browseCategoryOptions('downloads',[0=>cxText('All categories')]+array_column($collections,'name','id'),$cat).'</select>'.
         '<input type="search" placeholder="'.cxHtml('Find a download').'" aria-label="'.cxHtml('Find a download').'" name="q" value="'.esc($q).'">'.
         '<select name="sort" aria-label="'.cxHtml('Order').'">'.options($orders,$sort).'</select>'.
         listSizeSelect($size).'<button class="primary">'.cxHtml('Filter').'</button></form>';

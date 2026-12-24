@@ -56,7 +56,7 @@ function exerciseShowcase(): void {
         check(str_contains($catalog,'Official release') && substr_count($catalog,'class="file-title"')===1,'search releases');
         $github=$client->request('?p=search&q=gItHuB');
         check(str_contains($github,'resource-results') && str_contains($github,'communityex-docs')
-            && str_contains($github,'downloads/4/') && !str_contains($github,'No topics found.'),'global search finds GitHub guides and release');
+            && preg_match('~downloads/4-communityex(?:-[a-z0-9-]+)?/~',$github) && !str_contains($github,'No topics found.'),'global search finds GitHub guides and release');
         check(str_contains($client->request('downloads/?q=github'),'Official release'),'filter by release description');
         check(str_contains($client->request('downloads/4/'),DemoShowcase::releaseUrl().'.sha256'),'release checksum');
         foreach (['community.sqlite','showcase.php','DemoRouter.php','ReleaseFiles.json'] as $path)

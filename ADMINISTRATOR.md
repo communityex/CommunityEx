@@ -1,4 +1,4 @@
-# CommunityEx 0.3.41 administrator guide
+# CommunityEx 0.3.42 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
@@ -49,6 +49,8 @@ Open **General settings → Search engines**. Set the public HTTPS installation 
 
 ## Review PHP and enable friendly URLs
 
+After enabling [readable paths](URLS.md#readable-paths), try a download category and a gallery album as a guest. Restricted items keep numeric identifiers. Changing a download or blog category applies the filter automatically when JavaScript is enabled. Search and sort options can stay in the query string.
+
 1. Unlock **Administration** and check **Overview** for a PHP warning. Review the named functions with your hosting provider. Some tools depend on them. Check the [PHP safety guide](PHP-SAFETY.md) before changing the web runtime. Leave other sites and command-line jobs on their existing settings while you test.
 2. In **General settings → Friendly URLs**, keep readable links off until your server passes the routing test. Download the file for your web server. Confirm that its installation path matches your public URL.
 3. Back up the current server rules. For Apache, merge the supplied rules into the generated public directory’s `.htaccess` file when your host allows overrides. For Nginx, have the server operator merge the snippet into the matching site configuration. Follow the [server-specific instructions](URLS.md). A download leaves your hosting settings unchanged.
@@ -66,7 +68,7 @@ Open **General settings → Search engines**. Set the public HTTPS installation 
 
 **Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Pause traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy before upgrading the real site.
 
-For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.41 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command checks for exclusive access and builds the web assets before preparing schema 22 and chat storage. If the upload form warns that a ZIP exceeds the PHP limits, choose installation from GitHub or use the console. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
+For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.42 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command checks for exclusive access and builds the web assets before preparing schema 22 and chat storage. If the upload form warns that a ZIP exceeds the PHP limits, choose installation from GitHub or use the console. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
 
 **Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only. Invision add-ons cannot run here. The importer does not convert plugin code. Identify which functions you still need, find or commission a [native package](ADDONS.md) and arrange separate data mapping where necessary.
 
@@ -350,7 +352,7 @@ Open **Commerce → Products** and choose **Recurring plans** to review monthly 
 
 ## Set audiences and publish
 
-In **Administration → Appearance → Optional header links**, set **Support text** and **Support heading link** to make the heart and caption one link. A matching imported donation category leads to the local page with all available choices. The one-time and yearly buttons lead to individual offers. Check the links using a guest session after changing store visibility.
+In **Administration → Appearance → Optional header links**, set **Support text** and **Support heading link** to make the heart and caption one link. A matching imported donation category leads to the local page with all available choices. The one-time and yearly buttons lead to individual offers. Check the links using a guest session after changing store visibility. The same panel accepts up to three website names and HTTPS addresses. The header keeps them together on narrow screens. To restore a missing link after a previous import, edit the affected themes here without importing the database again.
 
 | Task | Where to work | What to verify |
 | --- | --- | --- |

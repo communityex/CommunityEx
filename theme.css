@@ -261,8 +261,8 @@ form.stack{gap:15px}form.stack>button{align-self:start}
 .ribbon strong{margin-right:10px;font-weight:590}.ribbon strong span,.ribbon .product:last-child{color:#efb44f}
 .ribbon strong a{display:inline-block;padding-block:5px}
 .ribbon strong a:is(:hover,:focus-visible){color:#fff;text-decoration:underline #efb44f;text-underline-offset:3px}
-.ribbon .product{font-size:14px;color:#acd9ff;margin-left:10px;font-weight:660}
-.ribbon .product:not(.product~.product){margin-left:auto}
+.ribbon .ribbon-products{margin-inline-start:auto;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px 18px;max-width:100%;min-width:0}
+.ribbon .product{font-size:14px;color:#acd9ff;font-weight:660;min-width:0;overflow-wrap:anywhere;padding-block:5px}
 .ribbon .btn{padding:6px 14px;min-height:34px}
 .ribbon .soft{background:#27344f;color:#f4f8ff;border-color:#50607c}
 .trail{background:var(--shade);border-bottom:1px solid var(--line)}
@@ -335,12 +335,13 @@ form.stack{gap:15px}form.stack>button{align-self:start}
  [data-layout=midnight] .mast{height:auto;gap:8px}
  [data-layout=midnight] .tabs{width:100%;justify-content:space-between;height:50px}
  [data-layout=midnight] .tabs a{padding:9px 10px}
- .ribbon .product{display:none}.ribbon .wrap{justify-content:center}
+ .ribbon .ribbon-products{margin-inline-start:0;width:100%}.ribbon .wrap{justify-content:center}
  .trail .search{width:37%}
 }
 @media(max-width:620px){
  .ribbon .wrap{font-size:12px;gap:6px;padding-block:7px}
  .ribbon strong{margin:0;width:100%;text-align:center}
+ .ribbon .ribbon-products{gap:4px 12px}.ribbon .product{font-size:12px}
  .ribbon .btn{padding:5px 11px;min-height:28px;font-size:12px}
  .brand .wordmark{width:128px}.brand small{font-size:8px}
  [data-layout=midnight] .mast{gap:5px}

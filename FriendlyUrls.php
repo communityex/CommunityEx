@@ -16,7 +16,8 @@ final class FriendlyUrls {
         'courses'=>['courses','course'],'lessons'=>[null,'lesson'],
         'gallery'=>['gallery',null], 'album'=>[null,'album'], 'photo'=>[null,'photo']
     ];
-    private const PAGED=['board','topic','members','member','downloads','events','activity','search','saved','following','following-downloads','inbox','alerts','gallery','album','clubs','club','club-topic','blogs','blog','courses'];
+    private const CATEGORIES=['downloads'=>'download-category','blogs'=>'blog-category'];
+    private const PAGED=['board','topic','members','member','downloads','events','activity','search','saved','following','following-downloads','inbox','alerts','gallery','album','photo','clubs','club','club-topic','blogs','blog','courses'];
     private static string $base='/';
     private static bool $enabled=false;
     private static bool $nested=false;
@@ -49,17 +50,27 @@ final class FriendlyUrls {
         if ($path==='') return;
         $probe=$path==='forums/';
         ensure(($enabled || $probe) && in_array($_SERVER['REQUEST_METHOD'],['GET','HEAD'],true),'Page not found.',404);
+        $category=false;
+        foreach (self::CATEGORIES as $prefix=>$type) {
+            if (!str_starts_with($path,$prefix.'/category/')) continue;
+            $category=true;
+            $path=$prefix.'/'.substr($path,strlen($prefix.'/category/'));
+            break;
+        }
         ensure(preg_match('~\A([a-z]+(?:-[a-z]+)*)(?:/([a-z0-9-]+))?(?:/page/([1-9][0-9]{0,6}))?/?\z~',$path,$m),'Page not found.',404);
         $key=$m[2]??'';
-        $route=self::ROUTES[$m[1]][(int)($key!=='')]??null;
-        if (in_array($route,['board','topic'],true) && strlen($key)<=96 &&
+        ensure(!$category || $key!=='','Page not found.',404);
+        $route=self::ROUTES[$m[1]][(int)(!$category && $key!=='')]??null;
+        if (($category || in_array($route,['board','topic','downloads','album','photo','blog','club','club-topic'],true)) && strlen($key)<=96 &&
             preg_match('/^([1-9][0-9]{0,18})-[a-z0-9]+(?:-[a-z0-9]+)*$/D',$key,$parts)) $key=$parts[1];
         ensure($route!==null && ($key==='' || self::key($route,$key)),'Page not found.',404);
         // Reject ambiguous destinations instead of letting query parameters
         // override the path. Filters, dates and search text remain in $_GET.
-        ensure(!array_intersect_key($_GET,array_flip(['p','id','slug','page'])),'Conflicting route parameters.',400);
+        $reserved=['p','id','slug','page'];
+        if ($key!=='' && isset(self::CATEGORIES[$m[1]])) $reserved[]='category';
+        ensure(!array_intersect_key($_GET,array_flip($reserved)),'Conflicting route parameters.',400);
         $params=['p'=>$route];
-        if ($key!=='') $params[$route==='page'?'slug':'id']=$key;
+        if ($key!=='') $params[$category?'category':($route==='page'?'slug':'id')]=$key;
         if (isset($m[3])) {
             ensure(in_array($route,self::PAGED,true) && (int)$m[3]<=1000000,'Page not found.',404);
             $params['page']=$m[3];
@@ -85,14 +96,21 @@ final class FriendlyUrls {
         $route=$parts['p']??'';
         $field=$route==='page'?'slug':'id';
         if (isset($parts[$field==='slug'?'id':'slug'])) return $fallback;
+        if (isset($parts['category'])) {
+            // An author-filtered blog directory uses id for the writer,
+            // unlike a blog entry. Keep it on its existing query address.
+            if (isset($parts['id']) && in_array($route,['downloads','blogs','blog'],true)) return $fallback;
+            if (isset(self::CATEGORIES[$route]) && self::key('id',$parts['category'])) $field='category';
+        }
         $key=$parts[$field]??null;
         $page=$parts['page']??null;
         foreach (self::ROUTES as $prefix=>$variants) {
-            if ($variants[(int)($key!==null)]!==$route) continue;
+            if ($variants[(int)($key!==null && $field!=='category')]!==$route) continue;
             $url=self::$base.$prefix.'/';
             if ($key!==null) {
                 if (!self::key($route,$key)) return $fallback;
-                $url.=ReadableUrls::segment($route,$key).'/';
+                if ($field==='category') $url.='category/';
+                $url.=ReadableUrls::segment($field==='category'?self::CATEGORIES[$route]:$route,$key).'/';
             }
             if ($page!==null) {
                 if (!in_array($route,self::PAGED,true) || !self::key('id',$page) || (int)$page>1000000) return $fallback;
@@ -174,8 +192,17 @@ final class FriendlyUrls {
     public static function html(string $html): string {
         $html=self::loginLinks($html);
         if (!self::$enabled && !self::$nested) return $html;
-        if (self::$enabled && preg_match_all('~href="\?p=topic&amp;id=([1-9][0-9]{0,18})(?:&|#|")~',$html,$matches))
-            ReadableUrls::prime($matches[1]);
+        // Pagination and filters can put the page number before the route.
+        // Prime the distinct record IDs in batches, independent of key order.
+        if (self::$enabled && preg_match_all('~\shref="\?([^"<>#]+)~',$html,$matches)) {
+            $ids=[];
+            foreach ($matches[1] as $query) {
+                if (!preg_match('~(?:^|&(?:amp;)?)p=(topic|downloads|album|photo|blog|club)(?:&|$)~D',$query,$route)
+                    || !preg_match('~(?:^|&(?:amp;)?)id=([1-9][0-9]{0,18})(?:&|$)~D',$query,$id)) continue;
+                $ids[$route[1]][$id[1]]=$id[1];
+            }
+            foreach ($ids as $route=>$keys) ReadableUrls::prime($keys,$route);
+        }
         return preg_replace_callback('~<(a|img|script|link|form)\s[^<>]*>~',static function(array $match): string {
             $tag=$match[0];
             $attribute=match($match[1]) {'a','link'=>'href','img','script'=>'src','form'=>'action'};

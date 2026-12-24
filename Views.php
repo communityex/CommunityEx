@@ -135,6 +135,19 @@ function options(array $choices,mixed $selected): string {
     foreach ($choices as $k=>$v) $s.='<option value="'.esc($k).'"'.((string)$k===(string)$selected?' selected':'').'>'.esc($v).'</option>';
     return $s;
 }
+// Get readable paths from the same server-side routing and guest visibility
+// checks as links. The numeric form values still work without JavaScript.
+function browseCategoryOptions(string $route,array $choices,int $selected): string {
+    $out='';
+    foreach ($choices as $id=>$name) {
+        $url=class_exists(FriendlyUrls::class)
+            ?FriendlyUrls::location('?p='.$route.($id?'&category='.(int)$id:''))
+            :'';
+        $path=str_starts_with($url,'/') && !str_contains($url,'?')?' data-cx-path="'.esc($url).'"':'';
+        $out.='<option value="'.(int)$id.'"'.((int)$id===$selected?' selected':'').$path.'>'.esc($name).'</option>';
+    }
+    return $out;
+}
 // Count only rows this visitor is allowed to see, then clamp stale bookmarks.
 function pageCount(int $total,int $size=PAGE): int {
     global $page,$offset;
@@ -291,7 +304,7 @@ function top(string $title,string $route,int $id,?array $homepage=null,?array $t
 <html lang="<?=cxLocale()?>"<?=cxScriptLabels()?><?=$midnight && !artUrl('banner')?' data-night':''?> data-layout="<?=$midnight?'midnight':'classic'?>" data-theme="<?=$midnight?'dark':'light'?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?=esc($title)?> · <?=esc($site)?></title>
 <?php $social=seoHead($route,$id,$page,$homepage,$title);?>
-<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=31"><link rel="stylesheet" href="editor.css?v=10"><link rel="stylesheet" href="panels.css?v=2"><?php themeHead($route);
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=32"><link rel="stylesheet" href="editor.css?v=10"><link rel="stylesheet" href="panels.css?v=2"><?php themeHead($route);
 if (in_array($route,['chat','chat-admin'],true)) echo '<link rel="stylesheet" href="chat.css?v=3"><script src="chat.js?v=1" defer></script>';
 if ($route==='chat' && chatVoiceNotes()) echo '<script src="voice-notes.js?v=1" defer></script>';
 if ($route==='chat' && chatCalls()) echo '<script src="turn-relay.js?v=1" defer></script><script src="voice-calls.js?v=1" defer></script>';
@@ -300,7 +313,7 @@ if (in_array($route,['gallery','album','photo','gallery-review','post-images'],t
 if ($admin && $route==='imports') echo '<script src="import.js?v=5" defer></script>';
 if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css?v=8">';
 if (class_exists(ScheduledTasks::class,false)) ScheduledTasks::hint($route);
-?><script src="app.js?v=19" defer></script></head>
+?><script src="app.js?v=20" defer></script></head>
 <body data-cx-page="<?=esc($route)?>"><a class="skip" href="#main"><?=cxHtml('Skip to content')?></a>
 <?php themePreviewNotice(); supportBar();?>
 <header><?php if($mast):?>

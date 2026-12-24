@@ -79,7 +79,7 @@ function themeName(int $id=0): string {
 function syncDefaultTheme(int $id): void {
     configure('default_theme',(string)$id);
     $fields=array_column(rows('SELECT name,value FROM theme_fields WHERE theme=?',[$id]),'value','name');
-    foreach (['layout','strapline','eyebrow','support','support_page_url','support_url','annual_url','product','product_url','second','second_url','art_logo','art_logo_key','art_banner','art_banner_key'] as $key) {
+    foreach (['layout','strapline','eyebrow','support','support_page_url','support_url','annual_url','product','product_url','second','second_url','third','third_url','art_logo','art_logo_key','art_banner','art_banner_key'] as $key) {
         configure($key,$fields[$key]??'');
     }
 }

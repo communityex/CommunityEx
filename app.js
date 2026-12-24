@@ -1502,7 +1502,23 @@ function cxBindListing() {
             const url=new URL(f.getAttribute('action')||location.href,document.baseURI);
             if(!local(url)) return;
             e.preventDefault();
-            url.search=new URLSearchParams(new FormData(f)).toString();
+            const params=new URLSearchParams(new FormData(f));
+            const path=f.elements.namedItem('category')?.selectedOptions?.[0]?.dataset.cxPath;
+            if (path && (page==='downloads' || page==='blogs') && !params.has('id') &&
+                path.startsWith(base.pathname+page+'/')) {
+                const dest=new URL(path,base);
+                if (local(dest) && dest.pathname===path) {
+                    url.pathname=dest.pathname;
+                    params.delete('p');
+                    params.delete('category');
+                    if (!params.get('q')) params.delete('q');
+                    if (page==='downloads') {
+                        if (params.get('sort')==='updated') params.delete('sort');
+                        if (params.get('per_page')==='20') params.delete('per_page');
+                    }
+                }
+            }
+            url.search=params.toString();
             url.hash='';
             update(url,'push');
         }

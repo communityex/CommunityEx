@@ -130,7 +130,7 @@ final class ThemeBackup {
     }
 
     private static function customDesign(string $css,string $header,bool $dark): array {
-        $out=[];$fields=[];$colors=[];
+        $out=[];$colors=[];
         if (strlen($css)<=4194304 && !str_contains($css,'<?')) {
             $css=preg_replace('~/\*.*?\*/~s','',$css)??'';
             foreach (explode(';',$css) as $chunk) {
@@ -159,16 +159,49 @@ final class ThemeBackup {
         }
         $caption=self::logoCaption($css,$header);
         if ($caption!=='') $out['fields']['strapline']=$caption;
-        if ($header==='' || strlen($header)>262144 || str_contains($header,'<?')) return $out;
+        $fields=self::headerLinks($header);
+        if ($fields) $out['fields']=$fields+($out['fields']??[]);
+        return $out;
+    }
+
+    private static function headerLabel(DOMElement $anchor): string {
+        for ($node=$anchor;$node instanceof DOMElement;$node=$node->parentNode) {
+            if ($node->hasAttribute('hidden') || strtolower(trim($node->getAttribute('aria-hidden')))==='true'
+                || in_array($node->tagName,['template','noscript','script','style'],true)) return '';
+        }
+        // Do not import the markup or fetch the image behind a linked logo.
+        $images=$anchor->getElementsByTagName('img');
+        foreach ([$anchor->textContent,$anchor->getAttribute('aria-label'),
+            $images->length===1?$images->item(0)->getAttribute('alt'):'',$anchor->getAttribute('title')] as $raw) {
+            $text=trim(preg_replace('/[\p{Z}\p{C}\p{So}\x{FE0E}\x{FE0F}]+/u',' ',$raw)??'');
+            if ($text!=='') return mb_strlen($text)<=90 && strpbrk($text,'<>')===false?$text:'';
+        }
+        return '';
+    }
+
+    // Without the support heading, require a product-specific navigation
+    // landmark. Ordinary header and footer links must not become products.
+    private static function productStrip(DOMElement $anchor): bool {
+        for ($node=$anchor->parentNode,$i=0;$node instanceof DOMElement && $i<6;$node=$node->parentNode,$i++) {
+            if (preg_match('/(?:^|\s)(?:product|brand)[-_]?(?:links|bar|strip|nav)(?:\s|$)/i',
+                $node->getAttribute('class').' '.$node->getAttribute('id'))) return true;
+            if (($node->tagName==='nav' || $node->getAttribute('role')==='navigation')
+                && preg_match('/^(?:products|product links|our products)$/iD',trim($node->getAttribute('aria-label')))) return true;
+        }
+        return false;
+    }
+
+    public static function headerLinks(string $header): array {
+        if ($header==='' || strlen($header)>262144 || str_contains($header,'<?')) return [];
         $header=preg_replace('~<!--.*?-->|<(style|script|template|noscript)\b[^>]*>.*?</\1\s*>~is','',$header)??'';
-        if (stripos($header,'<a')===false || !class_exists(DOMDocument::class)) return $out;
+        if (stripos($header,'<a')===false || !class_exists(DOMDocument::class)) return [];
         $doc=new DOMDocument();
-        if (!@$doc->loadHTML('<meta charset="utf-8">'.$header,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING)) return $out;
-        $links=[];
+        if (!@$doc->loadHTML('<meta charset="utf-8">'.$header,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING)) return [];
+        $fields=[];$links=[];$products=[];
         foreach ($doc->getElementsByTagName('a') as $anchor) {
             $url=trim($anchor->getAttribute('href'));
-            $title=trim(preg_replace('/[\p{Z}\p{C}\p{So}]+/u',' ',$anchor->textContent)??'');
-            if ($title==='' || mb_strlen($title)>90 || strlen($url)>350 ||
+            $title=self::headerLabel($anchor);
+            if ($title==='' || strlen($url)>350 ||
                 !str_starts_with($url,'https://') || !filter_var($url,FILTER_VALIDATE_URL) ||
                 preg_match('/[\\\\\s@?#]/',$url) || parse_url($url,PHP_URL_USER)!==null) continue;
             if (preg_match('/\b(?:donat(?:e|ion|ions)|contribute|help fund|support us)\b/iu',$title)) {
@@ -180,16 +213,23 @@ final class ThemeBackup {
                     $fields['support']=$title;
                     $fields['support_page_url']=$url;
                 }
-            } elseif (mb_strlen($title)<=30 && in_array(parse_url($url,PHP_URL_PATH),['/',null,''],true)) $links[$url]=$title;
-        }
-        if (!empty($fields['support'])) {
-            foreach (array_slice($links,0,2,true) as $url=>$title) {
-                $field=isset($fields['product'])?'second':'product';
-                $fields[$field]=$title;$fields[$field.'_url']=$url;
+            } elseif (mb_strlen($title)<=30 && in_array(parse_url($url,PHP_URL_PATH),['/',null,''],true)) {
+                // A desktop and mobile copy of the same destination use one slot.
+                $key=strtolower(rtrim($url,'/'));
+                $links[$key]??=[$url,$title];
+                if (self::productStrip($anchor)) $products[$key]??=[$url,$title];
             }
-            $out['fields']=$fields+($out['fields']??[]);
         }
-        return $out;
+        if (empty($fields['support'])) {
+            $links=$products;
+            $fields=[];
+        }
+        $slots=['product','second','third'];
+        foreach (array_values(array_slice($links,0,count($slots))) as $i=>[$url,$title]) {
+            $field=$slots[$i];
+            $fields[$field]=$title;$fields[$field.'_url']=$url;
+        }
+        return $fields;
     }
 
     private static function paths(array $map): array {

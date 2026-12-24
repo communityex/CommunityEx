@@ -45,12 +45,12 @@ function saveAppearance(int $id): void {
     ensure(in_array($layout,['classic','midnight'],true),'Unknown theme.');
     $set('layout',$layout);
     foreach (['strapline','eyebrow','support'] as $key) $set($key,field($key,90,false));
-    foreach (['support_page_url','support_url','annual_url','product_url','second_url'] as $key) {
+    foreach (['support_page_url','support_url','annual_url','product_url','second_url','third_url'] as $key) {
         $url=field($key,350,false);
         ensure($url==='' || validSiteLink($url),'Enter an HTTPS link.');
         $set($key,$url);
     }
-    foreach (['product','second'] as $key) $set($key,field($key,30,false));
+    foreach (['product','second','third'] as $key) $set($key,field($key,30,false));
     foreach (['logo','banner'] as $slot) {
         $data=field($slot,2800000,false);
         if (isset($_POST['clear_'.$slot])) $data='';
@@ -85,7 +85,7 @@ function appearancePage(int $id): void {
         ? '<p class="muted">Each image can be up to 2 MiB. Leave blank to keep the current artwork. Images are visible to visitors.</p></section>'
         : '<p class="muted">The restricted security profile disables new artwork and browser imports.</p></section>';
     echo '<section class="card pad stack"><h2>Optional header links</h2>';
-    foreach (['support'=>'Support text','support_page_url'=>'Support heading link','support_url'=>'One-time donation link','annual_url'=>'Yearly donation link','product'=>'First website','product_url'=>'First website link','second'=>'Second website','second_url'=>'Second website link'] as $key=>$label) {
+    foreach (['support'=>'Support text','support_page_url'=>'Support heading link','support_url'=>'One-time donation link','annual_url'=>'Yearly donation link','product'=>'First website','product_url'=>'First website link','second'=>'Second website','second_url'=>'Second website link','third'=>'Third website','third_url'=>'Third website link'] as $key=>$label) {
         $url=str_ends_with($key,'_url');
         echo input($key,$label,$val($key),$url?'url':'text',$url?350:($key==='support'?90:30),false);
     }
@@ -108,7 +108,15 @@ function supportHeadingLink(string $url,?array $info,bool $localOffer): string {
 
 function supportBar(): void {
     $label=themeValue('support');
-    if (!$label && !themeValue('product')) return;
+    $sites=[];
+    foreach (['product','second','third'] as $key) {
+        $name=themeValue($key);
+        $url=themeValue($key.'_url');
+        if ($name!=='' && str_starts_with($url,'https://') && validSiteLink($url)) {
+            $sites[]='<a class="product" href="'.esc($url).'" target="_blank" rel="noopener noreferrer">'.esc($name).' ↗</a>';
+        }
+    }
+    if (!$label && !$sites) return;
     echo '<div class="ribbon"><div class="wrap row">';
     $info=$label && function_exists('importedDonationInfo')?importedDonationInfo():null;
     $offers=$info?importedSupportLinks(['support_url'=>themeValue('support_url'),'annual_url'=>themeValue('annual_url')],$info):[];
@@ -121,14 +129,15 @@ function supportBar(): void {
         }
         echo '<strong>'.$heading.'</strong>';
     }
-    foreach (['support_url'=>'Donate once','annual_url'=>'Donate yearly','product_url'=>themeValue('product'),'second_url'=>themeValue('second')] as $key=>$name) {
+    foreach (['support_url'=>'Donate once','annual_url'=>'Donate yearly'] as $key=>$name) {
         $href=themeValue($key);
         if (($local=$offers[$key]??null)!==null) {
             if ($local!=='') echo '<a class="btn '.($key==='support_url'?'primary':'soft').'" href="'.esc($local).'">'.esc($name).'</a>';
             continue;
         }
-        if ($name && str_starts_with($href,'https://')) echo '<a class="'.match($key){'support_url'=>'btn primary','annual_url'=>'btn soft',default=>'product'}.'" href="'.esc($href).'" target="_blank" rel="noopener noreferrer">'.esc($name).(str_contains($key,'product') || $key==='second_url'?' ↗':'').'</a>';
+        if (str_starts_with($href,'https://')) echo '<a class="btn '.($key==='support_url'?'primary':'soft').'" href="'.esc($href).'" target="_blank" rel="noopener noreferrer">'.esc($name).'</a>';
     }
+    if ($sites) echo '<span class="ribbon-products">'.implode('',$sites).'</span>';
     echo '</div></div>';
 }
 

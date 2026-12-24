@@ -1,6 +1,8 @@
 # Migrating a self-hosted forum to CommunityEx
 
-For the CommunityEx 0.3.41 release, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in your selected database. SQLite is the installer default. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
+The full theme import can keep up to three distinct website links in source order, alongside the support heading and donation buttons. It reads plain labels and accessible image descriptions for HTTPS site roots. Check the result under **Appearance → Optional header links**. Custom scripts and templates stay out of the imported header.
+
+For the CommunityEx 0.3.42 release, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in your selected database. SQLite is the installer default. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
 
 **Post formatting.** Check a discussion containing quotations, lists, embedded video and code during rehearsal. New conversions preserve supported quote blocks and remove indentation introduced by HTML formatting. Compare the original and destination before switching. An upgrade leaves previously imported posts unchanged. Rehearse a fresh import in an empty installation to compare conversion results.
 
@@ -30,7 +32,7 @@ Each import targets **one empty installation**. There is no incremental merge or
 
 ## 1. Prepare a private installation
 
-For an existing CommunityEx site, follow the [upgrade procedure](UPGRADE.md). Back up with the installed release before opening the database with new code. Even a check can start an SQLite migration. CommunityEx 0.3.41 uses schema 22. A software upgrade keeps the existing forum and does not require a new import.
+For an existing CommunityEx site, follow the [upgrade procedure](UPGRADE.md). Back up with the installed release before opening the database with new code. Even a check can start an SQLite migration. CommunityEx 0.3.42 uses schema 22. A software upgrade keeps the existing forum and does not require a new import.
 
 Rehearse migrations in an isolated **standard** installation. Keep registration closed and outbound email disabled. The [restricted profile](SECURITY.md#standard-and-restricted-profiles) blocks browser setup and import routes and requires an enrolled second factor at sign-in. Prepare and verify the administrator’s access before selecting that profile.
 

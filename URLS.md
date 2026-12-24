@@ -16,7 +16,7 @@ Validate public pages with the [Rich Results Test](https://search.google.com/tes
 
 ## Readable paths
 
-CommunityEx uses query links by default. With **Friendly URLs** enabled, public forums and topics can include a short version of their title after the numeric ID. The ID identifies the record. Readers can still use old numeric paths and paths with an earlier title after a rename. Original query links work in either mode.
+CommunityEx uses query links by default. With **Friendly URLs** enabled, public forums, topics, downloads, categories, albums, photos, blog entries and clubs can include a short version of their title after the numeric ID. The ID identifies the record. Readers can still use old numeric paths and paths with an earlier title after a rename. Original query links work in either mode.
 
 | Destination | Original link | Friendly link |
 |---|---|---|
@@ -27,12 +27,18 @@ CommunityEx uses query links by default. With **Friendly URLs** enabled, public 
 | Member profile | `/?p=member&id=5` | `/members/5/` |
 | Published page | `/?p=page&slug=getting-started` | `/pages/getting-started/` |
 | Event | `/?p=events&id=7&date=2027-04-03` | `/events/7/?date=2027-04-03` |
-| Download category | `/?p=downloads&category=2` | `/downloads/?category=2` |
+| Download | `/?p=downloads&id=24` | `/downloads/24-install-guide/` |
+| Download category | `/?p=downloads&category=2` | `/downloads/category/2-guides/` |
+| Gallery album | `/?p=album&id=7` | `/album/7-community-meetup/` |
+| Photo | `/?p=photo&id=12` | `/photo/12-sunrise/` |
+| Blog entry | `/?p=blog&id=3` | `/blogs/3-new-release/` |
+| Blog category | `/?p=blogs&category=4` | `/blogs/category/4-news/` |
+| Club | `/?p=club&id=8` | `/clubs/8-photography/` |
 | Conversation | `/?p=inbox&id=7&page=2#message-21` | `/inbox/7/page/2/#message-21` |
 
 For example, `/topic/34/` and `/topic/34-installation-tips/` open the same topic while friendly routing is on. When configured, the canonical link points to the current title. Use a permanent post link such as `/post/41/` when sharing a specific reply, especially if you plan to change the posts per page.
 
-Generated title segments use lowercase ASCII letters, numbers and hyphens. The software normalizes common accented letters and limits the title portion to 76 characters. A title with no usable characters produces an ID-only path. Titles appear only for guest-visible forums and eligible public topics. Restricted forum and topic links retain numeric IDs, including when an administrator views them. Links never grant access. Previously public titles can remain in shared links, logs and browser history after a visibility change.
+Generated title segments use lowercase ASCII letters, numbers and hyphens. The software normalizes common accented letters and limits the title portion to 76 characters. A title with no usable characters produces an ID-only path. Only guest-visible records are eligible for title segments. Restricted records and members-only club discussions retain numeric IDs even for administrators. File transfers keep their original permission checks and URLs. Search text and optional filters can still appear in the query string. Links never grant access. Previously public titles can remain in shared links, logs and browser history after a visibility change.
 
 Other directory links include `/members/`, `/pages/`, `/events/`, `/downloads/`, `/activity/`, `/search/?q=example`, `/saved/`, `/following/`, `/inbox/` and `/alerts/`. Individual downloads use `/downloads/ID/`. The usual visibility and sign-in rules still apply. Keep filters and search terms in the query string. Do not add `p`, `id`, `slug` or `page` query fields to a friendly path.
 

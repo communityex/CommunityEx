@@ -526,7 +526,7 @@ function blogDirectory(int $author): void {
     if ($mine) echo '<input type="hidden" name="filter" value="mine">';
     elseif ($author) echo '<input type="hidden" name="id" value="'.$author.'">';
     echo '<label class="grow">'.cxHtml('Search entries').'<input type="search" name="q" maxlength="250" value="'.esc($q).'"></label>';
-    echo '<label>'.cxHtml('Category').'<select name="category">'.options([0=>cxText('All categories')]+array_column($categories,'name','id'),$selected).'</select></label>';
+    echo '<label>'.cxHtml('Category').'<select name="category">'.browseCategoryOptions('blogs',[0=>cxText('All categories')]+array_column($categories,'name','id'),(int)$selected).'</select></label>';
     echo '<button class="primary">'.cxHtml('Search').'</button><a class="btn soft" href="?p=blogs'.($mine?'&amp;filter=mine':($author?'&amp;id='.$author:'')).'">'.cxHtml('Clear').'</a></form>';
     if ($selected && $categories[$selected]['description']!=='') echo '<p>'.esc($categories[$selected]['description']).'</p>';
     if ($author && $writer['intro'] && !$selected && $q==='') {
