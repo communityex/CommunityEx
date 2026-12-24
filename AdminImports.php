@@ -347,6 +347,27 @@ final class AdminImport {
         return $match;
     }
 
+    // Use the actual mapped memberships, both before and after linking.
+    // A group name (including "Owner") never grants an administrator role.
+    private static function ownerGroups(array $match,bool $linked): array {
+        if (!isset($match['id'])) return [];
+        $row=one("SELECT local_id,original FROM legacy WHERE kind='members' AND source_id=?",[(string)$match['id']]);
+        ensure($row && ((int)$row['local_id']===1)===$linked,self::CHANGED,409);
+        $source=json_decode($row['original'],true,128,JSON_THROW_ON_ERROR);
+        $primary=(int)$source['primaryGroup'];
+        $expected=array_fill_keys([$primary,...$source['secondaryGroups']],true);
+        $groups=[];
+        foreach (rows("SELECT l.source_id,t.name,m.main FROM membership m JOIN teams t ON t.id=m.team
+            JOIN legacy l ON l.kind='groups' AND l.local_id=m.team WHERE m.user=? ORDER BY m.main DESC,m.team",[$row['local_id']]) as $group) {
+            $id=(int)$group['source_id'];
+            ensure(isset($expected[$id]) && (bool)$group['main']===($id===$primary),self::CHANGED,409);
+            unset($expected[$id]);
+            $groups[]=['source'=>$id,'name'=>$group['name'],'primary'=>$id===$primary];
+        }
+        ensure(!$expected && (!$linked || value("SELECT 1 FROM users WHERE id=1 AND role='admin' AND blocked=0")),self::CHANGED,409);
+        return $groups;
+    }
+
     // Recheck the grant against the database at execution and again inside
     // the write transaction. The command-line worker never opens a web session.
     private static function authorized(int $uid,int $version): bool {
@@ -494,7 +515,7 @@ final class AdminImport {
                 if ($apply && $ownerConflict) ensure(isset($options['owner']) && $options['owner']===($state['options']['owner']??null),
                     'Choose what to do with the matching account and review the preview first.',409);
                 if ($apply) ensure(($state['extras']['owner']??null)===$owner,self::CHANGED,409);
-                $finish=static function() use($platform,$apply,$themes,$smfModules,$smfRights,$options,$owner,$invision,$state,$plan,$work,$prefix,$inventory): array {
+                $finish=static function() use($platform,$apply,$themes,$smfModules,$smfRights,$options,$owner,$ownerConflict,$invision,$state,$plan,$work,$prefix,$inventory): array {
                     // Resolve the real member and board mappings under the
                     // migration lock before inventorying any package copies.
                     $smfCounts=[];
@@ -546,7 +567,9 @@ final class AdminImport {
                         $modules=InvisionMigration::run((int)substr($platform,-1),$work.'/copy.sql',$prefix,$inventory,$options,$owner);
                         if ($apply) ensure($modules===($state['extras']['modules']??null),'The module results changed. Run a new preview.',409);
                     }
-                    return compact('designs','public','events','feedback','directory','owner','rights','navigation','remote','modules','smfCounts');
+                    $ownerGroups=self::ownerGroups($ownerConflict,$owner!==null);
+                    if ($apply) ensure($ownerGroups===($state['extras']['ownerGroups']??[]),self::CHANGED,409);
+                    return compact('designs','public','events','feedback','directory','owner','ownerGroups','rights','navigation','remote','modules','smfCounts');
                 };
                 $result=(new Migrator($owner['id']??null))->run($snapshot,!$apply,$guard,$finish);
             } catch (Throwable $error) {
@@ -628,6 +651,16 @@ function importDesignReview(array $designs,string $platform): void {
     <?php
 }
 
+function importOwnerGroupReview(array $groups): void {
+    if (!$groups) return;
+    echo '<dl>';
+    foreach ($groups as $group) {
+        echo '<dt>'.($group['primary']?'Original primary group':'Original secondary group').'</dt><dd><strong>'
+            .esc($group['name']).'</strong> (#'.(int)$group['source'].')</dd>';
+    }
+    echo '</dl>';
+}
+
 function adminImportsPage(): void {
     $uid=AdminImport::administrator();
     titleBar(cxText('Import forums'),'<a class="btn soft" href="?p=admin">'.cxHtml('Administration').'</a>');
@@ -659,6 +692,7 @@ function adminImportsPage(): void {
         <p>No records have been saved. Your current email and administrator access will stay with this login.</p>
         <?php if (isset($match['id'])): ?>
             <p>The email matches <strong><?=esc($match['name'])?></strong> in the backup. Link the account only if it belongs to you.</p>
+            <?php importOwnerGroupReview($state['extras']['ownerGroups']??[]); ?>
         <?php elseif (!empty($match['unsupported'])): ?>
             <p>This importer cannot verify the original account’s status. You can continue with separate accounts.</p>
         <?php else: ?>
@@ -673,10 +707,10 @@ function adminImportsPage(): void {
                 <label class="check"><input type="radio" name="owner_choice" value="separate" required>Keep the accounts separate</label>
                 <small>Your installer profile stays as it is. The imported history stays with a separate account without a login or the duplicate email.</small>
                 <?php if (isset($match['id'])): ?>
-                <label class="check"><input type="radio" name="owner_choice" value="link" required>Link my account and history</label>
-                <small>Use the original display name and attach its posts, groups and private conversations. Keep your installer password.</small>
+                <label class="check"><input type="radio" name="owner_choice" value="link" required>Link my account and history with my original groups</label>
+                <small>Restore your original display name, primary and secondary groups, posts and private conversations. Keep your installer password and administrator role.</small>
                 <?php if (!empty($state['options']['complete']) && !empty($state['options']['staff']) && !empty($state['options']['logins'])): ?>
-                <label class="check"><input type="radio" name="owner_choice" value="source" required>Link my history and use my original forum password</label>
+                <label class="check"><input type="radio" name="owner_choice" value="source" required>Link my history and use my original forum password and groups</label>
                 <small>This replaces the installer password and ends your current session. It requires a verified unrestricted source administrator with a supported password. Choose it only if you can still sign in to that account.</small>
                 <?php endif;?>
                 <?php endif;?>
@@ -727,6 +761,7 @@ function adminImportsPage(): void {
     <?php endforeach;endif;?>
     <?php if (!empty($extra['owner'])): ?>
     <h3>Installer account</h3><p>Your existing login will become <strong><?=esc($extra['owner']['name'])?></strong> (source member #<?=(int)$extra['owner']['id']?>), including posts, groups and private conversations. <?=!empty($state['options']['source_owner'])?'Your original forum password will replace the installer password. Sign in again after import.':'Your installer password and administrator role stay unchanged.'?></p>
+    <?php importOwnerGroupReview($extra['ownerGroups']??[]); ?>
     <?php elseif ($match): ?>
     <h3>Installer account</h3><p>The matching account and its history will remain separate from your administrator login.</p>
     <?php endif; if ($match): ?>

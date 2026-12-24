@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.40 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.41 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 Run `php showcase.php --check` to build and validate the [sample forum](SHOWCASE.md) without listening on a port. [DemoSample.php](DemoSample.php) seeds the fictional discussions and [DemoShowcase.php](DemoShowcase.php) adds the project guides and Exchange design. The loopback router and its assets are independent of the production entry point.
 
@@ -121,6 +121,12 @@ Add-ons from other forum platforms need a native implementation. The importer do
 Check navigation with touch, a mouse and a keyboard. Open a second menu before the first transition ends and verify that only the active menu accepts input. Repeat with `prefers-reduced-motion: reduce` and confirm that the same controls work without motion.
 
 The [complete migration fixtures](InvisionMigrationTests.php) exercise categories that contain only recurring plans. Keep the numeric source category ID separate from its display label. Product and plan IDs can overlap, so verify that each catalog row opens the correct editor.
+
+## Test filtered listings and sign-in returns
+
+Keep read-only filters in a GET form with class `filters` and the current `p` field. The client limits automatic updates to recognized listings. The normal PHP renderer checks visibility for each request. Test rapid changes, a slow response, Back and Forward, a nested installation, and the no-JavaScript form. The footer sends its normal CSRF-protected preference form with `X-CommunityEx-Pick: 1`. Only a successful preference save returns the JSON acknowledgement.
+
+Sign-in links carry a random key. `FriendlyUrls::rememberLoginPage()` stores up to 20 approved display destinations within the session. Use `php LoginIdentityTests.php` to check return paths. Never save an arbitrary URL or replay a form, file transfer or external link.
 
 ## Trace a topic or conversation update
 

@@ -213,6 +213,99 @@ function downloadSearchClause(string $phrase,array &$params): string {
     return '(instr(lower(title),lower(?)) OR instr(lower(version),lower(?)) OR instr(lower(description),lower(?)))';
 }
 
+// The landing shelves use the reader's existing category scope. Keep even
+// administrators' draft and paid items out of recommendations and counts.
+function catalogDiscovery(array $collections,int $size=PAGE): void {
+    if (!$collections) return;
+    $scope=implode(',',array_map('intval',array_keys($collections)));
+    $visible="d.collection IN ($scope) AND d.hidden=0 AND d.paid=0";
+    $counts=rows("SELECT d.collection,COUNT(*) total FROM downloads d WHERE $visible
+        GROUP BY d.collection ORDER BY total DESC,d.collection");
+    if (array_sum(array_column($counts,'total'))<6) return;
+    $fields='d.id,d.title,d.collection,d.hits,d.updated';
+    $feature=downloadFlagSql('feature');
+    $featured=rows("SELECT $fields FROM downloads d WHERE $visible AND $feature=1
+        ORDER BY d.updated DESC,d.id DESC LIMIT 3");
+    // A newly featured file is already on the first shelf. Make room for
+    // more recent releases without changing the order of the full catalogue.
+    $other=$featured?' AND d.id NOT IN ('.implode(',',array_map('intval',array_column($featured,'id'))).')':'';
+    $latest=rows("SELECT $fields FROM downloads d WHERE $visible $other ORDER BY d.updated DESC,d.id DESC LIMIT 3");
+    $popular=rows("SELECT $fields FROM downloads d WHERE $visible AND d.hits>0 ORDER BY d.hits DESC,d.id LIMIT 3");
+    $rated=rows("SELECT $fields,r.average,r.votes FROM downloads d JOIN
+        (SELECT f.download,AVG(f.rating) average,COUNT(*) votes FROM feedback f
+         WHERE f.state='published' AND f.rating IS NOT NULL AND f.download IS NOT NULL AND ".FEEDBACK_ROOT."
+         GROUP BY f.download) r ON r.download=d.id WHERE $visible
+         ORDER BY r.average DESC,r.votes DESC,d.id LIMIT 3");
+    $period=downloadPeriod($_GET['period']??setting('block_download_period','30'));
+    $sizeQuery=$size===PAGE?'':'&amp;per_page='.$size;
+    $ranked=topDownloadItems($collections,$period,intdiv(time(),86400));
+    $shelves=[
+        'featured'=>[cxHtml('Featured'),$featured],
+        'latest'=>[cxLocale()==='en'?"What's New":cxHtml('Latest'),$latest],
+        'rated'=>[cxHtml('Highest Rated'),$rated],
+        'popular'=>[cxHtml('Most Downloaded'),$popular]
+    ];
+    $cards=array_column(array_merge($featured,$latest,$popular,$rated),null,'id');
+    $bylines=downloadBylines($cards);
+
+    // Fetch just screenshot references for these cards. Package files, member
+    // uploads and remote URLs must never become listing thumbnails.
+    $images=[];
+    $ids=implode(',',array_map('intval',array_keys($cards)));
+    if ($ids && chosenRoot('screenshots')) {
+        foreach (query("SELECT f.download,f.id,f.name,f.bytes,m.state,m.root,m.relative_path,m.expected,m.sha256,s.actual
+            FROM files f JOIN media m ON m.file=f.id LEFT JOIN media_sizes s ON s.file=f.id
+            WHERE f.download IN ($ids) AND m.root='screenshots' AND f.post IS NULL AND f.message IS NULL AND f.avatar IS NULL
+            ORDER BY f.download,f.id") as $pic) {
+            $key=$pic['download'];
+            if (isset($images[$key]) || !postImageType($pic['name'])) continue;
+            $size=linkedSize($pic);
+            if ($size && $size<=GALLERY_IMPORT_LIMIT) $images[$key]=$pic['id'];
+        }
+    }
+    echo '<div class="catalog-discovery"><div class="catalog-main">';
+    foreach ($shelves as $kind=>[$label,$items]) {
+        if (!$items) continue;
+        echo '<section class="catalog-'.$kind.'"><h2>'.$label;
+        if ($kind===($featured?'featured':'latest')) echo '<a class="more" href="#catalog-list">'.cxHtml('All downloads').' '.icon('down',15).'</a>';
+        echo '</h2><div class="catalog-shelf">';
+        foreach ($items as $item) {
+            $id=$item['id'];
+            $pic=isset($images[$id])?'<img loading="lazy" decoding="async" alt="" src="?p=preview&amp;id='.$images[$id].'">':icon('layers',32);
+            $detail=match($kind) {
+                'rated'=>'★ '.number_format((float)$item['average'],1).'/5 · '.number_format($item['votes']).' '.cxHtml('Reviews'),
+                'latest'=>ago((int)$item['updated']),
+                default=>number_format($item['hits']).' '.cxHtml((int)$item['hits']===1?'download':'downloads')
+            };
+            echo '<article class="catalog-item card"><a href="?p=downloads&amp;id='.$id.'">'.
+                '<span class="catalog-visual">'.$pic.'</span><strong>'.esc($item['title']).'</strong></a>'.
+                ($bylines[$id]??'').'<small>'.$detail.'</small></article>';
+        }
+        echo '</div></section>';
+    }
+    echo '</div><aside class="catalog-side"><section class="card pad" id="top-downloads">'.
+        '<h2>'.icon('trend').' '.cxHtml('Top Downloads').'</h2><nav class="download-periods" aria-label="'.cxHtml('Top Downloads').'">';
+    foreach (downloadPeriodLabels() as $key=>$label) {
+        $active=(string)$key===$period?' aria-current="true"':'';
+        echo '<a href="?p=downloads&amp;period='.$key.$sizeQuery.'#top-downloads" title="'.esc($label).'" aria-label="'.esc($label).'"'.$active.'>'.
+            (is_int($key)?cxHtml('{days}d',['days'=>$key]):esc($label)).'</a>';
+    }
+    echo '</nav><ol>';
+    foreach ($ranked as $item) {
+        echo '<li><a href="?p=downloads&amp;id='.$item['id'].'">'.esc($item['title']).'</a>'.
+            '<span class="muted">'.number_format($item['hits']).' '.cxHtml($item['hits']===1?'download':'downloads').'</span></li>';
+    }
+    echo '</ol>';
+    if (!$ranked) echo '<p class="muted">'.cxHtml('No downloads recorded for this period.').'</p>';
+    echo '</section><section class="card pad catalog-categories"><h2>'.cxHtml('Categories').'</h2>';
+    foreach (array_slice($counts,0,7) as $row) {
+        $cat=$row['collection'];
+        echo '<a href="?p=downloads&amp;category='.$cat.$sizeQuery.'"><span>'.esc($collections[$cat]['name']).'</span><b>'.number_format($row['total']).'</b></a>';
+    }
+    echo '<a class="more" href="#catalog-search">'.cxHtml('All categories').' '.icon('down',15).'</a></section></aside></div>';
+    echo '<h2 id="catalog-list">'.cxHtml('All downloads').'</h2>';
+}
+
 function catalogPage(int $id): void {
     global $me,$admin,$offset,$boards;
     $collections=collectionsFor($me);
@@ -286,20 +379,35 @@ function catalogPage(int $id): void {
     if ($q!=='') $cond.=' AND '.downloadSearchClause($q,$params);
     $featured=param('filter')==='featured';
     if ($featured) $cond.=" AND $feature=1";
+    $size=listPageSize();
+    $orders=['updated'=>cxText('Updated'),'downloads'=>cxText('Downloads'),'title'=>cxText('Title')];
+    $sort=param('sort','updated');
+    if (!isset($orders[$sort])) $sort='updated';
     $toggle=['p'=>'downloads'];
     if ($cat) $toggle['category']=$cat;
     if ($q!=='') $toggle['q']=$q;
+    if ($sort!=='updated') $toggle['sort']=$sort;
+    if ($size!==PAGE) $toggle['per_page']=$size;
+    if (isset($_GET['period'])) $toggle['period']=downloadPeriod($_GET['period']);
     if (!$featured) $toggle['filter']='featured';
     $switch='<a class="btn soft" href="?'.esc(http_build_query($toggle)).'">'.cxHtml($featured?'All downloads':'Featured').'</a>';
     titleBar($collections[$cat]['name']??cxText('Downloads'),$switch.MemberPackages::link($collections).downloadFollowingLink($collections));
     if ($featured) echo '<p class="notice">'.cxHtml('Showing featured downloads').'</p>';
-    echo '<form class="row filters"><input type="hidden" name="p" value="downloads">'.($featured?'<input type="hidden" name="filter" value="featured">':'').'<select aria-label="'.cxHtml('Category').'" name="category">'.options([0=>cxText('All categories')]+array_column($collections,'name','id'),$cat).'</select><input type="search" placeholder="'.cxHtml('Find a download').'" aria-label="'.cxHtml('Find a download').'" name="q" value="'.esc($q).'"><button class="primary">'.cxHtml('Filter').'</button></form>';
-    $pages=pageCount(value("SELECT COUNT(*) FROM downloads d WHERE $cond",$params));
+    echo '<form class="row filters"><input type="hidden" name="p" value="downloads">'.
+        ($featured?'<input type="hidden" name="filter" value="featured">':'').
+        (isset($toggle['period'])?'<input type="hidden" name="period" value="'.esc($toggle['period']).'">':'').
+        '<select id="catalog-search" aria-label="'.cxHtml('Category').'" name="category">'.options([0=>cxText('All categories')]+array_column($collections,'name','id'),$cat).'</select>'.
+        '<input type="search" placeholder="'.cxHtml('Find a download').'" aria-label="'.cxHtml('Find a download').'" name="q" value="'.esc($q).'">'.
+        '<select name="sort" aria-label="'.cxHtml('Order').'">'.options($orders,$sort).'</select>'.
+        listSizeSelect($size).'<button class="primary">'.cxHtml('Filter').'</button></form>';
+    if (!$offset && !$cat && $q==='' && param('filter')==='' && $sort==='updated') catalogDiscovery($collections,$size);
+    $pages=pageCount(value("SELECT COUNT(*) FROM downloads d WHERE $cond",$params),$size);
     pagination($pages,'Top');
     // Keep the ordinary index-backed order when the site has no pins.
     $order=value("SELECT 1 FROM settings WHERE name LIKE 'download_pin_%' AND value='1' LIMIT 1")?'pinned DESC,':'';
+    $order.=match($sort) {'downloads'=>'hits DESC,id DESC','title'=>'lower(title),id',default=>'updated DESC,id DESC'};
     $list=rows("SELECT id,title,collection,version,updated,hits,views,hidden,paid,$pin pinned,$feature featured
-        FROM downloads d WHERE $cond ORDER BY {$order}updated DESC,id DESC LIMIT ".PAGE." OFFSET $offset",$params);
+        FROM downloads d WHERE $cond ORDER BY $order LIMIT $size OFFSET $offset",$params);
     $ratings=[];
     $visible=array_column(array_filter($list,static fn($d)=>!$d['hidden'] && !$d['paid']),'id');
     if ($visible) {

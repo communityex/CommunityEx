@@ -194,6 +194,7 @@ final class SocialLogin {
         unset($_SESSION['social_signup']);
         $_SESSION['oauth']=['provider'=>$key,'purpose'=>$purpose,'state'=>bin2hex(random_bytes(32)),
             'download'=>returnDownloadId($_POST['return_download']??null),
+            'next'=>$purpose==='login'?loginDestination():'',
             'verifier'=>bin2hex(random_bytes(32)),'redirect'=>self::address($key),'client'=>ProviderClient::clientKey($key),
             'uid'=>$me['id']??0,'version'=>$me['version']??0,'until'=>time()+600];
         return '?p=oauth-continue';
@@ -265,7 +266,7 @@ final class SocialLogin {
         $user=one('SELECT u.* FROM users u JOIN social_accounts s ON u.id=s.owner_id WHERE s.identity_key=? AND s.provider=?',[$hash,$key]);
         ensure($user && !$user['blocked'] && $user['password'] && $user['email'],self::DENIED,403);
         applyFloodRule('login-email',strtolower($user['email']));
-        return completeCommunityLogin($user,$download?'?p=downloads&id='.$download:'');
+        return completeCommunityLogin($user,$flow['next']??($download?'?p=downloads&id='.$download:''));
     }
 
     private static function taken(string $hash): bool {

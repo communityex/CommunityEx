@@ -1,6 +1,12 @@
 # Migrating a self-hosted forum to CommunityEx
 
-For the CommunityEx 0.3.40 release, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in your selected database. SQLite is the installer default. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
+For the CommunityEx 0.3.41 release, start with a **MySQL backup and a matching copy of the media folders**. CommunityEx reads the dump directly and stores the new forum in your selected database. SQLite is the installer default. You can rehearse on a local PC without installing MySQL or MariaDB. Keep the original forum and a tested, restorable backup until the migration is accepted.
+
+**Post formatting.** Check a discussion containing quotations, lists, embedded video and code during rehearsal. New conversions preserve supported quote blocks and remove indentation introduced by HTML formatting. Compare the original and destination before switching. An upgrade leaves previously imported posts unchanged. Rehearse a fresh import in an empty installation to compare conversion results.
+
+**Logo captions.** A theme may supply a short logo caption as literal text in a stylesheet or custom header. The importer maps a single supported caption to **Logo caption** under Appearance. It skips conflicting values, generated expressions and embedded markup. Compare the header on a phone and desktop after import.
+
+**When your email matches the installer account.** Choose **Link my account and history** to keep your installer password and administrator role while restoring the original display name, group memberships, posts and private conversations. Check the match before linking. Keep the accounts separate if the source record belongs to someone else. A group name alone does not grant administrator access. The admin panel still requires its own sign-in.
 
 **Group numbers.** New imports keep source group IDs when they are available and within the database safety limits. If an ID is reserved or too large, the importer assigns a free number and uses the saved mapping for permissions, memberships and limits. Upgrading a site does not renumber existing groups.
 
@@ -24,7 +30,7 @@ Each import targets **one empty installation**. There is no incremental merge or
 
 ## 1. Prepare a private installation
 
-For an existing CommunityEx site, follow the [upgrade procedure](UPGRADE.md). Back up with the installed release before opening the database with new code. Even a check can start an SQLite migration. CommunityEx 0.3.40 uses schema 22. A software upgrade keeps the existing forum and does not require a new import.
+For an existing CommunityEx site, follow the [upgrade procedure](UPGRADE.md). Back up with the installed release before opening the database with new code. Even a check can start an SQLite migration. CommunityEx 0.3.41 uses schema 22. A software upgrade keeps the existing forum and does not require a new import.
 
 Rehearse migrations in an isolated **standard** installation. Keep registration closed and outbound email disabled. The [restricted profile](SECURITY.md#standard-and-restricted-profiles) blocks browser setup and import routes and requires an enrolled second factor at sign-in. Prepare and verify the administrator’s access before selecting that profile.
 

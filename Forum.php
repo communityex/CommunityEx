@@ -190,6 +190,12 @@ function redirectTo(string $target): never {
         $kind=$action==='login' && isset($_SESSION['second'])?'login-challenge':$action;
         Assurance::event($kind,(int)($_SESSION['uid']??0));
     }
+    if (($_SERVER['HTTP_X_COMMUNITYEX_PICK']??'')==='1' && in_array($action??'',['language-pick','theme-pick'],true)) {
+        header('Content-Type: application/json; charset=UTF-8');
+        header('Cache-Control: private, no-store');
+        echo '{"ok":true}';
+        exit;
+    }
     $url=FriendlyUrls::location($target);
     if (uploadResponse($action??'')) {
         // Resolve against the same form endpoint, including for nested forums.

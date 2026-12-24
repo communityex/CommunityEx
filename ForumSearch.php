@@ -81,8 +81,10 @@ function forumResourceResults(string $phrase): bool {
 
 // The initial scope comes from accessible() on every request. A forum filter
 // can only narrow it. Do not use staff-only or hidden content in public search.
-function forumSearch(string $scope): array {
-    global $me,$boards,$offset;
+function forumSearch(string $scope,int $size=PAGE): array {
+    global $me,$boards,$page;
+    // The search query picks its own window before pageCount() clamps stale links.
+    $offset=($page-1)*$size;
     ensure($me || setting('member_search')!=='1',cxText('Sign in to search this community.'),403);
     $q=param('q');
     $min=postingOption('search_min_chars');
@@ -112,7 +114,8 @@ function forumSearch(string $scope): array {
     $heading=$q!==''?$q:$value;
     titleBar($heading===''?cxText('Search forums'):cxText('Results for “{query}”',['query'=>$heading]));
     $short=($q!=='' && mb_strlen($q)<$min) || ($value!=='' && mb_strlen($value)<$min);
-    $reset=$filtered && $q!==''?'?p=search&amp;q='.rawurlencode($q):'?p=search';
+    $sizeQuery=$size===PAGE?'':'&amp;per_page='.$size;
+    $reset=($filtered && $q!==''?'?p=search&amp;q='.rawurlencode($q):'?p=search').$sizeQuery;
     echo '<form action="./" method="get" role="search" aria-label="'.cxHtml('Search forums').'" class="card pad filters topic-search">'.
         '<input type="hidden" name="p" value="search"><div class="query-row"><div class="query-box">'.icon('search',20).
         '<input id="search-phrase" type="search" name="q" value="'.esc($q).'" maxlength="150"'.(!$fields?' required':'').
@@ -124,7 +127,8 @@ function forumSearch(string $scope): array {
         options(array_map('cxText',$areas),$area).'</select></label><label>'.cxHtml('Forum').'<select name="forum">'.options($choices,$forum).'</select></label>'.
         '<label>'.cxHtml('Activity').'<select name="days">'.options(array_map('cxText',$ranges),$when).
         '</select></label><label>'.cxHtml('Order').'<select name="sort">'.options(array_map('cxText',$orders),$order).'</select></label>'.
-        input('started_by','Topic starter (optional)',$author,'text',40,false);
+        input('started_by','Topic starter (optional)',$author,'text',40,false).
+        '<label>'.cxHtml('Per page').listSizeSelect($size).'</label>';
     if ($fields) {
         $labels=array_map(static fn($spec)=>$spec['label'],$fields);
         $counts=array_count_values($labels);
@@ -188,12 +192,12 @@ function forumSearch(string $scope): array {
         // Window ranks let a request beyond the end resolve to the last page.
         $hits=rows('WITH matching AS (SELECT t.id,t.created,t.updated FROM topics t WHERE '.$where.'),
             numbered AS (SELECT id,count(*) OVER () found,row_number() OVER (ORDER BY '.$sort.') rn FROM matching),
-            paged AS (SELECT id,found,rn,LEAST('.(int)$offset.',FLOOR((found-1)/'.PAGE.')*'.PAGE.') start_at FROM numbered)
-            SELECT id,found FROM paged WHERE rn>start_at AND rn<=start_at+'.PAGE.' ORDER BY rn',$params);
+            paged AS (SELECT id,found,rn,LEAST('.(int)$offset.',FLOOR((found-1)/'.$size.')*'.$size.') start_at FROM numbered)
+            SELECT id,found FROM paged WHERE rn>start_at AND rn<=start_at+'.$size.' ORDER BY rn',$params);
     } else $hits=rows('WITH matching AS MATERIALIZED (SELECT t.id,t.created,t.updated FROM topics t WHERE '.$where.'),
         totals AS (SELECT count(*) AS found FROM matching)
-        SELECT id,found FROM matching CROSS JOIN totals ORDER BY '.$sort.' LIMIT '.PAGE.'
-        OFFSET (SELECT min('.(int)$offset.',max(0,(found-1)/'.PAGE.')*'.PAGE.') FROM totals)',$params);
+        SELECT id,found FROM matching CROSS JOIN totals ORDER BY '.$sort.' LIMIT '.$size.'
+        OFFSET (SELECT min('.(int)$offset.',max(0,(found-1)/'.$size.')*'.$size.') FROM totals)',$params);
     $count=(int)($hits[0]['found']??0);
     // Only carry validated filters into removal links. Each new search starts on page one.
     $filters=[];
@@ -209,6 +213,7 @@ function forumSearch(string $scope): array {
         foreach ($filters as $key=>$label) {
             $keep=['p'=>'search','q'=>$q]+array_intersect_key($params,$filters);
             unset($keep[$key]);
+            if ($size!==PAGE) $keep['per_page']=$size;
             if (isset($keep['topic_field'])) $keep['field_value']=$value;
             echo '<a href="?'.esc(http_build_query($keep)).'" aria-label="'.cxHtml('Remove').' · '.esc($label).'">'.
                 '<span>'.esc($label).'</span><span aria-hidden="true">×</span></a>';
@@ -217,18 +222,18 @@ function forumSearch(string $scope): array {
         echo '</div>';
     }
     $resources=$q!=='' && $area==='all' && $forum==='0' && $when==='0' && $author==='' && $field==='' && $order==='latest'
-        && ($offset===0 || $count<=PAGE) && forumResourceResults($q);
+        && ($offset===0 || $count<=$size) && forumResourceResults($q);
     if (!$count) {
         if ($resources) return [];
         echo '<section class="card pad query-empty">'.icon('search',26).'<h2>'.cxHtml('No topics found.').'</h2>'.
             '<p class="muted">'.cxHtml('Try fewer words or check the spelling.').'</p><div class="tools">';
         if ($q!=='' && ($area!=='all' || $forum!=='0' || $when!=='0' || $author!=='' || $field!==''))
-            echo '<a class="btn soft" href="?p=search&amp;q='.rawurlencode($q).'&amp;area=all">'.cxHtml('Search all forums').'</a>';
+            echo '<a class="btn soft" href="?p=search&amp;q='.rawurlencode($q).'&amp;area=all'.$sizeQuery.'">'.cxHtml('Search all forums').'</a>';
         echo '<a class="btn soft" href="#search-phrase">'.cxHtml('Edit search').'</a></div></section>';
         return [];
     }
-    $first=min($offset,intdiv($count-1,PAGE)*PAGE)+1;
-    echo '<div class="tools query-info"><strong>'.($count>PAGE?number_format($first).'–'.number_format($first+count($hits)-1).' '.cxHtml('of').' ':'').
+    $first=min($offset,intdiv($count-1,$size)*$size)+1;
+    echo '<div class="tools query-info"><strong>'.($count>$size?number_format($first).'–'.number_format($first+count($hits)-1).' '.cxHtml('of').' ':'').
         cxHtml($count===1?'{count} topic':'{count} topics',['count'=>number_format($count)]).'</strong>'.
         '<span class="muted">'.cxHtml($areas[$area]).' · '.cxHtml($orders[$order]).'</span></div>';
     return [$count,array_column($hits,'id'),$sort];

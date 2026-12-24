@@ -1,4 +1,4 @@
-# CommunityEx 0.3.40 administrator guide
+# CommunityEx 0.3.41 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
@@ -66,7 +66,7 @@ Open **General settings → Search engines**. Set the public HTTPS installation 
 
 **Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Pause traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy before upgrading the real site.
 
-For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.40 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command checks for exclusive access and builds the web assets before preparing schema 22 and chat storage. If the upload form warns that a ZIP exceeds the PHP limits, choose installation from GitHub or use the console. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
+For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.41 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command checks for exclusive access and builds the web assets before preparing schema 22 and chat storage. If the upload form warns that a ZIP exceeds the PHP limits, choose installation from GitHub or use the console. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
 
 **Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only. Invision add-ons cannot run here. The importer does not convert plugin code. Identify which functions you still need, find or commission a [native package](ADDONS.md) and arrange separate data mapping where necessary.
 
@@ -238,6 +238,12 @@ Open **Administration → Group limits**, select a group and choose **View group
 Example — Allow a new member two files per reply, 1 MiB each, 4 MiB per day and 15 MiB retained. Enter 2, 1 and 15 in **Forum attachments** and 4 in the daily upload field. The next day restores the daily allowance. It leaves the stored files counted against the 15 MiB limit.
 
 Use **File storage** to select permitted formats, private storage and site budgets. The default selection of five files at 5 MiB each totals 25 MiB. A group can have more files and a larger combined allowance. PHP, the web server, the per-file limit and available storage still govern each request. If a file fails validation, the entire submission is rejected. Re-select the files before trying again. The same limits apply with JavaScript disabled.
+
+### Browsing and downloads
+
+The first unfiltered Downloads page shows highlights when a visitor can see at least six free files. Feature a file to include it in the first section. Pinning keeps it near the top of the complete list, including when a visitor sorts by name or download count. Only published ratings count. Empty highlights are omitted. The public sandbox has a separate layout for its small collection.
+
+Visitors can choose 10, 20 or 40 results on forum boards, Activity, search and Downloads. With JavaScript, listing filters update as you select them. Language and theme preferences save when changed. Some pages with specialized scripts need a reload. When a draft is present, the new preference can take effect on the next page. Administrative changes and purchases still need confirmation.
 
 ### Attach files and preview images
 

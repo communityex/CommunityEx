@@ -110,6 +110,25 @@ final class ThemeBackup {
     // Some custom designs package their artwork in named CSS variables and
     // their support links in the header. Recover data only. Never install the
     // stylesheet, HTML, template code, event handlers or remote assets.
+    // A wordmark can have a caption drawn by a theme pseudo-element.
+    // Import only a short, unambiguous literal. Never run CSS or copy rules.
+    public static function logoCaption(string $css,string $header): string {
+        if (strlen($css)>4194304 || strlen($header)>262144 || str_contains($header.$css,'<?')) return '';
+        $header=preg_replace('~<!--.*?-->|<(script|template|noscript)\b[^>]*>.*?</\1\s*>~is','',$header)??'';
+        preg_match_all('~<style(?:\s[^>]*)?>([^<]*)</style\s*>~i',$header,$styles);
+        $combined=preg_replace('~/\*.*?\*/~s','',$css."\n".implode("\n",$styles[1]))??'';
+        $label='';
+        foreach (explode('}',$combined) as $part) {
+            $i=strrpos($part,'{');
+            if ($i===false || !preg_match('~\.ipsLogo__text(?:\:has\(\.ipsLogo__name\))?::?after\s*$~iD',substr($part,0,$i))) continue;
+            if (!preg_match('~(?:^|;)\s*content\s*:\s*([\'"])([^\'"\\\\<>;{}\p{C}]{1,90})\1\s*(?:!important\s*)?(?:;|$)~iu',substr($part,$i+1),$m)) continue;
+            $found=trim($m[2]);
+            if ($found==='' || ($label!=='' && $found!==$label)) return '';
+            $label=$found;
+        }
+        return $label;
+    }
+
     private static function customDesign(string $css,string $header,bool $dark): array {
         $out=[];$fields=[];$colors=[];
         if (strlen($css)<=4194304 && !str_contains($css,'<?')) {
@@ -138,6 +157,8 @@ final class ThemeBackup {
             if ($base && $paper && $ink && $accent && $button && ($out || isset($colors['page'])))
                 $out['colors']=compact('base','paper','ink','accent','button');
         }
+        $caption=self::logoCaption($css,$header);
+        if ($caption!=='') $out['fields']['strapline']=$caption;
         if ($header==='' || strlen($header)>262144 || str_contains($header,'<?')) return $out;
         $header=preg_replace('~<!--.*?-->|<(style|script|template|noscript)\b[^>]*>.*?</\1\s*>~is','',$header)??'';
         if (stripos($header,'<a')===false || !class_exists(DOMDocument::class)) return $out;
@@ -166,7 +187,7 @@ final class ThemeBackup {
                 $field=isset($fields['product'])?'second':'product';
                 $fields[$field]=$title;$fields[$field.'_url']=$url;
             }
-            $out['fields']=$fields;
+            $out['fields']=$fields+($out['fields']??[]);
         }
         return $out;
     }

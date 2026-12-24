@@ -122,7 +122,7 @@ final class UiLanguage {
     // arbitrary return URLs from a form, an activation link or a Referer.
     public static function route(array $source): array {
         $dest=[];
-        foreach (['p','id','slug','page','category','q','filter','from','area','forum','days','sort','started_by'] as $key) {
+        foreach (['p','id','slug','page','category','q','filter','from','area','forum','days','sort','started_by','topic_field','field_value','per_page','period'] as $key) {
             $v=$source[$key]??null;
             if (!is_string($v) || strlen($v)>600 || !mb_check_encoding($v,'UTF-8') || preg_match('/[\x00-\x1f\x7f]/',$v)) continue;
             if ($key==='p' && (!preg_match('/^[a-z][a-z-]{0,42}$/D',$v)

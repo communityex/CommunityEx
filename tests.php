@@ -87,6 +87,22 @@ function importTests(string $dir): void {
         check($converted==="First\n\nSecond\nThird\n\nView the full article",'source indentation does not inflate paragraph spacing');
         check(importedPostText("A\n\n\n\tB")==="A\n\n\n\tB",'plain text indentation retained');
         check(importedPostText("<pre>code\n\n\n\tindent</pre>")==="code\n\n\n\tindent",'preformatted whitespace retained');
+        $tag=$v===4?'div':'header';
+        $source="<p>\n\tIntro<br>\n\tSecond line<br>\n\t<br>\n\tNext paragraph\n</p>\n".
+            '<blockquote class="ipsQuote" cite="<___base_url___>/topic/7/" data-ipsquote-userid="44">'.
+            "<$tag class=\"ipsQuote_citation\">\n\tAvery said:\n</$tag>".
+            "<div class=\"ipsQuote_contents\"><p>\n\tQuestion\n</p><p>Details</p></div></blockquote>".
+            "<p>\n\tMy answer.\n</p>\n<pre>if (a &lt; b) {\n\tprint(1);\n}</pre><p>\n\tAfter.\n</p>";
+        $expected="Intro\nSecond line\n\nNext paragraph\n\n> Avery said:\n> Question\n> \n> Details\n\nMy answer.\n\n".
+            "‵‵‵\nif (a < b) {\n\tprint(1);\n}\n‵‵‵\n\nAfter.";
+        check(importedPostText($source)===$expected,"v$v quotation and whitespace isolated from adjacent code");
+        check(importedPostText($source,false)===$expected,"v$v private message preserves quoted passage");
+        check(importedPostText('<blockquote data-cite="Alex" data-ipsquote-username="Alex"><div>Earlier</div></blockquote>')===
+            "> Alex:\n> Earlier",'old quote with a display label');
+        check(importedPostText('<blockquote data-cite="hidden@example.test" data-ipsquote-username="hidden@example.test">Text</blockquote>')===
+            '> Text','do not import a hidden email as a quote title');
+        check(importedPostText('<blockquote><p>Outer</p><blockquote>Inner</blockquote></blockquote><p>Reply</p>')===
+            "> Outer\n> \n> > Inner\n\nReply",'nested quote and ordinary reply remain distinct');
         $oldPostJson=value("SELECT original FROM legacy WHERE kind='posts' AND local_id=1");
         query("UPDATE legacy SET original=? WHERE kind='posts' AND local_id=1",[json_encode(['content'=>$html])]);
         foreach ([plain($html),$converted] as $form) {

@@ -35,6 +35,15 @@ function secretField(string $key): string {
     ensure(is_string($p) && strlen($p)<=512,'Enter your password.');
     return $p;
 }
+function loginDestination(): string {
+    $reply=isset($_POST['reply'])?(int)field('reply',16):0;
+    $page=isset($_POST['page'])?max(1,min(1000000,(int)field('page',7))):1;
+    if ($reply>0) return '?p=topic&id='.$reply.'&page='.$page.'#reply';
+    if (isset($_POST['new'])) return '?p=new&id='.(int)field('new',16);
+    if ($download=returnDownloadId($_POST['return_download']??null)) return '?p=downloads&id='.$download;
+    if (($_POST['return_chat']??null)==='1') return '?p=chat';
+    return FriendlyUrls::loginReturn($_POST['return_page']??null);
+}
 function authenticate(string $action): string {
     $identifier=field('email',254);
     $password=secretField('password');
@@ -43,11 +52,7 @@ function authenticate(string $action): string {
     // Both identifiers share the existing email budget, including attempts
     // made before a change to the site's sign-in policy.
     applyFloodRule('login-email',strtolower($user['email']??$identifier));
-    $reply=isset($_POST['reply'])?(int)field('reply',16):0;
-    $page=isset($_POST['page'])?max(1,min(1000000,(int)field('page',7))):1;
-    $next=$reply>0?'?p=topic&id='.$reply.'&page='.$page.'#reply':(isset($_POST['new'])?'?p=new&id='.(int)field('new',16):'');
-    if (!$next && ($download=returnDownloadId($_POST['return_download']??null))) $next='?p=downloads&id='.$download;
-    if (!$next && ($_POST['return_chat']??null)==='1') $next='?p=chat';
+    $next=loginDestination();
     $hash=$user['password']??null;
     if (!$hash) {
         $activated=null;

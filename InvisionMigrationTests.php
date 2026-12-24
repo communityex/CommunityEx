@@ -78,7 +78,7 @@ INSERT INTO demo_core_validating (member_id,new_reg) VALUES (22,1);
 INSERT INTO demo_core_members_logins(member_id,member_timestamp) VALUES (21,1641000000),(21,1650000000),(21,99999999999),(29,1640000000);
 INSERT INTO demo_core_themes(set_id,set_name,set_is_default,set_custom_css,set_custom_header,set_css_variables)
 VALUES (44,'',1,'body{--test-logo:url("data:image/svg+xml;base64,$logo");--test-banner:url("data:image/svg+xml;base64,$logo");--test-title:#eee;--test-ink:#081020;--test-surface:#101928;--test-copy:#ffffff;--test-blue:#aaccee;--test-orange:#ffcc55;}',
-'<a href="javascript:alert(1)">Help fund unsafe</a><a href="https://example.test/forums/store/category/4-projects/">♥ Help fund Tools &amp; Updates</a><a href="https://example.test/forums/store/product/18-gift/">Donate once</a><a href="https://example.test/forums/store/product/2-yearly/">Donate yearly</a><a href="https://example.test/">Project</a>',
+'<style>.ipsLogo .ipsLogo__text:has(.ipsLogo__name)::after { content: "Founded 1998"; display: block; }</style><a href="javascript:alert(1)">Help fund unsafe</a><a href="https://example.test/forums/store/category/4-projects/">♥ Help fund Tools &amp; Updates</a><a href="https://example.test/forums/store/product/18-gift/">Donate once</a><a href="https://example.test/forums/store/product/2-yearly/">Donate yearly</a><a href="https://example.test/">Project</a>',
 '{"set__i-default-scheme":"dark"}');
 INSERT INTO demo_core_sys_lang_words(lang_id,word_key,word_default) VALUES(1,'core_theme_set_title_44','Night Sky');
 INSERT INTO demo_downloads_downloads(dfid,dtime,dmid) VALUES(1,1641000000,21),(1,1641000010,0),(1,1641000020,987654);
@@ -135,6 +135,13 @@ SQL;
     require_once __DIR__.'/LoginIdentity.php';
     check(hasDirectImportedSignIns(),'Completed Invision import uses the regular sign-in form');
     check(setting('layout')==='midnight' && setting('art_banner') && setting('art_logo'),'default custom theme');
+    check(setting('strapline')==='Founded 1998','logo caption imported beside custom image');
+    $rule='.ipsLogo__text::after{content:"Founded 1998"}';
+    check(ThemeBackup::logoCaption($rule,'')==='Founded 1998','caption in stylesheet');
+    foreach (['<style>.other::after{content:"Unrelated"}</style>','<style>.ipsLogo__text::after{content:url(https://example.test/);}</style>',
+        '<style>.ipsLogo__text::after{content:"<img>"} </style>','<script><style>'.$rule.'</style></script>',
+        '<style>'.$rule.'.ipsLogo__text::after{content:"Other"}</style>'] as $bad)
+        check(ThemeBackup::logoCaption('',$bad)==='','ignore untrusted or conflicting caption');
     check(setting('support')==='Help fund Tools & Updates' &&
         setting('support_page_url')==='https://example.test/forums/store/category/4-projects/','separate heading link');
     check(setting('support_url')==='https://example.test/forums/store/product/18-gift/' &&

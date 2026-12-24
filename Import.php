@@ -53,7 +53,7 @@ function importedVideoSpacing(string $text): string {
     $pattern='~(?:^|\n)[\t \r\n]*+(https://youtu\.be/[A-Za-z0-9_-]{11})(?=[ \t]*(?:\r?\n|$))[\t \r\n]*~';
     return trim(preg_replace($pattern,"\n\n$1\n\n",$text)??$text);
 }
-function importedVideoMarkup(string $html): string {
+function importedVideoMarkup(string $html,bool $markQuotes=true): string {
     if (stripos($html,'youtu')===false || strlen($html)>1000000 || !class_exists(DOMDocument::class)
         || str_contains($html,str_repeat(chr(96),3)) || str_contains($html,'‵‵‵')) return $html;
     $dom=new DOMDocument();
@@ -84,7 +84,7 @@ function importedVideoMarkup(string $html): string {
             if (($label!=='' && importedVideoUrl($label)!==$url) || $node->getElementsByTagName('*')->length) continue;
         }
         $block=$dom->createElement('div');
-        $block->appendChild($dom->createTextNode("\n".($quoted?'> ':'').$url));
+        $block->appendChild($dom->createTextNode("\n".($quoted && $markQuotes?'> ':'').$url));
         $node->parentNode->replaceChild($block,$node);
         $changed=true;
     }
@@ -99,39 +99,75 @@ function importedVideoMarkup(string $html): string {
 // Translate editor HTML to the same bounded text syntax as the post editor.
 // Source indentation is HTML whitespace. Only real breaks and blocks add lines.
 function importedDownloadText(string $html,bool $videos=true): string {
-    if ($videos) $html=importedVideoMarkup($html);
-    if (!preg_match('~<(?:p|br|div|li|h[1-6]|strong|b|pre|span|a|img|iframe)\b~i',$html)) return plain($html);
-    if (!class_exists(DOMDocument::class)) return importedPostText($html,false);
+    return importedEditorText($html,$videos,false);
+}
+
+// Keep only quoted text and display labels. Do not resolve user or post IDs
+// from an old citation. The original may now be private or anonymized.
+function importedQuoteText(DOMElement $node,string $body,string $citation): string {
+    $body=trim(preg_replace('/\n{3,}/',"\n\n",preg_replace('/ *\n */',"\n",$body)));
+    if ($citation==='') {
+        $name=trim($node->getAttribute('data-cite'));
+        if ($name!=='' && $name===trim($node->getAttribute('data-ipsquote-username'))
+            && preg_match('/^[\pL\pM\pN ._()\-]{1,80}$/uD',$name)) $citation=$name.':';
+    }
+    if ($citation!=='') $body=$citation.($body!==''?"\n".$body:'');
+    return $body===''?'':"\n\n> ".str_replace("\n","\n> ",$body)."\n\n";
+}
+
+function importedEditorText(string $html,bool $videos,bool $discussion): string {
+    if ($videos) $html=importedVideoMarkup($html,!$discussion);
+    if (!$discussion && !preg_match('~<(?:p|br|div|li|h[1-6]|strong|b|pre|span|a|img|iframe)\b~i',$html)) return plain($html);
+    if (!class_exists(DOMDocument::class)) return previousPostText($html,false);
     $dom=new DOMDocument();
     if (!$dom->loadHTML('<?xml encoding="UTF-8"><html><body>'.$html.'</body></html>',
-        LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING)) return importedPostText($html,false);
+        LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING)) return previousPostText($html,false);
     $pre=[];
-    $visit=static function(DOMNode $node) use(&$visit,&$pre):string {
-        if ($node instanceof DOMText) return preg_replace('/[ \r\n\t\f\x{a0}]+/u',' ',$node->data)??'';
+    $visit=static function(DOMNode $node,int $depth=0,int $quotes=0) use(&$visit,&$pre,$discussion):string {
+        if ($node instanceof DOMText) return preg_replace('/[ \r\n\t\f\x{a0}]+/u',' ',str_replace("\x1a",'',$node->data))??'';
         if (!$node instanceof DOMElement) return '';
         $tag=strtolower($node->tagName);
         if (in_array($tag,['script','style','object','template','svg','head','noscript'],true)) return '';
+        if ($depth>80) return preg_replace('/\s+/u',' ',str_replace("\x1a",'',$node->textContent))??'';
+        $quote=$discussion && $tag==='blockquote' && !$node->hasAttribute('data-ipsspoiler');
         if ($tag==='br') return "\n";
         if ($tag==='pre') {
+            // Preserve whitespace in this example only, independently of
+            // the prose, lists and quotes elsewhere in the same message.
+            if ($discussion) {
+                foreach (iterator_to_array($node->getElementsByTagName('br')) as $br)
+                    $br->parentNode->replaceChild($node->ownerDocument->createTextNode("\n"),$br);
+                if ($quotes) return "\n".$node->textContent."\n";
+            }
             $key="\x1a".count($pre)."\x1a";
-            $pre[$key]="‵‵‵\n".trim($node->textContent,"\r\n")."\n‵‵‵";
+            $fence=str_contains($node->textContent,'‵‵‵')?'```':'‵‵‵';
+            $pre[$key]=$fence."\n".trim($node->textContent,"\r\n")."\n".$fence;
             return "\n\n".$key."\n\n";
         }
         if ($tag==='img') {
             $alt=trim($node->getAttribute('alt'));
             return preg_match('/^[^<>\/\\\\\r\n]{1,48}$/uD',$alt) && !preg_match('/\.(?:png|jpe?g|gif|webp)/i',$alt)?$alt:'';
         }
-        $s='';$index=1;
+        $s='';$index=1;$citation='';
         foreach ($node->childNodes as $child) {
-            $part=$visit($child);
+            if ($quote && $citation==='' && $child instanceof DOMElement &&
+                preg_match('/(?:^|\s)ipsQuote_citation(?:\s|$)/i',$child->getAttribute('class'))) {
+                $citation=trim(preg_replace('/\s+/u',' ',str_replace("\x1a",'',$child->textContent))??'');
+                continue;
+            }
+            $part=$visit($child,$depth+1,$quotes+(int)$quote);
             if ($child->nodeName==='li') {
                 $marker=$tag==='ol'?$index++.'. ':'- ';
                 $part="\n".(PostEmbeds::video(trim($part))!==''?'':$marker).trim($part)."\n";
             }
             $s.=$part;
         }
+        if ($quote) return importedQuoteText($node,$s,$citation);
         $label=trim($s);
         if ($tag==='iframe' || $tag==='a') {
+            // An unsupported player may still contain a human-readable
+            // fallback. Keep those words, never its src or embedded markup.
+            if ($discussion && $tag==='iframe') return $label===''?'':"\n\n".$label."\n\n";
             $url=trim($node->getAttribute($tag==='a'?'href':'src'));
             if (strlen($url)<=2048 && preg_match('~^https?://~i',$url) && filter_var($url,FILTER_VALIDATE_URL)
                 && parse_url($url,PHP_URL_USER)===null && !str_contains($url,'\\')) {
@@ -142,7 +178,7 @@ function importedDownloadText(string $html,bool $videos=true): string {
             }
             return $tag==='iframe'?'':$s;
         }
-        if (!$label) return $s;
+        if ($label==='') return $s;
         if (in_array($tag,['p','div','blockquote','ul','ol','section','h1','h2','h3','h4','h5','h6'],true)) {
             if ($tag==='ul' || $tag==='ol') $label=preg_replace('/\n[ \n]*\n/',"\n",$label);
             return "\n\n".$label."\n\n";
@@ -154,18 +190,29 @@ function importedDownloadText(string $html,bool $videos=true): string {
         return $s;
     };
     $text=$visit($dom->documentElement);
+    unset($visit);
     $text=preg_replace('/ *\n */',"\n",preg_replace('/ +/',' ',$text));
+    if ($discussion) $text=preg_replace('/^(>(?: >)*)$/m','$1 ',$text);
     $text=preg_replace('/\n{3,}/',"\n\n",trim($text));
     return $pre?strtr($text,$pre):$text;
 }
 
-// A source editor can pretty-print a single paragraph over many lines. Strip
-// indentation at markup boundaries only. Plain text and code keep their layout.
+// Parse editor HTML structurally. Plain exports, literal fenced examples
+// and oversized input retain the conservative text-only conversion.
 function importedPostText(string $html,bool $videos=true): string {
+    if (strlen($html)<=1000000 && preg_match('~<(?:blockquote|ul|ol|li|div|p|br)\b~i',$html)
+        && !str_contains($html,'```') && !str_contains($html,'‵‵‵')) {
+        return importedEditorText($html,$videos,true);
+    }
+    return previousPostText($html,$videos);
+}
+
+// The old projection is needed to distinguish untouched imports from edits.
+function previousPostText(string $html,bool $videos=true): string {
     if ($videos && stripos($html,'youtu')!==false) {
         $changed=importedVideoMarkup($html);
         if ($changed!==$html) {
-            $s=importedPostText($changed,false);
+            $s=previousPostText($changed,false);
             return importedVideoSpacing($s);
         }
     }
@@ -188,7 +235,7 @@ function resolveImportedLayouts(array $candidate,array $boards): array {
         $html=$old['content']??$old['body']??null;
         if (!is_string($html) || !str_contains($html,'<') || strlen($html)>1000000) continue;
         $text=importedPostText($html);
-        if ($candidate[$id]!==$text && $candidate[$id]!==plain($html)) continue;
+        if ($candidate[$id]!==$text && $candidate[$id]!==plain($html) && $candidate[$id]!==previousPostText($html)) continue;
         $out[$id]=['text'=>$text];
         // Resolve a trailing internal topic reference by its source ID. Never
         // take a redirect URL from stored markup or expose a restricted title.
@@ -406,10 +453,10 @@ final class Migrator {
                 $local=add('threads',['title'=>$r['title'],'updated'=>stamp($r['date'])]);
                 $members=$r['participants']??[];
                 foreach ($members as $member) add('participants',['thread'=>$local,'user'=>$this->mapped('members',$member)]);
-                if (isset($r['content'])) add('messages',['thread'=>$local,'author'=>$this->mapped('members',$r['author']??null,true),'body'=>plain($r['content']),'created'=>stamp($r['date'])]);
+                if (isset($r['content'])) add('messages',['thread'=>$local,'author'=>$this->mapped('members',$r['author']??null,true),'body'=>importedPostText($r['content'],false),'created'=>stamp($r['date'])]);
                 break;
             case 'messages':
-                $local=add('messages',['thread'=>$this->mapped('conversations',$r['conversation']??$r['item_id']),'author'=>$this->mapped('members',$r['author']??null,true),'body'=>plain($r['content']),'created'=>stamp($r['date'])]);break;
+                $local=add('messages',['thread'=>$this->mapped('conversations',$r['conversation']??$r['item_id']),'author'=>$this->mapped('members',$r['author']??null,true),'body'=>importedPostText($r['content'],false),'created'=>stamp($r['date'])]);break;
             case 'participants':
                 add('participants',['thread'=>$this->mapped('conversations',$r['conversation']),'user'=>$this->mapped('members',$r['member']),'seen'=>(int)($r['seen']??false)]); break;
             case 'collections':

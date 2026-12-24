@@ -3,6 +3,11 @@ declare(strict_types=1);
 
 // Translation order follows UiLanguage::NAMES, excluding the English source key.
 return [
+    'Per page'=>['Pro Seite','Por página','Par page','Per pagina','Per pagina','Por página','Na stronę','Sayfa başına','表示件数','Por página'],
+    'All topics'=>['Alle Themen','Todos los temas','Tous les sujets','Tutte le discussioni','Alle onderwerpen','Todos os tópicos','Wszystkie tematy','Tüm konular','すべてのトピック','Todos os tópicos'],
+    'Featured'=>['Empfohlen','Destacados','À la une','In evidenza','Uitgelicht','Em destaque','Wyróżnione','Öne çıkanlar','注目','Em destaque'],
+    'Highest Rated'=>['Am besten bewertet','Mejor valorados','Les mieux notés','Più apprezzati','Hoogst gewaardeerd','Mais bem avaliados','Najwyżej oceniane','En yüksek puanlı','高評価','Mais bem avaliados'],
+    'Most Downloaded'=>['Meistgeladen','Más descargados','Les plus téléchargés','Più scaricati','Meest gedownload','Mais transferidos','Najczęściej pobierane','En çok indirilenler','ダウンロード数順','Mais baixados'],
     'Reply posted.'=>['Antwort gesendet.','Respuesta enviada.','Réponse envoyée.','Risposta inviata.','Reactie geplaatst.','Resposta enviada.','Odpowiedź wysłana.','Yanıt gönderildi.','返信を送信しました。','Resposta enviada.'],
     'View reply'=>['Antwort ansehen','Ver respuesta','Voir la réponse','Vedi risposta','Reactie bekijken','Ver resposta','Zobacz odpowiedź','Yanıtı görüntüle','返信を見る','Ver resposta'],
     'Could not confirm your reply. Check the discussion before trying again.'=>['Versand unbestätigt. Prüfe den Verlauf, bevor du erneut antwortest.','No se pudo confirmar el envío. Revisa la conversación antes de volver a intentarlo.','Envoi non confirmé. Vérifiez la discussion avant de réessayer.','Invio non confermato. Controlla la discussione prima di riprovare.','Verzending niet bevestigd. Bekijk het gesprek voordat je het opnieuw probeert.','Envio não confirmado. Consulte a conversa antes de voltar a tentar.','Nie udało się potwierdzić wysłania. Sprawdź rozmowę przed ponowną próbą.','Gönderim doğrulanamadı. Tekrar denemeden önce konuşmayı kontrol edin.','送信を確認できませんでした。再送信する前に会話を確認してください。','Não foi possível confirmar o envio. Confira a conversa antes de tentar novamente.'],

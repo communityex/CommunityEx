@@ -4,6 +4,92 @@ if (PHP_SAPI!=='cli') {http_response_code(404);exit;}
 require_once __DIR__.'/LoginIdentity.php';
 require_once __DIR__.'/TwoStep.php';
 
+function signInReturnTests(string $site,string $pass,int $reader,int $factor): void {
+    $board=add('boards',['name'=>'Open board','access'=>'public']);
+    $private=add('boards',['name'=>'Staff board','access'=>'admin']);
+    $topic=add('topics',['title'=>'Test topic','board'=>$board,'author'=>$reader,'created'=>1,'updated'=>1]);
+    for ($n=1;$n<=PAGE+1;$n++) add('posts',['topic'=>$topic,'author'=>$reader,'created'=>$n,'body'=>'Reply '.$n]);
+    $category=add('collections',['name'=>'Samples','access'=>'public']);
+    $file=add('downloads',['title'=>'A & B','description'=>'Public listing','collection'=>$category,'created'=>1,'updated'=>1]);
+    $code=bin2hex(random_bytes(16));
+    add('recovery_codes',['user'=>$factor,'digest'=>TwoStep::recoveryDigest($factor,$code)]);
+    configure('flood_login-email_hits','100');
+    withServer($site,static function(string $base) use($pass,$board,$private,$topic,$category,$file,$code): void {
+        $login=['email'=>'reader@example.test','password'=>$pass];
+        $link=static function(string $html):string {
+            check((bool)preg_match('~ href="/?\?p=login&amp;return_page=([a-f0-9]{24})"~',$html,$m),'A local sign-in link remembers its page');
+            return $m[1];
+        };
+        $open=static function(TestClient $client,string $key):array {
+            $form=$client->request('?p=login&return_page='.$key);
+            check(str_contains($form,'name="return_page" value="'.$key.'"'),'Login form accepts this session’s page');
+            return ['return_page'=>$key];
+        };
+        $client=new TestClient($base);
+        $url='?p=topic&id='.$topic.'&page=2';
+        $topicPage=$client->request($url.'&code=do-not-copy&next=https%3A%2F%2Foutside.test');
+        $key=$link($topicPage);
+        check(str_contains($topicPage,'?p=login&amp;next=reply&amp;id='.$topic.'&amp;page=2') &&
+            stripos($client->headers,'no-store')!==false,'Reply still has its own destination and links are never shared by caches');
+        $other=new TestClient($base);
+        check(!str_contains($other->request('?p=login&return_page='.$key),'name="return_page"'),'A different session cannot use this link');
+        $other->action('login',$login+['return_page'=>'//outside.test/?p=file&id=1']);
+        check(str_contains($other->headers,"Location: ./\r"),'An arbitrary return address falls back to the site root');
+        $client->request('?p=downloads&id='.$file);
+        $fields=$open($client,$key);
+        $retry=$client->action('login',['password'=>'incorrect']+$login+$fields,403);
+        check(str_contains($retry,'name="return_page" value="'.$key.'"'),'Failed sign-in retains this tab’s destination');
+        $client->action('login',$login+$fields);
+        check($client->location===$url,'Return to the original topic and page without extra arguments');
+
+        $listing=new TestClient($base);
+        $url='?p=downloads&id='.$file.'&filter=review';
+        $html=$listing->request($url);
+        $key=$link($html);
+        check(substr_count($html,'?p=login&amp;return_page='.$key)>=2,'Download navigation and feedback sign-in both return to the listing');
+        $listing->action('login',['email'=>'factor@example.test','password'=>$pass]+$open($listing,$key));
+        check($listing->location==='?p=second','The return page does not skip two-step verification');
+        $listing->request('?p=second');
+        $listing->action('second',['code'=>$code]);
+        check($listing->location===$url && (int)value('SELECT hits FROM downloads WHERE id=?',[$file])===0,
+            'Two-step verification returns to the listing and never transfers the file');
+        $list=new TestClient($base);
+        $url='?p=downloads&category='.$category.'&q=A%20%26%20B&filter=featured&period=month';
+        $fields=$open($list,$link($list->request($url.'&token=drop-me')));
+        $list->action('login',$login+$fields);
+        check($list->location===$url,'Category, search terms and filters survive without unknown query parameters');
+        $denied=new TestClient($base);
+        $url='?p=board&id='.$private;
+        $key=$link($denied->request($url,null,404));
+        $denied->action('login',$login+$open($denied,$key));
+        check($denied->location===$url && !str_contains($denied->request($url,null,404),'Staff board'),
+            'Access is checked again for a restricted page after sign-in');
+        check(!str_contains((new TestClient($base))->request('?p=file&id=1',null,404),'return_page='),
+            'A file request cannot become a sign-in destination');
+
+        foreach (['settings','compose&id=2','new&id='.$board,'edit&id=1','inbox&id=4&from=2&page=3'] as $view) {
+            $guest=new TestClient($base);
+            $url='?p='.$view;
+            $key=$link($guest->request($url.'&action=delete&code=discard',null,403));
+            $guest->action('login',$login+$open($guest,$key));
+            check($guest->location===$url,'Sign-in restores only the member view and permitted fields');
+        }
+        $chat=new TestClient($base);
+        $url='?p=chat&id=7&before=32&filter=help';
+        $prompt=$chat->request($url.'&next=discard',null,403);
+        check((bool)preg_match('~name="return_page" value="([a-f0-9]{24})"~',$prompt,$match),'Chat keeps the requested room');
+        $chat->action('login',$login+['return_page'=>$match[1]]);
+        check($chat->location===$url,'Chat sign-in restores the room and search');
+
+        configure('friendly_urls','1');
+        $friendly=new TestClient($base);
+        $key=$link($friendly->request('topic/'.$topic.'-old-name/page/2/'));
+        $friendly->action('login',$login+$open($friendly,$key));
+        check(str_contains($friendly->headers,'Location: /topic/'.$topic.'-test-topic/page/2/'),
+            'A friendly URL returns to the same page with its current public slug');
+    },__DIR__.'/router.php');
+}
+
 function loginIdentityTests(string $dir): void {
     global $db;
     $prior=$db??null;
@@ -179,6 +265,7 @@ function loginIdentityTests(string $dir): void {
             check(stripos($throttled->headers,'Retry-After:')!==false && (int)value('SELECT hits FROM limits WHERE bucket=?',
                 [hash('sha256','login-email:quota@example.test')])===3,'Aliases share the existing mailbox quota across sessions');
         });
+        signInReturnTests($site,$pass,$reader,$factor);
         verifyDatabase();
         echo "Sign-in modes, collision handling, administrator protection, two-step access and shared limits passed.\n";
     } finally {

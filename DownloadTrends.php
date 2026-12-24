@@ -98,6 +98,8 @@ function downloadPeriodLinks(string $period,string $title): void {
     if (($route??null)==='board' && ($id??0)>0) {
         $target='?p=board&id='.(int)$id;
         if (($page??1)>1) $target.='&page='.(int)$page;
+        if (in_array($_GET['per_page']??'',['10','20','40'],true)) $target.='&per_page='.$_GET['per_page'];
+        if (in_array($_GET['filter']??'',['featured','trash'],true)) $target.='&filter='.$_GET['filter'];
     }
     echo '<nav class="download-periods" aria-label="'.cxHtml('{title} period',['title'=>$title]).'">';
     foreach (downloadPeriodLabels() as $key=>$label) {

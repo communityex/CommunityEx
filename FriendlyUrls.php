@@ -106,10 +106,73 @@ final class FriendlyUrls {
         return $fallback;
     }
 
+    // Bind each link to its own page so opening another tab cannot change
+    // where this one lands. The browser never supplies a redirect URL.
+    public static function loginReturn(mixed $key): string {
+        return is_string($key) && preg_match('/\A[a-f0-9]{24}\z/',$key)
+            ?($_SESSION['login_pages'][$key]??''):'';
+    }
+
+    private static function loginLinks(string $html): string {
+        if (!str_contains($html,' href="?p=login"')) return $html;
+        $key=self::rememberLoginPage();
+        // Leave explicit reply, new-topic and download prompts intact.
+        return $key===''?$html:str_replace(' href="?p=login"',' href="?p=login&amp;return_page='.$key.'"',$html);
+    }
+
+    public static function rememberLoginPage(): string {
+        if (($_SERVER['REQUEST_METHOD']??'')!=='GET' || !empty($GLOBALS['me']) ||
+            session_status()!==PHP_SESSION_ACTIVE || !in_array(http_response_code(),[200,403,404],true)) return '';
+        // Dispatch already resolved friendly paths. Keep only details needed
+        // to display this page. Never replay transfers, outbound links,
+        // authentication, admin commands or arbitrary query parameters.
+        $route=$_GET['p']??'';
+        $fields=match ($route) {
+            'home','pages','privacy','saved','following','following-downloads','alerts','settings',
+            'submit-download','cart','polls'=>[],
+            'topic','club-topic','course','lesson','course-certificate','product','album','achievements',
+            'new','edit','compose','event-edit','club-edit','club-members'=>['id'],
+            'chat'=>['id','before','filter'],
+            'blog-editor'=>['id','category'],
+            'blog','status'=>['id','from'],
+            'orders','memberships','subscriptions','club','member'=>['id','filter'],
+            'board'=>['id','filter','per_page','period'],
+            'downloads'=>['id','category','q','filter','readers','period','sort','per_page'],
+            'search'=>['q','area','sort','days','forum','started_by','topic_field','field_value','per_page'],
+            'activity'=>['filter','per_page'],
+            'gallery','courses','statuses','leaderboard','clubs'=>['filter'],
+            'members'=>['q','filter'],
+            'blogs','shop'=>['category','q','filter'],
+            'events'=>['id','filter','view','month','date'],
+            'photo','inbox'=>['id','from'],
+            'page','addon'=>['slug'],
+            'donate'=>['id'],
+            default=>null
+        };
+        if ($fields===null) return '';
+        $params=['p'=>$route];
+        foreach ([...$fields,'page'] as $name) {
+            $value=$_GET[$name]??null;
+            if (!is_string($value) || $value==='' || strlen($value)>1000 ||
+                !mb_check_encoding($value,'UTF-8') || mb_strlen($value)>250 || preg_match('/\p{Cc}/u',$value)) continue;
+            if ($name==='page' && (!self::key('id',$value) || (int)$value>1000000)) continue;
+            if (in_array($name,['id','before','readers'],true) && !self::key('id',$value)) continue;
+            if ($name==='slug' && !self::key('page',$value)) continue;
+            if ($name==='filter' && in_array($value,['trash','drafts'],true)) continue;
+            $params[$name]=$value;
+        }
+        $key=bin2hex(random_bytes(12));
+        $pages=$_SESSION['login_pages']??[];
+        $pages[$key]='?'.http_build_query($params,'','&',PHP_QUERY_RFC3986);
+        $_SESSION['login_pages']=array_slice($pages,-20,null,true);
+        return $key;
+    }
+
     // Process only generated tags in a completed HTML response. Escaped post
     // examples, visible headings, outside links and same-document anchors stay
     // intact. No <base> tag or relaxation of the CSP is needed.
     public static function html(string $html): string {
+        $html=self::loginLinks($html);
         if (!self::$enabled && !self::$nested) return $html;
         if (self::$enabled && preg_match_all('~href="\?p=topic&amp;id=([1-9][0-9]{0,18})(?:&|#|")~',$html,$matches))
             ReadableUrls::prime($matches[1]);

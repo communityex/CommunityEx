@@ -36,14 +36,19 @@ function pickTheme(): string {
         query('DELETE FROM theme_choices WHERE user=?',[$me['id']]);
         if ($id) add('theme_choices',['theme'=>$id,'user'=>$me['id']]);
     } else $_SESSION['choice']=$id;
-    return '';
+    $back=$_POST['back']??[];
+    $dest=class_exists(UiLanguage::class,false) && is_array($back)?UiLanguage::route($back):[];
+    return $dest?'?'.http_build_query($dest,'','&',PHP_QUERY_RFC3986):'';
 }
 function themePicker(): void {
     $choices=rows('SELECT id,name FROM themes WHERE enabled=1 ORDER BY name');
     if (count($choices)<2) return;
     $list=array_column($choices,'name','id');
     $default=(int)setting('default_theme');
-    echo form('theme-pick',0,'row theme-picker').'<label>'.cxHtml('Theme').'<select name="choice">'.options([0=>cxText('Site default').' · '.($list[$default]??'')]+$list,themeChoice()).'</select></label><button class="soft">'.cxHtml('Apply').'</button></form>';
+    echo form('theme-pick',0,'row theme-picker').'<label>'.cxHtml('Theme').'<select name="choice">'.options([0=>cxText('Site default').' · '.($list[$default]??'')]+$list,themeChoice()).'</select></label>';
+    if (class_exists(UiLanguage::class,false)) foreach (UiLanguage::route($_GET) as $key=>$value)
+        echo '<input type="hidden" name="back['.$key.']" value="'.esc($value).'">';
+    echo '<button class="soft">'.cxHtml('Apply').'</button></form>';
 }
 function themeHead(string $route): void {
     $theme=currentTheme();

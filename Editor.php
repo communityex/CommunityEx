@@ -88,6 +88,25 @@ PATTERN;
     return $html.esc(substr($text,$offset));
 }
 
+// Nest quoted passages without passing them to the embed or list parser.
+// A quoted URL must never expand into a card using the reader's access.
+function editorQuote(array $lines,array $formats,int $level=1): string {
+    $parts=[];$nested=[];
+    foreach ($lines as $line) {
+        if ($level<5 && str_starts_with($line,'> ')) {
+            $nested[]=substr($line,2);
+            continue;
+        }
+        if ($nested) {
+            $parts[]='<blockquote>'.editorQuote($nested,$formats,$level+1).'</blockquote>';
+            $nested=[];
+        }
+        $parts[]=editorInline($line,formats:$formats);
+    }
+    if ($nested) $parts[]='<blockquote>'.editorQuote($nested,$formats,$level+1).'</blockquote>';
+    return implode("\n",$parts);
+}
+
 function bodyHtml(string $raw,bool $forumPost=false,bool $videosOnly=false,bool $paragraphs=false): string {
     if (str_contains($raw,"\r")) $raw=str_replace(["\r\n","\r"],"\n",$raw);
     // Plain posts preserve line breaks. Escape them once when there are no
@@ -98,9 +117,9 @@ function bodyHtml(string $raw,bool $forumPost=false,bool $videosOnly=false,bool 
         && isset($GLOBALS['db'])?AddonCatalog::editorFormats():[];
     $embeds=$forumPost || $videosOnly?new PostEmbeds():null;
     $blocks=[];$code=null;$group='';$items=[];
-    $flush=static function() use(&$blocks,&$group,&$items): void {
+    $flush=static function() use(&$blocks,&$group,&$items,$formats): void {
         if (!$group) return;
-        $content=$group==='blockquote'?implode("\n",$items):'<li>'.implode('</li><li>',$items).'</li>';
+        $content=$group==='blockquote'?editorQuote($items,$formats):'<li>'.implode('</li><li>',$items).'</li>';
         $blocks[]='<'.$group.'>'.$content.'</'.$group.'>';
         $group='';$items=[];
     };
@@ -124,7 +143,7 @@ function bodyHtml(string $raw,bool $forumPost=false,bool $videosOnly=false,bool 
             $kind=match ($match[1]) {'>'=>'blockquote','-','*','+'=>'ul',default=>'ol'};
             if ($group!==$kind) $flush();
             $group=$kind;
-            $items[]=editorInline($match[2],formats:$formats);
+            $items[]=$kind==='blockquote'?substr($line,2):editorInline($match[2],formats:$formats);
             continue;
         }
         $flush();

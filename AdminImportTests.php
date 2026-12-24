@@ -55,11 +55,14 @@ function adminOwnerRightsTests(string $dir,bool $web): void {
     query('UPDATE users SET blocked=0 WHERE id=1');
     check($match([$candidate])===['id'=>12,'name'=>'Original Owner'],'case-insensitive match, no email in review');
 
-    // Source group numbers intentionally differ from the resulting team IDs.
-    $sql=str_replace(["Eli O\\'Brian","(`g_id`,`g_name`) VALUES (7,'Readers')"],
-        ['Original Owner',"(g_id,g_name,g_view_board) VALUES (7,'Readers',1)"],sqlFixture(5,'')).<<<'SQL'
+    // Two people in a group named Owner. Only the installer has administrator access.
+    $sql=str_replace(["Eli O\\'Brian","(`g_id`,`g_name`) VALUES (7,'Readers')",
+        '`member_group_id`,`joined`,`members_pass_hash`',"'reader@example.test',7,1450000000","'lee@example.test',7,1440000000"],
+        ['Original Owner',"(g_id,g_name,g_view_board) VALUES (7,'Owner',1)",
+        '`member_group_id`,`mgroup_others`,`joined`,`members_pass_hash`',"'reader@example.test',7,'65,65',1450000000",
+        "'lee@example.test',7,'',1440000000"],sqlFixture(5,'')).<<<'SQL'
 INSERT INTO core_groups (g_id,g_name,g_view_board,g_post_new_topics,g_reply_own_topics,g_reply_other_topics) VALUES
-(2,'Visitors',1,0,0,0),(31,'Starters',1,1,1,1),(42,'Respondents',1,1,1,1),(53,'No board access',0,1,1,1);
+(2,'Visitors',1,0,0,0),(31,'Starters',1,1,1,1),(42,'Respondents',1,1,1,1),(53,'No board access',0,1,1,1),(65,'Studio & Tools',1,0,0,0);
 INSERT INTO core_members(member_id,name,email,member_group_id,joined) VALUES
 (31,'Starter','open@example.test',31,1440000000),(42,'Responder','reply@example.test',42,1440000000),
 (53,'No access','denied@example.test',53,1440000000);
@@ -101,6 +104,7 @@ SQL;
     $protected(117,'31');
     $sql.="INSERT INTO core_permission_index(perm_type,app,perm_type_id,perm_view,perm_2) VALUES ('forum','forums',117,'*','*');\n";
     $protected(118,'31');
+    $protected(119,'65');
     file_put_contents($root.'/import-inbox/rights.sql',$sql);
     $first=static function():array {
         $_POST=['csrf'=>$_SESSION['csrf'],'platform'=>'auto','backup'=>'rights.sql','source_rights'=>'on'];
@@ -119,6 +123,10 @@ SQL;
     };
     $prompt=$first();
     $html=adminImportPageHtml();
+    $groups=[['source'=>7,'name'=>'Owner','primary'=>true],['source'=>65,'name'=>'Studio & Tools','primary'=>false]];
+    check($prompt['extras']['ownerGroups']===$groups && str_contains($html,'Original primary group')
+        && str_contains($html,'Studio &amp; Tools') && str_contains($html,'Keep your installer password and administrator role'),
+        'review the actual mapped groups before opting in to the installer link');
     check(isset($prompt['ownerConflict']['id']) && !isset($prompt['options']['owner']) &&
         substr_count($html,'name="owner_choice"')===2 && !str_contains($html,' checked') &&
         !str_contains($html,'reader@example.test') && !str_contains($html,'value="import-apply"'),
@@ -137,6 +145,8 @@ SQL;
         'separate choice retains the original preview settings and reports consequences');
     query('DELETE FROM limits');
     $state=$preview();
+    check($state['extras']['ownerGroups']===$groups && str_contains(adminImportPageHtml(),'Original secondary group'),
+        'linked preview confirms primary and secondary groups');
     check($state['extras']['owner']===['id'=>12,'name'=>'Original Owner'] && $state['extras']['rights']['public']===2,
         'preview discloses proposed owner and safe public access');
     check(AdminImport::ready() && value('SELECT name FROM users')==='Installer' && !setting('source_board_writes'),
@@ -145,6 +155,11 @@ SQL;
     rejects(fn()=>adminImportAction('import-apply'),'No matching');
     check(AdminImport::ready(),'changed installer address rejects approval before writing');
     query("UPDATE users SET email='reader@example.test' WHERE id=1");
+    $preview();
+    $_SESSION['forum_import']['extras']['ownerGroups'][0]['source']=31;
+    rejects(fn()=>adminImportAction('import-apply'),'changed');
+    check(AdminImport::ready(),'changed membership review rolls back the import');
+    query('DELETE FROM limits');
     $preview();
     adminImportAction('import-apply');
     $installer=one('SELECT * FROM users WHERE id=1');
@@ -155,6 +170,10 @@ SQL;
         && value('SELECT COUNT(*) FROM topics WHERE author=1')===2 && value('SELECT COUNT(*) FROM participants WHERE user=1')===1
         && value('SELECT team FROM membership WHERE user=1 AND main=1')===$local('groups',7),'history linked to installer, including posts and team');
     check(!value("SELECT 1 FROM users WHERE id<>1 AND (role<>'member' OR password IS NOT NULL)"),'no imported login or staff grants');
+    check(value('SELECT COUNT(*) FROM membership WHERE user=1')===2
+        && value('SELECT team FROM membership WHERE user=1 AND main=0')===$local('groups',65)
+        && value('SELECT COUNT(*) FROM membership WHERE team=? AND main=1',[$local('groups',7)])===2,
+        'secondary membership is unique and sharing the installer’s group does not grant admin privileges');
     $forum=static fn(int $id):int=>$local('forums',$id);
     $scope=static fn(int $id):array=>accessible(one('SELECT * FROM users WHERE id=?',[$local('members',$id)]));
     $a=$scope(31);$b=$scope(42);$denied=$scope(53);$guest=accessible(null);
@@ -203,6 +222,8 @@ SQL;
         check(str_contains($directory,'Protected discussion 101') && !str_contains($directory,'Protected discussion 118')
             && !str_contains($directory,'Protected discussion 104'),'owner sees only granted forums on ordinary sign-in');
         $owner->request('?p=board&id='.$forum(101));
+        $owner->request('?p=board&id='.$forum(119));
+        $starter->request('?p=board&id='.$forum(119),null,404);
         $owner->request('?p=board&id='.$forum(118),null,404);
         check(str_contains($owner->request('?p=admin'),'name="action" value="admin-unlock"'),
             'reading the protected forum does not unlock administration');

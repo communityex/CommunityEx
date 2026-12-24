@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/LoginIdentity.php';
 require_once __DIR__.'/MemberActivity.php';
+require_once __DIR__.'/SiteCache.php';
 
 function boardChoices(): array {
     global $boards,$staff;
@@ -156,11 +157,13 @@ function forumBoardPage(int $id,string $title): void {
 function topicsPage(string $route,int $id,string $title): void {
     global $boards,$scope,$staff,$me,$offset,$admin;
     $trash=false;
+    $size=in_array($route,['board','activity','search'],true)?listPageSize():PAGE;
     $cond="t.board IN ($scope) AND t.hidden=0";
     $params=[];$extra='';$order='t.updated DESC,t.id DESC';
     if ($route==='board') {
         $b=board($id);
         $trash=$admin && param('filter')==='trash';
+        if ($trash) $size=PAGE;
         $cond='t.board=?'.($trash?' AND t.hidden=4':($staff?' AND t.hidden<>4':' AND t.hidden=0'));
         if (param('filter')==='featured') $cond.=' AND t.featured=1 AND t.hidden=0';
         $params[]=$id;
@@ -177,7 +180,7 @@ function topicsPage(string $route,int $id,string $title): void {
         $cond.=" AND t.id IN (SELECT topic FROM $table WHERE user=?)";
         $params[]=member();
     } elseif ($route==='search') {
-        $result=forumSearch($scope);
+        $result=forumSearch($scope,$size);
         if (!$result) return;
         [$matches,$ids,$sort]=$result;
         $cond.=' AND t.id IN ('.(implode(',',array_map('intval',$ids))?:'0').')';
@@ -205,12 +208,6 @@ function topicsPage(string $route,int $id,string $title): void {
         echo '<p class="muted">'.esc($b['description']).'</p>';
         boardList($id);
     }
-    if ($route==='activity' && $me) {
-        echo '<div class="tools filters">';
-        foreach ([''=>'Everything','mine'=>'My topics','unread'=>'Unread','featured'=>'Featured'] as $key=>$label)
-            echo '<a href="?p=activity&amp;filter='.$key.'" class="btn '.(param('filter')===$key?'primary':'soft').'">'.cxHtml($label).'</a>';
-        echo '</div>';
-    }
     // Only the exact unread count needs to inspect all eligible topics. The
     // page itself still uses the ordinary ordered query and the same predicate.
     $scan=$route==='activity' && param('filter')==='unread' && ForumCounts::wideSqliteScope(count($boards))
@@ -218,8 +215,20 @@ function topicsPage(string $route,int $id,string $title): void {
     $total=$matches??value("SELECT COUNT(*) FROM topics t$scan WHERE $cond",$params);
     // A former discussion board can retain topics after becoming a category.
     // Only show its topic list if the current viewer can read something in it.
-    if ($route==='board' && $b['kind']==='category' && !$total) return;
-    $pages=pageCount($total);
+    if ($route==='board' && $b['kind']==='category' && !$total && param('filter')!=='featured') return;
+    if (($route==='board' && !$trash) || $route==='activity') {
+        $filters=[''=>$route==='board'?cxText('All'):cxText('Everything')];
+        if ($route==='activity' && $me) $filters+=['mine'=>cxText('My topics'),'unread'=>cxText('Unread')];
+        $filters['featured']=cxText('Featured');
+        echo '<form class="row filters"><input type="hidden" name="p" value="'.$route.'">';
+        if ($route==='board') {
+            echo '<input type="hidden" name="id" value="'.$id.'">';
+            if (isset($_GET['period'])) echo '<input type="hidden" name="period" value="'.esc(downloadPeriod($_GET['period'])).'">';
+        }
+        echo '<select name="filter" aria-label="'.cxHtml('Filter').'">'.options($filters,param('filter')).'</select>'.
+            listSizeSelect($size).'<button class="soft">'.cxHtml('Apply').'</button></form>';
+    }
+    $pages=pageCount($total,$size);
     $listOffset=isset($matches)?0:$offset;
     pagination($pages,'Top');
     // Restrict the ordered list first. Joining users and counting replies for
@@ -232,13 +241,13 @@ function topicsPage(string $route,int $id,string $title): void {
     $list=rows("SELECT t.*,u.name username,(SELECT COUNT(*) FROM posts p WHERE p.topic=t.id AND p.hidden=0) n,
         (SELECT p.id FROM posts p WHERE p.topic=t.id AND p.hidden=0 ORDER BY p.created DESC,p.id DESC LIMIT 1) latest_visible,
         CASE WHEN EXISTS(SELECT 1 FROM posts a WHERE a.id=t.answer AND a.topic=t.id AND a.hidden=0) THEN 1 ELSE 0 END solved
-        FROM (SELECT t.id FROM topics t$index WHERE $cond ORDER BY $order LIMIT ".(PAGE+1)." OFFSET $listOffset) selected
+        FROM (SELECT t.id FROM topics t$index WHERE $cond ORDER BY $order LIMIT ".$size." OFFSET $listOffset) selected
         JOIN topics t ON t.id=selected.id
         LEFT JOIN users u ON u.id=t.author ORDER BY $order",$params);
-    ProfileTiles::prepare(array_column(array_slice($list,0,PAGE),'author'));
+    ProfileTiles::prepare(array_column($list,'author'));
     echo '<section class="card list">';
     if (!$list) echo '<p class="empty">'.cxHtml('No topics found.').'</p>';
-    foreach (array_slice($list,0,PAGE) as $t):
+    foreach ($list as $t):
         if ($trash) {
             echo '<article class="row line"><div class="grow"><strong>'.esc($t['title']).'</strong> · #'.(int)$t['id'].'</div>'.
                 actionBtn('recover-topic',(int)$t['id'],'Restore as hidden').'</article>';
@@ -551,7 +560,12 @@ function authPage(string $route): void {
     echo form($route);
     if ($retry && !empty($chatPrompt)) echo '<p class="notice" id="login-error">'.cxHtml($loginError).'</p>';
     elseif ($retry) echo '<p class="notice" id="login-error" role="alert">'.cxHtml($loginError).'</p>';
-    if ($retry && (!empty($chatPrompt) || ($_POST['return_chat']??null)==='1'))
+    // Guest chat deep links render this form directly, without a sign-in link.
+    $returnKey=!empty($chatPrompt) && (isset($_GET['id']) || isset($_GET['before']) || isset($_GET['filter'])) ? FriendlyUrls::rememberLoginPage()
+        :(($retry?$_POST:$_GET)['return_page']??null);
+    if (!$new && FriendlyUrls::loginReturn($returnKey)!=='')
+        echo '<input type="hidden" name="return_page" value="'.esc($returnKey).'">';
+    elseif ($retry && (!empty($chatPrompt) || ($_POST['return_chat']??null)==='1'))
         echo '<input type="hidden" name="return_chat" value="1">';
     if ($download) echo '<input type="hidden" name="return_download" value="'.$download.'">';
     if ($hint) {

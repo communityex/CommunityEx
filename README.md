@@ -1,6 +1,6 @@
 # <img src="https://avatars.githubusercontent.com/u/370858280?s=160&amp;v=4" width="64" height="64" align="middle" alt=""> CommunityEx
 
-**Free, open-source, self-hosted PHP forum software · 0.3.40**
+**Free, open-source, self-hosted PHP forum software · 0.3.41**
 
 <img src="https://avatars.githubusercontent.com/u/86566682?s=64&amp;v=4" width="28" height="28" align="middle" alt=""> Maintained by [communityex-dev](https://github.com/communityex-dev)
 
@@ -13,6 +13,10 @@ CommunityEx is a new project with a shorter production track record and fewer th
 **Built-in voice chat.** Members can record and preview a [voice note](VOICE-NOTES.md) before sending it, or start a [live one-to-one call](VOICE-CALLS.md) right inside a direct chat. Your forum can relay calls over HTTPS so callers don’t see each other’s IP addresses. Administrators can also choose a [TURN relay](TURN.md) or direct connections. Voice notes and calls are optional and start off.
 
 **Search the community.** [Search](SEARCH.md) finds published pages and free download listings alongside discussions. Choose a forum or topic filter to narrow the results to conversations.
+
+**Explore downloads.** The [public catalog](https://communityex.org/downloads/) includes the current release and labeled examples. Larger catalogs can highlight featured, recent, highly rated and popular files. Compare download totals by period or narrow the list by category.
+
+**Pick up where you left off.** Sign in from a discussion, search or download to return to that view. Change a browsing filter to update the results in place. Back and Forward revisit earlier filters. Standard forms also work with JavaScript disabled.
 
 **Live conversations.** Post replies and receive updates in topics and private conversations without reloading the page. New replies slide into place. Keep reading or writing and use the new replies button to catch up. The transitions respect your device’s reduced motion preference.
 
@@ -211,7 +215,7 @@ Open [**Setup guides**](ADMINISTRATOR.md#find-settings-and-setup-guides) on the 
 
 **Back up with the installed release before connecting newer code.** Pause traffic and jobs. For SQLite, run `php console.php backup /private/before.sqlite` with a new private filename. For a server database, use the [native backup and restore tools](UPGRADE.md#server-database-snapshot). Save external media, configuration, keys and the matching code separately. Rehearse a restore. Even the first SQLite connection from a newer release can change the database.
 
-CommunityEx 0.3.40 keeps schema 22 used by 0.3.27 through 0.3.39. The published 0.3.25 and 0.3.26 packages use schema 21. For a manual upgrade, set `CX_DATA` to your existing private directory. From the new release run `php console.php upgrade-existing --backup-confirmed`, then `php console.php check`. Keep the existing database driver and skip the fresh installer and core import. See [Upgrade and rollback](UPGRADE.md) for checks before reopening.
+CommunityEx 0.3.41 keeps schema 22 used by 0.3.27 through 0.3.40. The published 0.3.25 and 0.3.26 packages use schema 21. For a manual upgrade, set `CX_DATA` to your existing private directory. From the new release run `php console.php upgrade-existing --backup-confirmed`, then `php console.php check`. Keep the existing database driver and skip the fresh installer and core import. See [Upgrade and rollback](UPGRADE.md) for checks before reopening.
 
 Schedule `php console.php download-prune` daily for the default 30-day retention. Full-history imports explicitly retain member receipts.
 

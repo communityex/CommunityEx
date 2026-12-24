@@ -143,12 +143,28 @@ function pageCount(int $total,int $size=PAGE): int {
     $offset=($page-1)*$size;
     return $pages;
 }
+// List pages can change their density without changing post and message permalinks.
+function listPageSize(): int {
+    return match ($_GET['per_page']??'') {'10'=>10,'40'=>40,default=>PAGE};
+}
+function listSizeSelect(int $size): string {
+    $label=cxText('Per page');
+    $choices=[];
+    foreach ([10,PAGE,40] as $n) $choices[$n]=$label.' · '.$n;
+    return '<select name="per_page" aria-label="'.esc($label).'">'.options($choices,$size).'</select>';
+}
 function pagination(int $pages,string $where='Bottom'): void {
     global $page;
     if ($pages<=1) return;
     $params=[];
     foreach (['p','id','category','q','filter','from','area','forum','days','sort','started_by','topic_field','field_value'] as $key) {
         if (isset($_GET[$key]) && is_string($_GET[$key])) $params[$key]=$_GET[$key];
+    }
+    if (in_array($params['p']??'',['board','activity','search','downloads'],true) &&
+        !(($params['p']==='downloads' && isset($params['id'])) || ($params['filter']??'')==='trash')) {
+        if (isset($_GET['per_page'])) $params['per_page']=listPageSize();
+        if (isset($_GET['period']) && in_array($params['p']??'',['board','downloads'],true))
+            $params['period']=downloadPeriod($_GET['period']);
     }
     $link=static function(int $number,string $label,string $rel='') use($params,$page,$pages) {
         $href=esc(http_build_query(['page'=>$number]+$params));
@@ -261,7 +277,7 @@ function composerAssets(string $html): string {
     if (!str_contains($html,'<div class="composer" data-composer') &&
         !preg_match('~<[a-zA-Z][^<>]*\sdata-composer(?=[\s=>])~',$html)) return $html;
     $head=strpos($html,'</head>');
-    return $head===false?$html:substr_replace($html,'<script src="editor.js?v=13" defer></script>',$head,0);
+    return $head===false?$html:substr_replace($html,'<script src="editor.js?v=14" defer></script>',$head,0);
 }
 
 function top(string $title,string $route,int $id,?array $homepage=null,?array $thread=null): string {
@@ -275,7 +291,7 @@ function top(string $title,string $route,int $id,?array $homepage=null,?array $t
 <html lang="<?=cxLocale()?>"<?=cxScriptLabels()?><?=$midnight && !artUrl('banner')?' data-night':''?> data-layout="<?=$midnight?'midnight':'classic'?>" data-theme="<?=$midnight?'dark':'light'?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?=esc($title)?> · <?=esc($site)?></title>
 <?php $social=seoHead($route,$id,$page,$homepage,$title);?>
-<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=28"><link rel="stylesheet" href="editor.css?v=9"><link rel="stylesheet" href="panels.css?v=2"><?php themeHead($route);
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=31"><link rel="stylesheet" href="editor.css?v=10"><link rel="stylesheet" href="panels.css?v=2"><?php themeHead($route);
 if (in_array($route,['chat','chat-admin'],true)) echo '<link rel="stylesheet" href="chat.css?v=3"><script src="chat.js?v=1" defer></script>';
 if ($route==='chat' && chatVoiceNotes()) echo '<script src="voice-notes.js?v=1" defer></script>';
 if ($route==='chat' && chatCalls()) echo '<script src="turn-relay.js?v=1" defer></script><script src="voice-calls.js?v=1" defer></script>';
@@ -284,8 +300,8 @@ if (in_array($route,['gallery','album','photo','gallery-review','post-images'],t
 if ($admin && $route==='imports') echo '<script src="import.js?v=5" defer></script>';
 if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css?v=8">';
 if (class_exists(ScheduledTasks::class,false)) ScheduledTasks::hint($route);
-?><script src="app.js?v=18" defer></script></head>
-<body><a class="skip" href="#main"><?=cxHtml('Skip to content')?></a>
+?><script src="app.js?v=19" defer></script></head>
+<body data-cx-page="<?=esc($route)?>"><a class="skip" href="#main"><?=cxHtml('Skip to content')?></a>
 <?php themePreviewNotice(); supportBar();?>
 <header><?php if($mast):?>
 <a href="./" class="source-mast <?=esc(themeValue('import_header'))?>-art">

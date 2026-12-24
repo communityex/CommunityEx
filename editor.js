@@ -428,7 +428,14 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
             const pos = point(a.row+i,width(last));
             inserted[i] = {...last,raw:undefined,runs:compact([...last.runs,...right])};
             const next = [...rows.slice(0,a.row),...inserted,...rows.slice(b.row+1)];
-            return change(next,caret(pos),group,force);
+            const changed = change(next,caret(pos),group,force);
+            // A multiline edit can rebuild every block. Only highlight the
+            // inserted quote, even when there are later quotes in the draft.
+            if (changed && markdown) {
+                const quote = inserted.findIndex(row => row.type==='quote');
+                if (quote>=0) options.onQuote?.(nodes[a.row+quote].parentElement);
+            }
+            return changed;
         }
         function enter() {
             const {row} = selected.a;
@@ -475,7 +482,9 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
                 const runs = tool==='code' ? [{text:text(rows[i]),style:{}}] : rows[i].runs;
                 next[i] = edit(remove ? 'plain' : tool,runs);
             }
-            return change(next,selected);
+            const changed = change(next,selected);
+            if (changed && tool==='quote' && !remove) options.onQuote?.(nodes[start].parentElement);
+            return changed;
         }
         function formatInline(tool) {
             const {a,b} = selected;
@@ -1096,6 +1105,12 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
         const max = body.maxLength;
         const formatCount = new Intl.NumberFormat(document.documentElement.lang || 'en');
         const selected = () => visual() ? rich.selected() : body.value.substring(body.selectionStart, body.selectionEnd);
+        const motion = matchMedia('(prefers-reduced-motion: no-preference)');
+        function highlightQuote(node) {
+            if (!motion.matches) return;
+            node.classList.add('cx-quoted');
+            node.addEventListener('animationend', () => node.classList.remove('cx-quoted'), {once:true});
+        }
 
         function status(text = '', error = false) {
             note.textContent = text;
@@ -1175,6 +1190,7 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
             body.setRangeText(text, start, end, 'end');
             body.setSelectionRange(start + left, start + right);
             changed();
+            return true;
         }
         function wrap(mark, placeholder) {
             const text = selected();
@@ -1242,7 +1258,8 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
                 if (tool === 'quote') return marker + line;
                 return marker + line.replace(/^(?:#{1,3}|[-*+]|\d+[.)]) /,'');
             }).join('\n');
-            replace(text, selected() ? 0 : text.length, text.length, start, end);
+            const changed = replace(text, selected() ? 0 : text.length, text.length, start, end);
+            if (changed && tool==='quote' && !remove) highlightQuote(body);
         }
         function codeBlock() {
             const fence = '```';
@@ -1524,17 +1541,17 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
                     openReply();
                     const author = source.querySelector('.row strong,.row b')?.textContent.trim() || t('Guest');
                     const quote = '> ' + t('{author} wrote:').replace('{author}', () => author) + '\n' + words.split(/\r?\n/).map(line => '> ' + line).join('\n');
-                    mode(false);
+                    mode(false,editing,false);
                     if (visual()) {
                         rich.command('markdown',(body.value.trim() ? '\n\n' : '') + quote + '\n\n');
-                        rich.element.scrollIntoView({block:'center'});
-                        return;
+                    } else {
+                        body.focus({preventScroll:true});
+                        const pos = body.selectionEnd;
+                        const pad = pos && body.value[pos-1] !== '\n' ? '\n\n' : '';
+                        const addition = pad + quote + '\n\n';
+                        if (replace(addition, addition.length, addition.length, pos, pos)) highlightQuote(body);
                     }
-                    const pos = body.selectionEnd;
-                    const pad = pos && body.value[pos-1] !== '\n' ? '\n\n' : '';
-                    const addition = pad + quote + '\n\n';
-                    replace(addition, addition.length, addition.length, pos, pos);
-                    body.scrollIntoView({block:'center'});
+                    (visual() ? rich.element : body).scrollIntoView({block:'center',behavior:motion.matches?'smooth':'instant'});
                 });
             }
             document.querySelectorAll(selector).forEach(enableQuote);
@@ -1637,6 +1654,7 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
                     allowLinks,
                     messageLabel:t('Message'),
                     onError:message=>status(t(message),true),
+                    onQuote:highlightQuote,
                     onLink:()=>panel('link'),
                     onState:state=>{if (visual()) paintTools(state);}
                 });

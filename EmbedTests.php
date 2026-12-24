@@ -96,6 +96,9 @@ function embedTests(string $dir): void {
             check(!$hasVideo($input),'accept only canonical HTTPS YouTube hosts and one valid video identifier');
         $canonical='https://youtu.be/Abc_dE-1234';
         $frame='<iframe src="https://www.youtube-nocookie.com/embed/Abc_dE-1234?feature=oembed&amp;start=10"></iframe>';
+        $quoted=importedPostText('<blockquote><p>First</p><blockquote>'.$frame.'</blockquote></blockquote><p>Outside</p>');
+        check(substr_count($card($quoted),'<blockquote>')===2 && str_ends_with($card($quoted),"</blockquote>\n\nOutside")
+            && !$hasVideo($quoted),'nested quotation renders without an embedded player or a quoted reply');
         $source='<p>Intro</p><div class="ipsEmbeddedVideo">'.$frame.'</div><p>End</p>';
         foreach (['importedPostText','importedDownloadText','importedEventText'] as $convert) {
             check($convert($source)==="Intro\n\n".$canonical."\n\nEnd",'recover imported video without duplicate spacing');

@@ -40,8 +40,9 @@ function cxLabelsFor(element) {
     try { labels = JSON.parse(element.dataset.cxLabels || '{}'); } catch {}
     return key => labels && Object.hasOwn(labels,key) && typeof labels[key] === 'string' ? labels[key] : key;
 }
+let cxListScope = new AbortController();
 const root = document.documentElement;
-const cxUi = cxLabelsFor(root);
+let cxUi = cxLabelsFor(root);
 
 // Defer every connection to the external player until the reader requests it.
 // A delegated listener also works for a newly rendered composer preview.
@@ -71,6 +72,7 @@ document.addEventListener('click', event => {
 
 // Category titles remain ordinary links. Keep folding local to this view so it
 // cannot hide a different account's newly accessible forums on a shared device.
+function cxFoldControls() {
 document.querySelectorAll('.boards > .sectiontitle .forum-fold').forEach(button => {
     const rows = button.closest('.boards').querySelectorAll(':scope > .boardrow');
     const collapse = button.getAttribute('aria-label');
@@ -82,6 +84,8 @@ document.querySelectorAll('.boards > .sectiontitle .forum-fold').forEach(button 
     });
     button.hidden = false;
 });
+}
+cxFoldControls();
 
 // Use the server-rendered permalink, never the current page's query parameters.
 // A denied clipboard request leaves a selectable link and the post number intact.
@@ -229,8 +233,11 @@ document.querySelectorAll('.admin-finder').forEach(form => {
     document.addEventListener('pointerdown',event => {if (!form.contains(event.target)) clear();});
     window.addEventListener('pagehide',clear);
 });
-const themeKey = 'cx-theme-' + root.dataset.layout;
-try { root.dataset.theme = localStorage.getItem(themeKey) || root.dataset.theme || 'light'; } catch {}
+const themeKey = () => 'cx-theme-' + root.dataset.layout;
+function cxColorPreference() {
+try { root.dataset.theme = localStorage.getItem(themeKey()) || root.dataset.theme || 'light'; } catch {}
+}
+cxColorPreference();
 document.querySelectorAll('[data-art]').forEach(input => input.addEventListener('change', () => {
     const file = input.files[0];
     const target = input.form.elements.namedItem(input.dataset.art);
@@ -252,9 +259,10 @@ document.querySelectorAll('[data-art]').forEach(input => input.addEventListener(
     reader.addEventListener('error', () => input.setCustomValidity(cxUi('Cannot read this image.')));
     reader.readAsDataURL(file);
 }));
-document.querySelector('.theme')?.addEventListener('click', () => {
+document.addEventListener('click', event => {
+    if (!event.target.closest('header button.theme')) return;
     root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
-    try { localStorage.setItem(themeKey, root.dataset.theme); } catch {}
+    try { localStorage.setItem(themeKey(), root.dataset.theme); } catch {}
 });
 
 document.addEventListener('keydown', event => {
@@ -269,10 +277,13 @@ document.addEventListener('click', event => {
 });
 
 // A missing legacy preview falls back to the initials or the download link.
+function cxImageFallback() {
 document.querySelectorAll('.avatar img,.thumbnail img,.member-cover').forEach(image => {
     image.addEventListener('error', () => { image.hidden = true; });
     if (image.complete && !image.naturalWidth) image.hidden = true;
 });
+}
+cxImageFallback();
 
 // Preserve the imported crop in source pixels as the profile header resizes.
 document.querySelectorAll('.member-cover[data-cover-offset]').forEach(image => {
@@ -940,97 +951,7 @@ const cxAttachmentThumbnail = (() => {
 })();
 
 // Reuse the server-rendered links so menu audiences and keyboard order agree.
-(() => {
-    const mast = document.querySelector('header .mast[data-menu-label]');
-    const nav = mast?.querySelector('nav.tabs');
-    if (!nav || !nav.children.length) return;
-    const toggle = document.createElement('button');
-    toggle.type = 'button';
-    toggle.className = 'nav-toggle';
-    toggle.textContent = mast.dataset.menuLabel;
-    toggle.hidden = true;
-    nav.id = 'site-navigation';
-    toggle.setAttribute('aria-controls', nav.id);
-    nav.before(toggle);
 
-    const compact = () => mast.dataset.nav === 'compact';
-    const smallScreen = matchMedia('(max-width: 900px)');
-    const searchBox = document.getElementById('forum-search');
-    const fullHint = searchBox?.placeholder;
-    const setOpen = open => {
-        toggle.setAttribute('aria-expanded', String(open));
-        if (!open) nav.querySelectorAll('details[open]').forEach(item => item.open = false);
-    };
-    const position = item => {
-        delete item.dataset.align;
-        if (compact() || !item.open) return;
-        const rect = item.querySelector('.card')?.getBoundingClientRect();
-        if (rect?.right > document.documentElement.clientWidth - 8) item.dataset.align = 'right';
-        else if (rect?.left < 8) item.dataset.align = 'left';
-    };
-    const fit = () => {
-        const wasCompact = compact();
-        const focused = document.activeElement;
-        const small = smallScreen.matches;
-        const crowded = () => nav.scrollWidth > nav.clientWidth + 1 ||
-            mast.scrollWidth > mast.clientWidth + 1;
-        if (!small) {
-            mast.dataset.nav = 'bar';
-            // Give longer menus their own row before hiding the links.
-            if (crowded()) mast.dataset.nav = 'rail';
-        }
-        const fold = small || crowded();
-        if (fold) mast.dataset.nav = 'compact';
-        toggle.hidden = !fold;
-        if (wasCompact !== fold || !toggle.hasAttribute('aria-expanded')) {
-            setOpen(fold && nav.contains(focused));
-            if (!fold && focused === toggle) nav.querySelector('a,summary')?.focus();
-        }
-        nav.querySelectorAll('details[open]').forEach(position);
-        if (searchBox?.dataset.short) {
-            const hint = searchBox.clientWidth < 150 ? searchBox.dataset.short : fullHint;
-            if (searchBox.placeholder !== hint) searchBox.placeholder = hint;
-        }
-    };
-    toggle.addEventListener('click', () => setOpen(toggle.getAttribute('aria-expanded') !== 'true'));
-    nav.querySelectorAll('details').forEach(item => item.addEventListener('toggle', () => position(item)));
-    document.addEventListener('click', event => {
-        if (event.target !== toggle && (!nav.contains(event.target) || event.target.closest('a'))) setOpen(false);
-    });
-    document.addEventListener('focusin', event => {
-        if (event.target !== toggle && !nav.contains(event.target)) setOpen(false);
-    });
-    // Let the first Escape close an open submenu and the next close the list.
-    mast.addEventListener('keydown', event => {
-        if (event.key !== 'Escape' || !compact() || event.target.closest('details[open]')) return;
-        if (toggle.getAttribute('aria-expanded') === 'true') {
-            setOpen(false);
-            toggle.focus();
-        }
-    });
-    fit();
-    // Changing the menu layout also resizes the header. Batch those changes
-    // outside ResizeObserver delivery, even when the fonts finish loading.
-    let fitPending = false;
-    const scheduleFit = () => {
-        if (fitPending) return;
-        fitPending = true;
-        requestAnimationFrame(() => {
-            fitPending = false;
-            fit();
-        });
-    };
-    window.addEventListener('resize', scheduleFit);
-    // Switch navigation before the first narrow frame can stretch the page.
-    smallScreen.addEventListener('change', fit);
-    document.fonts?.ready.then(scheduleFit);
-    if ('ResizeObserver' in window) {
-        const observer = new ResizeObserver(scheduleFit);
-        [mast, mast.querySelector('.brand'), mast.querySelector('.userbar'), searchBox].forEach(el => {
-            if (el) observer.observe(el);
-        });
-    }
-})();
 
 // Filter only the display. Submit every selected group, including hidden rows.
 ;(() => {
@@ -1150,6 +1071,129 @@ const cxAttachmentThumbnail = (() => {
 
 
 // Keep the same search field and the same permitted links on compact screens.
+
+
+
+// Clearing a phrase never submits a search or changes the selected filters.
+function cxClearControls() {
+document.querySelectorAll('.topic-search [data-clear-query]').forEach(button => {
+    const input = button.form.elements.namedItem('q');
+    const sync = () => { button.hidden = !input.value; };
+    const clear = () => {
+        input.value = '';
+        input.dispatchEvent(new Event('input', {bubbles:true}));
+        input.focus();
+    };
+    button.addEventListener('click', clear);
+    input.addEventListener('input', sync);
+    input.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || event.isComposing || !input.value) return;
+        event.preventDefault();
+        clear();
+    });
+    window.addEventListener('pageshow', sync,{once:true,signal:cxListScope.signal});
+    sync();
+});
+}
+cxClearControls();
+
+let cxNavScope;
+function cxBindNavigation() {
+    cxNavScope?.abort();
+    cxNavScope=new AbortController();
+    const {signal}=cxNavScope;
+(() => {
+    const mast = document.querySelector('header .mast[data-menu-label]');
+    const nav = mast?.querySelector('nav.tabs');
+    if (!nav || !nav.children.length) return;
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'nav-toggle';
+    toggle.textContent = mast.dataset.menuLabel;
+    toggle.hidden = true;
+    nav.id = 'site-navigation';
+    toggle.setAttribute('aria-controls', nav.id);
+    nav.before(toggle);
+
+    const compact = () => mast.dataset.nav === 'compact';
+    const smallScreen = matchMedia('(max-width: 900px)');
+    const searchBox = document.getElementById('forum-search');
+    const fullHint = searchBox?.placeholder;
+    const setOpen = open => {
+        toggle.setAttribute('aria-expanded', String(open));
+        if (!open) nav.querySelectorAll('details[open]').forEach(item => item.open = false);
+    };
+    const position = item => {
+        delete item.dataset.align;
+        if (compact() || !item.open) return;
+        const rect = item.querySelector('.card')?.getBoundingClientRect();
+        if (rect?.right > document.documentElement.clientWidth - 8) item.dataset.align = 'right';
+        else if (rect?.left < 8) item.dataset.align = 'left';
+    };
+    const fit = () => {
+        const wasCompact = compact();
+        const focused = document.activeElement;
+        const small = smallScreen.matches;
+        const crowded = () => nav.scrollWidth > nav.clientWidth + 1 ||
+            mast.scrollWidth > mast.clientWidth + 1;
+        if (!small) {
+            mast.dataset.nav = 'bar';
+            // Give longer menus their own row before hiding the links.
+            if (crowded()) mast.dataset.nav = 'rail';
+        }
+        const fold = small || crowded();
+        if (fold) mast.dataset.nav = 'compact';
+        toggle.hidden = !fold;
+        if (wasCompact !== fold || !toggle.hasAttribute('aria-expanded')) {
+            setOpen(fold && nav.contains(focused));
+            if (!fold && focused === toggle) nav.querySelector('a,summary')?.focus();
+        }
+        nav.querySelectorAll('details[open]').forEach(position);
+        if (searchBox?.dataset.short) {
+            const hint = searchBox.clientWidth < 150 ? searchBox.dataset.short : fullHint;
+            if (searchBox.placeholder !== hint) searchBox.placeholder = hint;
+        }
+    };
+    toggle.addEventListener('click', () => setOpen(toggle.getAttribute('aria-expanded') !== 'true'));
+    nav.querySelectorAll('details').forEach(item => item.addEventListener('toggle', () => position(item)));
+    document.addEventListener('click', event => {
+        if (event.target !== toggle && (!nav.contains(event.target) || event.target.closest('a'))) setOpen(false);
+    },{signal});
+    document.addEventListener('focusin', event => {
+        if (event.target !== toggle && !nav.contains(event.target)) setOpen(false);
+    },{signal});
+    // Let the first Escape close an open submenu and the next close the list.
+    mast.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || !compact() || event.target.closest('details[open]')) return;
+        if (toggle.getAttribute('aria-expanded') === 'true') {
+            setOpen(false);
+            toggle.focus();
+        }
+    });
+    fit();
+    // Changing the menu layout also resizes the header. Batch those changes
+    // outside ResizeObserver delivery, even when the fonts finish loading.
+    let fitPending = false;
+    const scheduleFit = () => {
+        if (fitPending) return;
+        fitPending = true;
+        requestAnimationFrame(() => {
+            fitPending = false;
+            fit();
+        });
+    };
+    window.addEventListener('resize', scheduleFit,{signal});
+    // Switch navigation before the first narrow frame can stretch the page.
+    smallScreen.addEventListener('change', fit,{signal});
+    document.fonts?.ready.then(scheduleFit);
+    if ('ResizeObserver' in window) {
+        const observer = new ResizeObserver(scheduleFit);
+        [mast, mast.querySelector('.brand'), mast.querySelector('.userbar'), searchBox].forEach(el => {
+            if (el) observer.observe(el);
+        });
+        signal.addEventListener("abort",()=>observer.disconnect(),{once:true});
+    }
+})();
 ;(() => {
     const mast = document.querySelector('header .mast[data-menu-label]');
     const nav = mast?.querySelector('#site-navigation');
@@ -1167,7 +1211,7 @@ const cxAttachmentThumbnail = (() => {
             else original.append(trailSearch);
             focused?.focus({preventScroll:true});
         };
-        narrow.addEventListener('change', position);
+        narrow.addEventListener('change', position,{signal});
         if (narrow.matches) position();
     }
 
@@ -1207,26 +1251,281 @@ const cxAttachmentThumbnail = (() => {
     });
     document.addEventListener('focusin', event => {
         if (menu.open && !menu.contains(event.target)) menu.open = false;
-    });
+    },{signal});
 })();
+}
+cxBindNavigation();
+function cxBindListing() {
+    cxListScope.abort();
+    cxListScope=new AbortController();
+    cxImageFallback();
+    cxUi=cxLabelsFor(root);
+    cxFoldControls();
+    cxClearControls();
+}
 
-
-// Clearing a phrase never submits a search or changes the selected filters.
-document.querySelectorAll('.topic-search [data-clear-query]').forEach(button => {
-    const input = button.form.elements.namedItem('q');
-    const sync = () => { button.hidden = !input.value; };
-    const clear = () => {
-        input.value = '';
-        input.dispatchEvent(new Event('input', {bubbles:true}));
-        input.focus();
+// Refresh a server-rendered listing. Only explicitly supported views participate.
+// The server still resolves the viewer, permissions, page boundaries and filters.
+;(() => {
+    const main = document.querySelector('main#main');
+    const base = document.currentScript?.src && new URL('./',document.currentScript.src);
+    if (!main || !base || base.origin !== location.origin || !window.fetch || !window.AbortController ||
+        !window.DOMParser || !HTMLFormElement.prototype.requestSubmit) return;
+    const route = doc => doc.body.dataset.cxPage || doc.querySelector('main#main')?.dataset.cxPage;
+    const page = route(document);
+    if (!page) return;
+    const listings = ['home','board','activity','leaderboard','search','blogs','downloads','gallery','shop','members'];
+    const browse = listings.includes(page) && (page !== 'downloads' || !!main.querySelector('form.filters'));
+    const filter = f => browse && f?.matches('form.filters') && main.contains(f) && f.method === 'get' &&
+        f.elements.namedItem('p')?.value === page;
+    const picker = f => f?.matches('footer form.theme-picker') && f.method === 'post' &&
+        ['language-pick','theme-pick'].includes(f.elements.namedItem('action')?.value);
+    const local = u => u.origin === base.origin && u.pathname.startsWith(base.pathname) && !u.username && !u.password;
+    const options = {mode:'same-origin',credentials:'same-origin',cache:'no-store',redirect:'error'};
+    const status = document.createElement('span');
+    status.className = 'cx-filter-status';
+    status.setAttribute('role','status');
+    document.body.append(status);
+    let controller, timer, picking=false, current=location.href;
+    const busy = value => {
+        if (value) main.setAttribute('aria-busy','true');
+        else main.removeAttribute('aria-busy');
+        document.body.classList.toggle('cx-refreshing',value);
     };
-    button.addEventListener('click', clear);
-    input.addEventListener('input', sync);
-    input.addEventListener('keydown', event => {
-        if (event.key !== 'Escape' || event.isComposing || !input.value) return;
-        event.preventDefault();
-        clear();
+    function cancel() {
+        clearTimeout(timer);
+        controller?.abort();
+        controller=null;
+        busy(false);
+    }
+    function animate(el) {
+        if (el?.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+            el.animate([{opacity:.65,transform:'translateY(3px)'},{opacity:1,transform:'none'}],
+                       {duration:160,easing:'ease-out'});
+    }
+    const guarded = node => node.querySelector('textarea,input[type=file],input[type=password],[contenteditable=true],.cx-stream,[data-composer],script,iframe,object,embed');
+    const themeLink = doc => doc.head.querySelector('link[rel=stylesheet][href*="p=theme-css"]');
+    function syncAppearance(doc) {
+        const prev=themeLink(document), next=themeLink(doc);
+        if (next) {
+            const url=new URL(next.getAttribute('href'),location.href);
+            if (!local(url) || url.searchParams.get('p')!=='theme-css') throw Error();
+            if (prev) prev.replaceWith(next);
+            else document.head.querySelector('link[href*="panels.css"]')?.after(next);
+        } else prev?.remove();
+        for (const name of ['lang','dir','data-layout','data-theme','data-night','data-exchange','data-cx-labels']) {
+            const value=doc.documentElement.getAttribute(name);
+            if (value===null) root.removeAttribute(name);
+            else root.setAttribute(name,value);
+        }
+        cxColorPreference();
+        const header=doc.querySelector('body > header');
+        const trail=doc.querySelector('body > .trail');
+        document.querySelector('body > .trail')?.remove();
+        document.querySelector('body > header').replaceWith(header);
+        if (trail) header.after(trail);
+        document.querySelector('body > .ribbon')?.remove();
+        const ribbon=doc.querySelector('body > .ribbon');
+        if (ribbon) header.before(ribbon);
+        for (const selector of ['.skip','.demo-banner']) {
+            const updated=doc.querySelector('body > '+selector);
+            if (updated) document.querySelector('body > '+selector)?.replaceWith(updated);
+        }
+        cxBindNavigation();
+        const foot=document.querySelector('body > footer'), fresh=doc.querySelector('body > footer');
+        if (!foot || !fresh) return;
+        // Keep the demo theme selector and its tab-local choices connected.
+        const old=foot.querySelector('select[name=choice]'), nextSelect=fresh.querySelector('select[name=choice]');
+        if (old && nextSelect) {
+            const live=old.form, source=nextSelect.form;
+            for(const opt of old.options) if (opt.value.startsWith('cx-')) nextSelect.append(opt.cloneNode(true));
+            const selected=old.value.startsWith('cx-') ? old.value : nextSelect.value;
+            old.replaceChildren(...nextSelect.childNodes);
+            old.value=selected;
+            nextSelect.replaceWith(old);
+            live.replaceChildren(...source.childNodes);
+            source.replaceWith(live);
+        }
+        foot.replaceChildren(...fresh.childNodes);
+    }
+    function syncLocation(doc) {
+        const next=doc.querySelector('header a.signin');
+        if (next) document.querySelector('header a.signin')?.setAttribute('href',next.getAttribute('href'));
+        const search=doc.querySelector('#forum-search'), original=document.querySelector('#forum-search');
+        if (search && original && document.activeElement!==original) original.value=search.value;
+        const trail=doc.querySelector('.trail > .wrap'), live=document.querySelector('.trail > .wrap');
+        if (live && trail) {
+            const kept=live.querySelector('.search');
+            trail.querySelector('.search')?.remove();
+            live.replaceChildren(...trail.childNodes);
+            if (kept) live.append(kept);
+        }
+        for (const f of document.querySelectorAll('footer form.theme-picker')) {
+            const name=f.elements.namedItem('action')?.value;
+            if (!picker(f)) continue;
+            const fresh=doc.querySelector('footer input[name=action][value="'+name+'"]')?.form;
+            if (!fresh) continue;
+            f.querySelectorAll('input[name^="back["]').forEach(input=>input.remove());
+            for (const input of fresh.querySelectorAll('input[name^="back["]')) f.append(input);
+        }
+    }
+    function safeListing(doc) {
+        const proposed=doc.querySelector('main#main');
+        return proposed && route(doc)===page && !guarded(proposed) && !guarded(main) &&
+            !doc.querySelector('base') && !!document.querySelector('header .signin')===!!doc.querySelector('header .signin');
+    }
+    async function update(url, mode, trigger) {
+        if (!local(url) || (picking && mode!=='pick')) return;
+        cancel();
+        const request=controller=new AbortController();
+        const timeout=setTimeout(()=>request.abort(),15000);
+        const focus=document.activeElement;
+        const field=focus?.name, expanded=main.querySelector('.topic-search details')?.open;
+        const period=trigger?.closest('nav.download-periods') || page==='home';
+        busy(true);
+        status.textContent='';
+        try {
+            const result=await fetch(url,{...options,signal:request.signal});
+            if (!result.ok || !result.headers.get('content-type')?.startsWith('text/html')) throw Error();
+            const doc=new DOMParser().parseFromString(await result.text(),'text/html');
+            if (controller!==request) return;
+            const fresh=doc.querySelector('main#main');
+            const partial=period && mode!=='pick' && page!=='downloads';
+            const panel=main.querySelector('#top-downloads'), replacement=fresh?.querySelector('#top-downloads');
+            if (partial && (!panel || !replacement || guarded(replacement) || route(doc)!==page)) throw Error();
+            if (!partial && !safeListing(doc)) throw Error();
+            if (mode!=='pick' && (doc.documentElement.lang!==root.lang ||
+                doc.documentElement.dataset.layout!==root.dataset.layout)) throw Error();
+            if (mode==='push' && url.href!==location.href) history.pushState({cxView:page},'',url);
+            current=location.href;
+            const keepFocus=focus===document.activeElement;
+            const isFooter=focus?.closest('footer');
+            const distance=isFooter?document.documentElement.scrollHeight-scrollY:0;
+            document.title=doc.title;
+            if (mode==='pick') syncAppearance(doc);
+            else syncLocation(doc);
+            if (partial) {
+                panel.replaceWith(replacement);
+                const form=main.querySelector('form.filters');
+                if (page==='board' && filter(form)) {
+                    form.elements.namedItem('period')?.remove();
+                    const incoming=fresh.querySelector('form.filters input[name=period]');
+                    if (incoming) form.append(incoming);
+                    const jumps=fresh.querySelectorAll('nav > .pagejump');
+                    main.querySelectorAll('nav > .pagejump').forEach((jump,i)=>{
+                        if (jumps[i]) jump.parentElement.replaceWith(jumps[i].parentElement);
+                    });
+                }
+            }
+            else {
+                main.replaceChildren(...fresh.childNodes);
+                if (expanded && main.querySelector('.topic-search details')) main.querySelector('.topic-search details').open=true;
+                cxBindListing();
+            }
+            let active;
+            if (field && keepFocus && (isFooter || focus?.form?.matches('.filters')))
+                active=[...(isFooter?document:main).querySelectorAll(isFooter?'footer select':'.filters [name]')].find(el=>el.name===field);
+            if (!active && trigger && keepFocus) active=Array.from(main.querySelectorAll('a[href]')).find(a=>a.href===url.href);
+            active?.focus({preventScroll:true});
+            if (isFooter) scrollTo({top:document.documentElement.scrollHeight-distance,behavior:'instant'});
+            if (period && mode==='push') main.querySelector('#top-downloads')?.scrollIntoView({block:'nearest',behavior:'instant'});
+            animate(period && mode!=='pick'?main.querySelector('#top-downloads'):main);
+            const heading=main.querySelector('.query-info strong, h1, h2');
+            status.textContent=(heading?.textContent || doc.title).trim();
+        } catch {
+            if (controller!==request) return;
+            if (mode==='pick' || mode==='pop') location.reload();
+            else location.assign(url.href);
+        } finally {
+            clearTimeout(timeout);
+            if (controller===request) {controller=null;busy(false);}
+        }
+    }
+    async function choose(form) {
+        if (picking) return;
+        const url=new URL(form.getAttribute('action')||location.href,document.baseURI);
+        if (!local(url)) return;
+        cancel();
+        const body=new FormData(form), inputs=[...document.querySelectorAll('footer form.theme-picker select,footer form.theme-picker button')];
+        picking=true;
+        inputs.forEach(input=>input.disabled=true);
+        form.setAttribute('aria-busy','true');
+        const timeout=new AbortController(), stop=setTimeout(()=>timeout.abort(),15000);
+        busy(true);
+        try {
+            const result=await fetch(url,{...options,method:'POST',body,headers:{'X-CommunityEx-Pick':'1'},signal:timeout.signal});
+            if (!result.ok || (await result.json()).ok!==true) throw Error();
+            // Editors, calls and specialized themes manage their own live state.
+            // Keep drafts and selected files until the user chooses to navigate.
+            if (main.querySelector('textarea,input[type=file],[contenteditable=true],input[type=password]') &&
+                [...main.querySelectorAll('textarea,input[type=file],[contenteditable=true],input[type=password]')].some(el=>
+                    el.isContentEditable ? el.textContent.trim() : el.value!==el.defaultValue || el.files?.length)) {
+                form.classList.add('cx-pick-saved');
+                return;
+            }
+            if (!browse || guarded(main) || root.dataset.cxSkin || main.querySelector('.cx-feature') ||
+                document.querySelector('body > header script')) { location.reload(); return; }
+            await update(new URL(location.href),'pick');
+        } catch {
+            form.classList.add('cx-pick-retry');
+            form.querySelector('button')?.removeAttribute('hidden');
+        } finally {
+            picking=false;
+            form.removeAttribute('aria-busy');
+            clearTimeout(stop);
+            inputs.forEach(input=>input.disabled=false);
+            busy(false);
+        }
+    }
+    document.addEventListener('change',e=>{
+        const el=e.target, f=el.form;
+        if (!el.matches('select:not([multiple])') || !f || picking || e.defaultPrevented) return;
+        if (picker(f)) {
+            f.classList.remove('cx-pick-retry','cx-pick-saved');
+            f.requestSubmit();
+        } else if (filter(f)) {
+            cancel();
+            timer=setTimeout(()=>{ if(f.isConnected && f.checkValidity()) f.requestSubmit(); },180);
+        }
     });
-    window.addEventListener('pageshow', sync);
-    sync();
-});
+    document.addEventListener('input',e=>{
+        if (!picking && e.target.matches('input') && filter(e.target.form)) cancel();
+    });
+    document.addEventListener('submit',e=>{
+        const f=e.target;
+        if (e.defaultPrevented) return;
+        if (picker(f)) {
+            if (f.classList.contains('cx-pick-retry')) return;
+            e.preventDefault();
+            choose(f);
+        } else if (filter(f) && !guarded(main)) {
+            const url=new URL(f.getAttribute('action')||location.href,document.baseURI);
+            if(!local(url)) return;
+            e.preventDefault();
+            url.search=new URLSearchParams(new FormData(f)).toString();
+            url.hash='';
+            update(url,'push');
+        }
+    });
+    if (browse) {
+        main.addEventListener('click',e=>{
+            if (e.defaultPrevented || e.button!==0 || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || picking) return;
+            const a=e.target.closest('a[href]');
+            if (!a || a.target || a.hasAttribute('download')) return;
+            const u=new URL(a.href);
+            if (!local(u)) return;
+            const period=a.closest('nav.download-periods') && u.hash==='#top-downloads';
+            const tab=(page==='activity' && a.closest('.tools.filters')) ||
+                (page==='leaderboard' && a.closest('nav.tools')) ||
+                (page==='gallery' && a.closest('.ga-tabs') && !u.searchParams.get('p')?.includes('review') && !guarded(main));
+            if (!period && !tab) return;
+            e.preventDefault();
+            update(u,'push',a);
+        });
+        window.addEventListener('popstate',()=>{
+            if (current.split('#')[0]===location.href.split('#')[0]) {current=location.href;return;}
+            update(new URL(location.href),'pop');
+        });
+    }
+    window.addEventListener('pagehide',cancel);
+})();

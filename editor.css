@@ -109,6 +109,12 @@
 .compose-files li progress::-webkit-progress-value{background:var(--compose-accent)}
 @media(prefers-reduced-motion:no-preference){
   .composer .compose-preview:not([hidden]),.compose-files:not([hidden]){animation:cx-reveal .16s ease-out}
+  .composer .cx-quoted{animation:cx-quote-in .85s ease-out}
+  @keyframes cx-quote-in{
+    from{opacity:.45;translate:0 -7px}
+    30%{opacity:1;translate:0 0}
+    0%,45%{background-color:color-mix(in srgb,var(--compose-accent) 16%,var(--paper))}
+  }
   .compose-files li progress::-webkit-progress-value{transition:width .14s ease-out}
 }
 .compose-transfer{flex:1 0 100%;display:grid;align-items:center;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;min-width:0}
