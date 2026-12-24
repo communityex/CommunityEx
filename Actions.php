@@ -237,6 +237,7 @@ function change(string $action,int $id): string {
     if ($action==='submit-download') return MemberPackages::submit();
     if (in_array($action,['notification-save','notification-confirm','notification-stop'],true)) return notificationMailAction($action,$uid);
     if (in_array($action,['download-follow','download-unfollow'],true)) return downloadFollowAction($action,$id);
+    if (str_starts_with($action,'layout-')) return pageLayoutAction($action,$id);
     if (str_starts_with($action,'block-')) return blockAction($action,$id);
     if (str_starts_with($action,'chat-')) return chatChange($action,$id);
     if (str_starts_with($action,'addon-')) return addonChange($action,$id);
@@ -419,6 +420,7 @@ function change(string $action,int $id): string {
         case 'event': return saveEvent($id);
         case 'save-page': return savePage($id);
         case 'save-homepage': return saveHomepage();
+        case 'menu-order': return menuOrderAction($id);
         case 'save-menu': return changeNavigation($id);
         case 'appearance': case 'theme-default': case 'theme-copy': case 'theme-toggle':
             return themeAdmin($action,$id);

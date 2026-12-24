@@ -80,12 +80,13 @@ final class InvisionMigration {
             require_once __DIR__.'/DownloadHistory.php';
             $report['Download totals']=self::stage('download totals',fn()=>importDownloadHistory($version,$path,$prefix,true,!empty($options['readers'])));
         }
-        if ($included('nexus_packages')) {
+        $donations=$included('nexus_donate_goals','nexus_donate_logs');
+        if ($included('nexus_packages') || $donations) {
             require_once __DIR__.'/CommerceImport.php';
-            $history=$included('nexus_purchases','nexus_invoices','nexus_transactions','nexus_customer_spend');
+            $history=$donations || $included('nexus_purchases','nexus_invoices','nexus_transactions','nexus_customer_spend');
             $catalog=fn(bool $withHistory)=>(new CommerceImporter())->run((string)$version,$path,$prefix,true,$withHistory);
             $report['Commerce']=self::stage('commerce',fn()=>$catalog($history));
-            if ($history && $report['Commerce']['status']==='review') {
+            if ($history && $included('nexus_packages') && $report['Commerce']['status']==='review') {
                 $report['Catalog']=self::stage('catalog',fn()=>$catalog(false));
             }
         }

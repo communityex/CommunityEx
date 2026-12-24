@@ -207,6 +207,51 @@ final class DatabaseConfig {
         return $sql;
     }
 
+    // Standalone goals own no shop products. Each request has a single
+    // immutable order attribution and a unique retry key.
+    public static function donationSchema(string $driver): array {
+        $mysql=$driver==='mysql';
+        $id=match ($driver) {
+            'mysql'=>'BIGINT AUTO_INCREMENT PRIMARY KEY',
+            'pgsql'=>'BIGSERIAL PRIMARY KEY',
+            'sqlite'=>'INTEGER PRIMARY KEY'
+        };
+        $suffix=$mysql?' ENGINE=InnoDB':'';
+        return ["CREATE TABLE IF NOT EXISTS donation_goals (
+            id $id, source_id BIGINT UNIQUE, title VARCHAR(100) NOT NULL, message TEXT NOT NULL,
+            currency VARCHAR(3) NOT NULL, target BIGINT NOT NULL CHECK(target>=0),
+            opening BIGINT NOT NULL DEFAULT 0 CHECK(opening>=0),
+            enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
+            revision BIGINT NOT NULL DEFAULT 1
+        )$suffix",
+        "CREATE TABLE IF NOT EXISTS donation_gifts (
+            order_id BIGINT NOT NULL PRIMARY KEY, goal BIGINT NOT NULL, title VARCHAR(100) NOT NULL,
+            request_key VARCHAR(64) NOT NULL UNIQUE, UNIQUE(goal,order_id),
+            FOREIGN KEY (order_id) REFERENCES shop_orders(id),
+            FOREIGN KEY (goal) REFERENCES donation_goals(id)
+        )$suffix"];
+    }
+    public static function installDonationGoals(PDO $db): void {
+        foreach (self::donationSchema($db->getAttribute(PDO::ATTR_DRIVER_NAME)) as $sql) $db->exec($sql);
+        // Upgraded sites keep historical donor information in its private
+        // archive. Recreate only a disabled goal and its aggregate opening.
+        restoreDonationGoals($db);
+    }
+    private static function migrate22(PDO $db,string $site): void {
+        if (!isMysql($db)) $db->beginTransaction();
+        try {
+            self::installDonationGoals($db);
+            if (!$db->inTransaction()) $db->beginTransaction();
+            $change=$db->prepare('UPDATE cx_install SET schema_version=23 WHERE id=1 AND site=? AND schema_version=22');
+            $change->execute([$site]);
+            ensure($change->rowCount()===1,'Database upgrade conflict.',503);
+            $db->commit();
+        } catch (Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
+            throw $e;
+        }
+    }
+
     public static function installReplyLinks(PDO $db,bool $restore): void {
         foreach (self::replySchema(isMysql($db)) as $ddl) $db->exec($ddl);
         if ($restore) {
@@ -349,6 +394,10 @@ final class DatabaseConfig {
                 self::migrate21($db,$c['site']);
                 $row=$db->query('SELECT site,schema_version FROM cx_install WHERE id=1')->fetch();
             }
+            if ($upgrade && PHP_SAPI==='cli' && (int)$row['schema_version']===22) {
+                self::migrate22($db,$c['site']);
+                $row=$db->query('SELECT site,schema_version FROM cx_install WHERE id=1')->fetch();
+            }
             ensure($row && hash_equals($c['site'],$row['site']) && (int)$row['schema_version']===DATABASE_SCHEMA_VERSION,
                 'Check the selected database and application version.',503);
             return $db;
@@ -451,6 +500,7 @@ final class DatabaseConfig {
         try {
             foreach(preg_split('/^-- cx-statement\s*$/m',$schema) as $sql)if(trim($sql)!=='')$db->exec($sql);
             self::installReplyLinks($db,false);
+            self::installDonationGoals($db);
             self::performanceIndexes($db,true);
             $db->exec('CREATE TABLE cx_install (id INTEGER PRIMARY KEY, site VARCHAR(32) NOT NULL, schema_version INTEGER NOT NULL)'.($pg?'':' ENGINE=InnoDB'));
             $db->prepare('INSERT INTO cx_install(id,site,schema_version) VALUES(1,?,?)')->execute([$site,DATABASE_SCHEMA_VERSION]);
@@ -460,4 +510,37 @@ final class DatabaseConfig {
             throw $e;
         }
     }
+}
+
+// Only aggregate gifts recorded against the same source goal and currency.
+// Imported goals stay closed until a local administrator publishes them.
+function restoreDonationGoals(PDO $db,array $names=[]): int {
+    $goals=[];
+    $minor=static function($value): ?int {
+        if (!preg_match('/^([0-9]{1,8})(?:\.([0-9]{1,2})0*)?$/D',(string)$value,$m)) return null;
+        return (int)$m[1]*100+(int)str_pad($m[2]??'',2,'0');
+    };
+    foreach ($db->query("SELECT h.source_id,h.amount,h.label,h.currency FROM commerce_history h
+        WHERE h.kind='goal' AND h.part=0 AND NOT EXISTS
+        (SELECT 1 FROM donation_goals g WHERE g.source_id=h.source_id)") as $row) {
+        $target=$minor($row['amount']);
+        if ($target===null || !in_array($row['currency'],['USD','GBP','EUR'],true)) continue;
+        $id=(int)$row['source_id'];
+        $title=trim(strip_tags((string)($names[$id]??$row['label'])));
+        if ($title==='' || preg_match('~@|://|[\x00-\x1f]~u',$title)) $title='Imported goal #'.$id;
+        $goals[$id]=[mb_substr($title,0,100),$row['currency'],$target,0];
+    }
+    if (!$goals) return 0;
+    foreach ($db->query("SELECT goal_id,amount,currency FROM commerce_history
+        WHERE kind='donation' AND part=0 AND status IN ('recorded','anonymous')") as $row) {
+        $id=(int)$row['goal_id'];
+        if (isset($goals[$id]) && $goals[$id][1]===$row['currency']) {
+            $amount=$minor($row['amount'])??0;
+            if (PHP_INT_MAX-$goals[$id][3]<$amount) throw new RuntimeException('Donation total exceeds the supported range.');
+            $goals[$id][3]+=$amount;
+        }
+    }
+    $insert=$db->prepare("INSERT INTO donation_goals(source_id,title,message,currency,target,opening) VALUES(?,?,'',?,?,?)");
+    foreach ($goals as $id=>$fields) $insert->execute([$id,...$fields]);
+    return count($goals);
 }

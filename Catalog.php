@@ -306,7 +306,7 @@ function catalogDiscovery(array $collections,int $size=PAGE): void {
     echo '<h2 id="catalog-list">'.cxHtml('All downloads').'</h2>';
 }
 
-function catalogPage(int $id): void {
+function catalogPage(int $id,bool $showDiscovery=true): void {
     global $me,$admin,$offset,$boards;
     $collections=collectionsFor($me);
     $scope=implode(',',array_map('intval',array_keys($collections)))?:'0';
@@ -323,6 +323,7 @@ function catalogPage(int $id): void {
         // Count a visible listing page, independently of package transfers.
         // Feedback paging, category searches, HEAD and staff previews do not count.
         if (!$d['hidden'] && !$d['paid'] && ($_SERVER['REQUEST_METHOD']??'')==='GET'
+            && !($admin && ($_SERVER['HTTP_X_COMMUNITYEX_PAGE_EDIT']??'')==='1')
             && !isset($_GET['filter']) && !isset($_GET['readers']) && (int)($GLOBALS['page']??1)===1) {
             $changed=query('UPDATE downloads SET views=views+1 WHERE id=? AND hidden=0 AND paid=0 AND views<9223372036854775807',[$id]);
             if ($changed->rowCount()) $d['views']++;
@@ -400,7 +401,7 @@ function catalogPage(int $id): void {
         '<input type="search" placeholder="'.cxHtml('Find a download').'" aria-label="'.cxHtml('Find a download').'" name="q" value="'.esc($q).'">'.
         '<select name="sort" aria-label="'.cxHtml('Order').'">'.options($orders,$sort).'</select>'.
         listSizeSelect($size).'<button class="primary">'.cxHtml('Filter').'</button></form>';
-    if (!$offset && !$cat && $q==='' && param('filter')==='' && $sort==='updated') catalogDiscovery($collections,$size);
+    if ($showDiscovery && !$offset && !$cat && $q==='' && param('filter')==='' && $sort==='updated') catalogDiscovery($collections,$size);
     $pages=pageCount(value("SELECT COUNT(*) FROM downloads d WHERE $cond",$params),$size);
     pagination($pages,'Top');
     // Keep the ordinary index-backed order when the site has no pins.

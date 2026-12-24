@@ -17,6 +17,7 @@ final class AdminSearch {
         'post-images'=>'attachment images media review',
         'appearance'=>'design theme library styles skins',
         'blocks'=>'widgets sidebar panels html',
+        'layouts'=>'core page types page layouts edit blocks widgets sidebar intro heading content placement',
         'pages'=>'home homepage landing custom content',
         'menus'=>'navigation dropdown links',
         'events'=>'calendar schedule',

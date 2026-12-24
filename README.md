@@ -1,6 +1,6 @@
 # <img src="https://avatars.githubusercontent.com/u/370858280?s=160&amp;v=4" width="64" height="64" align="middle" alt=""> CommunityEx
 
-**Free, open-source, self-hosted PHP forum software · 0.3.42**
+**Free, open-source, self-hosted PHP forum software · 0.3.43**
 
 <img src="https://avatars.githubusercontent.com/u/86566682?s=64&amp;v=4" width="28" height="28" align="middle" alt=""> Maintained by [communityex-dev](https://github.com/communityex-dev)
 
@@ -13,6 +13,8 @@ CommunityEx is a new project with a shorter production track record and fewer th
 **Built-in voice chat.** Members can record and preview a [voice note](VOICE-NOTES.md) before sending it, or start a [live one-to-one call](VOICE-CALLS.md) right inside a direct chat. Your forum can relay calls over HTTPS so callers don’t see each other’s IP addresses. Administrators can also choose a [TURN relay](TURN.md) or direct connections. Voice notes and calls are optional and start off.
 
 **Search the community.** [Search](SEARCH.md) finds published pages and free download listings alongside discussions. Choose a forum or topic filter to narrow the results to conversations.
+
+**Edit a page in place.** Administrators can open **Edit page** from the account menu, format an article or drag a block onto the page. Preview new blocks privately before saving. Set a [layout for a whole page type](BLOCKS.md#edit-a-built-in-page-type) or customize one page.
 
 **Explore downloads.** The [public catalog](https://communityex.org/downloads/) includes the current release and labeled examples. Larger catalogs can highlight featured, recent, highly rated and popular files. Compare download totals by period or narrow the list by category.
 
@@ -73,12 +75,12 @@ Themes and add-ons use different APIs. Theme import transfers supported design d
 | Members | [Member profiles, avatars and signatures](PROFILE.md), private messaging, online member lists, forum and topic alerts, download subscriptions, [optional email digests](NOTIFICATIONS.md), [profile updates](STATUSES.md), [ranks and badges](ACHIEVEMENTS.md) |
 | [Chat](CHAT.md) | Member, group and staff rooms, optional direct chats, [voice notes](VOICE-NOTES.md), [one-to-one voice calls](VOICE-CALLS.md), unread counts, replies, reactions, history search, pins, reports, mutes and retention controls |
 | [Add-ons](ADDONS.md) | Install trusted native packages, choose audiences and display order, configure options and manage versions and dependencies |
-| Navigation | [Dropdown menus](ADMINISTRATOR.md#navigation) with smooth transitions that respect your device’s reduced motion setting |
-| Publishing | Pages, a [custom homepage](#choose-a-homepage), [member blogs and searchable writer directory](BLOGS.md), [clubs](CLUBS.md), events with venue links and [free courses](COURSES.md) |
+| Navigation | Drag-and-drop menu ordering and [dropdown menus](ADMINISTRATOR.md#navigation) with smooth transitions that respect your device’s reduced motion setting |
+| Publishing | [On-page editing and block previews](ADMINISTRATOR.md#edit-page-layouts-and-menus), a [custom homepage](#choose-a-homepage), [member blogs and searchable writer directory](BLOGS.md), [clubs](CLUBS.md), events with venue links and [free courses](COURSES.md) |
 | Discovery | [Readable URLs, discussion structured data, AI crawler preferences, RSS and XML sitemaps](URLS.md), [feed uploads](RssImport.md) and [scheduled feed refresh](RSS-SCHEDULES.md) |
 | Media | Galleries, moderated post images, versioned downloads, UTC download rankings, [reviews and comments](FEEDBACK.md) |
 | Publishing | [Pin, feature, hide or recover topics and downloads](ADMINISTRATOR.md#manage-topics-and-downloads), including imported content. Configure [branded email with a plain-text alternative](MAIL.md). |
-| Store | [Manual orders, Stripe Checkout and Stripe Tax](COMMERCE.md), [PayPal](PAYPAL.md), fixed-term memberships, [recurring Stripe subscriptions](COMMERCE.md#recurring-subscriptions) and [donation campaigns](DONATIONS.md) |
+| Store | [Manual orders, Stripe Checkout and Stripe Tax](COMMERCE.md), [PayPal](PAYPAL.md), fixed-term memberships, [recurring Stripe subscriptions](COMMERCE.md#recurring-subscriptions) and [standalone donation goals, progress blocks and campaigns](DONATIONS.md) |
 | Administration | [Eleven interface language options](LANGUAGES.md), [sign-in options](SECURITY.md#sign-in-identifiers), [settings search](ADMINISTRATOR.md#find-settings-and-setup-guides), review queues, [live theme previews](ADMINISTRATOR.md#edit-a-theme), [forum permission matrix](ADMINISTRATOR.md#manage-forum-permissions), [sidebar blocks and HTML](BLOCKS.md), [site controls](SITE-CONTROLS.md), member permissions, [group limits](GROUP-LIMITS.md), [publishing limits](PUBLISHING.md) and [moderation](MODERATION.md) |
 
 ### Try the fifteen bundled add-ons
@@ -215,7 +217,7 @@ Open [**Setup guides**](ADMINISTRATOR.md#find-settings-and-setup-guides) on the 
 
 **Back up with the installed release before connecting newer code.** Pause traffic and jobs. For SQLite, run `php console.php backup /private/before.sqlite` with a new private filename. For a server database, use the [native backup and restore tools](UPGRADE.md#server-database-snapshot). Save external media, configuration, keys and the matching code separately. Rehearse a restore. Even the first SQLite connection from a newer release can change the database.
 
-CommunityEx 0.3.42 keeps schema 22 used by 0.3.27 through 0.3.41. The published 0.3.25 and 0.3.26 packages use schema 21. For a manual upgrade, set `CX_DATA` to your existing private directory. From the new release run `php console.php upgrade-existing --backup-confirmed`, then `php console.php check`. Keep the existing database driver and skip the fresh installer and core import. See [Upgrade and rollback](UPGRADE.md) for checks before reopening.
+CommunityEx 0.3.43 introduces schema 23 for standalone donation goals. Releases 0.3.27 through 0.3.42 use schema 22. The published 0.3.25 and 0.3.26 packages use schema 21. For a manual upgrade, set `CX_DATA` to your existing private directory. From the new release run `php console.php upgrade-existing --backup-confirmed`, then `php console.php check`. Keep the existing database driver and skip the fresh installer and core import. See [Upgrade and rollback](UPGRADE.md) for checks before reopening.
 
 Schedule `php console.php download-prune` daily for the default 30-day retention. Full-history imports explicitly retain member receipts.
 
@@ -283,7 +285,7 @@ New SQL imports stage supported clubs, feedback and historical poll results for 
 | Imported warning and report history | `moderation-import` | Private administrator cases without automatic penalties or notices |
 | Version, SQL file and optional prefix | `blog-import`, `cms-import`, `status-import` | Unpublished blog entries, [custom database articles](CMS-IMPORT.md) as draft pages and private profile updates |
 | Version, SQL file and optional prefix | `achievements-import` | Hidden ranks, badges and private point totals |
-| Version, SQL file, optional prefix and optional `--history` | `commerce-import` | Hidden one-time products. Add `--history` for [private customer, invoice, transaction, purchase and donation history](COMMERCE-IMPORT.md). Recurring subscriptions, API keys and paid access are excluded. |
+| Version, SQL file, optional prefix and optional `--history` | `commerce-import` | Hidden one-time products. Add `--history` for [private customer, invoice, transaction, purchase and donation history](COMMERCE-IMPORT.md). Supported donation goals start closed for review. Recurring subscriptions, API keys and paid access are excluded. |
 | Version, SQL file and optional prefix | `download-history` | One baseline of daily UTC totals for mapped download listings. Lifetime counts stay intact. |
 | Version, SQL file, dedicated local image folder and optional prefix | `gallery-import` | [Experimental gallery transfer](GALLERY-IMPORT.md) into archived administrator-only albums. Re-encoded still images lose original metadata and animation. |
 | Version, SQL file, optional prefix and optional `--logos DIRECTORY` | `theme-backup` | [Supported design settings and local logos](THEME-BACKUP.md) for private review |

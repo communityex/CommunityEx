@@ -1,8 +1,7 @@
 <?php
 declare(strict_types=1);
 
-/** The Donate page is a curated view of the store. It never accepts arbitrary
- * amounts, gateway identifiers, donor names or payment details from a form. */
+// Store contributions and standalone goals share the Donate page and checkout.
 function donationSettings(): array {
     return one('SELECT * FROM donation_settings WHERE id=1');
 }
@@ -22,6 +21,9 @@ function donationPlans(): array {
         WHERE p.active=1 ORDER BY p.price,p.id');
 }
 function donationVisible(): bool {
+    return donationCatalogVisible() || (donationAccess() && value('SELECT 1 FROM donation_goals WHERE enabled=1 LIMIT 1'));
+}
+function donationCatalogVisible(): bool {
     global $me;
     $access=setting('commerce_access','hidden');
     return ($access==='public' || ($me && $access==='members')) && (donationProducts(true) || donationPlans());
@@ -104,6 +106,7 @@ function donationAdminPage(): void {
     ensure($admin,'Administrator access required.',403);
     $s=donationSettings();
     titleBar('Donations',shopNavigation(true));
+    donationGoalAdmin();
     $chosen=array_column(rows('SELECT product,revision FROM donation_products'),'revision','product');
     $products=rows("SELECT id,revision,name,access,price,currency,stock FROM shop_products
         WHERE price>0 AND days=0 AND access IN ('public','members') ORDER BY currency,price,name COLLATE NOCASE,id");
@@ -205,6 +208,7 @@ function importedStorePage(array $items,int $selected): void {
     }
     if (!$heading) $heading=cxText('Donate');
     titleBar($selected?$items[$selected]['name']:$heading,$selected?'<a class="btn soft" href="?p=donate">'.esc($heading).'</a>':'');
+    if (!$selected) donationGoalList();
     echo '<div class="stack">';
     foreach ($items as $source=>$item) {
         if ($selected && $selected!==$source) continue;
@@ -261,8 +265,19 @@ function importedSupportLinks(array $urls,?array $info): array {
 
 function donatePage(int $selected=0): void {
     global $me;
-    if (!donationVisible()) {
+    $requested=param('goal');
+    if ($requested!=='') {
+        ensure(!$selected && preg_match('/^[1-9][0-9]{0,15}$/D',$requested),'Invalid goal.',400);
+        donationGoalPage((int)$requested);
+        return;
+    }
+    if (!donationCatalogVisible()) {
         $info=importedDonationInfo();
+        if (!$selected && donationVisible() && (!$info || !importedStoreListings($info['category']??0))) {
+            titleBar(cxText('Donate'),shopNavigation());
+            donationGoalList();
+            return;
+        }
         ensure($info!==null,'Page unavailable.',404);
         $items=importedStoreListings($info['category']??0);
         if ($items) {importedStorePage($items,$selected);return;}
@@ -284,6 +299,7 @@ function donatePage(int $selected=0): void {
     $plans=donationPlans();
     ensure($s['enabled'] && ($products || $plans),'Page unavailable.',404);
     titleBar($s['title'],shopNavigation());
+    donationGoalList();
     echo '<section class="card pad stack">';
     if ($s['message']!=='') echo '<p>'.nl2br(esc($s['message'])).'</p>';
     if ($s['goal']>0 && $products) {
@@ -318,4 +334,145 @@ function donatePage(int $selected=0): void {
         echo '</article>';
     }
     echo '</section>';
+}
+
+// A gift is a one-time order with an immutable goal attribution. It never
+// touches the cart, stock, membership terms or recurring payment instructions.
+function donationAccess(): bool {
+    return commerceOpen() || setting('commerce_access','hidden')==='public';
+}
+function donationGoal(int $id,bool $all=false): array {
+    if (!$id || (!$all && !donationAccess())) return [];
+    return one('SELECT * FROM donation_goals WHERE id=?'.($all?'':' AND enabled=1'),[$id])?:[];
+}
+function donationGoalTotal(array $goal): int {
+    return (int)$goal['opening']+(int)value("SELECT COALESCE(SUM(o.total),0)
+        FROM donation_gifts d JOIN shop_orders o ON o.id=d.order_id
+        WHERE d.goal=? AND o.currency=? AND o.state='completed' AND (
+            (NOT EXISTS (SELECT 1 FROM shop_payments WHERE order_id=o.id)
+                AND NOT EXISTS (SELECT 1 FROM shop_paypal WHERE order_id=o.id))
+            OR (EXISTS (SELECT 1 FROM shop_payments s WHERE s.order_id=o.id AND s.mode='live' AND s.state='paid'
+                    AND s.member=o.member AND s.amount=o.total AND s.currency=o.currency)
+                AND NOT EXISTS (SELECT 1 FROM shop_paypal WHERE order_id=o.id))
+            OR (EXISTS (SELECT 1 FROM shop_paypal p WHERE p.order_id=o.id AND p.mode='live' AND p.state='paid'
+                    AND p.member=o.member AND p.paid_total=o.total AND p.currency=o.currency)
+                AND NOT EXISTS (SELECT 1 FROM shop_payments WHERE order_id=o.id)))",
+        [$goal['id'],$goal['currency']]);
+}
+function donationGoalSave(int $id,int $uid): string {
+    $old=$id?donationGoal($id,true):[];
+    ensure(!$id || $old,'Goal unavailable.',404);
+    shopVerify(['goal',$old]);
+    $currency=shopChoice('currency',SHOP_CURRENCIES);
+    $target=shopPrice(field('target',11,false)?:'0');
+    $title=field('title',100);
+    $message=field('message',4000,false);
+    $enabled=(int)(field('enabled',4,false)==='on');
+    if ($id) {
+        ensure($old['currency']===$currency || (!$old['source_id'] &&
+            !value('SELECT 1 FROM donation_gifts WHERE goal=? LIMIT 1',[$id])),
+            'An imported goal or a goal with orders must keep its currency.');
+        ensure(query('UPDATE donation_goals SET title=?,message=?,currency=?,target=?,enabled=?,revision=revision+1
+            WHERE id=? AND revision=?',[$title,$message,$currency,$target,$enabled,$id,$old['revision']])->rowCount()===1,
+            'The goal has changed. Please reload.',409);
+    } else {
+        $id=add('donation_goals',compact('title','message','currency','target','enabled'));
+    }
+    audit($uid,'Saved donation goal #'.$id.($enabled?' (published)':' (closed)'));
+    $_SESSION['notice']='Donation goal saved.';
+    return '?p=commerce-donations&goal='.$id;
+}
+function donationGive(int $id,int $uid): string {
+    ensure(commerceOpen(),'The store is closed.',403);
+    $goal=donationGoal($id);
+    ensure($goal,'Goal unavailable.',404);
+    $nonce=field('request_key',64);
+    ensure(preg_match('/^[a-f0-9]{64}$/D',$nonce),'Invalid donation request.');
+    shopVerify(['give',$uid,$goal,$nonce]);
+    ensure(field('confirm',4,false)==='on','Confirm your one-time donation request.');
+    $total=shopPrice(field('amount',11));
+    ensure($total>0 && $total<=99999999,'Choose an amount from 0.01 to 999999.99.');
+    $prior=one('SELECT o.id,o.total FROM donation_gifts d JOIN shop_orders o ON o.id=d.order_id
+        WHERE d.request_key=? AND d.goal=? AND o.member=?',[$nonce,$id,$uid]);
+    if ($prior) {
+        ensure((int)$prior['total']===$total,'This form has already been used. Refresh to make another donation.',409);
+        return '?p=orders&id='.$prior['id'];
+    }
+    throttle('shop:'.$uid,5,600);
+    $now=time();
+    $order=add('shop_orders',['member'=>$uid,'state'=>'submitted','currency'=>$goal['currency'],
+        'total'=>$total,'created'=>$now,'updated'=>$now]);
+    query('INSERT INTO donation_gifts(order_id,goal,title,request_key) VALUES(?,?,?,?)',
+        [$order,$id,$goal['title'],$nonce]);
+    audit($uid,'Submitted donation order #'.$order.' for goal #'.$id);
+    $_SESSION['notice']='Donation requested. No payment has been taken. Check this order for payment options after confirmation.';
+    return '?p=orders&id='.$order;
+}
+function donationGoalAdmin(): void {
+    $requested=param('goal');
+    ensure($requested==='' || preg_match('/^[1-9][0-9]{0,15}$/D',$requested),'Invalid goal.',400);
+    $id=(int)$requested;
+    $old=donationGoal($id,true);
+    ensure(!$id || $old,'Goal unavailable.',404);
+    echo '<section class="card pad stack"><div class="row"><h2 class="grow">Donation goals</h2>';
+    if ($id) echo '<a class="btn soft" href="?p=commerce-donations">New goal</a>';
+    echo '</div><p>Members choose their own one-time amounts. Each goal can appear on the Donate page and in a Donations block.</p>';
+    if (!donationAccess()) echo '<p class="notice">The store is closed. Use <a href="?p=commerce-admin">store settings</a> to make published goals available.</p>';
+    foreach (query('SELECT * FROM donation_goals ORDER BY id DESC') as $g) {
+        echo '<div class="row stat"><div class="grow"><b>'.esc($g['title']).'</b> <small>'.
+            ($g['source_id']?'Imported #'.(int)$g['source_id'].' &middot; ':'').($g['enabled']?'Published':'Closed').
+            ' &middot; '.shopMoney(donationGoalTotal($g),$g['currency']).' raised</small></div>'.
+            '<a class="btn soft" href="?p=commerce-donations&amp;goal='.$g['id'].'">Edit</a></div>';
+    }
+    echo '<h3>'.($id?'Edit goal':'New goal').'</h3>'.form('commerce-goal-save',$id).shopRevision(['goal',$old]).
+        input('title','Goal title',$old['title']??'','text',100).
+        '<label>Description<textarea name="message" rows="3" maxlength="4000">'.esc($old['message']??'').'</textarea></label>'.
+        '<label>Currency<select name="currency">'.options(SHOP_CURRENCIES,$old['currency']??'USD').'</select></label>'.
+        input('target','Target amount (optional)',!empty($old['target'])?shopDecimal($old['target']):'','text',11,false).
+        '<small>A positive target displays progress, including matching historical gifts. Leave blank to hide the total. Donors stay private.</small>'.
+        box('enabled','Publish and accept new donation requests',!empty($old['enabled'])).
+        '<div><button class="primary">'.($id?'Save goal':'Create goal').'</button></div></form></section>';
+}
+function donationGoalInfo(array $goal): string {
+    $out='';
+    if ($goal['message']!=='') $out.='<p>'.nl2br(esc($goal['message'])).'</p>';
+    if ($goal['target']>0) {
+        $total=donationGoalTotal($goal);
+        $balance=strtr(cxHtml('{raised} raised toward {target}'),[
+            '{raised}'=>'<b>'.shopMoney($total,$goal['currency']).'</b>',
+            '{target}'=>'<span>'.shopMoney($goal['target'],$goal['currency']).'</span>']);
+        $out.='<label class="donation-progress"><span>'.$balance.
+            '</span><progress max="'.$goal['target'].'" value="'.min($total,$goal['target']).'"></progress></label>';
+    }
+    return $out;
+}
+function donationGoalCard(int $id): string {
+    $g=donationGoal($id);
+    if (!$g) return '';
+    return '<div class="stack donation-goal"><h3>'.esc($g['title']).'</h3>'.donationGoalInfo($g).
+        '<div><a class="btn primary" href="?p=donate&amp;goal='.$id.'">'.icon('heart',16).cxHtml('Donate').'</a></div></div>';
+}
+function donationGoalPage(int $id): void {
+    global $me;
+    $goal=donationGoal($id);
+    ensure($goal,'Goal unavailable.',404);
+    titleBar($goal['title'],shopNavigation());
+    echo '<section class="card pad stack donation-checkout">'.donationGoalInfo($goal);
+    if (!$me) {
+        echo '<p>Sign in to choose an amount.</p><div><a class="btn primary" href="?p=login">'.cxHtml('Sign in').'</a></div>';
+    } else {
+        $nonce=bin2hex(random_bytes(32));
+        echo form('commerce-give',$id).shopRevision(['give',$me['id'],$goal,$nonce]).
+            '<input type="hidden" name="request_key" value="'.$nonce.'">'.
+            '<label>One-time amount ('.esc($goal['currency']).')<input name="amount" inputmode="decimal" required maxlength="9" placeholder="15.00"></label>'.
+            '<small>Use a decimal point. Staff confirm the request before payment. You can check the payment options in your order.</small>'.
+            box('confirm','I confirm this one-time donation request. No payment will be taken now.',false).
+            '<div><button class="primary">Request donation checkout</button></div></form>';
+    }
+    echo '</section>';
+}
+function donationGoalList(): void {
+    if (!donationAccess()) return;
+    foreach (rows('SELECT id FROM donation_goals WHERE enabled=1 ORDER BY id DESC') as $goal)
+        echo '<section class="card pad">'.donationGoalCard((int)$goal['id']).'</section>';
 }

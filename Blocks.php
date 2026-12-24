@@ -31,7 +31,7 @@ function blockDatesValid(array $item): bool {
 }
 
 function blockWindow(array $item): string {
-    if (!in_array($item['kind'],['sponsor','adsense'],true)) return '';
+    if (!isset($item['start'],$item['end'])) return '';
     $day=gmdate('Y-m-d');
     if (($item['start']??'')>$day) return 'Starts '.$item['start'].' UTC';
     if (!empty($item['end']) && $item['end']<$day) return 'Ended '.$item['end'].' UTC';
@@ -221,19 +221,47 @@ function renderSidebarBlock(array $item,string $placement): void {
 
 // A panel may be unavailable even when enabled, e.g. no accessible download
 // categories. Render only eligible panels and avoid reserving an empty column.
-function sideBar(string $placement='home'): string {
-    $items=blockLayout();
-    $aside=$placement==='home' && function_exists('addonRender')?addonRender('home.aside'):'';
+function sideBar(string $placement='home',array $layout=[]): string {
+    $bottom=$placement==='bottom';
+    $items=in_array($bottom?'bottom':'sidebar',$layout['hidden']??[],true)?[]:blockLayout();
+    $aside=$bottom?'':($layout['slots']['side']??'');
+    if ($placement==='home' && function_exists('addonRender')) $aside.=addonRender('home.aside');
     if (!$items && $aside==='') return '';
     $items??=[];
     $groups=blockViewerGroups($items);
     ob_start();
     try {
-        foreach ($items as $item) if (blockVisible($item,$placement,$groups)) renderSidebarBlock($item,$placement);
+        foreach ($items as $item) {
+            if (isset(BLOCK_PRESETS[$item['kind']]) && in_array($item['kind'],$layout['shown']??[],true)) continue;
+            if (blockVisible($item,$placement,$groups)) renderSidebarBlock($item,$placement);
+        }
         $html=$aside.trim(ob_get_contents());
     } finally {ob_end_clean();}
     if ($placement==='bottom') return $html===''?'':'<div class="home-bottom">'.$html.'</div>';
     return $html===''?'':'<aside class="stack" aria-label="'.cxHtml('Community sidebar').'">'.$html.'</aside>';
+}
+
+// A drop can change position, never content or permissions. The browser
+// must return the exact current block set once, even for an empty slot.
+function blockReorder(array $items,array $slots): array {
+    $order=json_decode(field('order',1024),true,4);
+    $error='Reload the page and move the block again.';
+    ensure(is_array($order) && count($order)===count($slots),$error);
+    $remaining=array_column($items,null,'id');
+    $result=[];
+    foreach ($slots as $slot) {
+        $ids=$order[$slot]??null;
+        ensure(is_array($ids) && array_is_list($ids),$error);
+        foreach ($ids as $key) {
+            ensure(is_int($key) && isset($remaining[$key]),$error);
+            $row=$remaining[$key];
+            if ($slot!=='all') $row['placement']=$slot;
+            $result[]=$row;
+            unset($remaining[$key]);
+        }
+    }
+    ensure(!$remaining,$error);
+    return $result;
 }
 
 function blockAction(string $action,int $id): string {
@@ -248,6 +276,10 @@ function blockAction(string $action,int $id): string {
         ensure($items===null && field('confirm',8,false)==='on','Confirm resetting the unreadable configuration.');
         $items=blockDefaults();
         $period='all';
+        $id=0;
+    } elseif ($action==='block-order') {
+        ensure($items!==null,'The saved sidebar needs attention.',409);
+        $items=blockReorder($items,['all']);
         $id=0;
     } else {
         ensure($items!==null,'The saved sidebar needs attention.',409);
@@ -353,6 +385,13 @@ function blockForm(string $action,int $id,string $revision,string $class='inline
     return form('block-'.$action,$id,$class).'<input type="hidden" name="revision" value="'.esc($revision).'">';
 }
 
+function blockDragHandle(string $title): string {
+    return '<button type="button" class="soft" data-layout-handle tabindex="-1" title="'.cxHtml('Drag to move').'" aria-label="'.
+        cxHtml('Drag {title} to move',['title'=>$title]).'">'.
+        '<svg aria-hidden="true" width="16" height="20" viewBox="0 0 16 20" stroke="currentColor" stroke-width="3.5" stroke-linecap="round">'.
+        '<path d="M5 4h.1M11 4h.1M5 10h.1M11 10h.1M5 16h.1M11 16h.1"/></svg></button>';
+}
+
 function blockAdminPage(int $id=0): void {
     global $admin;
     ensure($admin,'Administrator access required.',403);
@@ -372,7 +411,7 @@ function blockAdminPage(int $id=0): void {
         blockEditor($items,$audiences,$id,$revision,$add);
         return;
     }
-    titleBar('Sidebar blocks','<a class="btn soft" href="./">View site</a>');
+    titleBar('Sidebar blocks','<a class="btn soft" href="?p=layouts">Page layouts</a><a class="btn soft" href="./">View site</a>');
     $enabled=count(array_filter(array_column($items,'enabled')));
     ?>
     <?php if (count($items)<BLOCK_LIMIT):?>
@@ -386,13 +425,15 @@ function blockAdminPage(int $id=0): void {
             <?php endforeach;?>
         </nav>
     <?php else:?><p class="notice">All 20 custom block spaces are in use. Remove a custom block to add another.</p><?php endif;?>
-    <section class="card block-list" aria-labelledby="blocks-title">
+    <section class="card block-list" aria-labelledby="blocks-title" data-layout-sort>
         <div class="block-intro">
             <div><h2 id="blocks-title">Display order</h2>
-                <p>Move blocks with the arrows or choose a position in Edit. Hidden blocks keep their settings.</p></div>
+                <p>Use the arrows to move a block or choose a position in Edit. Hidden blocks keep their settings.</p></div>
             <span class="badge"><?=$enabled?> of <?=count($items)?> enabled</span>
         </div>
-        <ol class="block-rows">
+        <?=blockForm('order',0,$revision,'layout-order-form')?><input type="hidden" name="order" value=""></form>
+        <p role="status" aria-live="polite" data-layout-status data-empty="<?=cxHtml('Drag a handle to reorder blocks.')?>"></p>
+        <ol class="block-rows" data-layout-slot="all" aria-labelledby="blocks-title">
         <?php foreach ($items as $i=>$item):
             $key=$item['id'];
             $name=esc($item['title']);
@@ -401,8 +442,9 @@ function blockAdminPage(int $id=0): void {
             if ($item['kind']==='text' && ($item['format']??'text')==='raw') $label='Raw HTML';
             $window=blockWindow($item);
             ?>
-            <li class="block-row" id="block-<?=$key?>">
+            <li class="block-row" id="block-<?=$key?>" data-layout-item="<?=$key?>">
                 <div class="block-order">
+                    <?=blockDragHandle($item['title'])?>
                     <?=blockForm('move',$key,$revision,'block-arrows')?>
                     <button class="soft" name="direction" value="up" title="Move up" aria-label="Move <?=$name?> up"<?=$i===0?' disabled':''?>><?=icon('down',16)?></button>
                     <button class="soft" name="direction" value="down" title="Move down" aria-label="Move <?=$name?> down"<?=$i===count($items)-1?' disabled':''?>><?=icon('down',16)?></button>

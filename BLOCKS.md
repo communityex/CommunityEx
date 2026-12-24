@@ -1,12 +1,33 @@
-# Sidebar blocks and advertising
+# Page layouts, sidebar blocks and advertising
+
+## Edit a built-in page type
+
+Open the account menu and choose **Edit page**. Confirm your administrator password if asked. On a custom page, use the full editor inside the article, then choose **Save page** to create a revision. The address and audience stay the same. Choose **Layout and blocks** to switch to page layout. On built-in pages, a saved layout applies to every page of the selected type.
+
+Scroll to an existing page block and drag **Move** to the highlighted gap next to another block. Holding it near the upper or lower edge of the page scrolls the view. You can also choose **Move** and pick a destination from the editing controls on the left (at the bottom on narrow screens). Use the arrows for one step up or down. A move saves immediately. Press Escape before dropping to cancel. Use **Page settings** to see blocks that are hidden from the current view.
+
+Choose **Add block** on the toolbar to place a new block directly on the page. Drag a type above the content, into the sidebar or below the content. The page opens a highlighted gap at the destination. You can also select a type and then a destination with a tap or the keyboard. Choose **Back to layout** to cancel. Dropping a new block opens its settings and shows a private preview in the selected position. The preview updates as you edit. Use **Preview** to reveal the draft on narrow screens and **Edit block** to return. Cancel discards the draft. Select **Create block** to save. An unchecked visibility box keeps it hidden.
+
+To browse all layouts, open **Administration → Publishing → Page layouts**. Select a type such as **All downloads**, **Download category**, **Download details** or **Topic**. Each has its own layout. A topic layout applies to every readable topic. For a custom page, open **Pages** and select **Layout** alongside the page. That layout follows the page when it becomes your homepage.
+
+Set an optional heading and introduction, choose a sidebar side, and save. The heading appears in a banner so individual records keep their own titles. Some page types also let you hide built-in sections. Hiding the standard forum blocks here preserves their definitions in **Blocks**. Resetting restores the selected type's original layout and removes its new blocks without changing posts, pages or shared sidebar settings.
+
+1. Select **Add block** above the content, in the sidebar or below the content.
+2. Choose formatted text, Safe HTML or a live panel for activity, events, top downloads or member statistics. If you have created a [donation goal](DONATIONS.md#create-a-standalone-goal), choose **Donation goal** to show its progress and link. Each layout can hold up to 20 blocks. Each standard live panel can appear once. You can place separate goal blocks for different campaigns. A visible live panel on a forum page replaces the matching standard panel for that viewer.
+3. Give the block a title. Choose who can see it and optionally set inclusive start and end dates in UTC. Enable the block and save. Check the page as a visitor who meets those conditions.
+4. Drag the handle with a mouse or touch to change order or move a block to another position. Dropping saves the order. Press Escape to cancel. The arrow buttons and **Edit** also work with a keyboard and without JavaScript.
+
+A member needs access to both the page and the block. Changing a layout cannot grant access to its content. An empty sidebar takes no space. On narrow screens the sidebar follows the main content.
+
+## Shared forum blocks
 
 An administrator can open **Administration → Publishing → Blocks** or visit `?p=blocks`. The sidebar appears beside the forum on wide screens and below it on smaller screens. If a viewer has no visible blocks, the forum uses the full width.
 
 ## Arrange the sidebar
 
-Use the up and down buttons to move one place, or choose a numbered position in **Edit**. The visibility switch keeps the block and its settings when hidden. New custom blocks and copies start hidden. You can create up to 20 custom blocks in addition to the four built-in panels.
+Drag a handle to reorder the shared blocks, use the up and down buttons to move one place, or choose a numbered position in **Edit**. The visibility switch keeps the block and its settings when hidden. New custom blocks and copies start hidden. You can create up to 20 custom blocks in addition to the four built-in panels.
 
-Choose **Home page**, **Forum pages** or **Home and forum pages**. The home placement refers to the forum directory. When an editorial page is the site homepage, open **Forums** to see the directory and its sidebar. Forum pages include category and discussion listings. Topic pages, messages, profiles and administration screens do not display the sidebar.
+Choose **Home page**, **Forum pages** or **Home and forum pages**. The home placement refers to the forum directory. When an editorial page is the site homepage, open **Forums** to see the directory and its sidebar. Forum pages include category and discussion listings. Use **Page layouts** to set up independent sidebars for topics and profiles. Private messages and administration screens do not display these blocks.
 
 Choose everyone, guests, signed-in members, staff, administrators or a named group. Staff includes moderators and administrators. Group selection requires actual membership, even for an administrator browsing the site. Administrators can manage and preview saved blocks in the editor. A removed group no longer grants access. Select a replacement group when you edit that block.
 
@@ -86,3 +107,7 @@ Both advertising types have optional **Start date** and **End date** fields. Eac
 Sidebar settings are stored in the private database. Saving a stale form is rejected if another administrator changed the layout. Reload and review the new order before saving again. If the stored layout cannot be validated, the sidebar stays hidden. Back up the private database before confirming **Restore defaults**. It replaces unreadable custom blocks with the four built-ins and resets the download period to **All time**.
 
 Run `php BlocksTests.php` from the release directory to exercise a disposable local site. This checks audience boundaries, ordering, placement, periods, formatting, gallery visibility, scheduling and disabled network slots without requesting ads.
+
+## Donation blocks
+
+Create a [donation goal](DONATIONS.md) in the store first. Then drag **Donation goal** from the page editor to a highlighted gap and choose a goal. Give the block a heading, choose its audience and check the preview. Enable and save to publish. You can place several goals on a page. The store access rules and publication status apply even if the block has a wider audience.

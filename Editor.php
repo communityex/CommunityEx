@@ -177,13 +177,16 @@ function bodyHtml(string $raw,bool $forumPost=false,bool $videosOnly=false,bool 
 
 // Called after the standard POST, CSRF, session and rate checks. Never save a preview.
 function editorPreview(): never {
+    global $admin;
     member();
     $context=field('context',16,false);
-    $body=field('body',$context==='message'?30000:50000,false);
+    if ($context==='page') ensure($admin,'Administrator access required.',403);
+    $body=field('body',match ($context) {'page'=>250000,'message'=>30000,default=>50000},false);
     session_write_close();
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: private, no-store');
-    echo json_encode(['html'=>bodyHtml($body,$context==='post')],JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
+    $html=$context==='page'?pageText($body):bodyHtml($body,$context==='post');
+    echo json_encode(['html'=>$html],JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
     exit;
 }
 
@@ -271,15 +274,39 @@ function cxScriptLabels(bool $composer=false): string {
         'Uploading','Submitting…','Files upload when you submit.',
     ];
     $labels=[];
+    if (!$composer && class_exists(AdminSession::class,false) && AdminSession::eligible()) {
+        $keys=array_merge($keys,[
+            'Preview','Draft','Edit block','Unavailable','Block content','Block title','Safe HTML',
+            'Safe HTML supports paragraphs, headings, lists, quotes and inline formatting. Close paired tags and use quoted HTTPS addresses for links.',
+            'Move','Move up','Move down','Edit','Page settings','Back to layout','Save settings before editing blocks.',
+            'Select a block type first.','Choose a position','Confirm your password to edit this page. You will return here after signing in.',
+            'Sign in and continue editing','Opening editor...','Signing in...','Saving...','Updating the page...',
+            'Saved. The page is up to date.','Your edits are ready. Review them and save again.',
+            'Administrator session expired. Sign in to continue editing.','Discard unsaved page changes?',
+            'Saved. Reload the page to see the changes.','Drop to save. Press Escape to cancel.',
+            'Block order saved.','Menu order saved.','Saving order...',
+        ]);
+    }
     // This label describes the emoji. The forum command “Pin” is a verb.
     foreach ($keys as $key) $labels[$key]=cxText($key==='Pin'?'Pushpin':$key);
     return ' data-cx-labels="'.esc(json_encode($labels,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)).'"';
 }
 
 function editor(string $label,string $text='',bool $file=true,?array $attachmentBoards=null): void {
+    editorControl($label,$text,$file,$attachmentBoards,false);
+    echo '</form>';
+}
+
+// Page forms own their publishing controls. Never offer session drafts,
+// discussion attachments, quote shortcuts or post-only formatting here.
+function pageComposer(string $text): void {
+    editorControl('Page content',$text,false,null,true);
+}
+
+function editorControl(string $label,string $text,bool $file,?array $attachmentBoards,bool $page): void {
     global $route;
-    $private=in_array($route,['inbox','compose'],true) || in_array($label,['Send reply','Send message'],true);
-    $limit=$private?30000:50000;
+    $private=!$page && (in_array($route,['inbox','compose'],true) || in_array($label,['Send reply','Send message'],true));
+    $limit=$page?250000:($private?30000:50000);
     $draft=$file && !$private?editorDraftKey():'';
     $formats=$file && !$private && $attachmentBoards!==[]?postFormats():[];
     $tools=[
@@ -291,8 +318,8 @@ function editor(string $label,string $text='',bool $file=true,?array $attachment
         ['link'=>'Insert link','emoji'=>'Emoji','clear'=>'Clear formatting']
     ];
     $shortcuts=['bold'=>'B','italic'=>'I','underline'=>'U','strike'=>'Shift+S','link'=>'K','inline'=>'E','undo'=>'Z','redo'=>'Shift+Z'];
-    $hint=$private?'Write a private message…':($label==='Publish topic'?'Start the discussion…':'Write your reply…');
-    $context=$private?'message':(in_array($route,['new','topic','edit'],true)?'post':'content');
+    $hint=$page?$label:($private?'Write a private message…':($label==='Publish topic'?'Start the discussion…':'Write your reply…'));
+    $context=$page?'page':($private?'message':(in_array($route,['new','topic','edit'],true)?'post':'content'));
     $quick=$route==='topic' && $file && !$private && $text==='';
     ?><div class="composer" data-composer data-context="<?=$context?>"<?=$quick?' data-quick-reply':''?><?=$draft?><?=cxScriptLabels(true)?>>
     <div class="compose-box">
@@ -336,8 +363,8 @@ function editor(string $label,string $text='',bool $file=true,?array $attachment
             <button type="button" class="primary" data-insert><?=cxHtml('Add link')?></button>
         </div>
         <div class="compose-panel" id="compose-emoji" role="group" aria-label="<?=cxHtml('Choose an emoji')?>" hidden></div>
-        <textarea name="body" rows="7" aria-label="<?=cxHtml($label)?>" maxlength="<?=$limit?>" placeholder="<?=cxHtml($hint)?>"<?=$private?' autocomplete="off"':''?> required><?=esc($text)?></textarea>
-        <div class="body compose-preview" role="region" aria-label="<?=cxHtml('Message preview')?>" tabindex="0" hidden></div>
+        <textarea name="body" rows="<?=$page?14:7?>" aria-label="<?=cxHtml($label)?>" maxlength="<?=$limit?>" placeholder="<?=cxHtml($hint)?>"<?=$private||$page?' autocomplete="off"':''?><?=$page?'':' required'?>><?=esc($text)?></textarea>
+        <div class="body compose-preview" role="region" aria-label="<?=cxHtml($page?'Preview':'Message preview')?>" tabindex="0" hidden></div>
         <div class="compose-meta">
         <?php if ($file && !$private && $formats):
             $uid=(int)($GLOBALS['me']['id']??0);
@@ -393,7 +420,7 @@ function editor(string $label,string $text='',bool $file=true,?array $attachment
             <button type="button" class="plain" data-discard hidden><?=cxHtml('Discard draft')?></button>
         </div><?php endif;?>
         <span class="compose-note" role="status" aria-live="polite"></span>
-        <button type="submit" class="primary"><?=editorIcon('send')?><?=cxHtml($label)?></button>
+        <?php if (!$page):?><button type="submit" class="primary"><?=editorIcon('send')?><?=cxHtml($label)?></button><?php endif;?>
     </div>
-    </div></form><?php
+    </div><?php
 }

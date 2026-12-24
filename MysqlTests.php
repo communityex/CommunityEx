@@ -68,7 +68,7 @@ function sqlTestImport(string $dir): void {
 // disposable server database. The two ALTERs and receipt CREATE have committed.
 function sqlTestReceiptRetry(string $password): void {
     global $db;
-    check(isMysql($db) && databaseSchemaVersion($db)===22 && DatabaseConfig::matches(dataDir())
+    check(isMysql($db) && databaseSchemaVersion($db)===DATABASE_SCHEMA_VERSION && DatabaseConfig::matches(dataDir())
         && password_verify($password,value('SELECT password FROM users WHERE id=1'))
         && !value('SELECT COUNT(*) FROM feedback_replies') && !value('SELECT COUNT(*) FROM download_receipts'),
         'fresh server fixture for receipt retry');
@@ -86,7 +86,7 @@ function sqlTestReceiptRetry(string $password): void {
         'unexpected receipts are preserved without advancing the schema');
     query('DELETE FROM download_receipts WHERE listing=? AND reader_id=1 AND recorded=42',[$download]);
     child(['upgrade-existing','--backup-confirmed']);
-    check(databaseSchemaVersion($db)===22 && !value('SELECT COUNT(*) FROM feedback_replies')
+    check(databaseSchemaVersion($db)===DATABASE_SCHEMA_VERSION && !value('SELECT COUNT(*) FROM feedback_replies')
         && value('SELECT id FROM downloads LIMIT 1')===$download,'receipt retry finishes both migrations and preserves listings');
 }
 

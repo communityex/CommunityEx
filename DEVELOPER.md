@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.42 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.43 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 Run `php showcase.php --check` to build and validate the [sample forum](SHOWCASE.md) without listening on a port. [DemoSample.php](DemoSample.php) seeds the fictional discussions and [DemoShowcase.php](DemoShowcase.php) adds the project guides and Exchange design. The loopback router and its assets are independent of the production entry point.
 
@@ -116,6 +116,20 @@ Declare lifecycle callbacks when installing, upgrading or uninstalling package d
 
 Add-ons from other forum platforms need a native implementation. The importer does not convert plugin code. Implement equivalent behavior independently against the native API. For data migration, document each source field and target, remap member and group identifiers, preview skipped records and test rollback against a disposable database. Leave unmapped private content inaccessible.
 
+## Page layouts and ordering
+
+Register a public page type in `PageLayouts.php` and resolve it explicitly in `pageLayoutType()` when a route has more than one view. `Views.php` renders the slots around the authorized view. Custom pages use their numeric ID. A single layout is stored as a revisioned JSON setting. Keep viewer-specific block output out of shared caches. Sensitive and administrative routes have no page layout.
+
+`PageLayoutAdmin.php` and `Content.php` share pointer controls in `app.js`. A drop submits the complete ordered set of IDs for each slot under the existing administrator, CSRF and transaction checks. The server reloads content and audiences independently. Run `php PageLayoutTests.php` to exercise editing, visibility, stale saves, menu ordering and fallback behavior.
+
+A new block has no saved position until creation. `pageLayoutPreview()` in `PageLayouts.php` checks administrator access and the current revision, validates the draft through `pageLayoutInput()` and returns private, non-cacheable JSON. Use `pageLayoutBlockHtml()` for the preview and published markup. Test cancelling a draft, switching a filtered listing to another layout, saving from a stale tab and retrying after an interrupted save. Check the guest view independently.
+
+## Standalone donation goals
+
+Schema 23 adds `donation_goals` and `donation_gifts`. `DatabaseConfig::installDonationGoals()` calls `restoreDonationGoals()` to recover missing closed goals from the private commerce archive. Only gifts matching the source goal and currency contribute to its opening balance. Repeating the restoration leaves existing goals intact.
+
+`donationGive()` in `Donations.php` links a one-time order to a goal using a unique request key. Keep the signed review, amount validation and replay checks together. `donationGoalTotal()` includes the opening amount and completed manual orders or matching paid live transactions. A donation block must still pass the store and goal checks in `donationGoalCard()`. Run `php DonationTests.php`, `php CommerceImportTests.php` and `php PageLayoutTests.php` after changes. Verify payment provider behavior separately in a sandbox.
+
 ## Test navigation and the store catalog
 
 Check navigation with touch, a mouse and a keyboard. Open a second menu before the first transition ends and verify that only the active menu accepts input. Repeat with `prefers-reduced-motion: reduce` and confirm that the same controls work without motion.
@@ -142,7 +156,7 @@ Read the [chat guide](CHAT.md), then follow [ChatViews.php](ChatViews.php) and [
 
 Run changes through the normal POST gate and `chatChange()` inside `atomic()`. The client acknowledges the last displayed message using a separate form. Keep the read cursor monotonic and verify the message belongs to that room. Background poll, read and typing traffic must not extend the authenticated session. A direct chat uses the inbox's conversation allowance when opened for the first time and its message allowance on each send.
 
-[ChatSchema.php](ChatSchema.php) provisions storage during a fresh installation or via `php console.php chat-setup` on an upgraded site. Run it outside a MySQL write transaction. Core schema 22 does not imply that chat storage exists. Check `chatInstalled()` before using optional tables. Apply retention on reads, exports and cleanup. Include changes in the [erasure review](PRIVACY-ERASURE.md) and test preservation holds.
+[ChatSchema.php](ChatSchema.php) provisions storage during a fresh installation or via `php console.php chat-setup` on an upgraded site. Run it outside a MySQL write transaction. Core schema 23 does not imply that chat storage exists. Check `chatInstalled()` before using optional tables. Apply retention on reads, exports and cleanup. Include changes in the [erasure review](PRIVACY-ERASURE.md) and test preservation holds.
 
 ## Add a small feature
 

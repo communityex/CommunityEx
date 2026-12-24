@@ -364,6 +364,7 @@ try {
             redirectTo($action==='confirm'?confirmSignup():secondLogin());
         }
         member();
+        if ($action==='layout-block-preview') pageLayoutPreview();
         if ($action==='attachment-chunk' || $action==='attachment-cancel') UploadChunks::handle($action);
         throttle('write:'.$me['id'],70,60);
         if (str_starts_with($action,'update-')) UpgradeAdmin::action($action);

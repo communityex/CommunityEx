@@ -36,17 +36,23 @@ final class AdminSession {
         header('X-Robots-Tag: noindex, nofollow');
         header('Content-Language: '.cxLocale());
         $title=cxHtml('Administrator sign-in');
-        $next=['imports'=>'Import forums','migration'=>'Migration review','tasks'=>'Scheduled tasks','setup-guides'=>'Setup guides','updates'=>'Software updates'];
+        $next=['layouts'=>'Page layouts','imports'=>'Import forums','migration'=>'Migration review','tasks'=>'Scheduled tasks','setup-guides'=>'Setup guides','updates'=>'Software updates'];
         if ($route==='admin-forums' && ($_GET['edit']??'')==='add') {
             $route='new-forum';
             $next[$route]='Add forum';
+        }
+        $layout='';
+        if ($route==='layouts' && is_string($_GET['type']??null) && strlen($_GET['type'])<=24) {
+            // No page lookup or title disclosure until the admin session is open.
+            $layout='<input type="hidden" name="layout_type" value="'.esc($_GET['type']).'">'.
+                (($_GET['content']??'')==='1'?'<input type="hidden" name="layout_content" value="1">':'');
         }
         $listing=$route==='admin-login'?filter_var($_GET['listing']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]):0;
         echo '<!doctype html><html lang="'.cxLocale().'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'.
             '<title>'.$title.'</title><link rel="stylesheet" href="theme.css"></head><body><main class="wrap narrow"><section class="card pad stack">'.
             '<h1>'.$title.'</h1><p><strong>'.esc($me['name']).'</strong></p><p>'.cxHtml('Confirm your password to open administration for 20 minutes.').'</p>'.
             form('admin-unlock').(isset($next[$route])?'<input type="hidden" name="destination" value="'.$route.'"><strong>'.cxHtml($next[$route]).'</strong>':'').
-            ($listing?'<input type="hidden" name="listing" value="'.$listing.'">':'').
+            $layout.($listing?'<input type="hidden" name="listing" value="'.$listing.'">':'').
             '<label>'.cxHtml('Password').'<input type="password" name="password" maxlength="512" required autocomplete="current-password" autofocus></label>'.
             '<button class="primary">'.cxHtml('Open administration').'</button></form><a href="./">'.cxHtml('Back to forums').'</a>'.
             actionBtn('logout',0,'Sign out').'</section></main></body></html>';
@@ -80,8 +86,15 @@ final class AdminSession {
         // Only the known internal destination can change the post-unlock landing page.
         $listing=filter_var($_POST['listing']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         if ($listing) redirectTo('?p=downloads&id='.$listing.'&readers=1#readers');
+        // Reconstruct the editor from an allowed page type, never a posted URL.
+        $type=$_POST['layout_type']??'';
+        if (($_POST['destination']??'')==='layouts' && is_string($type) && $type!=='' && strlen($type)<=24
+            && isset(pageLayoutTypes($type)[$type])) {
+            $content=str_starts_with($type,'page-') && ($_POST['layout_content']??'')==='1';
+            redirectTo('?p=layouts&type='.rawurlencode($type).($content?'&content=1':''));
+        }
         redirectTo(match($_POST['destination']??'') {
-            'imports'=>'?p=imports','migration'=>'?p=migration','tasks'=>'?p=tasks','setup-guides'=>'?p=setup-guides',
+            'layouts'=>'?p=layouts','imports'=>'?p=imports','migration'=>'?p=migration','tasks'=>'?p=tasks','setup-guides'=>'?p=setup-guides',
             'new-forum'=>'?p=admin-forums&edit=add','updates'=>'?p=updates',default=>'?p=admin'
         });
     }

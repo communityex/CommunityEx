@@ -9,13 +9,13 @@ require_once __DIR__.'/Assurance.php';
 
 require_once __DIR__.'/DatabaseConfig.php';
 
-const VERSION = '0.3.42';
+const VERSION = '0.3.43';
 function requireSupportedPhp(): void {
     ensure(PHP_VERSION_ID>=80300 && PHP_INT_SIZE===8,'Use a patched 64-bit PHP 8.3 or later runtime.',503);
 }
 const ICONS = ['chat','announce','help','code','rocket','layers','coffee','globe','heart','tool','book'];
 const PAGE = 20;
-const DATABASE_SCHEMA_VERSION = 22;
+const DATABASE_SCHEMA_VERSION = 23;
 
 class Problem extends RuntimeException {}
 
@@ -128,6 +128,7 @@ CREATE INDEX receipts_by_member ON download_receipts(reader_id);
 SQL);
             }
             if ($version<22) DatabaseConfig::installReplyLinks($db,!$new);
+            if ($version<23) DatabaseConfig::installDonationGoals($db);
             if ($new) DatabaseConfig::performanceIndexes($db,true);
             if ($version<DATABASE_SCHEMA_VERSION) $db->exec('PRAGMA user_version='.DATABASE_SCHEMA_VERSION);
             $db->commit();

@@ -113,7 +113,7 @@ final class CommerceImporter {
             if ($table===$prefix.'core_sys_lang_words') {
                 return static function(array $row) use ($word) {
                     $key=$row['word_key']??'';
-                    if (!preg_match('/^nexus_(?:pgroup_[0-9]+|package(?:_group)?(?:_name|_desc|_description)?_[0-9]+(?:_name|_desc|_description)?)$/D',$key)) return;
+                    if (!preg_match('/^nexus_(?:pgroup_[0-9]+|(?:donate_?goal|donation_?goal|goal)_[0-9]+(?:_name)?|package(?:_group)?(?:_name|_desc|_description)?_[0-9]+(?:_name|_desc|_description)?)$/D',$key)) return;
                     $text=self::text(($row['word_custom']??'')!==''?$row['word_custom']:($row['word_default']??''),20000);
                     if ($text!=='') $word->execute([$key,self::id($row['lang_id']??null),$text]);
                 };
@@ -163,6 +163,13 @@ final class CommerceImporter {
         $keys=$type==='description'?["{$base}_{$id}_desc","{$base}_desc_{$id}","{$base}_{$id}_description","{$base}_description_{$id}"]
             :["{$base}_{$id}","{$base}_{$id}_name","{$base}_name_{$id}"];
         if ($type==='group') array_unshift($keys,"nexus_pgroup_$id");
+        if ($type==='goal') {
+            $keys=[];
+            foreach (['donate_goal','donategoal','donation_goal','donationgoal','goal'] as $stem) {
+                $keys[]="nexus_{$stem}_$id";
+                $keys[]="nexus_{$stem}_{$id}_name";
+            }
+        }
         $word=$this->stage->prepare('SELECT value FROM words WHERE name=?');
         foreach ($keys as $key) {
             $word->execute([$key]);
@@ -305,14 +312,18 @@ final class CommerceImporter {
         }
         if ($kind==='goal') {
             $this->archive($kind,$id,['currency'=>self::currency($r['d_currency']??null),
+                'title'=>self::text($r['d_name']??$r['d_title']??null,100),
                 'amount'=>$this->amount($r['d_goal']??null),'status'=>!empty($r['d_goal_reached'])?'reached':'open']);
             return;
         }
         if ($kind==='donation') {
             // Anonymous gifts cannot be joined back to the donor via an invoice.
-            $anonymous=($r['dl_anon']??null)!=='0';
+            $flags=array_intersect_key($r,['dl_anon'=>true,'dl_anonymous'=>true]);
+            $anonymous=!$flags || array_filter($flags,static fn($v)=>$v!=='0');
+            $currency=self::currency($r['dl_currency']??null);
             $this->archive($kind,$id,['source_member'=>$anonymous?null:self::positive($r['dl_member']??null),
                 'invoice_id'=>$anonymous?null:self::positive($r['dl_invoice']??null),
+                'currency'=>$currency,'invalidCurrency'=>$currency==='' && ($r['dl_currency']??'')!=='',
                 'goal_id'=>self::positive($r['dl_goal']??null),'created'=>self::date($r['dl_date']??null)??0,
                 'amount'=>$this->amount($r['dl_amount']??null),'status'=>$anonymous?'anonymous':'recorded']);
             return;
@@ -437,7 +448,8 @@ final class CommerceImporter {
         }
     }
 
-    private function writeHistory(): void {
+    private function writeHistory(): array {
+        $names=[];
         $lookup=$this->stage->prepare('SELECT member FROM accounts WHERE id=?');
         $product=$this->stage->prepare('SELECT product FROM catalog WHERE id=?');
         $query=$this->stage->query("SELECT * FROM archive ORDER BY CASE kind
@@ -457,7 +469,17 @@ final class CommerceImporter {
                 }
                 $record['product']=$local;
             }
-            if ($kind==='donation' && isset($record['goal_id'])) {
+            if ($kind==='goal') {
+                // Resolve translations after staging the whole backup. The archive
+                // stores financial fields only, without a copy of the raw title.
+                $names[$row['id']]=$this->label('goal',$row['id'],$record['title']);
+                unset($record['title']);
+            }
+            // An explicitly malformed currency is ambiguous. Do not silently
+            // count that amount toward a goal in a different currency.
+            $invalidCurrency=$record['invalidCurrency']??false;
+            unset($record['invalidCurrency']);
+            if ($kind==='donation' && !$invalidCurrency && isset($record['goal_id']) && $record['currency']==='') {
                 $record['currency']=value("SELECT currency FROM commerce_history WHERE kind='goal' AND source_id=?",
                     [$record['goal_id']])?:'';
             }
@@ -467,7 +489,7 @@ final class CommerceImporter {
                 $reason=match(true) {
                     !$invoice=>$this->get('invoiceState',$record['invoice_id'])['reason']??'missingInvoiceLinks',
                     $invoice['source_member']!==($record['source_member']??null)=>'invoiceMemberConflicts',
-                    !empty($record['currency']) && $invoice['currency']!==$record['currency']=>'invoiceCurrencyConflicts',
+                    $invalidCurrency || (!empty($record['currency']) && $invoice['currency']!==$record['currency'])=>'invoiceCurrencyConflicts',
                     default=>null
                 };
                 if ($reason!==null) {
@@ -485,6 +507,7 @@ final class CommerceImporter {
             $this->counts['history'][$kind]++;
             $this->counts['historyRecords']++;
         }
+        return $names;
     }
 
     public function run(string $version,string $path,string $prefix,bool $apply,bool $history=false): array {
@@ -541,8 +564,10 @@ final class CommerceImporter {
                 if ($prices) $this->counts['withPriceReferences']++;
             }
             if ($history) {
-                $this->writeHistory();
+                $names=$this->writeHistory();
                 ensure($this->counts['historyRecords']>0,'No eligible commerce history. Check the source and prefix.');
+                $this->counts['donationGoals']=$names?restoreDonationGoals($GLOBALS['db'],$names):0;
+                $this->counts['donationRecords']=$this->counts['history']['donation'];
                 configure('commerce_history_digest',$this->inputDigest);
             } else ensure($this->counts['products']>0 || $this->counts['excludedSubscriptionProducts']>0,
                 'No catalog products found. Check the backup and prefix.');

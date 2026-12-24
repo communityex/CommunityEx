@@ -7,6 +7,7 @@ require __DIR__.'/Catalog.php';
 require_once __DIR__.'/GalleryViews.php';
 require_once __DIR__.'/Administration.php';
 require_once __DIR__.'/Blocks.php';
+require_once __DIR__.'/PageLayouts.php';
 
 function esc(mixed $s): string {
     return htmlspecialchars((string)$s, ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8');
@@ -286,14 +287,18 @@ function sectionTrail(string $route,int $id,string $title,?array $thread=null): 
 // Resolve this after rendering, when we know which forms were actually allowed.
 // Keep the script in the head, ahead of URL rewriting and CSP nonce handling.
 function composerAssets(string $html): string {
-    if (!str_contains($html,'data-composer')) return $html;
-    if (!str_contains($html,'<div class="composer" data-composer') &&
-        !preg_match('~<[a-zA-Z][^<>]*\sdata-composer(?=[\s=>])~',$html)) return $html;
+    // The account menu loads the page composer on demand, after admin
+    // authentication. Guests and ordinary readers do not need its script.
+    if (!str_contains($html,'<a data-page-edit data-page-type="page-')) {
+        if (!str_contains($html,'data-composer')) return $html;
+        if (!str_contains($html,'<div class="composer" data-composer') &&
+            !preg_match('~<[a-zA-Z][^<>]*\sdata-composer(?=[\s=>])~',$html)) return $html;
+    }
     $head=strpos($html,'</head>');
-    return $head===false?$html:substr_replace($html,'<script src="editor.js?v=14" defer></script>',$head,0);
+    return $head===false?$html:substr_replace($html,'<script src="editor.js?v=16" defer></script>',$head,0);
 }
 
-function top(string $title,string $route,int $id,?array $homepage=null,?array $thread=null): string {
+function top(string $title,string $route,int $id,?array $homepage=null,?array $thread=null,string $editType=''): string {
     global $site,$me,$staff,$admin,$scope,$page;
     $open=!Assurance::restricted() && !maintenanceActive() && setting('registration')==='open';
     $midnight=themeValue('layout')==='midnight';
@@ -304,16 +309,16 @@ function top(string $title,string $route,int $id,?array $homepage=null,?array $t
 <html lang="<?=cxLocale()?>"<?=cxScriptLabels()?><?=$midnight && !artUrl('banner')?' data-night':''?> data-layout="<?=$midnight?'midnight':'classic'?>" data-theme="<?=$midnight?'dark':'light'?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?=esc($title)?> · <?=esc($site)?></title>
 <?php $social=seoHead($route,$id,$page,$homepage,$title);?>
-<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=32"><link rel="stylesheet" href="editor.css?v=10"><link rel="stylesheet" href="panels.css?v=2"><?php themeHead($route);
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="theme.css?v=36"><link rel="stylesheet" href="editor.css?v=11"><link rel="stylesheet" href="panels.css?v=2"><?php themeHead($route);
 if (in_array($route,['chat','chat-admin'],true)) echo '<link rel="stylesheet" href="chat.css?v=3"><script src="chat.js?v=1" defer></script>';
 if ($route==='chat' && chatVoiceNotes()) echo '<script src="voice-notes.js?v=1" defer></script>';
 if ($route==='chat' && chatCalls()) echo '<script src="turn-relay.js?v=1" defer></script><script src="voice-calls.js?v=1" defer></script>';
 echo '<link rel="stylesheet" href="addons.css?v=2">';
 if (in_array($route,['gallery','album','photo','gallery-review','post-images'],true)) echo '<link rel="stylesheet" href="gallery.css?v=2"><script src="gallery.js?v=1" defer></script>';
 if ($admin && $route==='imports') echo '<script src="import.js?v=5" defer></script>';
-if ($admin && adminSection($route)) echo '<link rel="stylesheet" href="admin.css?v=8">';
+if ($editType!=='' || ($admin && adminSection($route))) echo '<link rel="stylesheet" href="admin.css?v=14">';
 if (class_exists(ScheduledTasks::class,false)) ScheduledTasks::hint($route);
-?><script src="app.js?v=20" defer></script></head>
+?><script src="app.js?v=26" defer></script></head>
 <body data-cx-page="<?=esc($route)?>"><a class="skip" href="#main"><?=cxHtml('Skip to content')?></a>
 <?php themePreviewNotice(); supportBar();?>
 <header><?php if($mast):?>
@@ -351,7 +356,7 @@ $chatPolicy=chatSettings();?>
 <?php if ($hasChat):?><a href="?p=chat"><?=cxHtml('Chat')?><?=$freshChat?' ('.$freshChat.')':''?></a><?php endif;?>
 <a href="?p=warnings"><?=cxHtml('My notices')?><?php if ($n=moderationNoticeCount()) echo ' ('.$n.')';?></a>
 <a href="?p=saved"><?=cxHtml('Saved topics')?></a><a href="?p=following"><?=cxHtml('Following')?></a><a href="?p=settings"><?=cxHtml('Account settings')?></a>
-<?php if($staff):?><a href="?p=reports"><?=cxHtml('Reports')?></a><a href="?p=post-images"><?=cxHtml('Post images')?></a><?php endif;if(AdminSession::eligible()):?><a href="?p=admin"><?=cxHtml('Administration')?></a><?php endif;?>
+<?php if($staff):?><a href="?p=reports"><?=cxHtml('Reports')?></a><a href="?p=post-images"><?=cxHtml('Post images')?></a><?php endif;if(AdminSession::eligible()):?><a href="?p=admin"><?=cxHtml('Administration')?></a><?php if ($editType!=='') pageEditLink($editType);endif;?>
 <?=actionBtn('logout',0,'Sign out','','plain')?></div></details>
 <?php else:?><a class="signin" href="?p=login"><?=cxHtml('Sign in')?></a><?php if ($open):?><a class="btn primary join" href="?p=register"><?=cxHtml('Join now')?></a><?php endif;endif;?>
 </div></div></header>
@@ -377,7 +382,7 @@ function render(string $route,int $id): void {
     elseif ($route==='homepage') throw new Problem('Page not found.',404);
     $title=match($route) {
         'chat'=>'Chat','chat-admin'=>'Chat settings','addons'=>'Add-ons','addon'=>addonPageTitle(),
-        'blocks'=>'Sidebar blocks','languages'=>'Languages',
+        'blocks'=>'Sidebar blocks','layouts'=>'Page layouts','languages'=>'Languages',
         'site-controls'=>'IP blocks & embeds','site-cache'=>'Caching','crawlers'=>'AI crawler preferences','updates'=>'Software updates','posting-controls'=>'Posting controls',
         'rss-import'=>'Import RSS','following-downloads'=>'Following downloads',
         'group-limits'=>'Group limits','permission-analyzer'=>'Permission analyzer','promotions'=>'Group promotions','group-access'=>'Group access',
@@ -413,9 +418,16 @@ function render(string $route,int $id): void {
         echo privacyFooter().'</main></html>';
         return;
     }
-    $social=top($title,$route,$id,$homepage,$thread??null);
+    $layoutType=pageLayoutType($route,$id,$sitePage??$homepage);
+    $editType=AdminSession::eligible() && !maintenanceActive()?$layoutType:'';
+    $social=top($title,$route,$id,$homepage,$thread??null,$editType);
     $panel=$admin && adminSection($route);
     if ($panel) adminNav($route);
+    $layout=pageLayoutRender($layoutType,$editType!=='');
+    $hidden=$layout['hidden']??[];
+    if ($editType!=='') echo '<template data-page-start></template>';
+    pageLayoutStart($layout,$route);
+    if ($editType!=='') echo '<template data-core-start></template>';
     switch ($route) {
         case 'languages': UiLanguage::settings();break;
         case 'chat': chatPage($id);break;
@@ -423,6 +435,7 @@ function render(string $route,int $id): void {
         case 'addons': addonAdminPage();break;
         case 'addon': addonPage();break;
         case 'blocks': blockAdminPage($id);break;
+        case 'layouts': require_once __DIR__.'/PageLayoutAdmin.php';pageLayoutAdmin();break;
         case 'site-controls': siteControlsPage();break;
         case 'updates': UpgradeAdmin::page();break;
         case 'site-cache': siteCachePage();break;
@@ -454,18 +467,18 @@ function render(string $route,int $id): void {
         case 'page-editor': pageEditor($id);break;
         case 'menus': menuEditor($id);break;
         case 'homepage': renderSitePage($homepage);break;
-        case 'home': homePage();break;
-        case 'board': forumBoardPage($id,$title);break;
+        case 'home': homePage($layout);break;
+        case 'board': forumBoardPage($id,$title,$layout);break;
         case 'activity': case 'search': case 'saved': case 'following': topicsPage($route,$id,$title);break;
-        case 'topic': discussion($thread);break;
+        case 'topic': discussion($thread,showSimilar:!in_array('similar',$hidden,true));break;
         case 'new': case 'edit': editorPage($route,$id);break;
         case 'login': case 'register': authPage($route);break;
-        case 'members': case 'member': case 'settings': peoplePage($route,$id);break;
+        case 'members': case 'member': case 'settings': peoplePage($route,$id,!in_array('online',$hidden,true));break;
         case 'inbox': case 'compose': messagesPage($route,$id);break;
         case 'reports': case 'alerts': reviewPage($route);break;
         case 'admin': adminPage($id);break;
         case 'submit-download': MemberPackages::page();break;
-        case 'downloads': catalogPage($id);break;
+        case 'downloads': catalogPage($id,!in_array('discovery',$hidden,true));break;
         case 'migration': migrationPage();break;
         case 'imports': adminImportsPage();break;
         case 'rss-import': rssImportPage();break;
@@ -492,9 +505,14 @@ function render(string $route,int $id): void {
         case 'storage': storagePage();break;
         case 'appearance': appearancePage($id);break;
     }
+    if ($editType!=='') echo '<template data-core-end></template>';
+    pageLayoutEnd($layout,$route);
+    if ($editType!=='') echo '<template data-page-end></template>';
     if ($panel) echo '</div></div>';
     echo $social;
     if (in_array($route,['home','homepage','page','topic','board','blogs','blog','events','gallery','downloads','members','member','activity'],true))
         echo addonRender('site.footer');
-    echo '</main><footer class="wrap row"><span>'.cxHtml('Powered by').' <b>CommunityEx</b> '.VERSION.'</span>';UiLanguage::picker();themePicker();echo privacyFooter();echo '<a href="#main">'.cxHtml('Back to top ↑').'</a></footer></body></html>';
+    echo '</main><footer class="wrap row"><span>'.cxHtml('Powered by').' <b>CommunityEx</b> '.VERSION.'</span>';UiLanguage::picker();themePicker();echo privacyFooter();echo '<a href="#main">'.cxHtml('Back to top ↑').'</a></footer>';
+    if ($editType!=='') pageEditDialog();
+    echo '</body></html>';
 }

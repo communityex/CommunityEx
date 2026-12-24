@@ -641,7 +641,7 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
         element.addEventListener('click',event=>{
             if (event.target.closest('a')) event.preventDefault();
         });
-        document.addEventListener('selectionchange',()=>{if (remember()) notify();});
+        document.addEventListener('selectionchange',()=>{if (remember()) notify();},{signal:options.signal});
 
         function reload(force=false) {
             if (internal || (!force && body.value===value)) return;
@@ -680,6 +680,7 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
 'use strict';
 
 (() => {
+    const editorBase = document.currentScript?.src ? new URL('./',document.currentScript.src) : null;
     const faces = [
         ['😀','Grin'], ['😄','Happy'], ['😂','Tears of joy'], ['😊','Smile'], ['😉','Wink'], ['😎','Cool'],
         ['🤔','Thinking'], ['😮','Surprised'], ['😅','Relieved'], ['😢','Sad'], ['😬','Grimace'], ['🤩','Star eyes'],
@@ -1083,10 +1084,11 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
         });
     }
 
-    function composer(box) {
+    function composer(box,signal) {
         const t = typeof cxLabelsFor === 'function' ? cxLabelsFor(box) : key => key;
         const find = selector => box.querySelector(selector);
         const form = box.closest('form');
+        const page = box.dataset.context === 'page';
         const body = find('textarea[name="body"]');
         const note = find('.compose-note');
         const count = find('.compose-count');
@@ -1146,7 +1148,7 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
                 formatCount.format(length) + ' / ' + formatCount.format(max);
             count.classList.toggle('near-limit', length >= max * .95);
             body.setCustomValidity(length>max ? t('Please shorten your message.') :
-                length && !body.value.trim() ? t('Enter some text.') : '');
+                body.required && length && !body.value.trim() ? t('Enter some text.') : '');
             paintTools(visual() ? rich.state() : null);
         }
         function changed() {
@@ -1346,7 +1348,7 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
             if (!link.hidden || !emoji.hidden) {
                 if (!box.contains(event.target) || event.target === body || rich?.element.contains(event.target)) closePanels();
             }
-        });
+        },{signal});
         function command(tool) {
             if (!output.hidden) return;
             if (tool==='link' || tool==='emoji') { panel(tool); return; }
@@ -1392,12 +1394,13 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
             if (to !== undefined) { event.preventDefault(); available[to].focus(); }
         });
         box.addEventListener('keydown', event => {
-            if (event.target.closest('dialog')) return;
+            if (event.target.closest('dialog.compose-keys')) return;
             if (event.key === 'Escape' && (!link.hidden || !emoji.hidden)) {
                 event.preventDefault();
                 closePanels();
                 focusEdit();
             } else if (event.key === 'Escape' && box.classList.contains('is-expanded')) {
+                event.preventDefault();
                 expand.click();
             }
         });
@@ -1411,6 +1414,7 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
         });
 
         let pending;
+        signal?.addEventListener('abort',()=>pending?.abort(),{once:true});
         function mode(reading, editor = editing, focus = true) {
             closePanels();
             if (rich && editor !== editing) {
@@ -1468,7 +1472,9 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
             });
             try {
                 // The hidden field named "action" shadows the form's action property.
-                const response = await fetch(form.getAttribute('action') || './', {
+                // A page form may have moved from the admin response into a friendly URL.
+                const target = page && editorBase ? editorBase : form.getAttribute('action') || './';
+                const response = await fetch(target, {
                     method:'POST', body:payload, credentials:'same-origin', mode:'same-origin',
                     redirect:'error', cache:'no-store', signal:controller.signal
                 });
@@ -1492,7 +1498,7 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
         // the rendered text, excluding signatures, menus and attachment controls.
         const privateMessage = box.dataset.context === 'message';
         const openReply = () => box.classList.remove('is-compact-reply');
-        if (!privateMessage && box.closest('#reply')) {
+        if (!page && !privateMessage && box.closest('#reply')) {
             document.addEventListener('click',event => {
                 const link = event.target.closest('a[data-reply-jump]');
                 if (!link || link.hash!=='#reply' || link.origin!==location.origin || link.pathname!==location.pathname ||
@@ -1507,7 +1513,7 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
             });
         }
         const selector = privateMessage ? '[data-message-quote]' : '[data-quote]';
-        if (privateMessage || box.closest('#reply')) {
+        if (!page && (privateMessage || box.closest('#reply'))) {
             const enabled = new WeakSet();
             function enableQuote(trigger) {
                 const source = trigger.closest('article');
@@ -1651,7 +1657,7 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
         if (typeof window.CommunityExRich === 'function' && window.getSelection && typeof InputEvent !== 'undefined') {
             try {
                 rich = window.CommunityExRich(body,{
-                    allowLinks,
+                    allowLinks,signal,
                     messageLabel:t('Message'),
                     onError:message=>status(t(message),true),
                     onQuote:highlightQuote,
@@ -1670,6 +1676,43 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
         find('.compose-tools').hidden = count.hidden = false;
         refresh();
 
+        // The browser scrolls the caret inside the editor, but cannot see
+        // the fixed page controls that cover the bottom of a narrow viewport.
+        if (page && box.closest('.is-inline-page')) {
+            let frame;
+            function showCaret() {
+                if (frame || (document.activeElement!==rich?.element && document.activeElement!==body)) return;
+                frame=requestAnimationFrame(()=>{
+                    frame=0;
+                    const field=document.activeElement;
+                    if (field!==rich?.element && field!==body) return;
+                    const dock=parseFloat(getComputedStyle(box).getPropertyValue('--cx-editor-dock-height'));
+                    if (!(dock>0)) return;
+                    const viewport=window.visualViewport;
+                    const bottom=Math.min(innerHeight-dock,viewport ? viewport.offsetTop+viewport.height : innerHeight)-10;
+                    let caret;
+                    if (field===body) {
+                        // Textareas don't expose a DOM range. Keep the whole
+                        // surface clear where it fits above the controls.
+                        caret=body.getBoundingClientRect();
+                        if (caret.height>bottom-(viewport?.offsetTop||0)) return;
+                    } else {
+                        const sel=document.getSelection();
+                        if (!sel?.isCollapsed || !sel.rangeCount || !field.contains(sel.anchorNode)) return;
+                        caret=sel.getRangeAt(0).getBoundingClientRect();
+                        if (!caret.height) caret=sel.anchorNode.closest?.('[data-line]')?.getBoundingClientRect();
+                    }
+                    if (caret && caret.bottom>bottom)
+                        window.scrollBy({top:Math.ceil(caret.bottom-bottom),behavior:'instant'});
+                });
+            }
+            document.addEventListener('selectionchange',showCaret,{signal});
+            box.addEventListener('input',showCaret,{signal});
+            box.addEventListener('focusin',showCaret,{signal});
+            window.visualViewport?.addEventListener('resize',showCaret,{signal});
+            signal.addEventListener('abort',()=>cancelAnimationFrame(frame),{once:true});
+        }
+
         // Keep the real editing surface focusable. A restored text or file
         // selection, saved draft, or non-scripted reply starts fully open.
         if (box.hasAttribute('data-quick-reply') && !body.value && !box.contains(document.activeElement) &&
@@ -1683,5 +1726,20 @@ function cxTagEdit(line,start,end,tag,label,source=false) {
             },{once:true});
         }
     }
-    document.querySelectorAll('[data-composer]').forEach(composer);
+    // A page editor can move between panels. Dispose only on permanent removal.
+    const pageEditors = new WeakMap();
+    window.cxPageComposer = box => {
+        if (!box?.matches('[data-composer][data-context=page]') || !box.closest('form')) return () => {};
+        if (!pageEditors.has(box)) {
+            const mount = new AbortController();
+            try { composer(box,mount.signal); }
+            catch (error) { mount.abort(); throw error; }
+            pageEditors.set(box,() => mount.abort());
+        }
+        return pageEditors.get(box);
+    };
+    document.querySelectorAll('[data-composer]').forEach(box => {
+        if (box.dataset.context === 'page') window.cxPageComposer(box);
+        else composer(box);
+    });
 })();

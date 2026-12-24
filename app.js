@@ -1349,6 +1349,10 @@ function cxBindListing() {
         foot.replaceChildren(...fresh.childNodes);
     }
     function syncLocation(doc) {
+        const selector='header .userbar [data-page-edit]';
+        const edit=document.querySelector(selector), updated=doc.querySelector(selector);
+        if (edit && updated) edit.replaceWith(updated);
+        else if (edit) edit.remove();
         const next=doc.querySelector('header a.signin');
         if (next) document.querySelector('header a.signin')?.setAttribute('href',next.getAttribute('href'));
         const search=doc.querySelector('#forum-search'), original=document.querySelector('#forum-search');
@@ -1374,9 +1378,27 @@ function cxBindListing() {
         return proposed && route(doc)===page && !guarded(proposed) && !guarded(main) &&
             !doc.querySelector('base') && !!document.querySelector('header .signin')===!!doc.querySelector('header .signin');
     }
+    // A challenge or other intermediary may have delivered the current
+    // document via POST. Reloading would replay that POST to a read-only
+    // route. Use a fresh GET and avoid a fragment-only navigation.
+    function revisit() {
+        const url=new URL(location.href);
+        url.hash='';
+        location.replace(url.href);
+    }
+    const canReplace=()=>{
+        const editor=document.querySelector('body > dialog[data-page-drawer][open]');
+        return !editor || editor.dispatchEvent(new Event('cx-before-listing-change',{cancelable:true}));
+    };
+    document.addEventListener('cx-page-editing',cancel);
     async function update(url, mode, trigger) {
         if (!local(url) || (picking && mode!=='pick')) return;
         cancel();
+        if (!canReplace()) {
+            if (mode==='pop') history.pushState({cxView:page},'',current);
+            else if (trigger?.matches('form.filters')) trigger.reset();
+            return;
+        }
         const request=controller=new AbortController();
         const timeout=setTimeout(()=>request.abort(),15000);
         const focus=document.activeElement;
@@ -1434,7 +1456,7 @@ function cxBindListing() {
             status.textContent=(heading?.textContent || doc.title).trim();
         } catch {
             if (controller!==request) return;
-            if (mode==='pick' || mode==='pop') location.reload();
+            if (mode==='pick' || mode==='pop') revisit();
             else location.assign(url.href);
         } finally {
             clearTimeout(timeout);
@@ -1443,6 +1465,7 @@ function cxBindListing() {
     }
     async function choose(form) {
         if (picking) return;
+        if (!canReplace()) {form.reset();return;}
         const url=new URL(form.getAttribute('action')||location.href,document.baseURI);
         if (!local(url)) return;
         cancel();
@@ -1464,7 +1487,8 @@ function cxBindListing() {
                 return;
             }
             if (!browse || guarded(main) || root.dataset.cxSkin || main.querySelector('.cx-feature') ||
-                document.querySelector('body > header script')) { location.reload(); return; }
+                document.querySelector('body > dialog[data-page-drawer]') ||
+                document.querySelector('body > header script')) { revisit(); return; }
             await update(new URL(location.href),'pick');
         } catch {
             form.classList.add('cx-pick-retry');
@@ -1485,7 +1509,15 @@ function cxBindListing() {
             f.requestSubmit();
         } else if (filter(f)) {
             cancel();
-            timer=setTimeout(()=>{ if(f.isConnected && f.checkValidity()) f.requestSubmit(); },180);
+            timer=setTimeout(()=>{
+                if (!f.isConnected) return;
+                // A topic field and its search value are one optional filter.
+                // Let the visitor finish entering or clearing both halves.
+                const field=f.elements.namedItem('topic_field');
+                const value=f.elements.namedItem('field_value');
+                if (field && value && Boolean(field.value)!==Boolean(value.value.trim())) return;
+                if (f.checkValidity()) f.requestSubmit();
+            },180);
         }
     });
     document.addEventListener('input',e=>{
@@ -1520,7 +1552,7 @@ function cxBindListing() {
             }
             url.search=params.toString();
             url.hash='';
-            update(url,'push');
+            update(url,'push',f);
         }
     });
     if (browse) {
@@ -1544,4 +1576,1092 @@ function cxBindListing() {
         });
     }
     window.addEventListener('pagehide',cancel);
+})();
+
+// Dragging is optional. With scripts disabled, move buttons and the position
+// picker still work. Only handles capture pointers so touch scrolling is native.
+function cxLayoutSort(root,signal,endpoint) {
+    if (!root || !window.PointerEvent || !window.fetch || !window.DOMParser) return;
+    const all=(selector,parent=root)=>Array.from(parent.querySelectorAll(selector));
+    const status=message=>{root.querySelector('[data-layout-status]').textContent=message;};
+    const order=(parent=root)=>JSON.stringify(Object.fromEntries(all('[data-layout-slot]',parent).map(slot=>
+        [slot.dataset.layoutSlot,all(':scope > [data-layout-item]',slot).map(row=>Number(row.dataset.layoutItem))])));
+    const menu=root.hasAttribute('data-menu-sort');
+    const noun=menu?'Menu':'Block';
+    let drag=null, pending=false, frame=0;
+    root.classList.add('can-drag');
+    async function save(before) {
+        const form=root.querySelector('form.layout-order-form');
+        const current=order();
+        if (before===current) return;
+        const editor=menu?document.querySelector('#edit-menu form'):null;
+        pending=true;
+        root.setAttribute('aria-busy','true');
+        root.inert=true;
+        status(cxUi('Saving order...'));
+        try {
+            const data=new FormData(form);
+            data.set('order',current);
+            const response=await fetch(endpoint || form.getAttribute('action') || './',{method:'POST',body:data,mode:'same-origin',credentials:'same-origin',cache:'no-store'});
+            if (!response.ok) throw new Error(menu && response.status===422?'review':'order');
+            const page=new DOMParser().parseFromString(await response.text(),'text/html');
+            const next=page.querySelector('[data-layout-sort]');
+            const nextForm=next?.querySelector('form.layout-order-form');
+            const revision=nextForm?.elements.namedItem('revision')?.value;
+            if (!revision || revision===data.get('revision') || order(next)!==current ||
+                nextForm.elements.namedItem('action').value!==data.get('action') ||
+                (nextForm.elements.namedItem('type')?.value??null)!==data.get('type')) throw new Error('confirmation');
+            // Replace only the saved list. Keep any unsaved page introduction
+            // and move its optimistic concurrency check to the new revision.
+            root.replaceChildren(...next.childNodes);
+            for (const field of document.querySelectorAll('.layout-admin input[name="revision"]')) {
+                if (field.value===data.get('revision')) field.value=revision;
+            }
+            if (menu) {
+                const fresh=page.querySelector('#edit-menu form');
+                if (editor && fresh && editor.elements.namedItem('id').value!=='0') {
+                    // Keep unsaved label, destination and audience edits.
+                    for (const key of ['position','parent','revision']) {
+                        const old=editor.elements.namedItem(key);
+                        const value=fresh.elements.namedItem(key)?.value;
+                        if (!old || value===undefined) continue;
+                        if (old.tagName==='SELECT') {
+                            const selected=old.value;
+                            const untouched=Array.from(old.options).every(o=>o.selected===o.defaultSelected);
+                            const source=fresh.elements.namedItem(key);
+                            old.replaceChildren(...source.childNodes);
+                            old.value=untouched?value:selected;
+                        } else {
+                            if (old.value===old.defaultValue || key==='revision') old.value=value;
+                            old.defaultValue=value;
+                        }
+                    }
+                }
+                const tabs=document.querySelector('nav.tabs'), freshTabs=page.querySelector('nav.tabs');
+                if (tabs && freshTabs) tabs.replaceChildren(...freshTabs.childNodes);
+            }
+            status(cxUi(noun+' order saved.'));
+            root.dispatchEvent(new CustomEvent('cx-layout-saved',{bubbles:true}));
+        } catch (error) {
+            // A disconnected browser may have lost only the acknowledgement.
+            // Do not retry the POST or assume which version is current.
+            const rows=new Map(all('[data-layout-item]').map(row=>[Number(row.dataset.layoutItem),row]));
+            const previous=JSON.parse(before);
+            for (const slot of all('[data-layout-slot]')) {
+                for (const id of previous[slot.dataset.layoutSlot]) slot.append(rows.get(id));
+            }
+            status(error.message==='review'?'Move refused. Use Edit to review the link audience and parent.':
+                'Could not confirm the new order. Reload before making more changes.');
+        } finally {
+            pending=false;
+            root.inert=false;
+            root.removeAttribute('aria-busy');
+        }
+    }
+    function clearTarget() {
+        drag.space?.remove();
+        drag.slot?.classList.remove('is-over');
+        drag.mark?.classList.remove('drop-before','drop-after');
+        drag.mark=drag.slot=drag.before=null;
+    }
+    function locate() {
+        // Keep the insertion gap under a stationary pointer. Measuring the
+        // list after closing it would otherwise make neighboring rows jump.
+        if (drag.space?.isConnected) {
+            const r=drag.space.getBoundingClientRect();
+            if (drag.x>=r.left && drag.x<=r.right && drag.y>=r.top && drag.y<=r.bottom) return;
+        }
+        clearTarget();
+        const hit=document.elementFromPoint(drag.x,drag.y);
+        let slot=hit?.closest('[data-layout-slot]') || hit?.closest('.layout-slot')?.querySelector('[data-layout-slot]');
+        // Folders travel as a unit. They can never nest inside another one.
+        if (slot && menu && drag.row.hasAttribute('data-layout-folder'))
+            slot=slot.closest('[data-layout-slot="main"]');
+        if (!slot || !root.contains(slot)) return;
+        drag.slot=slot;
+        slot.classList.add('is-over');
+        const rows=all(':scope > [data-layout-item]',slot).filter(row=>row!==drag.row);
+        drag.before=rows.find(row=>{
+            const box=(row.querySelector(':scope > .menu-link') || row).getBoundingClientRect();
+            return drag.y<box.top+box.height/2;
+        })||null;
+        if (!menu) {
+            if (!drag.space) {
+                drag.space=document.createElement('li');
+                drag.space.className='block-insertion';
+                drag.space.setAttribute('aria-hidden','true');
+                drag.space.textContent=drag.row.querySelector('.block-info .subject')?.textContent || slot.dataset.drop;
+            }
+            slot.insertBefore(drag.space,drag.before);
+            return;
+        }
+        drag.mark=drag.before || rows.at(-1);
+        drag.mark?.classList.add(drag.before?'drop-before':'drop-after');
+    }
+    function scroll() {
+        frame=0;
+        if (!drag?.active) return;
+        const area=root.closest('.page-drawer-scroll');
+        const box=area?.getBoundingClientRect() || {top:0,bottom:innerHeight};
+        const delta=drag.y<box.top+56?-13:drag.y>box.bottom-56?13:0;
+        if (!delta) return;
+        const old=area?.scrollTop??scrollY;
+        (area || window).scrollBy({top:delta,behavior:'instant'});
+        if ((area?.scrollTop??scrollY)!==old) {
+            locate();
+            frame=requestAnimationFrame(scroll);
+        }
+    }
+    function finish(commit=false) {
+        if (!drag) return;
+        if (commit && drag.active) locate();
+        const {id,row,handle,active,slot,before}=drag;
+        cancelAnimationFrame(frame);
+        frame=0;
+        clearTarget();
+        row.classList.remove('is-dragging');
+        drag=null;
+        if (handle.hasPointerCapture(id)) handle.releasePointerCapture(id);
+        if (!active) return;
+        status('');
+        if (!commit || !slot) return;
+        const initial=order();
+        slot.insertBefore(row,before);
+        save(initial);
+    }
+    root.addEventListener('pointerdown',event=>{
+        const handle=event.target.closest('[data-layout-handle]');
+        if (!handle || drag || pending || !event.isPrimary || event.button!==0) return;
+        event.preventDefault();
+        handle.setPointerCapture(event.pointerId);
+        drag={handle,id:event.pointerId,row:handle.closest('[data-layout-item]'),x:event.clientX,y:event.clientY};
+    },{signal});
+    root.addEventListener('pointermove',event=>{
+        if (!drag || drag.id!==event.pointerId) return;
+        if (!drag.active) {
+            if (Math.hypot(drag.x-event.clientX,drag.y-event.clientY)<5) return;
+            drag.active=true;
+            drag.row.classList.add('is-dragging');
+            status(cxUi('Drop to save. Press Escape to cancel.'));
+        }
+        drag.x=event.clientX;
+        drag.y=event.clientY;
+        locate();
+        if (!frame) frame=requestAnimationFrame(scroll);
+    },{signal});
+    root.addEventListener('pointerup',event=>{
+        if (drag?.id!==event.pointerId) return;
+        drag.x=event.clientX;
+        drag.y=event.clientY;
+        finish(true);
+    },{signal});
+    for (const name of ['pointercancel','lostpointercapture']) {
+        root.addEventListener(name,event=>{ if (drag?.id===event.pointerId) finish(); },{signal});
+    }
+    window.addEventListener('blur',()=>finish(),{signal});
+    document.addEventListener('keydown',event=>{
+        if (drag && event.key==='Escape') { event.preventDefault(); finish(); }
+    },{signal});
+}
+cxLayoutSort(document.querySelector('[data-layout-sort]'));
+
+// Mount a draft in the selected slot. Only temporary wrappers are removed on
+// teardown; existing article nodes, unsent replies and their listeners survive.
+function cxBlockPreview(form,base,panel,signal) {
+    const tools=form?.querySelector('[data-preview-tools]');
+    if (!tools) return;
+    const main=document.querySelector('main#main');
+    const field=name=>form.elements.namedItem(name);
+    const value=name=>field(name).value;
+    const jump=tools.querySelector('[data-preview-jump]');
+    const status=tools.querySelector('[data-preview-status]');
+    const compact=matchMedia('(max-width:1099.98px)');
+    const wrapper=document.createElement('div');
+    wrapper.dataset.blockPreview='';
+    const badge=document.createElement('strong');
+    badge.className='cx-draft-label';
+    const body=document.createElement('div');
+    body.dataset.blockPreviewBody='';
+    body.inert=true;
+    const readable=document.createElement('span');
+    readable.className='cx-draft-readable';
+    readable.setAttribute('role','status');
+    wrapper.append(badge,body,readable);
+    const observe=new MutationObserver(()=>{readable.textContent=body.innerText;});
+    observe.observe(body,{childList:true,subtree:true,characterData:true});
+    const back=document.createElement('button');
+    back.type='button';
+    back.className='primary';
+    back.dataset.previewReturn='';
+    back.textContent=cxUi('Edit block');
+    if (panel) panel.append(back);
+    tools.hidden=false;
+    const id=value('id');
+    const original=panel && Array.from(main.querySelectorAll('[data-page-block]')).find(n=>n.dataset.pageBlock===id);
+    const order=tools.dataset.order.split(',');
+    const placement=field('placement');
+    let undo,slotName,timer,fetching,focusBefore;
+    function relocate(parent,node,before=null) {
+        if (parent.moveBefore && parent.isConnected && node.isConnected) parent.moveBefore(node,before);
+        else parent.insertBefore(node,before);
+    }
+    function removeDraft() {
+        wrapper.remove();
+        undo?.();
+        undo=null;
+        if (original) original.removeAttribute('data-preview-original');
+    }
+    function mount() {
+        removeDraft();
+        slotName=placement.value;
+        if (!panel) {tools.after(wrapper);return;}
+        const start=main.querySelector('template[data-page-start]');
+        const end=main.querySelector('template[data-page-end]');
+        const core=main.querySelector('template[data-core-start]');
+        const tail=main.querySelector('template[data-core-end]');
+        if (!start || !end || !core || !tail) {tools.after(wrapper);return;}
+        original?.setAttribute('data-preview-original','');
+        const shared=['home','board'].includes(value('type'));
+        let host;
+        if (slotName==='side') {
+            host=main.querySelector(shared?':scope > .columns > aside.stack':':scope > .page-layout-grid > aside.stack');
+            if (!host) {
+                const grid=document.createElement('div');
+                grid.className=(shared?'columns':'page-layout-grid')+' page-layout-'+tools.dataset.side;
+                const column=document.createElement('div');
+                column.className='page-layout-content';
+                host=document.createElement('aside');
+                host.className='stack';
+                grid.append(column,host);
+                const home=value('type')==='home';
+                const first=home?main.querySelector(':scope > div.stack:not(.page-layout-top,.page-layout-bottom)'):core.nextSibling;
+                if (first && first!==tail) {
+                    first.before(grid);
+                    while (grid.nextSibling && grid.nextSibling!==tail) {
+                        relocate(column,grid.nextSibling);
+                        if (home) break;
+                    }
+                } else tail.before(grid);
+                undo=()=>{
+                    if (grid.parentNode) while (column.firstChild) relocate(grid.parentNode,column.firstChild,grid);
+                    grid.remove();
+                };
+            }
+        } else {
+            host=main.querySelector(':scope > .page-layout-'+slotName);
+            if (!host) {
+                host=document.createElement('div');
+                host.className='stack page-layout-'+slotName;
+                if (slotName==='top') start.after(host); else end.before(host);
+                undo=()=>host.remove();
+            }
+        }
+        const index=id==='0'?order.length:order.indexOf(id);
+        const next=Array.from(host.children).find(n=>n.dataset.pageBlock ?
+            order.indexOf(n.dataset.pageBlock)>=index : slotName==='side');
+        host.insertBefore(wrapper,next || null);
+    }
+    function reveal() {
+        if (!wrapper.isConnected) return;
+        wrapper.scrollIntoView({block:wrapper.offsetHeight>innerHeight*.65?'start':'center',behavior:'instant'});
+    }
+    function edit() {
+        panel?.classList.remove('is-previewing');
+        (focusBefore?.isConnected?focusBefore:jump).focus({preventScroll:true});
+    }
+    function show() {
+        if (panel && compact.matches) {
+            focusBefore=document.activeElement;
+            panel.classList.add('is-previewing');
+            back.focus({preventScroll:true});
+        }
+        reveal();
+    }
+    back.addEventListener('click',edit);
+    jump.addEventListener('click',show,{signal});
+    compact.addEventListener('change',()=>{
+        if (!compact.matches && panel?.classList.contains('is-previewing')) edit();
+    },{signal});
+    function placeholder() {
+        const section=document.createElement('section');
+        section.className='card pad';
+        const title=document.createElement('h2');
+        title.textContent=value('title').trim() || field('kind').selectedOptions[0].textContent;
+        const hint=document.createElement('div');
+        hint.className='muted';
+        hint.textContent=['text','html'].includes(value('kind'))?cxUi('Block content'):'…';
+        section.append(title,hint);
+        body.replaceChildren(section);
+    }
+    function update(event) {
+        const move=slotName!==placement.value;
+        if (move) mount();
+        badge.textContent=cxUi('Preview')+' · '+placement.selectedOptions[0].textContent;
+        clearTimeout(timer);
+        fetching?.abort();
+        const controller=fetching=new AbortController();
+        const current=()=>!signal.aborted && controller===fetching;
+        const text=['text','html'].includes(value('kind'));
+        status.textContent='';
+        if (!event || event.target===field('kind') || (text && !value('body').trim())) placeholder();
+        if (move && panel && !compact.matches) reveal();
+        if (text && !value('body').trim()) {body.removeAttribute('aria-busy');return;}
+        body.setAttribute('aria-busy','true');
+        timer=setTimeout(async()=>{
+            const data=new FormData(form);
+            data.set('action','layout-block-preview');
+            try {
+                const response=await fetch(base,{method:'POST',body:data,credentials:'same-origin',mode:'same-origin',
+                    redirect:'error',cache:'no-store',headers:{Accept:'application/json'},signal:controller.signal});
+                if (!current()) return;
+                if (!response.ok) throw Object.assign(Error(),{status:response.status});
+                const payload=await response.json();
+                if (!current() || typeof payload.html!=='string') return;
+                // Only the administrator-only renderer returns markup. Never
+                // parse a form field, a sign-in page or an error response as HTML.
+                const fragment=document.createElement('template');
+                fragment.innerHTML=payload.html;
+                if (fragment.content.firstElementChild) {
+                    body.replaceChildren(fragment.content);
+                    if (move && panel && !compact.matches && wrapper.getBoundingClientRect().top>=innerHeight) reveal();
+                } else {
+                    body.textContent=cxUi('Unavailable');
+                }
+            } catch(error) {
+                if (!current()) return;
+                const problem=error.status===403?'Administrator session expired. Sign in to continue editing.':
+                    error.status===422 && value('kind')==='html'?'Safe HTML supports paragraphs, headings, lists, quotes and inline formatting. Close paired tags and use quoted HTTPS addresses for links.':'Unavailable';
+                status.textContent=cxUi(problem);
+                body.textContent=cxUi(problem);
+            } finally {if (current()) body.removeAttribute('aria-busy');}
+        },event?350:0);
+    }
+    signal.addEventListener('abort',()=>{
+        clearTimeout(timer);
+        fetching?.abort();
+        observe.disconnect();
+        removeDraft();
+        back.remove();
+        panel?.classList.remove('is-previewing');
+    },{once:true});
+    form.addEventListener('input',update,{signal});
+    form.addEventListener('change',e=>{if (e.target.matches('select')) update(e);},{signal});
+    update();
+}
+
+const standaloneBlock=document.querySelector('main .admin-main form.layout-editor:has([data-preview-tools])');
+if (standaloneBlock && document.currentScript?.src && window.AbortController && window.fetch)
+    cxBlockPreview(standaloneBlock,new URL('./',document.currentScript.src),null,new AbortController().signal);
+
+// Only the account menu can open this editor. Every screen and every write
+// still goes through the regular server-side administration and CSRF checks.
+(() => {
+    const panel=document.querySelector('body > dialog[data-page-drawer]');
+    if (!panel?.showModal || !document.currentScript?.src || !window.fetch || !window.AbortController) return;
+    const base=new URL('./',document.currentScript.src);
+    if (base.origin!==location.origin) return;
+    const trigger='header .userbar details.menu .panel a[data-page-edit]';
+    const view=panel.querySelector('.page-drawer-scroll');
+    const tabs=panel.querySelector('.page-drawer-tabs');
+    const content=tabs.querySelector('[data-page-content]'), layout=tabs.querySelector('[data-page-layout]');
+    const status=panel.querySelector('[data-page-status]');
+    const done=panel.querySelector('[data-page-close]');
+    let type, label, page, current, pending=false, bindings, summary, dirty, paused;
+    const busy=()=>pending || !!view.querySelector('[data-layout-sort][aria-busy=true]');
+    // A two-line toolbar can be considerably taller than the one-line dock.
+    // Keep the caret clear of the actual obstruction after zoom or rotation.
+    const dockScreen=matchMedia('(max-width:1099.98px)');
+    function measureDock() {
+        const height=panel.open && dockScreen.matches && panel.matches('.is-writing,.is-bar,.is-previewing')
+            ?Math.ceil(panel.getBoundingClientRect().height):0;
+        document.body.style.setProperty('--cx-editor-dock-height',height+'px');
+    }
+    if (window.ResizeObserver) new ResizeObserver(measureDock).observe(panel);
+    dockScreen.addEventListener('change',measureDock);
+    const custom=()=>type.startsWith('page-');
+    const target=body=>new URL('?p=layouts&type='+encodeURIComponent(type)+(body?'&content=1':''),base);
+    const add=panel.querySelector('[data-page-add]');
+    const palette=panel.querySelector('.page-palette');
+    const kinds=palette.querySelector('.palette-kinds');
+    const back=palette.querySelector('[data-palette-back]');
+    const help=palette.querySelector('.palette-status');
+    const ghost=palette.querySelector('.palette-ghost');
+    const slots=Array.from(palette.querySelectorAll('[data-page-drop]'));
+    let moving=null, chosen=null, active=null, paletteScroll=0;
+    const toggle=panel.querySelector('[data-page-toggle]');
+    const savePage=panel.querySelector('[data-save-article]');
+    const main=document.querySelector('main#main');
+    const cancelMove=palette.querySelector('[data-move-cancel]');
+    let article=null,disposeComposer=null,shift=null,dragFrame=0,focusBlock=null;
+    const overview=()=>panel.open && !!view.querySelector('.layout-order-form');
+    const blockRows=()=>Array.from(view.querySelectorAll('[data-layout-slot] > [data-layout-item]'));
+    const blockId=row=>row.dataset.layoutItem;
+
+    // Only authentication needs a modal dialog. Once authorized, the editor
+    // docks to the edge of the page and normal wheel and touch scrolling work.
+    function dock(compact) {
+        panel.classList.toggle('is-bar',compact);
+        toggle.setAttribute('aria-expanded',String(!compact));
+        toggle.querySelector('span').textContent=cxUi(compact?'Page settings':'Back to layout');
+        if (compact && view.contains(document.activeElement)) toggle.focus({preventScroll:true});
+    }
+    toggle.addEventListener('click',()=>{
+        if (busy() || !overview()) return;
+        const open=panel.classList.contains('is-bar');
+        dock(!open);
+        if (open) view.focus({preventScroll:true});
+    });
+    savePage.addEventListener('click',()=>{
+        if (article && !busy()) view.querySelector('form').requestSubmit();
+    });
+    function leaveArticle(keep=false) {
+        if (article) {
+            view.replaceWith(article);
+            palette.before(view);
+            article=null;
+            view.classList.remove('is-inline-page');
+            panel.classList.remove('is-writing');
+            savePage.hidden=true;
+        }
+        if (!keep) {
+            disposeComposer?.();
+            disposeComposer=null;
+        }
+    }
+    function writeArticle() {
+        const original=main.querySelector('article.editorial');
+        if (!original) return;
+        article=original;
+        view.classList.add('is-inline-page');
+        panel.classList.add('is-writing');
+        measureDock();
+        savePage.hidden=false;
+        original.replaceWith(view);
+        const box=view.querySelector('[data-composer]');
+        if (box && window.cxPageComposer) disposeComposer=window.cxPageComposer(box);
+        const title=view.querySelector('input[name=title]');
+        title?.focus({preventScroll:true});
+        // WebKit can drop focus while moving the editor out of the drawer.
+        requestAnimationFrame(()=>{
+            if (title?.isConnected && document.activeElement===document.body && view.classList.contains('is-inline-page')) {
+                title.focus({preventScroll:true});
+            }
+        });
+        const rect=view.getBoundingClientRect();
+        if (rect.top<0 || rect.top>innerHeight*.4) view.scrollIntoView({block:'start',behavior:'instant'});
+    }
+    function removeControls() {
+        cancelShift();
+        main.querySelectorAll('.cx-block-controls').forEach(el=>el.remove());
+        main.querySelectorAll('.cx-editable-block').forEach(el=>el.classList.remove('cx-editable-block','cx-block-saved'));
+    }
+    function moveAllowed() {
+        if (busy() || !overview() || !palette.hidden) return false;
+        if (!dirty) return true;
+        dock(false);
+        message('Save settings before editing blocks.',true);
+        dirty.scrollIntoView({block:'nearest'});
+        return false;
+    }
+    function showBlock(id) {
+        const el=main.querySelector('.cx-editable-block[data-page-block="'+id+'"]');
+        if (!el) return false;
+        dock(true);
+        el.classList.add('cx-block-saved');
+        el.querySelector('[data-page-move]')?.focus({preventScroll:true});
+        el.scrollIntoView({block:el.offsetHeight>innerHeight*.65?'start':'center',behavior:'instant'});
+        return true;
+    }
+    function decorate() {
+        removeControls();
+        if (!overview()) return;
+        const rows=new Map(blockRows().map(row=>[blockId(row),row]));
+        for (const block of main.querySelectorAll('section[data-page-block]')) {
+            const id=block.dataset.pageBlock;
+            const row=rows.get(id);
+            if (!row || !/^[1-9]\d*$/.test(id)) continue;
+            rows.delete(id);
+            const name=row.querySelector('.block-info .subject').textContent.trim();
+            const controls=document.createElement('div');
+            controls.className='cx-block-controls';
+            function button(label,caption) {
+                const b=document.createElement('button');
+                b.type='button';
+                b.className='soft';
+                b.setAttribute('aria-label',cxUi(label)+' · '+name);
+                b.title=cxUi(label);
+                b.textContent=caption || cxUi(label);
+                controls.append(b);
+                return b;
+            }
+            const handle=button('Move');
+            handle.dataset.pageMove=id;
+            const buttons=row.querySelectorAll('.block-arrows button');
+            for (const arrow of buttons) {
+                const up=arrow.value==='up';
+                const b=button(up?'Move up':'Move down',up?'↑':'↓');
+                b.disabled=arrow.disabled;
+                b.addEventListener('click',()=>{
+                    if (moveAllowed()) arrow.form.requestSubmit(arrow);
+                });
+            }
+            button('Edit').addEventListener('click',()=>{
+                if (!busy() && palette.hidden) load(new URL(row.querySelector('.block-info .subject').getAttribute('href'),base));
+            });
+            block.classList.add('cx-editable-block');
+            block.prepend(controls);
+            // WebKit may still dispatch a pointer click after an Escape
+            // cancellation, even when pointerup went to a different element.
+            let dragged=false;
+            handle.addEventListener('click',event=>{
+                if (dragged && event.detail) return;
+                if (shift?.handle===handle) {
+                    if (shift.active) return;
+                    cancelShift();
+                }
+                if (!moveAllowed()) return;
+                beginMove({id,block,name,handle});
+                slots[0].focus({preventScroll:true});
+            });
+            handle.addEventListener('pointerdown',event=>{
+                dragged=false;
+                if (!event.isPrimary || event.button!==0 || shift || !moveAllowed()) return;
+                handle.setPointerCapture(event.pointerId);
+                shift={id,block,name,handle,pointer:event.pointerId,x:event.clientX,y:event.clientY};
+            });
+            handle.addEventListener('pointermove',event=>{
+                if (event.pointerId!==shift?.pointer) return;
+                if (!shift.active && Math.hypot(event.clientX-shift.x,event.clientY-shift.y)<6) return;
+                dragged=true;
+                if (!shift.active) beginMove(shift);
+                shift.x=event.clientX;
+                shift.y=event.clientY;
+                locateShift();
+                if (!dragFrame) dragFrame=requestAnimationFrame(scrollShift);
+            });
+            handle.addEventListener('pointerup',event=>{
+                if (event.pointerId!==shift?.pointer) return;
+                if (!shift.active) {cancelShift();return;}
+                shift.x=event.clientX;
+                shift.y=event.clientY;
+                locateShift();
+                finishShift(shift.destination,shift.relative,shift.after);
+            });
+            for (const event of ['lostpointercapture','pointercancel']) handle.addEventListener(event,e=>{
+                if (shift?.pointer===e.pointerId) cancelShift();
+            });
+        }
+    }
+    function beginMove(operation) {
+        shift=operation;
+        shift.active=true;
+        shift.block.classList.add('cx-shifting');
+        palette.querySelector('.page-move-info strong').textContent=cxUi('Move')+' · '+shift.name;
+        panel.classList.add('is-shifting');
+        palette.hidden=false;
+    }
+    function cancelShift() {
+        if (!shift) return;
+        const op=shift;
+        shift=null;
+        cancelAnimationFrame(dragFrame);
+        dragFrame=0;
+        if (op.pointer!==undefined && op.handle.hasPointerCapture(op.pointer)) op.handle.releasePointerCapture(op.pointer);
+        if (!op.active) return;
+        op.block.classList.remove('cx-shifting');
+        op.gap?.remove();
+        highlight(null);
+        panel.classList.remove('is-shifting');
+        palette.hidden=true;
+        op.handle.focus({preventScroll:true});
+    }
+    function locateShift() {
+        const {x,y}=shift;
+        const hit=document.elementFromPoint(x,y);
+        if (shift.gap?.contains(hit)) return;
+        const slot=hit?.closest('[data-page-drop]');
+        const other=hit?.closest('.cx-editable-block');
+        const sibling=other && main.contains(other) && other!==shift.block;
+        let after=false;
+        if (sibling) {
+            const rect=other.getBoundingClientRect();
+            after=y>rect.top+rect.height/2;
+        }
+        if (sibling && shift.relative===other.dataset.pageBlock && shift.after===after) return;
+        shift.gap?.remove();
+        shift.destination=slots.includes(slot)?slot.dataset.pageDrop:null;
+        shift.relative=sibling?other.dataset.pageBlock:null;
+        shift.after=after;
+        highlight(shift.destination?slot:null);
+        if (!sibling) return;
+        shift.gap=document.createElement('div');
+        shift.gap.className='cx-page-gap';
+        shift.gap.textContent=shift.name;
+        other[after?'after':'before'](shift.gap);
+    }
+    function scrollShift() {
+        dragFrame=0;
+        if (!shift?.active || shift.pointer===undefined) return;
+        // A side panel leaves the whole height available for dragging.
+        // Moving over its buttons must not scroll the page underneath.
+        const rect=panel.getBoundingClientRect();
+        if (shift.x>=rect.left && shift.x<rect.right && shift.y>=rect.top && shift.y<rect.bottom) return;
+        const bottom=rect.width>=document.documentElement.clientWidth-1 ? rect.top : innerHeight;
+        const y=shift.y;
+        const speed=y<64?-Math.min(22,Math.ceil((64-y)/3)):
+            y>bottom-64 && y<bottom?Math.min(22,Math.ceil((y-bottom+64)/3)):0;
+        if (!speed) return;
+        const old=scrollY;
+        window.scrollBy({top:speed,behavior:'instant'});
+        if (scrollY!==old) {
+            locateShift();
+            dragFrame=requestAnimationFrame(scrollShift);
+        }
+    }
+    // Serialize the authenticated editor's complete list, including scheduled
+    // and restricted blocks. The visible page alone is never the source of order.
+    function finishShift(destination,relative,after) {
+        const id=shift.id;
+        cancelShift();
+        if (!moveAllowed() || (!destination && !relative)) return;
+        const form=view.querySelector('form.layout-order-form');
+        const order=Object.fromEntries(Array.from(view.querySelectorAll('[data-layout-slot]'),slot=>
+            [slot.dataset.layoutSlot,Array.from(slot.querySelectorAll(':scope > [data-layout-item]'),row=>Number(blockId(row)))]));
+        const before=JSON.stringify(order);
+        const source=Object.values(order).find(list=>list.includes(Number(id)));
+        if (!source) return;
+        source.splice(source.indexOf(Number(id)),1);
+        const list=relative?Object.values(order).find(ids=>ids.includes(Number(relative))):order[destination];
+        if (!list) return;
+        list.splice(relative?list.indexOf(Number(relative))+Number(after):list.length,0,Number(id));
+        const next=JSON.stringify(order);
+        if (before===next) {showBlock(id);return;}
+        form.elements.namedItem('order').value=next;
+        focusBlock=id;
+        form.requestSubmit();
+    }
+    cancelMove.addEventListener('click',cancelShift);
+    window.addEventListener('blur',cancelShift);
+    function highlight(slot) {
+        if (active===slot) return;
+        if (active) {
+            active.classList.remove('is-over');
+            active.removeAttribute('data-block-name');
+        }
+        active=slot;
+        if (slot) {
+            slot.classList.add('is-over');
+            slot.dataset.blockName=shift?.name || chosen.textContent.trim();
+        }
+    }
+    function selectKind(button) {
+        chosen=button;
+        for (const item of kinds.children) item.setAttribute('aria-pressed',String(item===button));
+        help.textContent=button?cxUi('Choose a position')+' · '+button.textContent.trim():'';
+    }
+    function clearDrag() {
+        const drag=moving;
+        moving=null;
+        if (drag?.button.hasPointerCapture(drag.id)) drag.button.releasePointerCapture(drag.id);
+        highlight(null);
+        ghost.hidden=true;
+        if (drag) drag.button.classList.remove('is-moving');
+    }
+    function exitPalette() {
+        clearDrag();
+        selectKind(null);
+        panel.classList.remove('is-placing');
+        palette.hidden=true;
+        main.scrollTop=0;
+        window.scrollTo({top:paletteScroll,behavior:'instant'});
+        if (panel.open && !add.hidden) add.focus({preventScroll:true});
+    }
+    // Use only choices supplied by this page's authenticated layout editor.
+    // Placing a type opens its normal form. Nothing is persisted by a drop.
+    add.addEventListener('click',()=>{
+        if (busy()) return;
+        kinds.replaceChildren();
+        for (const a of view.querySelectorAll('#layout-top .layout-kinds a')) {
+            const kind=new URL(a.getAttribute('href'),base).searchParams.get('add');
+            if (!kind) continue;
+            const button=document.createElement('button');
+            button.type='button';
+            button.className='soft';
+            button.dataset.pageKind=kind;
+            button.setAttribute('aria-pressed','false');
+            button.append(...a.cloneNode(true).childNodes);
+            kinds.append(button);
+        }
+        if (!kinds.firstElementChild) return;
+        message();
+        paletteScroll=scrollY;
+        const bounds=main.getBoundingClientRect();
+        const progress=Math.min(1,Math.max(0,-bounds.top/Math.max(1,bounds.height-innerHeight)));
+        palette.hidden=false;
+        panel.classList.add('is-placing');
+        panel.dataset.side=view.querySelector('[name=side]')?.value==='left'?'left':'right';
+        main.scrollTop=progress*(main.scrollHeight-main.clientHeight);
+        kinds.firstElementChild.focus({preventScroll:true});
+    });
+    function place(slot) {
+        if (shift?.active) {finishShift(slot.dataset.pageDrop);return;}
+        if (!chosen) {
+            help.textContent=cxUi('Select a block type first.');
+            kinds.firstElementChild?.focus();
+            return;
+        }
+        const url=target(false);
+        url.searchParams.set('add',chosen.dataset.pageKind);
+        url.searchParams.set('placement',slot.dataset.pageDrop);
+        exitPalette();
+        load(url);
+    }
+    back.addEventListener('click',exitPalette);
+    for (const slot of slots) {
+        slot.addEventListener('click',()=>place(slot));
+        slot.addEventListener('pointerenter',()=>{if ((chosen || (shift?.active && shift.pointer===undefined)) && !moving) highlight(slot);});
+        slot.addEventListener('pointerleave',()=>{if (!moving) highlight(null);});
+        slot.addEventListener('focus',()=>{if ((chosen || (shift?.active && shift.pointer===undefined)) && !moving) highlight(slot);});
+        slot.addEventListener('blur',()=>{if (!moving) highlight(null);});
+    }
+    kinds.addEventListener('click',event=>{
+        const button=event.target.closest('[data-page-kind]');
+        if (button && !moving && !palette.hidden) selectKind(button);
+    });
+    kinds.addEventListener('pointerdown',event=>{
+        const button=event.target.closest('[data-page-kind]');
+        if (!button || moving || !event.isPrimary || event.button!==0) return;
+        event.preventDefault();
+        highlight(null);
+        selectKind(button);
+        button.setPointerCapture(event.pointerId);
+        moving={button,id:event.pointerId,x:event.clientX,y:event.clientY,drag:false};
+    });
+    function hit(event) {
+        const node=document.elementFromPoint(event.clientX,event.clientY)?.closest('[data-page-drop]');
+        return slots.includes(node)?node:null;
+    }
+    kinds.addEventListener('pointermove',event=>{
+        if (!moving || event.pointerId!==moving.id) return;
+        if (!moving.drag) {
+            if (Math.hypot(event.clientX-moving.x,event.clientY-moving.y)<5) return;
+            moving.drag=true;
+            moving.button.classList.add('is-moving');
+            ghost.textContent=chosen.textContent.trim();
+            ghost.hidden=false;
+        }
+        highlight(hit(event));
+        // The highlighted slot takes over the moving label on contact.
+        const x=event.clientX+12, y=event.clientY+15;
+        ghost.style.transform='translate('+Math.max(4,Math.min(panel.clientWidth-ghost.offsetWidth-8,x))+'px,'+
+            Math.max(4,Math.min(panel.clientHeight-ghost.offsetHeight-8,y))+'px)';
+    });
+    kinds.addEventListener('pointerup',event=>{
+        if (!moving || event.pointerId!==moving.id) return;
+        const slot=moving.drag?hit(event):null;
+        clearDrag();
+        if (slot) place(slot);
+    });
+    for (const event of ['lostpointercapture','pointercancel']) {
+        kinds.addEventListener(event,e=>{if (moving?.id===e.pointerId) clearDrag();});
+    }
+    window.addEventListener('blur',clearDrag);
+    function message(text='',error=false) {
+        status.toggleAttribute('data-error',error);
+        status.textContent=cxUi(text);
+    }
+    function discard() {
+        return !dirty || window.confirm(cxUi('Discard unsaved page changes?'));
+    }
+    function close() {
+        if (shift) {cancelShift();return;}
+        if (!palette.hidden) {exitPalette();return;}
+        if (panel.classList.contains('is-previewing')) {panel.querySelector('[data-preview-return]').click();return;}
+        if (busy() || !discard()) return;
+        leaveArticle();
+        removeControls();
+        panel.close();
+        panel.classList.remove('is-bar');
+        bindings?.abort();
+        view.replaceChildren();
+        paused=dirty=null;
+        summary?.focus({preventScroll:true});
+    }
+    panel.addEventListener('cancel',e=>{e.preventDefault();close();});
+    document.addEventListener('keydown',e=>{
+        if (e.key!=='Escape' || e.defaultPrevented || !panel.open || panel.matches(':modal') ||
+            view.querySelector('[data-layout-sort] .is-dragging') ||
+            document.querySelector('dialog:modal') || view.querySelector('.composer.is-expanded,.compose-panel:not([hidden])')) return;
+        e.preventDefault();
+        close();
+    });
+    done.addEventListener('click',close);
+    panel.addEventListener('cx-before-listing-change',event=>{
+        // A category can have its own layout. Never detach the live preview
+        // or carry a draft onto a different page as a side effect of filtering.
+        if (busy() || shift || !palette.hidden || panel.classList.contains('is-previewing')) {
+            event.preventDefault();
+            return;
+        }
+        close();
+        if (panel.open) event.preventDefault();
+    });
+    window.addEventListener('beforeunload',e=>{
+        if (dirty) {e.preventDefault();e.returnValue='';}
+    });
+    async function request(url,data) {
+        const response=await fetch(url,{method:data?'POST':'GET',body:data,credentials:'same-origin',
+            cache:'no-store',mode:'same-origin',headers:{'X-CommunityEx-Page-Edit':'1'}});
+        const doc=new DOMParser().parseFromString(await response.text(),'text/html');
+        if (!response.ok) {
+            const reason=doc.querySelector('main.request-error h1')?.textContent;
+            throw Object.assign(new Error(reason || 'Unable to open this editor. Check your sign-in.'),{status:response.status});
+        }
+        return doc;
+    }
+    function region(doc,name) {
+        const start=doc.querySelector('main template[data-'+name+'-start]');
+        const end=doc.querySelector('main template[data-'+name+'-end]');
+        if (!start || !end || start.parentNode!==end.parentNode) throw Error('Missing page boundaries.');
+        const range=doc.createRange();
+        range.setStartAfter(start);
+        range.setEndBefore(end);
+        return range;
+    }
+    async function refresh() {
+        const doc=await request(page);
+        if (location.href!==page || doc.querySelector(trigger)?.dataset.pageType!==type) throw Error('Page changed.');
+        const existing=region(document,'page'), updated=region(doc,'page');
+        // Keep live discussion nodes, event handlers and partially written replies.
+        // Only directories with built-in sections and custom articles need a new body.
+        if (!custom() && !['home','board','members','downloads'].includes(type)) {
+            const previous=region(document,'core'), next=region(doc,'core');
+            const similar=doc.querySelector('main [data-similar-topics]');
+            const kept=previous.extractContents();
+            if (type==='topic') {
+                const old=kept.querySelector('[data-similar-topics]');
+                if (old && !similar) old.remove();
+                if (similar && !old) kept.append(similar);
+            }
+            next.deleteContents();
+            next.insertNode(kept);
+        }
+        existing.deleteContents();
+        existing.insertNode(updated.extractContents());
+        if (custom()) {
+            document.title=doc.title;
+            const trail=doc.querySelector('.trail > .wrap'), live=document.querySelector('.trail > .wrap');
+            if (live && trail) {
+                const search=live.querySelector('.search');
+                trail.querySelector('.search')?.remove();
+                live.replaceChildren(...trail.childNodes);
+                if (search) live.append(search);
+            }
+        }
+    }
+    function jump(hash) {
+        if (!/^#layout-[a-z0-9-]+$/.test(hash)) return;
+        view.querySelector(hash)?.scrollIntoView({block:'nearest'});
+    }
+    function display(doc,url) {
+        const unlock=doc.querySelector('main input[name=action][value=admin-unlock]')?.form;
+        const editor=doc.querySelector('.admin-main > .layout-admin');
+        if (!unlock && (!editor || editor.querySelector('form input[name=type]')?.value!==type))
+            throw Error('The editor is unavailable. Check your administrator session.');
+        removeControls();
+        // A draft parked for reauthentication retains its original composer.
+        leaveArticle(!!paused || !!(dirty && editor?.contains(dirty)));
+        bindings?.abort();
+        toggle.hidden=true;
+        add.hidden=!!unlock || !editor?.querySelector('#layout-top .layout-kinds a');
+        dock(false);
+        if (unlock) {
+            if (!panel.matches(':modal')) {panel.close();panel.showModal();}
+            tabs.hidden=true;
+            const box=document.createElement('section');
+            box.className='card pad stack';
+            const title=document.createElement('h2');
+            title.textContent=doc.title;
+            const note=document.createElement('p');
+            note.textContent=cxUi('Confirm your password to edit this page. You will return here after signing in.');
+            unlock.querySelector('strong')?.remove();
+            unlock.querySelector('button').textContent=cxUi('Sign in and continue editing');
+            box.append(title,note,unlock);
+            view.replaceChildren(box);
+            view.querySelector('input[type=password]').focus();
+        } else {
+            if (panel.matches(':modal')) {panel.close();panel.show();}
+            const body=url.searchParams.get('content')==='1';
+            const detail=!!editor.querySelector('.layout-editor');
+            tabs.hidden=!custom() && !detail;
+            content.hidden=!custom();
+            content.setAttribute('aria-pressed',String(body));
+            layout.setAttribute('aria-pressed',String(!body && !detail));
+            view.replaceChildren(editor);
+            bindings=new AbortController();
+            cxLayoutSort(view.querySelector('[data-layout-sort]'),bindings.signal,base);
+            toggle.hidden=!overview();
+            if (body) writeArticle();
+            if (detail) cxBlockPreview(editor.querySelector('form.layout-editor'),base,panel,bindings.signal);
+            if (overview()) {
+                decorate();
+                dock(!dirty && !url.hash && !url.searchParams.has('settings'));
+            }
+            if (article || panel.classList.contains('is-bar')) {
+                if (!article) toggle.focus({preventScroll:true});
+            } else view.focus({preventScroll:true});
+        }
+        current=url;
+        view.scrollTop=0;
+        jump(url.hash);
+    }
+    async function run(fn) {
+        if (busy()) return;
+        pending=true;
+        done.disabled=savePage.disabled=true;
+        // Lock only the old editor. Newly loaded forms can receive focus while
+        // the page refreshes and failed saves keep all entered values.
+        const previous=view.firstElementChild;
+        if (previous) previous.inert=true;
+        view.setAttribute('aria-busy','true');
+        try { await fn(); }
+        catch(e) {message(e.message || 'Unable to load the page editor.',true);}
+        finally {
+            if (previous) previous.inert=false;
+            pending=false;done.disabled=savePage.disabled=false;view.removeAttribute('aria-busy');
+        }
+    }
+    function load(url) {
+        if (busy() || !discard()) return;
+        run(async()=>{
+            message('Opening editor...');
+            const doc=await request(url);
+            display(doc,url);
+            dirty=null;
+            message();
+        });
+    }
+    document.addEventListener('click',event=>{
+        const link=event.target.closest(trigger);
+        if (!link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        if (busy() || panel.open || document.querySelector('footer .theme-picker[aria-busy=true]')) return;
+        document.dispatchEvent(new Event('cx-page-editing'));
+        toggle.hidden=true;
+        page=location.href;
+        type=link.dataset.pageType;
+        label=link.dataset.pageLabel;
+        summary=link.closest('details').querySelector('summary');
+        link.closest('details').open=false;
+        add.hidden=true;
+        panel.querySelector('h2').textContent=label;
+        tabs.hidden=true;
+        panel.showModal();
+        load(target(custom()));
+    });
+    content.addEventListener('click',()=>load(target(true)));
+    layout.addEventListener('click',()=>load(target(false)));
+    view.addEventListener('click',event=>{
+        const a=event.target.closest('a[href]');
+        if (!a) return;
+        event.preventDefault();
+        if (busy()) return;
+        const href=a.getAttribute('href');
+        if (href.startsWith('#')) {jump(href);return;}
+        const url=new URL(href,base);
+        if (url.origin===base.origin && url.pathname===base.pathname && url.searchParams.get('p')==='layouts'
+            && url.searchParams.get('type')===type) load(url);
+    });
+    view.addEventListener('input',event=>{
+        const form=event.target.form;
+        if (form && form.elements.namedItem('action')?.value.startsWith('layout-')) dirty=form;
+    });
+    async function showSaved() {
+        message('Updating the page...');
+        try {
+            await refresh();
+            decorate();
+            message('Saved. The page is up to date.');
+        }
+        catch {message('Saved. Reload the page to see the changes.',true);}
+    }
+    view.addEventListener('cx-layout-saved',()=>queueMicrotask(()=>run(showSaved)));
+    view.addEventListener('submit',event=>{
+        event.preventDefault();
+        if (busy()) return;
+        const form=event.target;
+        const data=new FormData(form,event.submitter);
+        const action=data.get('action');
+        const unlock=action==='admin-unlock';
+        if (!unlock && (!action?.startsWith('layout-') || data.get('type')!==type)) return;
+        if (!unlock && dirty && dirty!==form && !discard()) return;
+        if (!unlock && (location.href.split('#')[0]!==page.split('#')[0] ||
+            document.querySelector(trigger)?.dataset.pageType!==type)) {
+            message('Page changed.',true);
+            return;
+        }
+        run(async()=>{
+            message(unlock?'Signing in...':'Saving...');
+            if (unlock) form.querySelector('input[type=password]').value='';
+            let result;
+            try {result=await request(base,data);}
+            catch (e) {
+                // Never retry a save automatically. Keep the unsaved fields and
+                // their original revision when a grant expires mid-edit.
+                if (!unlock && e.status===403) {
+                    const doc=await request(current);
+                    if (doc.querySelector('main input[name=action][value=admin-unlock]')) {
+                        paused=view.firstElementChild;
+                        display(doc,current);
+                        message('Administrator session expired. Sign in to continue editing.',true);
+                        return;
+                    }
+                }
+                throw e;
+            }
+            if (unlock) {
+                if (current.searchParams.has('add') || current.searchParams.has('id')) result=await request(current);
+                const token=result.querySelector('.admin-main .layout-admin input[name=csrf]')?.value;
+                if (!token || result.querySelector('.admin-main .layout-admin input[name=type]')?.value!==type)
+                    throw Error('Unable to resume this editor. Reopen Edit page.');
+                // Reauthentication rotates the session token. Keep existing
+                // forms on the same page usable without refreshing the tab.
+                for (const tree of [document,paused]) {
+                    if (!tree) continue;
+                    for (const field of tree.querySelectorAll('form[method=post] input[type=hidden][name=csrf]')) {
+                        const path=new URL(field.form.getAttribute('action') || './',base);
+                        if (path.href===base.href && field.form.elements.namedItem('action')) field.value=token;
+                    }
+                }
+                if (paused) {
+                    result.querySelector('.admin-main .layout-admin').replaceWith(paused);
+                    paused=null;
+                }
+                display(result,current);
+                message(dirty?'Your edits are ready. Review them and save again.':'');
+                return;
+            }
+            dirty=null;
+            const url=target(action==='layout-content');
+            if (action==='layout-content') {
+                leaveArticle();
+                await showSaved();
+                display(result,url);
+                return;
+            }
+            let reveal=action==='layout-order'?focusBlock:null;
+            focusBlock=null;
+            if (action==='layout-save') url.searchParams.set('settings','1');
+            if (action.startsWith('layout-block-')) {
+                // The server allocates max(id)+1 for additions, independently of block order.
+                const id=data.get('id')==='0'?Math.max(0,...Array.from(result.querySelectorAll('.layout-admin [data-layout-item]'),
+                    row=>Number(row.dataset.layoutItem))):data.get('id');
+                if (id) url.hash='layout-block-'+id;
+                if (action==='layout-block-save' || action==='layout-block-move') reveal=id;
+            }
+            display(result,url);
+            await showSaved();
+            if (reveal) showBlock(reveal);
+        });
+    });
 })();

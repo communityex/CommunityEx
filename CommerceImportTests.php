@@ -6,6 +6,8 @@ if (PHP_SAPI!=='cli') {http_response_code(404);exit;}
 function commerceImportTests(string $dir): void {
     global $db;
     require_once __DIR__.'/CommerceImport.php';
+    require_once __DIR__.'/ImportJobs.php';
+    require_once __DIR__.'/InvisionMigration.php';
     $prior=$db??null;
     $site=$dir.'/history-'.bin2hex(random_bytes(10));
     ensure(mkdir($site,0700),'Cannot create history fixture.');
@@ -96,7 +98,8 @@ function commerceImportTests(string $dir): void {
                 $preview['excludedProductLinks']===2 && $preview['unreadableItemLists']===1 &&
                 $preview['excludedRenewalDetails']===1 && $preview['invalidAmounts']===1 &&
                 $preview['incompleteTotals']===2 && $preview['unlinkedInvoices']===1,'exclusion counts are explicit');
-            check(!value('SELECT COUNT(*) FROM commerce_history') && !value('SELECT COUNT(*) FROM shop_products') &&
+            check($preview['donationGoals']===1 && !value('SELECT COUNT(*) FROM donation_goals') &&
+                !value('SELECT COUNT(*) FROM commerce_history') && !value('SELECT COUNT(*) FROM shop_products') &&
                 value('SELECT count(*) FROM audit')===$before && !setting('commerce_history_digest'),'preview leaves no trace');
             $other="$site/changed.sql";
             file_put_contents($other,$sql."\n-- Different export\n");
@@ -106,7 +109,7 @@ function commerceImportTests(string $dir): void {
             putenv('CX_AUDIT_KEY=invalid');
             rejects(fn()=>commerceImportCommand($apply),'Audit key unavailable');
             putenv('CX_AUDIT_KEY');
-            check(!value('SELECT COUNT(*) FROM commerce_history') && !value('SELECT COUNT(*) FROM shop_products'),
+            check(!value('SELECT COUNT(*) FROM donation_goals') && !value('SELECT COUNT(*) FROM commerce_history') && !value('SELECT COUNT(*) FROM shop_products'),
                 'history, catalog and audit roll back together');
             if ($version===4) {
                 commerceImportCommand([...$args,'--apply']);
@@ -141,6 +144,8 @@ function commerceImportTests(string $dir): void {
             check($get('donation',2)['currency']==='GBP' && $get('donation',2)['member']===2 &&
                 $get('donation',3)['member']===null && $get('donation',3)['invoice_id']===null &&
                 $get('donation',3)['source_member']===null,'anonymous gift excludes both identity and invoice link');
+            check((int)value("SELECT opening FROM donation_goals WHERE source_id=3 AND enabled=0")===1234 &&
+                !value('SELECT COUNT(*) FROM donation_gifts'),'recorded and anonymous donations open a disabled goal without live transactions');
             $stored=json_encode([rows('SELECT * FROM commerce_history'),rows('SELECT * FROM audit'),rows('SELECT * FROM shop_products')]);
             check(!str_contains($stored,'canary') && !str_contains($stored,'@example.test'),
                 'no raw invoice, personal, processor or subscription payload');
@@ -149,6 +154,46 @@ function commerceImportTests(string $dir): void {
                 check(!value("SELECT COUNT(*) FROM $table"),'no live records in '.$table);
             }
             verifyDatabase();
+
+            // This source has no products, invoices or purchases. Use the same
+            // inventory and post-import callback as an automated full migration.
+            $only="$site/goals$version.sql";
+            $snapshot="$site/goals$version";
+            file_put_contents($only,sqlFixture($version,$p).<<<SQL
+                INSERT INTO {$p}nexus_donate_goals(d_id,d_goal,d_currency,d_name,d_goal_reached) VALUES
+                    (11,'200.1200','GBP','nexus_donate_goal_11',0),(15,'50','USD','Community fund',1),
+                    (17,'100','JPY','Unsupported',0),(18,'8.1234','EUR','Precision',0);
+                INSERT INTO {$p}nexus_donate_logs(dl_id,dl_member,dl_invoice,dl_goal,dl_anon,dl_date,dl_amount,dl_currency) VALUES
+                    (1,12,0,11,0,1510000010,'5.25',NULL),(2,12,432,11,1,1510000011,'1.50','GBP'),
+                    (3,12,433,11,NULL,1510000012,'0.25','GBP'),(4,12,0,11,0,1510000013,'8.00','USD'),
+                    (5,12,0,15,0,1510000014,'2.222','USD'),(6,12,0,15,0,1510000015,'-1.25','USD');
+                INSERT INTO {$p}nexus_donate_logs(dl_id,dl_member,dl_invoice,dl_goal,dl_anon,dl_anonymous,dl_amount,dl_currency)
+                    VALUES (7,12,431,11,0,1,'12.25','?');
+                INSERT INTO {$p}core_sys_lang_words(lang_id,word_key,word_default,word_custom)
+                    VALUES (1,'nexus_donate_goal_11','Default name','<b>Studio</b> fund');
+                SQL);
+            $inventory=(new Backup())->convert((string)$version,$only,$snapshot,$p);
+            $db=connect(true,"$site/goals$version.sqlite");
+            add('users',['name'=>'Owner','role'=>'admin','joined'=>1]);
+            $extra=static fn()=>InvisionMigration::run($version,$only,$p,$inventory,[],null);
+            $dry=(new Migrator())->run($snapshot,true,null,$extra);
+            check(($dry['extras']['Commerce']['counts']['donationGoals']??0)===2 &&
+                !value('SELECT COUNT(*) FROM donation_goals') && !value('SELECT COUNT(*) FROM commerce_history'),
+                'automated donations-only rehearsal rolls back');
+            $live=(new Migrator())->run($snapshot,false,null,$extra);
+            check(($live['extras']['Commerce']['counts']['donationRecords']??0)===7 &&
+                value('SELECT COUNT(*) FROM donation_goals')===2 && !value('SELECT COUNT(*) FROM shop_products') &&
+                !value('SELECT COUNT(*) FROM donation_gifts'),'donations-only migration does not create catalog or payment records');
+            $goal=one('SELECT * FROM donation_goals WHERE source_id=11');
+            check($goal['title']==='Studio fund' && $goal['target']===20012 && $goal['opening']===700 &&
+                $goal['currency']==='GBP' && !$goal['enabled'],'translated goal and matching same-currency gifts retained');
+            check(value("SELECT title FROM donation_goals WHERE source_id=15 AND opening=0 AND enabled=0")==='Community fund',
+                'plain goal title survives, negative and overprecise contributions stay private');
+            check($get('donation',1)['member']===2 && $get('donation',3)['status']==='anonymous' &&
+                $get('donation',3)['source_member']===null && $get('donation',3)['invoice_id']===null,
+                'missing anonymity flag cannot disclose a contributor or its invoice');
+            check($get('donation',7)['source_member']===null && $get('donation',7)['invoice_id']===null &&
+                $get('donation',7)['currency']==='','conflicting anonymity and invalid currency fail closed');
         }
         // Also exercise the command through the actual CLI, with an unrelated
         // local account whose identifier and email both happen to match.

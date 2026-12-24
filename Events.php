@@ -359,16 +359,17 @@ function eventPanel(?string $title=null): void {
     foreach ($items as $item) eventRow($item,true);
     echo '<a class="more" href="?p=events&amp;view=month">'.cxHtml('View calendar').' '.icon('next',14).'</a></section>';
 }
-function topDownloadsPanel(?string $title=null): void {
+function topDownloadsPanel(?string $title=null,bool $compact=false): void {
     global $me;
     $collections=collectionsFor($me);
     if (!$collections) return;
-    $period=downloadPeriod($_GET['period']??null);
+    $period=downloadPeriod($compact?null:($_GET['period']??null));
     $list=topDownloadItems($collections,$period,intdiv(time(),86400));
     $bylines=downloadBylines($list);
     $title=$title?:cxText('Top Downloads');
-    echo '<section id="top-downloads" class="card pad highlights community-panel"><h2>'.icon('trend').'<a href="?p=downloads">'.esc($title).'</a></h2>';
-    downloadPeriodLinks($period,$title);
+    echo '<section'.($compact?'':' id="top-downloads"').' class="card pad highlights community-panel"><h2>'.icon('trend').'<a href="?p=downloads">'.esc($title).'</a></h2>';
+    if (!$compact) downloadPeriodLinks($period,$title);
+    elseif ($period!=='all') echo '<small class="download-window">'.esc(downloadPeriodLabels()[$period]).' &middot; UTC</small>';
     if (!$list) echo '<p class="muted panel-empty">'.($period==='all'?cxHtml('No downloads available yet.'):cxHtml('No downloads recorded for this period.')).'</p>';
     foreach ($list as $item) {
         $pic=$item['preview']?'<img alt="" loading="lazy" width="48" height="48" src="?p=preview&amp;id='.$item['preview'].'">':icon('layers');

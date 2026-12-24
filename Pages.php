@@ -116,26 +116,29 @@ function latestActivityPanel(string $title): void {
     <?php endforeach;?><a class="more" href="?p=activity"><?=cxHtml('All activity')?> <?=icon('next',14)?></a></section>
     <?php
 }
-function homePage(): void {
+function homePage(array $layout=[]): void {
     global $me,$admin,$boards;
     // An imported forum already supplies its identity in the navigation or masthead.
     $compact=themeValue('forum_header')==='compact';
     $midnight=!$compact && themeValue('layout')==='midnight';
     $sky=$midnight && !artUrl('banner');
-    if ($sky) nightBanner();
+    $showIntro=!in_array('intro',$layout['hidden']??[],true);
+    if ($sky) nightBanner($showIntro);
     if (!$midnight):
+    if ($showIntro):
     if (!$compact):?><section class="hero"><div><h1><?=cxHtml('Community forums')?></h1><p><?=esc(setting('intro'))?></p></div></section>
     <?php elseif (($intro=setting('intro'))!==''):?><p><?=esc($intro)?></p><?php endif;?>
+    <?php endif;?>
     <div class="row toolbar"><?php if ($compact):?><h1><?=cxHtml('Forums')?></h1><?php else:?><h2><?=cxHtml('Forums')?></h2><?php endif;?><div class="tools">
     <?php if ($admin):?><a href="?p=admin" class="btn soft"><?=icon('tool',16)?><?=cxHtml('Manage')?></a><?php endif;?>
     <?php if ($me):?><a href="?p=saved" class="btn soft"><?=icon('save',16)?><?=cxHtml('Saved')?></a><?php endif;?>
     <?php if (boardChoices()) echo newTopic();?></div></div>
     <?php endif;
-    $sidebar=sideBar('home');
-    if ($sidebar!=='') echo '<div class="columns">';
+    $sidebar=sideBar('home',$layout);
+    if ($sidebar!=='') echo ($layout['side']??'right')==='left'?'<div class="columns page-layout-left">':'<div class="columns">';
     ?><div class="stack"><?php
-    if ($midnight && !$sky) featureBanner();
-    onlinePanel(home:true);
+    if ($midnight && !$sky) featureBanner($showIntro);
+    if (!in_array('online',$layout['hidden']??[],true)) onlinePanel(home:true);
     echo addonRender('home.top');
     if ($boards) boardList();
     elseif (AdminSession::eligible() && !Assurance::restricted() && AdminImport::ready()) {
@@ -146,11 +149,11 @@ function homePage(): void {
         echo '<section class="card pad"><h2>'.($admin?'Set up your community':'No visible forums yet').'</h2><p>'.($admin?'Create a category and a discussion forum.':'Check back later or sign in to see member areas.').'</p><a class="btn primary" href="?p='.($admin?'admin':'login').'">'.($admin?'Manage forums':'Sign in').'</a></section>';
     }
     ?></div><?php if ($sidebar!=='') echo $sidebar.'</div>';
-    echo sideBar('bottom');
+    echo sideBar('bottom',$layout);
 }
-function forumBoardPage(int $id,string $title): void {
-    $sidebar=sideBar('board');
-    if ($sidebar!=='') echo '<div class="columns"><div>';
+function forumBoardPage(int $id,string $title,array $layout=[]): void {
+    $sidebar=sideBar('board',$layout);
+    if ($sidebar!=='') echo ($layout['side']??'right')==='left'?'<div class="columns page-layout-left"><div>':'<div class="columns"><div>';
     topicsPage('board',$id,$title);
     if ($sidebar!=='') echo '</div>'.$sidebar.'</div>';
 }
@@ -394,7 +397,7 @@ function discussionChoice(string $action,int $id,bool $active): string {
         '<span role="status" data-error="'.cxHtml('Could not confirm the change. Please retry.').'"></span></form>';
 }
 
-function discussion(array $t,bool $refresh=false): void {
+function discussion(array $t,bool $refresh=false,bool $showSimilar=true): void {
     global $me,$admin,$staff,$boards,$offset,$page;
     // render() already checked this topic and its board for the current viewer.
     $id=(int)$t['id'];
@@ -511,7 +514,7 @@ function discussion(array $t,bool $refresh=false): void {
         editor($review?'Submit reply for approval':'Post reply',attachmentBoards:$uploads);echo '</section>';
     } elseif (!$me && !$t['locked'] && !$t['archived'] && !$b['readonly']) echo '<a class="btn primary" href="?p=login&amp;next=reply&amp;id='.$id.'&amp;page='.$page.'">'.cxHtml('Sign in to reply').'</a>';
     else echo '<p class="notice">'.cxHtml('This discussion is closed.').'</p>';
-    similarTopicsPanel($t);
+    if ($showSimilar) similarTopicsPanel($t);
 }
 
 function authPage(string $route): void {
@@ -592,7 +595,7 @@ function authPage(string $route): void {
     if ($direct && importedActivationEnabled()) echo '<p><a href="?p=activate">Activate your account</a></p>';
     echo '</div>';
 }
-function peoplePage(string $route,int $id): void {
+function peoplePage(string $route,int $id,bool $showOnline=true): void {
     global $me,$admin,$scope,$offset;
     if ($route==='settings') {
         member();
@@ -670,7 +673,7 @@ function peoplePage(string $route,int $id): void {
         elseif ($showActivity) $links='<a class="btn soft" href="?p=members&amp;filter=online">'.cxHtml('Who’s online').'</a>'.
             '<a class="btn soft" href="?p=members&amp;filter=active">'.cxHtml('Active in 24h').'</a>';
         titleBar(cxText(match($filter){'online'=>'Online members','active'=>'Active in 24h','staff'=>'Staff directory',default=>'Members'}),$links);
-        if ($activity) onlinePanel(directory:true);
+        if ($activity && $showOnline) onlinePanel(directory:true);
         echo '<form class="row filters"><input name="p" value="members" type="hidden"><input type="hidden" name="filter" value="'.esc($filter).'"><input type="search" name="q" aria-label="'.cxHtml('Find a member').'" placeholder="'.cxHtml('Find a member').'" value="'.esc($q).'"><button class="primary">'.cxHtml('Find').'</button></form>';
         $where=$q===''?'1=1':'instr(lower(name),lower(?))';
         $args=$q===''?[]:[$q];

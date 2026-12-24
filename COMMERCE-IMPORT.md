@@ -43,7 +43,7 @@ Open **Commerce → Imported history** as an administrator. Source invoice numbe
 | Orders and invoices | Settled invoice numbers, dates, status, currency, totals and supported discount and tax amounts. Recognized JSON line items for mapped one-time products can include quantity and unit price. |
 | Transactions | Completed and refunded payment amounts, dates, currency, status and supported partial refund and credit values. Pending, failed, held, review and unrecognized states are excluded. |
 | Purchases | Supported one-time product and file purchases, status and source dates. No entitlement is created. |
-| Donations | Numeric goal references, targets, dates and amounts. Anonymous gifts have neither a donor link nor an invoice link. |
+| Donations | [Standalone goals](DONATIONS.md) start closed. Supported goals include targets and opening totals from matching historical gifts. Other records stay in the archive. Anonymous gifts have neither a donor link nor an invoice link. |
 
 Historical amounts retain decimal text and currency without conversion. Compare each currency and record type separately. Invoices, payments and customer spend can describe the same money. **Adding those categories together double-counts sales.** Review refunds separately and reconcile against the original records before using figures for accounting.
 

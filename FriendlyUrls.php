@@ -164,7 +164,7 @@ final class FriendlyUrls {
             'events'=>['id','filter','view','month','date'],
             'photo','inbox'=>['id','from'],
             'page','addon'=>['slug'],
-            'donate'=>['id'],
+            'donate'=>['id','goal'],
             default=>null
         };
         if ($fields===null) return '';
@@ -174,7 +174,7 @@ final class FriendlyUrls {
             if (!is_string($value) || $value==='' || strlen($value)>1000 ||
                 !mb_check_encoding($value,'UTF-8') || mb_strlen($value)>250 || preg_match('/\p{Cc}/u',$value)) continue;
             if ($name==='page' && (!self::key('id',$value) || (int)$value>1000000)) continue;
-            if (in_array($name,['id','before','readers'],true) && !self::key('id',$value)) continue;
+            if (in_array($name,['id','before','readers','goal'],true) && !self::key('id',$value)) continue;
             if ($name==='slug' && !self::key('page',$value)) continue;
             if ($name==='filter' && in_array($value,['trash','drafts'],true)) continue;
             $params[$name]=$value;

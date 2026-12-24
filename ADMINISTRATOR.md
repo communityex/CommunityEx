@@ -1,4 +1,4 @@
-# CommunityEx 0.3.42 administrator guide
+# CommunityEx 0.3.43 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
@@ -68,7 +68,7 @@ After enabling [readable paths](URLS.md#readable-paths), try a download category
 
 **Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Pause traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy before upgrading the real site.
 
-For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.42 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command checks for exclusive access and builds the web assets before preparing schema 22 and chat storage. If the upload form warns that a ZIP exceeds the PHP limits, choose installation from GitHub or use the console. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
+For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.43 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command checks for exclusive access and builds the web assets before preparing schema 23 and chat storage. If the upload form warns that a ZIP exceeds the PHP limits, choose installation from GitHub or use the console. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
 
 **Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only. Invision add-ons cannot run here. The importer does not convert plugin code. Identify which functions you still need, find or commission a [native package](ADDONS.md) and arrange separate data mapping where necessary.
 
@@ -96,6 +96,20 @@ Open **Administration → Configuration → Add-ons**. Search by package name or
 4. Use **Find groups** or **Checked only** to narrow a long list. Filtering preserves selections. Check the count of groups hidden by filters before you continue.
 5. Enter a member number to compare that person's reading access with a guest's. Choose **Review changes** to see current and proposed access, including parent restrictions. Use **Keep editing** to adjust the draft or **Apply permissions** to save. Reviews expire after ten minutes. Reopen the page if the forum tree, groups or permissions changed.
 6. Use **Check member access** to inspect the result. Test as a guest and a member with the intended groups. Limits, review requirements, locked topics and account restrictions still apply. A staff account with administration unlocked can have wider access than its ordinary forum session.
+
+### Edit page layouts and menus
+
+On a supported page, open the account menu and select **Edit page**. Confirm your administrator session if prompted. The editor stays on the left as you scroll on a wide screen. On narrow screens the toolbar sits along the bottom. On a built-in page, changes to its layout apply to every page of that type.
+
+On a custom page, edit the title and article directly. Use **Write** for visual formatting, **Source** for the underlying text or **Preview** to check the result. **Save page** creates a revision and keeps the page address and audience unchanged. **Done** closes the editor. Select **Layout and blocks** to work on the surrounding layout.
+
+Scroll to a page block and drag **Move** above or below another block. You can also press **Move** and choose a destination in the editor, or use the arrows to move one place. Moving a block saves its order immediately. Press Escape before dropping to cancel. **Page settings** includes the heading, sidebar position and controls for hidden or scheduled blocks.
+
+To place a new block, select **Add block** in the layout editor and drag a block type onto the page. A highlighted gap shows where it will go. You can also select a type and then its destination by tapping or using the keyboard. Dropping a new block opens a private preview. Change its title or content and check the result in place. On a phone, choose **Preview** and **Edit block** to switch views. Select the audience, enable the block when ready and choose **Create block**. Cancel discards the new block.
+
+In **Publishing**, open [Page layouts](BLOCKS.md) to manage headings, introductions, visible sections and blocks for each core page type. **Pages** also has a **Layout** link for each custom page. **Blocks** manages the shared forum sidebar and bottom blocks. Use the drag handles to reorder items or move a block between positions. New blocks start hidden until you enable them.
+
+Open **Publishing → Menus** to drag your own or imported links into and out of dropdowns. A dropdown moves with its links and stays at the top level. Drops save immediately. Use **Edit** for the parent, numeric position and audience. If a move would reveal a hidden link, review the link's audience in the editor. Standard navigation remains automatic. Choose a navigation mode that includes custom links to show the changes.
 
 ### Edit a theme
 
@@ -347,6 +361,14 @@ Open a public event while signed out. A discussion link appears only if its dest
 Look for **By** on download details, listings and Top Downloads. The displayed name belongs to the submitter. Profile links follow profile visibility. Anonymous files and blocked authors have no byline. The Listing only badge in Top Downloads means visitors can view the listing while package delivery remains restricted. The sidebar omits thumbnails for these listings. Approved screenshots can still appear on the detail page.
 
 Check the first navigation link if the original store had a Donate category. An imported public Donate entry can show a read-only list of eligible one-time contribution names. Disable its menu entry to hide the information page. Configure a campaign and review store access separately before accepting contributions.
+
+### Set up a donation goal
+
+Open **Store → Donate settings**. Choose **New goal** to accept one-time contributions in an amount the member chooses. Enter a title and currency. A target is optional. Review the store audience and publish the goal when ready. To display it on a page, choose **Edit page → Add block → Donation goal**. If the block type is missing, create a goal first. The page, block and store must all allow the viewer to see it.
+
+A member confirms a request, staff confirm the order and the member returns to **Orders** for payment. Check settlement before completing a manual order. Only eligible completed orders add to the opening balance. See [donation setup and reporting](DONATIONS.md).
+
+If you imported commerce history, check closed goals for missing names, currency and opening totals before publishing. The upgrade can recover these goals from retained history without another import. Review any suggested amounts and subscriptions separately.
 
 Open **Commerce → Products** and choose **Recurring plans** to review monthly and yearly offers. Select a row to open its plan editor. Use **Catalog imports** to narrow the list to imported items. A [full Invision import](COMMERCE-IMPORT.md) keeps the original category name even when every offer in the category renews. Listing a plan does not enable payments or transfer existing subscriptions.
 

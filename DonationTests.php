@@ -124,7 +124,7 @@ function donationTests(string $dir): void {
             check(str_contains($adminPage,'name="products[]"') && str_contains($adminPage,'Public support') &&
                 !str_contains($adminPage,'Hidden gift'),'admin sees only eligible choices');
             $settings=['title'=>'Together','currency'=>'USD','goal'=>'20.00','enabled'=>'on',
-                'products[0]'=>'1:1','products[1]'=>'2:1','products[2]'=>'8:1','plans[0]'=>'1:1','revision'=>$token($adminPage)];
+                'products[0]'=>'1:1','products[1]'=>'2:1','products[2]'=>'8:1','plans[0]'=>'1:1','revision'=>$token(strstr($adminPage,'value="commerce-donations-save"'))];
             $owner->action('commerce-donations-save',$settings);
             $owner->action('commerce-donations-save',$settings,409);
             $page=$buyer->request('?p=donate');
@@ -157,6 +157,48 @@ function donationTests(string $dir): void {
             $page=$guest->request('?p=donate');
             check(str_contains($page,'USD 5.00 raised toward USD 20.00') && !str_contains($page,'Buyer'),
                 'public progress has no donor identity');
+            $create=['title'=>'Community garden','currency'=>'GBP','target'=>'500.00','message'=>'<trees>',
+                'enabled'=>'on','revision'=>$token(strstr($adminPage,'value="commerce-goal-save"'))];
+            $buyer->action('commerce-goal-save',$create,403);
+            $owner->action('commerce-goal-save',$create);
+            $goal=donationGoal(1,true);
+            check($goal['title']==='Community garden' && $goal['target']===50000 && donationSettings()['title']==='Together',
+                'create a standalone goal without affecting existing shop contributions');
+            $url='?p=donate&goal=1';
+            $public=$guest->request($url);
+            check(str_contains($public,'&lt;trees&gt;') && str_contains($public,'?p=login') &&
+                !str_contains($public,'commerce-give'),'anonymous goal details escape copy and require login');
+            $give=$buyer->request($url);
+            check((bool)preg_match('/name="request_key" value="([a-f0-9]{64})"/',$give,$m),'unique form key');
+            $fields=['id'=>1,'amount'=>'15.75','confirm'=>'on','request_key'=>$m[1],'revision'=>$token($give),
+                'currency'=>'USD','member'=>1,'total'=>1];
+            $buyer->action('commerce-give',['id'=>2]+$fields,404);
+            $buyer->action('commerce-give',['confirm'=>'']+$fields,422);
+            $buyer->action('commerce-give',['revision'=>'invalid']+$fields,409);
+            foreach (['0','-1','0.001','1e6','1000000','2,00'] as $amount)
+                $buyer->action('commerce-give',['amount'=>$amount]+$fields,422);
+            $buyer->action('commerce-give',$fields);
+            $buyer->action('commerce-give',$fields);
+            $buyer->action('commerce-give',['amount'=>'1']+$fields,409);
+            $order=one('SELECT * FROM shop_orders WHERE id=2');
+            check($order['total']===1575 && $order['currency']==='GBP' && $order['member']===2 &&
+                value('SELECT count(*) FROM donation_gifts')===1 && value('SELECT count(*) FROM shop_orders')===2 &&
+                !value('SELECT count(*) FROM shop_items WHERE order_id=2') && donationGoalTotal($goal)===0,
+                'signed amount request is single use with authoritative goal, owner and currency');
+            $detail=$buyer->request('?p=orders&id=2');
+            check(str_contains($detail,'Community garden') && str_contains($detail,'GBP 15.75'),'order records purpose');
+            $owner->action('commerce-order',['id'=>2,'previous'=>'submitted','state'=>'confirmed']);
+            check(donationGoalTotal($goal)===0,'pending payment excluded');
+            $owner->action('commerce-order',['id'=>2,'previous'=>'confirmed','state'=>'completed','fulfilled'=>'on']);
+            check(donationGoalTotal($goal)===1575 && donationTotal(donationSettings())===500,'separate settled totals');
+            $edit=$owner->request('?p=commerce-donations&goal=1');
+            $changes=['id'=>1,'revision'=>$token(strstr($edit,'value="commerce-goal-save"'))]+$create;
+            $owner->action('commerce-goal-save',['currency'=>'EUR']+$changes,422);
+            $owner->action('commerce-goal-save',['enabled'=>'']+$changes);
+            $guest->request($url,null,404);
+            $buyer->action('commerce-give',$fields,404);
+            check(donationGoalCard(1)==='','closed goal does not render');
+            $owner->action('commerce-goal-save',$changes,409);
         });
 
         // Mimic stored provider settlement states without creating external orders.
@@ -191,6 +233,24 @@ function donationTests(string $dir): void {
             value('SELECT count(*) FROM donation_items')===3,'new campaign keeps historical records');
         $save(['enabled'=>'','products'=>[],'currency'=>'EUR']);
         check(!donationVisible(),'administrator can close page');
+        $closed=donationGoal(1,true);
+        add('shop_payments',['order_id'=>2,'member'=>2,'amount'=>1575,'currency'=>'GBP','mode'=>'test',
+            'tax_enabled'=>0,'state'=>'paid','reference'=>'goal','intent'=>'goal','checkout'=>'goal','event'=>'goal',
+            'tax'=>0,'paid_total'=>1575,'created'=>1,'updated'=>1]);
+        check(donationGoalTotal($closed)===0,'test gifts excluded');
+        query("UPDATE shop_payments SET mode='live' WHERE order_id=2");
+        check(donationGoalTotal($closed)===1575,'matched live gift settlement');
+        query("UPDATE shop_payments SET state='expired',intent=NULL,event=NULL,tax=NULL,paid_total=NULL WHERE order_id=2");
+        check(donationGoalTotal($closed)===0,'expired gifts excluded');
+        add('commerce_history',['source_id'=>55,'kind'=>'goal','currency'=>'GBP','amount'=>'200.0000']);
+        foreach (['1.23','4.567','2','0.5'] as $i=>$amount)
+            add('commerce_history',['source_id'=>8+$i,'goal_id'=>55,'kind'=>'donation','status'=>'anonymous',
+                'currency'=>$i===2?'USD':'GBP','amount'=>$amount]);
+        check(restoreDonationGoals($GLOBALS['db'])===1 && restoreDonationGoals($GLOBALS['db'])===0,
+            'upgrade restores closed campaigns exactly once');
+        $backfill=one('SELECT * FROM donation_goals WHERE source_id=55');
+        check(!$backfill['enabled'] && $backfill['opening']===173 && $backfill['target']===20000,
+            'exact historical gifts only in the goal currency');
         verifyDatabase();
     } finally {
         [$db,$admin,$me,$_POST,$_SESSION]=$old;

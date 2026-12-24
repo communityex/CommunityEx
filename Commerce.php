@@ -247,12 +247,14 @@ function commerceAction(string $action,int $id): string {
     switch ($action) {
         case 'commerce-add': case 'commerce-update': case 'commerce-remove': return shopCartChange($action,$id,$uid);
         case 'commerce-checkout': return shopCheckout($uid);
+        case 'commerce-give': return donationGive($id,$uid);
         case 'commerce-pay': return StripeCheckout::reserve($id,$uid);
         case 'commerce-cancel': return shopOrderChange($id,$uid,false);
     }
     ensure($admin,'Administrator access required.',403);
     switch ($action) {
         case 'commerce-donations-save': return donationSave($uid);
+        case 'commerce-goal-save': return donationGoalSave($id,$uid);
         case 'commerce-plan': case 'commerce-billing': return billingChange($action,$id,$uid);
         case 'commerce-settings':
             $access=shopChoice('access',SHOP_ACCESS);
@@ -690,6 +692,9 @@ function shopOrdersPage(int $uid,bool $manage,int $id): void {
         titleBar(cxText('Order').' #'.$id,shopNavigation($manage));
         echo '<section class="card pad stack"><div class="row"><b>'.cxHtml(SHOP_STATES[$order['state']]).'</b>'.ago($order['created']).'</div>';
         if ($manage) echo '<p>Requested by '.profileName((int)$order['member'],$order['username']).'</p>';
+        $gift=one('SELECT title FROM donation_gifts WHERE order_id=?',[$id]);
+        if ($gift) echo '<div class="row stat"><div class="grow"><b>'.esc($gift['title']).'</b><br><small>One-time donation</small></div><b>'.
+            shopMoney($order['total'],$order['currency']).'</b></div>';
         foreach (rows('SELECT * FROM shop_items WHERE order_id=? ORDER BY id',[$id]) as $item) {
             echo '<div class="row stat"><div class="grow"><b>'.esc($item['name']).'</b><br><small>'.shopPlan($item['days'])
                 .' · '.$item['quantity'].' × '.shopMoney($item['price'],$order['currency']).'</small></div>';

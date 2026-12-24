@@ -134,13 +134,13 @@ function pageText(string $body): string {
 function renderSitePage(array $row): void {
     global $admin;
     echo '<article class="card pad narrow editorial">';
-    titleBar($row['title'],$admin?'<a class="btn soft" href="?p=page-editor&amp;id='.$row['id'].'">Edit page</a>':'');
+    titleBar($row['title'],$admin?'<a class="btn soft" href="?p=page-editor&amp;id='.$row['id'].'">'.cxHtml('Page settings').'</a>':'');
     if ($row['state']!=='published') echo '<p class="notice">Administrator preview · '.esc(ucfirst($row['state'])).'</p>';
     echo '<div class="body">'.pageText($row['body']).'</div></article>';
 }
 function pagesDirectory(?array $homepage=null): void {
     global $admin;
-    titleBar('Pages',$admin?'<a class="btn soft" href="?p=menus">Menus</a><a class="btn primary" href="?p=page-editor">Create page</a>':'');
+    titleBar('Pages',$admin?'<a class="btn soft" href="?p=layouts">Page layouts</a><a class="btn soft" href="?p=menus">Menus</a><a class="btn primary" href="?p=page-editor">Create page</a>':'');
     if ($admin) homepageControls($homepage);
     echo '<section class="card list">';
     $shown=0;
@@ -153,7 +153,8 @@ function pagesDirectory(?array $homepage=null): void {
         if ($front) echo ' <span class="badge">'.cxHtml('Homepage').'</span>';
         if ($admin) echo '<div class="muted">'.esc(ucfirst($row['state'])).' · '.esc(AUDIENCES[$row['access']]).' · '.esc($row['slug']).'</div>';
         echo '</div>'.ago($row['updated']);
-        if ($admin) echo '<a class="btn soft" href="?p=page-editor&amp;id='.$row['id'].'">'.cxHtml('Edit').'</a>';
+        if ($admin) echo '<a class="btn soft" href="?p=layouts&amp;type=page-'.$row['id'].'">'.cxHtml('Layout').'</a>'.
+            '<a class="btn soft" href="?p=page-editor&amp;id='.$row['id'].'">'.cxHtml('Edit').'</a>';
         echo '</div>';
     }
     if (!$shown) echo '<p class="empty">No pages available.</p>';
@@ -171,17 +172,17 @@ function pageEditor(int $id): void {
         $row=$past+$row;
         echo '<p class="notice">Editing a copy of version '.$rev.'. Saving creates a new version with the current audience.</p>';
     }
-    titleBar($id?'Edit page':'Create page','<a class="btn soft" href="?p=pages">All pages</a>'.
-        ($id?'<a class="btn soft" href="?p=page&amp;slug='.rawurlencode(value('SELECT slug FROM site_pages WHERE id=?',[$id])).'">View saved page</a>':''));
+    titleBar($id?'Edit page':'Create page','<a class="btn soft" href="?p=pages">'.cxHtml('All pages').'</a>'.
+        ($id?'<a class="btn soft" href="?p=page&amp;slug='.rawurlencode(value('SELECT slug FROM site_pages WHERE id=?',[$id])).'">'.cxHtml('View saved page').'</a>':''));
     echo form('save-page',$id).'<div class="columns admin"><section class="card pad stack">';
     echo '<input type="hidden" name="revision" value="'.($row['revision']??0).'">'.input('title','Page title',$row['title']??'').input('slug','Page address',$row['slug']??'','text',120,false);
-    echo '<small>Leave blank to use the title. Example address <code>?p=page&amp;slug=community-guidelines</code></small>';
-    echo '<label>Page content<textarea rows="17" name="body" maxlength="250000">'.esc($row['body']??'').'</textarea></label>';
+    echo '<small>'.cxHtml('Leave blank to use the title. Example address').' <code>?p=page&amp;slug=community-guidelines</code></small>';
+    pageComposer($row['body']??'');
     echo '<small>Start a heading with #, use **bold** for emphasis and paste full HTTPS links. Scripts and HTML do not run.</small></section>';
-    echo '<aside class="stack"><section class="card pad stack"><h2>Publishing</h2><label>Status<select name="state">'.options(['draft'=>'Draft','published'=>'Published','archived'=>'Archived'],$row['state']??'draft').'</select></label>';
-    echo audienceControls($row).'<button class="primary">Save page</button></section>';
+    echo '<aside class="stack"><section class="card pad stack"><h2>'.cxHtml('Publishing').'</h2><label>Status<select name="state">'.options(['draft'=>'Draft','published'=>'Published','archived'=>'Archived'],$row['state']??'draft').'</select></label>';
+    echo audienceControls($row).'<button type="submit" class="primary">'.cxHtml('Save page').'</button></section>';
     if ($id) {
-        echo '<section class="card pad"><h2>Version history</h2>';
+        echo '<section class="card pad"><h2>'.cxHtml('Version history').'</h2>';
         foreach (rows('SELECT revision,updated FROM page_versions WHERE page=? ORDER BY revision DESC LIMIT 30',[$id]) as $r)
             echo '<p><a href="?p=page-editor&amp;id='.$id.'&amp;rev='.$r['revision'].'">Version '.$r['revision'].' · '.ago($r['updated']).'</a></p>';
         echo '<a class="more" href="?p=menus&amp;pageid='.$id.'">Add to a menu →</a></section>';
@@ -377,6 +378,87 @@ function changeNavigation(int $id): string {
     $_SESSION['notice']='Menu item saved.';
     return '?p=menus';
 }
+function menuOrderRevision(array $items): string {
+    $state=[];
+    foreach ($items as $row)
+        $state[]=[(int)$row['id'],(int)$row['parent'],(int)$row['position'],(int)$row['revision']];
+    return hash('sha256',json_encode($state,JSON_THROW_ON_ERROR));
+}
+
+// A dropdown's audience can be narrower than its links. Moving a link out
+// must not silently publish a label that was hidden by its old parent.
+function menuMoveAllowed(array $item,?array $old,?array $new): bool {
+    if (!$old || !$item['enabled'] || ($new && !$new['enabled'])) return true;
+    if (!$old['enabled']) return false;
+    foreach ([$item,$new] as $gate) {
+        if (!$gate) continue;
+        if ($gate['access']==='admin' || $old['access']==='public' ||
+            ($old['access']==='members' && $gate['access']!=='public') ||
+            ($old['access']==='groups' && $gate['access']==='groups' && $gate['team']===$old['team'])) return true;
+    }
+    return false;
+}
+
+function menuOrderAction(int $edit): string {
+    global $admin;
+    ensure($admin,'Administrator access required.',403);
+    $items=array_column(rows('SELECT * FROM menu_items ORDER BY position,id'),null,'id');
+    $conflict='The menu changed. Reload before saving.';
+    ensure(field('revision',64)===menuOrderRevision($items),$conflict,409);
+    ensure(!$edit || isset($items[$edit]),'Menu item not found.',404);
+    $order=json_decode(field('order',65536),true,4);
+    $slots=['main'=>null];$groups=[];
+    foreach ($items as $id=>$row) {
+        if ($row['kind']==='dropdown') $slots['menu-'.$id]=$id;
+        $groups[(int)$row['parent']][]=$id;
+    }
+    $invalid='Use each menu item once. Dropdowns belong at the top level.';
+    ensure($items && is_array($order) && count($order)===count($slots),$invalid);
+    $moves=[];$seen=[];
+    foreach ($slots as $name=>$parent) {
+        $keys=$order[$name]??null;
+        ensure(is_array($keys) && array_is_list($keys),$invalid);
+        $changed=$keys!==($groups[(int)$parent]??[]);
+        foreach ($keys as $index=>$id) {
+            ensure(is_int($id) && isset($items[$id]) && !isset($seen[$id]),$invalid);
+            $item=$items[$id];
+            ensure(!$parent || $item['kind']!=='dropdown',$invalid);
+            $seen[$id]=true;
+            if (!$changed) continue;
+            $position=($index+1)*10;
+            if ((int)$item['parent']!==(int)$parent)
+                ensure(menuMoveAllowed($item,$items[(int)$item['parent']]??null,$items[(int)$parent]??null),
+                    'This move could show a hidden link. Use Edit to review its audience before changing its parent.');
+            elseif ((int)$item['position']===$position) continue;
+            $moves[]=[$parent,$position,$id,$item['revision']];
+        }
+    }
+    ensure(count($items)===count($seen),$invalid);
+    foreach ($moves as $move)
+        ensure(query('UPDATE menu_items SET parent=?,position=?,revision=revision+1 WHERE id=? AND revision=?',$move)->rowCount(),$conflict,409);
+    audit(member(),'Reordered navigation menu, '.count($moves).' items updated');
+    $_SESSION['notice']='Menu order saved.';
+    return '?p=menus'.($edit?'&id='.$edit:'');
+}
+
+function menuTreeRow(array $link,array $groups): void {
+    $id=(int)$link['id'];
+    $folder=$link['kind']==='dropdown';
+    $edit='?p=menus&amp;id='.$id.'#edit-menu';
+    echo '<li data-layout-item="'.$id.'"'.($folder?' data-layout-folder':'').'><div class="line row menu-link">'.
+        blockDragHandle($link['label']).'<div class="grow"><a class="subject" href="'.$edit.'">'.esc($link['label']).'</a>'.
+        '<div class="muted">'.$link['position'].' &middot; '.esc(MENU_KINDS[$link['kind']]??'Needs a destination').
+        ' &middot; '.esc(AUDIENCES[$link['access']]).($link['enabled']?'':' &middot; Disabled').'</div></div>';
+    if ($folder) echo '<a class="btn soft" href="?p=menus&amp;parent='.$id.'#edit-menu">Add link</a>';
+    echo '<a class="more" href="'.$edit.'">'.cxHtml('Edit').'</a></div>';
+    if ($folder) {
+        echo '<ol class="menu-children" data-layout-slot="menu-'.$id.'" aria-label="'.esc($link['label']).'" data-empty="Drop links here">';
+        foreach ($groups[$id]??[] as $child) if ($child['kind']!=='dropdown') menuTreeRow($child,[]);
+        echo '</ol>';
+    }
+    echo '</li>';
+}
+
 function menuEditor(int $id): void {
     global $admin;
     ensure($admin,'Administrator access required.',403);
@@ -390,22 +472,20 @@ function menuEditor(int $id): void {
     echo '<label>Header navigation<select name="mode">'.options(['standard'=>'Standard links','append'=>'Standard and custom links','custom'=>'Custom links only'],setting('navigation','append')).'</select></label>';
     echo box('custom_more','Include the More menu with custom navigation',setting('custom_more','0')==='1');
     echo '<small>Links to drafts and inaccessible destinations are hidden. Empty dropdowns disappear automatically.</small><button class="soft">Apply navigation</button></form></section>';
-    echo '<section class="card list"><div class="line"><h2>Menu structure</h2></div>';
+    echo '<section class="card list menu-structure" data-layout-sort data-menu-sort><div class="line"><h2>Menu structure</h2>'.
+        '<p class="muted">Drag links between dropdowns or into the top level. Move a dropdown with all its links. Use Edit for display order and audience.</p></div>';
     $groups=[];$dropdowns=[0=>'Top level'];
     foreach ($all as $item) {
         $groups[(int)$item['parent']][]=$item;
         if ($item['id']!==$id && $item['kind']==='dropdown' && !$item['parent']) $dropdowns[$item['id']]=$item['label'];
     }
     if (!$all) echo '<p class="empty">Add a dropdown, then add links beneath it.</p>';
-    foreach ($groups[0]??[] as $item) {
-        foreach ([$item,...($groups[$item['id']]??[])] as $link) {
-            $label=($link['parent']?'↳ ':'').esc($link['label']);
-            $kind=MENU_KINDS[$link['kind']]??'Needs a destination';
-            echo '<div class="line row'.($link['parent']?' subitem':'').'"><div class="grow"><a class="subject" href="?p=menus&amp;id='.$link['id'].'#edit-menu">'.$label.'</a>';
-            echo '<div class="muted">'.$link['position'].' · '.esc($kind).' · '.esc(AUDIENCES[$link['access']]).($link['enabled']?'':' · Disabled').'</div></div>';
-            if ($link['kind']==='dropdown') echo '<a class="btn soft" href="?p=menus&amp;parent='.$link['id'].'#edit-menu">Add link</a>';
-            echo '<a class="more" href="?p=menus&amp;id='.$link['id'].'#edit-menu">'.cxHtml('Edit').'</a></div>';
-        }
+    else {
+        echo form('menu-order',$id,'layout-order-form').'<input type="hidden" name="order" value="">'.
+            '<input type="hidden" name="revision" value="'.menuOrderRevision($all).'"></form>'.
+            '<p role="status" aria-live="polite" data-layout-status data-empty="Drag a handle to move a link or dropdown."></p><ol class="menu-tree" data-layout-slot="main" aria-label="Top level">';
+        foreach ($groups[0]??[] as $item) menuTreeRow($item,$groups);
+        echo '</ol>';
     }
     echo '</section></div><section class="card pad" id="edit-menu"><h2>'.($id?'Edit item':'Add item').'</h2>'.form('save-menu',$id);
     echo '<input type="hidden" name="revision" value="'.($r['revision']??0).'">'.input('label','Menu label',$r['label'],'text',70);

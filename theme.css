@@ -114,7 +114,7 @@ form.row.filters>button{flex:none;white-space:nowrap;overflow-wrap:normal;min-he
 @media(max-width:620px){form.row.filters>select{flex-basis:100%}}
 @media(max-width:420px){form.row.filters>button{flex-basis:100%}}
 .tools.browse-filters{align-items:end;gap:12px}
-.browse-filters>label{min-width:0;max-width:100%;flex:1 1 10rem}
+.browse-filters>label{min-width:0;max-width:100%;flex:1 1 13rem}
 .browse-filters>label.grow{flex:2 1 14rem}
 .browse-filters>:is(a,button){min-height:44px}
 @media(max-width:700px){
@@ -1043,7 +1043,7 @@ header .mast[data-nav=compact] .menu[open] summary .avatar{outline:2px solid cur
 .topic-search [data-clear-query][hidden]{display:none}
 .topic-search [data-clear-query]:hover{background:var(--soft)}
 .topic-search summary{margin-top:12px;width:fit-content;color:var(--accent);font-size:.93em;padding-block:3px}
-.topic-search .query-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:14px;align-items:end;margin-block:14px}
+.topic-search .query-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17.5rem),1fr));gap:14px;align-items:end;margin-block:14px}
 .topic-search .query-options label{min-width:0}
 .topic-search .query-options small{grid-column:1/-1;color:var(--dim)}
 .topic-search .query-actions{justify-content:flex-end;border-top:1px solid var(--line);padding-top:14px}
@@ -1192,5 +1192,36 @@ body.cx-refreshing::after{content:"";position:fixed;inset:0 0 auto;z-index:2000;
 @media(prefers-reduced-motion:no-preference){body.cx-refreshing::after{transform-origin:left;animation:cx-filter-busy 1.1s ease-in-out infinite alternate}@keyframes cx-filter-busy{from{transform:scaleX(.14)}to{transform:scaleX(.92)}}}
 .theme-picker.cx-pick-retry select{outline:2px solid #c86040}
 .theme-picker.cx-pick-saved::after{content:"✓";font-weight:700}
-form.row.filters>select{min-width:min(100%,9rem)}
+form.row.filters>select{min-width:min(100%,12rem)}
+form.row.filters>input[type=search]{min-width:min(100%,10rem)}
 @media(max-width:920px){form.row.filters>input[type=search]{flex-basis:48%}}
+
+/* Page-specific blocks sit outside the dynamic view and collapse after it. */
+.page-layout-top,.page-layout-bottom,.page-layout-grid{min-width:0;margin-block:1.25rem}
+.page-layout-top,.page-layout-bottom,.page-layout-grid>aside,.page-layout-intro{overflow-wrap:anywhere}
+.page-layout-grid{display:grid;grid-template-columns:minmax(0,1fr) clamp(265px,24%,330px);gap:22px;align-items:start}
+.page-layout-grid>*,.page-layout-top>*,.page-layout-bottom>*{min-width:0}
+.page-layout-intro h2{margin:0 0 .5em}
+.page-layout-intro h2:only-child{margin-bottom:0}
+.page-layout-content .catalog-discovery{grid-template-columns:minmax(0,1fr)}
+@media(min-width:901px){
+  .page-layout-grid.page-layout-left,.columns.page-layout-left:not(.admin),[data-layout=midnight] .columns.page-layout-left:not(.admin){grid-template-columns:clamp(265px,24%,330px) minmax(0,1fr)}
+  .page-layout-left>aside{order:-1}
+  .page-layout-content .catalog-side{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+}
+@media(max-width:1160px){
+  .page-layout-content .file-layout,.page-layout-content .catalog-side{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:900px){
+  .page-layout-grid{grid-template-columns:minmax(0,1fr);gap:16px}
+  .columns.page-layout-left:not(.admin){grid-template-columns:minmax(0,1fr)}
+}
+
+/* Keep the goal summary legible in a narrow block as well as at checkout. */
+.donation-goal :is(h3,p),.donation-checkout>p{margin:0;overflow-wrap:anywhere}
+.donation-goal .donation-progress,.donation-checkout .donation-progress{display:grid;gap:.5rem;width:100%;max-width:36rem;font-weight:400}
+.donation-progress progress{display:block;accent-color:var(--accent);width:100%;min-width:0;height:.75rem}
+.donation-checkout form{max-width:36rem}
+.donation-checkout input[name=amount]{max-width:18rem}
+
+.donation-progress>span>:is(span,b){white-space:nowrap}

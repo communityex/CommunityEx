@@ -141,7 +141,7 @@ function supportBar(): void {
     echo '</div></div>';
 }
 
-function nightBanner(): void {
+function nightBanner(bool $showIntro=true): void {
     global $me,$admin;
     ?><section class="skyline">
     <svg viewBox="0 0 690 226" preserveAspectRatio="xMaxYMid slice" aria-hidden="true" focusable="false">
@@ -170,7 +170,7 @@ function nightBanner(): void {
       <g fill="none" stroke="#789789" stroke-opacity=".4"><path d="M515 216Q605 176 690 172M535 219Q620 184 690 181M554 222Q628 193 690 189M577 225Q640 202 690 198"/></g>
     </svg>
     <div><span class="star-label"><?=esc(themeValue('eyebrow')?:'Community')?></span><h1><?=cxHtml('Forums')?></h1>
-    <?php if (($intro=setting('intro'))!=='') echo '<p>'.esc($intro).'</p>';?>
+    <?php if ($showIntro && ($intro=setting('intro'))!=='') echo '<p>'.esc($intro).'</p>';?>
     <div class="row"><?php if (boardChoices()) echo newTopic();
     else if (!$me) echo '<a class="btn primary" href="?p=login">'.cxHtml('Sign in').'</a>';?>
     <?php if (onlinePolicy()!=='off'):?><a class="sky-link" href="?p=members&amp;filter=online"><?=cxHtml('Who’s online')?></a><?php endif;?>
@@ -178,7 +178,7 @@ function nightBanner(): void {
     </div></div></section><?php
 }
 
-function featureBanner(): void {
+function featureBanner(bool $showIntro=true): void {
     global $me,$admin;
     // Imported masthead art already spans the navigation. Avoid a second crop.
     if (artUrl('banner') && in_array(themeValue('import_header'),['mast','cover'],true)) {
@@ -186,13 +186,13 @@ function featureBanner(): void {
         if (boardChoices()) echo newTopic();
         if ($admin) echo ' <a class="btn soft" href="?p=admin">'.cxHtml('Manage').'</a>';
         echo '</div></div>';
-        if (($intro=setting('intro'))!=='') echo '<p class="source-intro">'.esc($intro).'</p>';
+        if ($showIntro && ($intro=setting('intro'))!=='') echo '<p class="source-intro">'.esc($intro).'</p>';
         return;
     }
     echo '<section class="spotlight card">';
     if ($url=artUrl('banner')) echo '<img alt="" src="'.$url.'">';
     echo '<div><b>'.esc(themeValue('eyebrow')).'</b><h1>'.cxHtml('Forums').'</h1>';
-    if (($intro=setting('intro'))!=='') echo '<p>'.esc($intro).'</p>';
+    if ($showIntro && ($intro=setting('intro'))!=='') echo '<p>'.esc($intro).'</p>';
     if (boardChoices()) echo newTopic();
     elseif (!$me) echo '<a class="btn primary" href="?p=login">'.cxHtml('Sign in').'</a>';
     if ($admin) echo ' <a class="btn soft" href="?p=admin">'.cxHtml('Manage').'</a>';

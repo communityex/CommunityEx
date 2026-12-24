@@ -730,6 +730,8 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         assuranceTests($dir);
         require_once __DIR__.'/BlocksTests.php';
         blocksTests($dir);
+        require_once __DIR__.'/PageLayoutTests.php';
+        pageLayoutTests($dir);
         require_once __DIR__.'/DownloadTrendsTests.php';
         downloadTrendsTests($dir);
         require_once __DIR__.'/DownloadHistoryTests.php';
