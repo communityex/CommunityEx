@@ -3,8 +3,8 @@
   "api": 1,
   "name": "Open questions",
   "summary": "Highlight discussions still waiting for their first reply. Only open topics in forums this visitor can read are listed.",
-  "version": "1.0.0",
-  "minimum": "0.3.14",
+  "version": "1.1.0",
+  "minimum": "0.3.44",
   "hooks": [
     "home.aside"
   ],

@@ -7,11 +7,12 @@ return ['home.aside'=>static function(AddonContext $ctx): string {
     $o=$ctx->options;
     $scope=implode(',',array_map('intval',array_keys($boards)));
     $direction=$o['order']==='latest'?'DESC':'ASC';
+    $open=TopicLocks::openSql();
     // Count only visible posts so hidden replies and pending reviews cannot
     // affect the decision. Both the topic and its parent must allow replies.
     $topics=rows("SELECT t.id,t.board,t.created,t.title FROM topics t
         JOIN boards b ON b.id=t.board
-        WHERE t.board IN ($scope) AND t.created>=? AND t.hidden=0 AND t.locked=0 AND t.archived=0
+        WHERE t.board IN ($scope) AND t.created>=? AND t.hidden=0 AND $open AND t.archived=0
         AND b.readonly=0 AND b.kind NOT IN ('category','redirect')
         AND (SELECT count(*) FROM posts p WHERE p.topic=t.id AND p.hidden=0)=1
         ORDER BY t.created $direction,t.id $direction LIMIT ".(int)$o['count'],[time()-86400*(int)$o['days']]);
