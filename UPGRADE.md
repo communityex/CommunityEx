@@ -1,4 +1,4 @@
-# Upgrading CommunityEx to 0.3.43
+# Upgrading CommunityEx to 0.3.44
 
 **Take the recovery snapshot with the currently installed release.** The first database connection from newer code can upgrade the database, even during `check`, `backup` or an import preview. Keep traffic and jobs stopped until a single operator has completed the upgrade.
 
@@ -7,7 +7,7 @@
 Releases through 0.3.18 predate the update screen. Use a verified release asset for the first upgrade. This procedure also works when PHP has read-only access to the installed source.
 
 1. Read the compatibility table below. Pause traffic and all jobs. Use the installed release to back up the database, private data, third-party packages, media, configuration and current source. Verify a restore before continuing.
-2. Obtain `CommunityEx-0.3.43.zip` and its checksum from [GitHub releases](https://github.com/communityex/CommunityEx/releases) or the maintainer. Verify the digest against a trusted copy. Extract the package into a fresh directory outside the old tree. Keep the original tree intact.
+2. Obtain `CommunityEx-0.3.44.zip` and its checksum from [GitHub releases](https://github.com/communityex/CommunityEx/releases) or the maintainer. Verify the digest against a trusted copy. Extract the package into a fresh directory outside the old tree. Keep the original tree intact.
 3. Set `CX_DATA` to the absolute path of the existing private directory. Use the same database and credentials. Run the commands below from the new source directory. The first command requires exclusive access. It checks PHP and the selected database driver and builds public assets before migrating any records. If it reports a busy site, stop other requests and workers and retry. Older releases can lack this lock, so keep traffic paused even when the check passes.
 
 ```sh
@@ -38,8 +38,8 @@ php console.php upgrade X.Y.Z "/private/CommunityEx-X.Y.Z.zip" --backup-confirme
 **Windows CLI.** PHP for Windows can lock its main script while it runs. Use the following form for Windows upgrades, including from 0.3.31. Loading the console with `-r` lets the updater replace `console.php`. From the installed directory in PowerShell, after the same backup and verification steps, choose one command.
 
 ```powershell
-php -r "require 'console.php';" -- upgrade-github 0.3.43 --backup-confirmed
-php -r "require 'console.php';" -- upgrade 0.3.43 "C:\private\CommunityEx-0.3.43.zip" --backup-confirmed
+php -r "require 'console.php';" -- upgrade-github 0.3.44 --backup-confirmed
+php -r "require 'console.php';" -- upgrade 0.3.44 "C:\private\CommunityEx-0.3.44.zip" --backup-confirmed
 ```
 
 If an earlier attempt reported a file lock, check the recovery instructions below and confirm the original installation is intact before retrying.
@@ -50,22 +50,23 @@ If an earlier attempt reported a file lock, check the recovery instructions belo
 
 ## Compatibility
 
-**SQLite remains the default.** CommunityEx 0.3.43 uses schema 23 on SQLite, MySQL, MariaDB and PostgreSQL. Check SQLite’s `PRAGMA user_version` or the server database’s `cx_install.schema_version` on a backup before upgrading. Changing `CX_DB_DRIVER` or pointing setup at another directory does not convert an installed database. Preserve the original `CX_DATA` path during an upgrade.
+**SQLite remains the default.** CommunityEx 0.3.44 uses schema 24 on SQLite, MySQL, MariaDB and PostgreSQL. Check SQLite’s `PRAGMA user_version` or the server database’s `cx_install.schema_version` on a backup before upgrading. Changing `CX_DB_DRIVER` or pointing setup at another directory does not convert an installed database. Preserve the original `CX_DATA` path during an upgrade.
 
 | Starting point | Core schema | Upgrade path |
 | --- | --- | --- |
-| 0.1.0 or 0.2.0 | 8 | Upgrade directly to 0.3.43 using the existing database. |
+| 0.1.0 or 0.2.0 | 8 | Upgrade directly to 0.3.44 using the existing database. |
 | Earlier development database | 1–7 or 9–15 | The migrator recognizes these numbers. Rehearse against a copy and check for divergent development schemas. |
-| 0.3.0 | 16 | Upgrade directly to schema 23 with 0.3.43. Existing manual orders remain manual. |
-| 0.3.1 | 17 | Upgrade directly to schema 23 with 0.3.43. Existing follows stay in place. |
-| 0.3.2 or 0.3.3 | 18 | Upgrade directly to schema 23 with 0.3.43. |
-| 0.3.4 | 19 | Upgrade directly to schema 23 with 0.3.43. Preserve existing keys and sign-in settings. |
-| 0.3.5 or 0.3.6 | 20 | Upgrade the existing SQLite database to schema 23. Confirm the administrator password again on entering Administration. |
-| 0.3.7 through 0.3.24 | 20 | Keep your database and private configuration. The upgrade applies schemas 21, 22 and 23 in sequence. |
-| Published 0.3.25 or 0.3.26 | 21 | Move directly to schema 23. For a manual upgrade, run `php console.php upgrade-existing --backup-confirmed` in the new tree after verifying the backup. |
-| 0.3.27 through 0.3.42 | 22 | Upgrade to schema 23. Review any recovered donation goals before publishing them. |
-| 0.3.43 | 23 | Already current. Verify the database, public assets and site configuration. |
-| Unknown, zero or newer than 23 | Outside this build's range | Stop. Identify the originating release and check the supported range in its `Database.php`. |
+| 0.3.0 | 16 | Upgrade directly to schema 24 with 0.3.44. Existing manual orders remain manual. |
+| 0.3.1 | 17 | Upgrade directly to schema 24 with 0.3.44. Existing follows stay in place. |
+| 0.3.2 or 0.3.3 | 18 | Upgrade directly to schema 24 with 0.3.44. |
+| 0.3.4 | 19 | Upgrade directly to schema 24 with 0.3.44. Preserve existing keys and sign-in settings. |
+| 0.3.5 or 0.3.6 | 20 | Upgrade the existing SQLite database to schema 24. Confirm the administrator password again on entering Administration. |
+| 0.3.7 through 0.3.24 | 20 | Keep your database and private configuration. The upgrade applies schemas 21 through 24 in sequence. |
+| Published 0.3.25 or 0.3.26 | 21 | Move directly to schema 24. For a manual upgrade, run `php console.php upgrade-existing --backup-confirmed` in the new tree after verifying the backup. |
+| 0.3.27 through 0.3.42 | 22 | Upgrade to schema 24. Review any recovered donation goals before publishing them. |
+| 0.3.43 | 23 | Upgrade to schema 24. Automatic topic locking starts off. |
+| 0.3.44 | 24 | Already current. Verify the database, public assets and site configuration. |
+| Unknown, zero or newer than 24 | Outside this build's range | Stop. Identify the originating release and check the supported range in its `Database.php`. |
 
 The schema number is independent of the application version. Schemas 9–10 add the gallery and upload accounting. Schemas 11–12 add clubs, blogs, courses, feedback, commerce, achievements and participation. Schemas 13–16 add privacy cases, profile updates, assurance records and moderation cases respectively. An upgrade creates structures. Transferring optional legacy content is a separate decision.
 
@@ -83,7 +84,9 @@ The schema number is independent of the application version. Schemas 9–10 add 
 
 **Schema 23** adds `donation_goals` and `donation_gifts` for [standalone donations](DONATIONS.md). The migration restores supported goals from retained commerce history as closed drafts. Check titles and opening balances before publishing. Existing product campaigns and subscriptions stay separate. Allow the upgrade account to create tables, indexes and foreign keys. Verify the runtime account has access to both new tables.
 
-## Review 0.3.43 defaults
+**Schema 24** adds a signed, 64-bit `topics.lock_at` column. Keep traffic paused while the database updates the topics table. New and existing discussions inherit the site policy, which defaults to off. Existing manual locks stay in place. If you use the **Open questions** add-on, review and update it to 1.1.0 in Administration to resume it after the package changes.
+
+## Review 0.3.44 defaults
 
 Open the account menu on a supported page as an administrator and choose **Edit page**. Check that a draft block previews in the right position, then cancel it. Existing layouts remain in place until you change them. Confirm that guests cannot see the editing controls.
 
@@ -205,7 +208,7 @@ php console.php upgrade-existing --backup-confirmed
 php console.php check
 ~~~
 
-4. Confirm schema 23 and compare users, boards, topics, posts, files, messages, reactions and existing orders with the baseline. Review storage selections. Run `php console.php media --hash` only after verifying the paths. This scan updates media status and can take considerable time. Resolve unexpected missing files, size differences or hash failures. The local size exception does not carry over to a hosted installation. Open **Administration → Community → Chat** and verify the intended room access and chat settings. Check download comments and reply visibility with a guest and a member account. Check **Configuration → Add-ons** for package diagnostics and verify the new assets load.
+4. Confirm schema 24 and compare users, boards, topics, posts, files, messages, reactions and existing orders with the baseline. Review storage selections. Run `php console.php media --hash` only after verifying the paths. This scan updates media status and can take considerable time. Resolve unexpected missing files, size differences or hash failures. The local size exception does not carry over to a hosted installation. Open **Administration → Community → Chat** and verify the intended room access and chat settings. Check download comments and reply visibility with a guest and a member account. Check **Configuration → Add-ons** for package diagnostics and verify the new assets load.
 5. Time the rollback procedure below on a separate restored copy. Adjust the maintenance window to the measured times. For production, repeat the freeze, create a **new** recovery set and perform the rehearsed upgrade on the production database. Keep rehearsal changes out of production.
 
 Never run `setup`, `setup-web`, `install`, `demo` or a fresh core `import` as an upgrade. Never force `user_version`, apply individual SQL files or allow mixed releases to access one database.

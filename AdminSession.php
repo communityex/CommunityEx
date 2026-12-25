@@ -28,6 +28,7 @@ final class AdminSession {
     public static function promptFor(string $route): bool {
         if (!self::$eligible || isset($_SESSION['admin_grant'])) return false;
         if (maintenanceActive() || $route==='admin-login') return true;
+        if ($route==='topic' && ($_GET['schedule']??'')==='1') return true;
         return adminSection($route) && !in_array($route,['events','gallery','clubs','courses','polls','blog-editor','club-edit','club-members'],true);
     }
 
@@ -48,14 +49,19 @@ final class AdminSession {
                 (($_GET['content']??'')==='1'?'<input type="hidden" name="layout_content" value="1">':'');
         }
         $listing=$route==='admin-login'?filter_var($_GET['listing']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]):0;
-        echo '<!doctype html><html lang="'.cxLocale().'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'.
+        $topic=$route==='topic' && ($_GET['schedule']??'')==='1'
+            ?filter_var($_GET['id']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]):0;
+        // This prompt exits before the normal response rewrite. Its submit
+        // target and stylesheet must still resolve at the installation root.
+        echo FriendlyUrls::html('<!doctype html><html lang="'.cxLocale().'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'.
             '<title>'.$title.'</title><link rel="stylesheet" href="theme.css"></head><body><main class="wrap narrow"><section class="card pad stack">'.
             '<h1>'.$title.'</h1><p><strong>'.esc($me['name']).'</strong></p><p>'.cxHtml('Confirm your password to open administration for 20 minutes.').'</p>'.
             form('admin-unlock').(isset($next[$route])?'<input type="hidden" name="destination" value="'.$route.'"><strong>'.cxHtml($next[$route]).'</strong>':'').
             $layout.($listing?'<input type="hidden" name="listing" value="'.$listing.'">':'').
+            ($topic?'<input type="hidden" name="lock_topic" value="'.$topic.'"><strong>'.cxHtml('Schedule lock').'</strong>':'').
             '<label>'.cxHtml('Password').'<input type="password" name="password" maxlength="512" required autocomplete="current-password" autofocus></label>'.
             '<button class="primary">'.cxHtml('Open administration').'</button></form><a href="./">'.cxHtml('Back to forums').'</a>'.
-            actionBtn('logout',0,'Sign out').'</section></main></body></html>';
+            actionBtn('logout',0,'Sign out').'</section></main></body></html>');
         exit;
     }
 
@@ -86,6 +92,8 @@ final class AdminSession {
         // Only the known internal destination can change the post-unlock landing page.
         $listing=filter_var($_POST['listing']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         if ($listing) redirectTo('?p=downloads&id='.$listing.'&readers=1#readers');
+        $topic=filter_var($_POST['lock_topic']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if ($topic) redirectTo('?p=topic&id='.$topic.'&schedule=1#topic-lock');
         // Reconstruct the editor from an allowed page type, never a posted URL.
         $type=$_POST['layout_type']??'';
         if (($_POST['destination']??'')==='layouts' && is_string($type) && $type!=='' && strlen($type)<=24

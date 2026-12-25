@@ -81,13 +81,13 @@ final class AddonFields {
     // direct calls to the prefilled form so private values never become hints.
     private static function author(int $topic,?array $opening): bool {
         global $me,$staff;
-        $row=one('SELECT author,board,hidden,locked,archived FROM topics WHERE id=?',[$topic]);
+        $row=one('SELECT author,board,hidden,locked,archived,lock_at,updated FROM topics WHERE id=?',[$topic]);
         if (!$row || !$me || !empty($me['blocked'])) return false;
         $board=accessible($me)[$row['board']]??null;
         if (!$board || in_array($board['kind'],['category','redirect'],true) || ($board['readonly'] && !$staff)) return false;
         if (!$opening) return (int)$row['author']===(int)$me['id'];
         return !$row['archived'] && !$opening['hidden'] && ($staff ||
-            (!$row['hidden'] && !$row['locked'] && (int)$opening['author']===(int)$me['id']));
+            (!$row['hidden'] && !TopicLocks::locked($row,time()) && (int)$opening['author']===(int)$me['id']));
     }
 
     private static function opening(int $topic): ?array {

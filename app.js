@@ -627,6 +627,27 @@ const cxAttachmentThumbnail = (() => {
     });
 })();
 
+// Keep the chosen timer fields accessible without submitting the form.
+// Without JavaScript the server reads only the selected mode's fields.
+;(() => {
+    for (const fields of document.querySelectorAll('.lock-fields')) {
+        const mode = fields.querySelector('select[name=lock_mode]');
+        if (!mode) continue;
+        const render = () => {
+            for (const group of fields.querySelectorAll('[data-lock-mode]')) {
+                group.hidden = group.dataset.lockMode !== mode.value;
+                for (const input of group.querySelectorAll('input,select')) {
+                    input.disabled = group.hidden;
+                    input.required = !group.hidden;
+                }
+            }
+        };
+        mode.addEventListener('change',render);
+        window.addEventListener('pageshow',render);
+        render();
+    }
+})();
+
 // Live replies use the normal write transaction and the same authorized
 // page renderer as a first visit. Never replace the page or the composer.
 ;(() => {
@@ -636,6 +657,26 @@ const cxAttachmentThumbnail = (() => {
     const delay = Number(meta.delay)*1000;
     const form = document.querySelector('#reply > form, #message-reply > form');
     const submit = form?.querySelector('button[type=submit]');
+    const lockNotice = document.querySelector('[data-topic-lock]');
+    const memberReply = form?.closest('[data-respect-lock]');
+    let lockChanged = false;
+    function syncLock(value) {
+        if (!lockNotice || value===null) return;
+        const closed = value==='1';
+        if (lockNotice.hidden!==closed) return;
+        lockNotice.hidden = !closed;
+        const date = document.querySelector('[data-lock-date]');
+        if (date && closed) date.hidden = true;
+        if (memberReply) {
+            lockChanged = closed;
+            if (submit) submit.disabled = closed || sending;
+            const jump = document.querySelector('[data-reply-jump]');
+            if (jump) jump.hidden = closed;
+            stream.querySelectorAll('[data-quote]').forEach(el=>el.hidden=closed);
+            if (closed) status(lockNotice.textContent.trim(),'error');
+            else feedback.replaceChildren();
+        }
+    }
     const feedback = document.createElement('div');
     feedback.className = 'cx-reply-feedback';
     feedback.setAttribute('role','status');
@@ -756,6 +797,7 @@ const cxAttachmentThumbnail = (() => {
         const response = await fetch(url,{headers,signal,credentials:'same-origin',mode:'same-origin',
             redirect:'error',cache:'no-store'});
         if ([401,403,404,410].includes(response.status)) stopped=true;
+        if (response.ok && !signal.aborted) syncLock(response.headers.get('X-CommunityEx-Topic-Locked'));
         if (response.status===204) return null;
         if (!response.ok || !response.headers.get('content-type')?.startsWith('application/json')) throw Error();
         return response.json();
@@ -839,7 +881,7 @@ const cxAttachmentThumbnail = (() => {
     document.addEventListener('submit',async event => {
         if (event.target!==form || event.defaultPrevented) return;
         event.preventDefault();
-        if (sending) return;
+        if (sending || lockChanged) return;
         sending = true;
         pausePoll();
         const data = new FormData(form);
@@ -886,7 +928,7 @@ const cxAttachmentThumbnail = (() => {
             const detail = {unchanged:unchanged(),image};
             if (accepted && detail.unchanged && !form.querySelector('[data-composer].is-interactive')) body.value='';
             form.removeAttribute('aria-busy');
-            submit.disabled = false;
+            submit.disabled = lockChanged;
             form.dispatchEvent(new CustomEvent(accepted?'cx:reply-sent':'cx:reply-failed',{detail}));
             sending = false;
             schedule(delay);

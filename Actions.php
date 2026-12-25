@@ -291,8 +291,10 @@ function change(string $action,int $id): string {
             if ($action==='create') {
                 $board=(int)field('board',16);
                 board($board,true);
+                $expiry=array_key_exists('lock_mode',$_POST)?TopicLocks::fromForm($now):0;
                 $id=addForumRecord('topics',['board'=>$board,'title'=>field('title',180),'tags'=>field('tags',150,false),
-                    'created'=>$now,'updated'=>$now,'author'=>$uid,'hidden'=>$hidden]);
+                    'created'=>$now,'updated'=>$now,'author'=>$uid,'hidden'=>$hidden,'lock_at'=>$expiry]);
+                if ($expiry!==0) TopicLocks::record($uid,$id,$expiry);
                 createPoll($id);
                 AddonFields::save($id);
                 add('follows',['topic'=>$id,'user'=>$uid]);
@@ -357,7 +359,13 @@ function change(string $action,int $id): string {
     }
     ensure($staff,'Staff only.',403);
     switch ($action) {
-        case 'locked': case 'pinned': case 'hidden': case 'featured':
+        case 'topic-lock-schedule':
+            return TopicLocks::save($id,$uid,$now);
+        case 'locked':
+            $current=topic($id);
+            PostApprovals::requireOpen($current);
+            return TopicLocks::toggle($current,$uid);
+        case 'pinned': case 'hidden': case 'featured':
             PostApprovals::requireOpen(topic($id));
             query("UPDATE topics SET $action=1-$action WHERE id=?",[$id]);
             audit($uid,"Toggled $action on topic #$id");return '?p=topic&id='.$id;

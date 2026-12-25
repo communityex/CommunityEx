@@ -32,7 +32,7 @@ function installerTests(string $dir): void {
     $root=$dir.'/installer';
     ensure(mkdir($root,0700),'Cannot create disposable installer fixture.');
     $root=realpath($root);
-    $files=['console.php','router.php','UpgradeEngine.php','ChatSchema.php','Installer.php','SetupWeb.php','Database.php','Languages.php','Online.php','Import.php','Capture.php','Backup.php',
+    $files=['console.php','router.php','UpgradeEngine.php','ChatSchema.php','Installer.php','SetupWeb.php','Database.php','TopicLocks.php','Languages.php','Online.php','Import.php','Capture.php','Backup.php',
         'Media.php','MediaTransfer.php','ExternalPackages.php','OtherForums.php','AccountActivation.php','EmailSettings.php','NativeStorage.php','ProtectedStorage.php','StorageBudgets.php','Storage.php','UploadTypes.php','Content.php',
         'Events.php','Source.php','ContentImport.php','DumpReader.php','Embeds.php','Seo.php','ReadableUrls.php','schema.sql','Accounts.sql','Activation.sql',
         'Content.sql','Events.sql','Themes.sql','NativeStorage.sql','MediaSizes.sql','Gallery.sql','Clubs.sql','Blogs.sql','Courses.sql','ClubImport.php','Feedback.sql','Commerce.sql','Achievements.sql','Participation.sql','Participation.php','Privacy.sql','Statuses.sql','Assurance.sql','Moderation.sql','DownloadTrends.php','DownloadsDaily.sql','Payments.sql','TimedBans.sql','SiteControls.sql','PostImages.sql','RssImport.sql','RssSchedules.sql','DownloadFollows.sql','GroupAccess.sql','GroupLimits.sql','NotificationMail.sql','PasswordImport.sql','Billing.sql','ProfileIdentity.sql','PayPal.sql','CommerceImport.sql','Donations.sql','Gallery.php','ProfileIdentity.php','GroupLimits.php','Assurance.php','Feedback.php','PublishingLimits.php','theme.css','app.js','editor.js',

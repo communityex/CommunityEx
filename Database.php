@@ -8,14 +8,15 @@ require_once __DIR__.'/Online.php';
 require_once __DIR__.'/Assurance.php';
 
 require_once __DIR__.'/DatabaseConfig.php';
+require_once __DIR__.'/TopicLocks.php';
 
-const VERSION = '0.3.43';
+const VERSION = '0.3.44';
 function requireSupportedPhp(): void {
     ensure(PHP_VERSION_ID>=80300 && PHP_INT_SIZE===8,'Use a patched 64-bit PHP 8.3 or later runtime.',503);
 }
 const ICONS = ['chat','announce','help','code','rocket','layers','coffee','globe','heart','tool','book'];
 const PAGE = 20;
-const DATABASE_SCHEMA_VERSION = 23;
+const DATABASE_SCHEMA_VERSION = 24;
 
 class Problem extends RuntimeException {}
 
@@ -129,6 +130,7 @@ SQL);
             }
             if ($version<22) DatabaseConfig::installReplyLinks($db,!$new);
             if ($version<23) DatabaseConfig::installDonationGoals($db);
+            if ($version<24) $db->exec('ALTER TABLE topics ADD COLUMN lock_at BIGINT NOT NULL DEFAULT 0');
             if ($new) DatabaseConfig::performanceIndexes($db,true);
             if ($version<DATABASE_SCHEMA_VERSION) $db->exec('PRAGMA user_version='.DATABASE_SCHEMA_VERSION);
             $db->commit();
@@ -220,7 +222,7 @@ function atomic(callable $fn, bool $preview = false): mixed {
 function primeDisplaySettings(): void {
     global $db,$displaySettings;
     if (PHP_SAPI==='cli' || $db->inTransaction() || ($_SERVER['REQUEST_METHOD']??'')!=='GET') return;
-    $keys=['title','intro','zone','posts_per_page','default_theme','announcement','friendly_urls',
+    $keys=['title','intro','zone','posts_per_page','topic_lock_days','default_theme','announcement','friendly_urls',
         'task_modes','online_minutes','seo_url','seo_description','seo_structured','seo_snippets','social_links',
         'navigation','imported_navigation','custom_more','sidebar_blocks','similar_topics','embed_youtube'];
     $values=array_fill_keys($keys,null);

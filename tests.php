@@ -670,6 +670,8 @@ if (realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__) {
         uploadTypesTests($dir);
         require_once __DIR__.'/AdminSettingsTests.php';
         adminSettingsTests($dir);
+        require_once __DIR__.'/TopicLockTests.php';
+        topicLockTests($dir);
         require_once __DIR__.'/FriendlyUrlTests.php';
         friendlyUrlTests($dir);
         require_once __DIR__.'/RoutingDownloadsTests.php';

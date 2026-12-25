@@ -65,9 +65,15 @@ final class UpgradeEngineTests {
         self::process($root,['console.php','install','test@example.test','Test Owner','Upgrade test'],true);
         $data=$root.'/data';
         $file=$data.'/community.sqlite';
-        // Recreate the last schema boundary on a new, disposable database.
+        // Recreate older topic and feedback tables on a disposable database.
         $db=new PDO('sqlite:'.$file);
-        $db->exec('DROP TABLE feedback_replies; PRAGMA user_version=21');
+        $db->exec("DROP TABLE feedback_replies;
+            ALTER TABLE topics DROP COLUMN lock_at;
+            INSERT INTO boards(id,name) VALUES(9001,'Expiry test');
+            INSERT INTO topics(board,title,created,updated,locked) VALUES
+                (9001,'Already locked',100,100,1),(9001,'Open',200,200,0);
+            INSERT INTO posts(topic,body,created) SELECT id,title,created FROM topics WHERE board=9001;
+            PRAGMA user_version=21");
         $db=null;
         $before=hash_file('sha256',$file);
         $cmd=['console.php','upgrade-existing','--backup-confirmed'];
@@ -92,7 +98,9 @@ final class UpgradeEngineTests {
         }
         self::ok(is_file($root.'/public/theme.css'),'rebuilt missing assets');
         $db=new PDO('sqlite:'.$file);
-        self::ok((int)$db->query('PRAGMA user_version')->fetchColumn()>=22,'manual migration completed');
+        self::ok((int)$db->query('PRAGMA user_version')->fetchColumn()>=24,'manual migration completed');
+        self::ok($db->query('SELECT locked,lock_at FROM topics WHERE board=9001 ORDER BY created')->fetchAll(PDO::FETCH_NUM)
+            ===[[1,0],[0,0]],'manual topic locks survive upgrade with automatic expiry off');
         self::ok((int)$db->query("SELECT count(*) FROM users WHERE role='admin' AND email='test@example.test'")->fetchColumn()===1,
             'original owner preserved');
     }

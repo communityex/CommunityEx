@@ -195,6 +195,15 @@ try {
     loginAs(0);
     $html=addonRender('home.aside');
     check(str_contains($html,'&lt;Question&gt;'),'visible waiting discussion');
+    query('UPDATE topics SET lock_at=? WHERE id=?',[time(),$single]);
+    check(!str_contains(addonRender('home.aside'),'&lt;Question&gt;'),'scheduled close removes an unanswered topic');
+    query('UPDATE topics SET lock_at=0,updated=? WHERE id=?',[time()-86400,$single]);
+    configure('topic_lock_days','1');
+    check(!str_contains(addonRender('home.aside'),'&lt;Question&gt;'),'inactivity removes an unanswered topic');
+    query('UPDATE topics SET lock_at=-1 WHERE id=?',[$single]);
+    check(str_contains(addonRender('home.aside'),'&lt;Question&gt;'),'exempt unanswered topic remains eligible');
+    query('UPDATE topics SET lock_at=0,updated=created WHERE id=?',[$single]);
+    configure('topic_lock_days','0');
     foreach (['Answered','Hidden topic','Locked','No posts','Restricted topic','Read-only topic'] as $forbidden)
         check(!str_contains($html,$forbidden),'inaccessible topic '.$forbidden);
     check(!str_contains($html,'ax-count'),'no event yet');

@@ -101,6 +101,7 @@ CREATE TABLE `topics` (
     `answer` BIGINT,
     `poll` LONGTEXT,
     `tags` LONGTEXT NOT NULL DEFAULT (''),
+    `lock_at` BIGINT NOT NULL DEFAULT 0,
     PRIMARY KEY (`id`),
     KEY `board_time` (`board`, `hidden`, `pinned` DESC, `updated` DESC, `id` DESC),
     KEY `board_activity` (`board`, `hidden`, `updated` DESC, `id` DESC),

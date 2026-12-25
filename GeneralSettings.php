@@ -60,6 +60,8 @@ function saveGeneralSettings(int $actor): string {
         $mode=$_POST['login_identity'];
         if ($mode!==loginIdentityMode()) $values['login_identity']=validateLoginIdentityMode(is_string($mode)?$mode:'');
     }
+    if (array_key_exists('topic_lock_days',$_POST))
+        $values['topic_lock_days']=TopicLocks::validateDays(field('topic_lock_days',10));
     if (isset($_POST['seo_url'])) $values['seo_url']=seoBase(field('seo_url',512,false));
     if (isset($_POST['seo_description'])) $values['seo_description']=field('seo_description',160,false);
     foreach (['seo_structured'=>StructuredSeo::MODES,'seo_snippets'=>StructuredSeo::SNIPPETS] as $field=>$choices) {
@@ -106,6 +108,11 @@ function generalSettingsPage(): void {
         <?php onlineAdminField();?>
         <?=input('announcement','Community announcement',setting('announcement'),'text',240,false)?>
         <small><?=cxHtml('Shown to everyone. Clear the text to remove the announcement.')?></small>
+    </section>
+    <section class="card pad stack" id="topic-locks">
+        <h2><?=cxHtml('Auto-lock topics')?></h2>
+        <label><?=cxHtml('Days without a new post')?><input type="number" name="topic_lock_days" min="0" max="3650" value="<?=TopicLocks::days()?>" required></label>
+        <small><?=cxHtml('Use 0 to turn this off. Existing topics are included. A new visible reply restarts the timer.')?></small>
     </section>
     <section class="card pad stack">
         <h2><?=cxHtml('Sign in')?></h2>

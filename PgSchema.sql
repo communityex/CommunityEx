@@ -103,6 +103,7 @@ CREATE TABLE "topics" (
     "answer" BIGINT,
     "poll" TEXT,
     "tags" TEXT NOT NULL DEFAULT '',
+    "lock_at" BIGINT NOT NULL DEFAULT 0,
     PRIMARY KEY ("id"),
     FOREIGN KEY ("board") REFERENCES "boards" ("id"),
     FOREIGN KEY ("author") REFERENCES "users" ("id")

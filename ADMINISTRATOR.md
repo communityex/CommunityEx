@@ -1,4 +1,4 @@
-# CommunityEx 0.3.43 administrator guide
+# CommunityEx 0.3.44 administrator guide
 
 **Start with registration closed.** Configure sign-in, test the audiences for your content and verify a backup before inviting members. The menu names below use the English interface.
 
@@ -68,7 +68,7 @@ After enabling [readable paths](URLS.md#readable-paths), try a download category
 
 **Existing CommunityEx site.** Follow [Upgrade and rollback](UPGRADE.md). Pause traffic and stop workers. Back up SQLite with the installed release using `php console.php backup FILE` and a new private filename. Use [native backup tools](UPGRADE.md#server-database-snapshot) for a server database. Preserve the matching code, configuration, keys and external media separately. Rehearse on a restored copy before upgrading the real site.
 
-For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.43 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command checks for exclusive access and builds the web assets before preparing schema 23 and chat storage. If the upload form warns that a ZIP exceeds the PHP limits, choose installation from GitHub or use the console. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
+For a manual upgrade, set `CX_DATA` to the existing private directory. From the unpacked 0.3.44 release, run `php console.php upgrade-existing --backup-confirmed` and then `php console.php check`. The first command checks for exclusive access and builds the web assets before preparing schema 24 and chat storage. If the upload form warns that a ZIP exceeds the PHP limits, choose installation from GitHub or use the console. Verify that existing discussions and [download feedback](FEEDBACK.md) remain accessible to the right people. Skip the fresh installer and core import.
 
 **Moving from another platform.** Rehearse one complete [forum migration](MIGRATION.md) in an isolated installation with outgoing mail disabled. SQL imports need `pdo_sqlite` and space for local staging even when writing to a server database. Keep the source database separate and read-only. Invision add-ons cannot run here. The importer does not convert plugin code. Identify which functions you still need, find or commission a [native package](ADDONS.md) and arrange separate data mapping where necessary.
 
@@ -404,6 +404,19 @@ For files that need forum access controls, see [Media import and recovery](MEDIA
 ## Manage topics and downloads
 
 Open **Moderator tools** on a topic to pin it above ordinary topics, mark it as featured, or hide it. The **Featured** filter under **Activity** shows public and permitted featured discussions. A feature flag never grants access. A moderator can only manage a topic they can access.
+
+### Schedule a topic lock
+
+In **General settings → Auto-lock topics**, enter the number of days a forum topic can go without a new visible post. Set it to **0** to turn the rule off. The change applies immediately to current and imported topics that use the site default. Older discussions, including pinned ones, can close as soon as you save. Each visible reply restarts this timer. Hiding the latest post moves the starting point back to the preceding visible post.
+
+Open **Moderator tools → Schedule lock** on a topic. If your administrator session is locked, choose **Schedule lock** beside the topic title and confirm your password. The same topic reopens with the scheduling form expanded. You can also set a schedule while creating a topic with administration unlocked.
+
+- **Lock after** sets a fixed deadline from when you save, in minutes, hours, days or weeks.
+- **Lock on a date** uses the community time zone shown in the form. Replies do not postpone either fixed deadline.
+- **Never auto-lock** keeps the topic exempt from the site rule.
+- **Use site default** removes the override. Check the current inactivity limit before saving.
+
+A lock keeps the topic readable. Members can no longer reply, edit or vote. Staff retain their usual posting permissions. Moderators can still lock or unlock manually. Unlocking an expired topic clears its deadline and exempts it if the default would close it again immediately. A future deadline survives a manual lock and unlock. Unlock a manually locked topic before adjusting its schedule. No cron job is required.
 
 An unlocked administrator can choose **Delete topic**, confirm and move an entire discussion to **Trash**. Its URL and file links stop working. In that forum choose **Trash → Restore as hidden**, review the conversation and use **Restore** to publish again. Resolve pending replies before removing the topic. The separate permanent removal process still enforces retention rules.
 

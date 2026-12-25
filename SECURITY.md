@@ -1,6 +1,6 @@
 # Security and deployment
 
-CommunityEx 0.3.43 uses schema 23. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
+CommunityEx 0.3.44 uses schema 24. Rehearse on an isolated installation, test recovery and arrange independent review before deployment. The built-in checks cover specific controls and cannot establish that a deployment meets a legal, regulatory or organizational requirement.
 
 ## Deployment boundaries
 
@@ -216,7 +216,7 @@ Treat the optional [Commerce history](COMMERCE-IMPORT.md) and its backups as pri
 
 ## Operational checks
 
-1. Pause traffic and workers. Take a recovery copy with the installed version. A first connection from newer code can upgrade an older SQLite schema. Follow the [upgrade guide](UPGRADE.md) before moving to schema 23.
+1. Pause traffic and workers. Take a recovery copy with the installed version. A first connection from newer code can upgrade an older SQLite schema. Follow the [upgrade guide](UPGRADE.md) before moving to schema 24.
 2. For SQLite, back up to a new protected file with `php console.php backup PATH`. For server databases, use the engine’s native backup tools and preserve the matching private configuration. Preserve linked libraries, native upload folders, path configuration, authenticator and audit keys, and applicable private operational keys separately. Test an isolated restore.
 3. For a manual upgrade, set `CX_DATA` to the intended private directory. Run `php console.php upgrade-existing --backup-confirmed` from the new release, then `php console.php check` and compare source totals. Run `php tests.php` in an isolated checkout. Check denied access through search, direct links, private messages, profiles, files and notifications using separate roles.
 4. Measure a representative workload on the intended host. SQLite serializes writers. Keep the original system available for rollback until cutover is accepted.

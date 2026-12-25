@@ -156,6 +156,8 @@ function topic(int $id,bool $writing=false,bool $reply=true): array {
     $t=one('SELECT * FROM topics WHERE id=?',[$id]);
     ensure($t && (int)$t['hidden']!==PostApprovals::TRASH && (!$t['hidden'] || $staff),'Topic not found.',404);
     board($t['board'],$writing,$reply);
+    $t['manual_lock']=(bool)$t['locked'];
+    $t['locked']=(int)TopicLocks::locked($t,time());
     if ($writing) ensure(!$t['archived'] && (!$t['locked']||$staff),'This topic is closed.',403);
     return $t;
 }

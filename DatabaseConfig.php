@@ -252,6 +252,29 @@ final class DatabaseConfig {
         }
     }
 
+    private static function migrate23(PDO $db,string $site): void {
+        $mysql=isMysql($db);
+        if (!$mysql) $db->beginTransaction();
+        try {
+            // MySQL commits ALTER independently. On a retry accept only the
+            // signed field we expect, since -1 exempts a topic from expiry.
+            $column=$mysql?$db->query("SELECT column_type,is_nullable,column_default,extra
+                FROM information_schema.columns WHERE table_schema=DATABASE()
+                AND table_name='topics' AND column_name='lock_at'")->fetch(PDO::FETCH_NUM):false;
+            if ($column) {
+                ensure(preg_match('/^bigint(?:\(\d+\))?$/iD',$column[0]) && $column[1]==='NO'
+                    && (string)$column[2]==='0' && $column[3]==='','Unexpected topic expiry column.',503);
+            } else $db->exec('ALTER TABLE topics ADD COLUMN lock_at BIGINT NOT NULL DEFAULT 0');
+            $change=$db->prepare('UPDATE cx_install SET schema_version=24 WHERE id=1 AND site=? AND schema_version=23');
+            $change->execute([$site]);
+            ensure($change->rowCount()===1,'Database upgrade conflict.',503);
+            if (!$mysql) $db->commit();
+        } catch (Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
+            throw $e;
+        }
+    }
+
     public static function installReplyLinks(PDO $db,bool $restore): void {
         foreach (self::replySchema(isMysql($db)) as $ddl) $db->exec($ddl);
         if ($restore) {
@@ -396,6 +419,10 @@ final class DatabaseConfig {
             }
             if ($upgrade && PHP_SAPI==='cli' && (int)$row['schema_version']===22) {
                 self::migrate22($db,$c['site']);
+                $row=$db->query('SELECT site,schema_version FROM cx_install WHERE id=1')->fetch();
+            }
+            if ($upgrade && PHP_SAPI==='cli' && (int)$row['schema_version']===23) {
+                self::migrate23($db,$c['site']);
                 $row=$db->query('SELECT site,schema_version FROM cx_install WHERE id=1')->fetch();
             }
             ensure($row && hash_equals($c['site'],$row['site']) && (int)$row['schema_version']===DATABASE_SCHEMA_VERSION,

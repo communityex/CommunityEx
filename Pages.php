@@ -250,6 +250,8 @@ function topicsPage(string $route,int $id,string $title): void {
     ProfileTiles::prepare(array_column($list,'author'));
     echo '<section class="card list">';
     if (!$list) echo '<p class="empty">'.cxHtml('No topics found.').'</p>';
+    $lockDays=TopicLocks::days();
+    $now=time();
     foreach ($list as $t):
         if ($trash) {
             echo '<article class="row line"><div class="grow"><strong>'.esc($t['title']).'</strong> · #'.(int)$t['id'].'</div>'.
@@ -257,7 +259,7 @@ function topicsPage(string $route,int $id,string $title): void {
             continue;
         }
         ?><article class="row line topic-line"><?=avatar($t['username']??'Guest',$t['author']??0)?><div class="grow">
-        <a class="subject" href="?p=topic&amp;id=<?=$t['id']?>"><?=$t['pinned']?icon('pin',16):''?><?=$t['locked']?icon('lock',15):''?><?=esc($t['title'])?></a>
+        <a class="subject" href="?p=topic&amp;id=<?=$t['id']?>"><?=$t['pinned']?icon('pin',16):''?><?=TopicLocks::locked($t,$now,$lockDays)?'<span title="'.cxHtml('Locked').'">'.icon('lock',15).'</span>':''?><?=esc($t['title'])?></a>
         <?php if ($t['featured']) echo '<span class="badge">★ '.cxHtml('Featured').'</span>';
         if($t['hidden']) echo '<span class="badge">'.cxHtml(PostApprovals::label($t)).'</span>';
         if ($t['solved']) echo solutionLink((int)$t['answer']);?>
@@ -268,7 +270,7 @@ function topicsPage(string $route,int $id,string $title): void {
     <?php endforeach;echo '</section>'; pagination($pages);
 }
 function editorPage(string $route,int $id): void {
-    global $staff;
+    global $staff,$admin;
     $uid=member();
     echo '<div class="narrow card pad">';
     if ($route==='edit') {
@@ -293,6 +295,7 @@ function editorPage(string $route,int $id): void {
         similarTopicsComposer();
         AddonFields::form();
         pollEditor();
+        if ($admin) TopicLocks::controls();
         $uploads=array_filter(array_keys($choices),static fn($id)=>forumAttachmentAllowed((int)$id,true));
         editor($review?'Submit topic for approval':'Publish topic',attachmentBoards:$uploads);
     }
@@ -339,8 +342,12 @@ function watchDiscussion(string $kind,int $id): never {
         hash_equals(discussionWatchKey($kind,$id),$_SERVER['HTTP_X_COMMUNITYEX_WATCH']),'Reload this page.',403);
     // Perform the same authorization checks on every poll and again when
     // loading content. Checking for activity alone never advances read state.
-    if ($kind==='topic') $topic=topic($id);
-    else threadFor($id);
+    if ($kind==='topic') {
+        $topic=topic($id);
+        // Also send the lock state on unchanged (204) polls so a member with
+        // a draft can see a deadline pass without losing the draft.
+        header('X-CommunityEx-Topic-Locked: '.(int)$topic['locked']);
+    } else threadFor($id);
     header('X-Robots-Tag: noindex, nofollow');
     header('Content-Type: application/json; charset=UTF-8');
     $after=$_SERVER['HTTP_X_COMMUNITYEX_AFTER']??'';
@@ -421,6 +428,8 @@ function discussion(array $t,bool $refresh=false,bool $showSimilar=true): void {
         $tools.=discussionChoice('bookmark',$id,(bool)$marks['saved']);
     }
     if (!$managed && !$t['hidden']) $tools.=addonRender('topic.actions',['topic'=>$t]);
+    if (!$admin && AdminSession::eligible() && !$managed && !$t['archived'] && !$t['manual_lock'])
+        $tools.='<a class="btn soft" href="?p=topic&amp;id='.$id.'&amp;schedule=1#topic-lock">'.icon('lock',15).cxHtml('Schedule lock').'</a>';
     if ($write) $tools.='<a class="btn primary" data-reply-jump href="#reply">'.icon('reply',17).cxHtml('Reply').'</a>';
     titleBar($t['title'],$tools);
     if (!$t['hidden']) AddonFields::display($id);
@@ -431,13 +440,19 @@ function discussion(array $t,bool $refresh=false,bool $showSimilar=true): void {
     <span><?=icon('eye',16)?><?=number_format($t['views'])?> <?=cxHtml('views')?></span>
     <?php if ($t['answer'] && value('SELECT 1 FROM posts WHERE topic=? AND id=? AND hidden=0',[$id,$t['answer']])) echo solutionLink((int)$t['answer']);?>
     <?php if ($t['tags']!==''):?><span><?=esc($t['tags'])?></span><?php endif;?></p>
-    <?php if ($staff && !$managed):?><details class="mod"><summary><?=cxHtml('Moderator tools')?></summary><div class="tools">
+    <?php if (!$managed && !$t['archived']):?>
+    <p class="muted" data-topic-lock role="status" <?=$t['locked']?'':'hidden'?>><?=icon('lock',15)?> <?=cxHtml('This topic is locked.')?></p>
+    <?php if (!$t['locked'] && $t['lock_at']>0):?>
+    <p class="muted" data-lock-date><?=icon('calendar',15)?> <?=cxHtml('Locks on {date}',['date'=>siteDate('M j, Y · H:i:s T',(int)$t['lock_at'])])?></p>
+    <?php endif; endif;?>
+    <?php $scheduling=$admin && ($_GET['schedule']??'')==='1';
+    if ($staff && !$managed):?><details class="mod"<?=$scheduling?' open':''?>><summary><?=cxHtml('Moderator tools')?></summary><div class="tools">
     <?php foreach (['locked'=>['Lock','Unlock'],'pinned'=>['Pin','Unpin'],'featured'=>['Feature','Unfeature'],'hidden'=>['Hide','Restore']] as $key=>$labels) echo actionBtn($key,$id,$labels[(int)(bool)$t[$key]]);
     if ($admin) echo '<details><summary>'.cxHtml('Delete topic').'</summary>'.form('trash-topic',$id).
         '<label><input type="checkbox" name="confirm" value="trash" required> Move this discussion and all replies to the forum trash. Files will be retained.</label>'.
         '<button class="soft">'.cxHtml('Move to trash').'</button></form></details>';
     if ($admin && !value('SELECT 1 FROM posts WHERE topic=? AND hidden=2 LIMIT 1',[$id])) echo form('move',$id,'row').'<select name="board" aria-label="'.cxHtml('Destination').'">'.options(boardChoices(),$b['id']).'</select><button class="soft">'.cxHtml('Move').'</button></form>';?>
-    </div></details><?php endif;
+    </div><?php if ($admin && !$t['archived'] && !$t['manual_lock']) TopicLocks::controls($t,$scheduling);?></details><?php endif;
     if (!$managed) pollPanel($t,$write);
     if ($t['hidden']) echo '<p class="notice">'.cxHtml($managed?PostApprovals::label($t):'Hidden topic').'</p>';
     if ($t['pinned']) echo '<span class="badge">'.cxHtml('Pinned').'</span>';
@@ -507,7 +522,7 @@ function discussion(array $t,bool $refresh=false,bool $showSimilar=true): void {
     echo '</div>';
     if ($refresh) return;
     if ($write) {
-        echo '<section class="card pad" id="reply">'.form('reply',$id);
+        echo '<section class="card pad" id="reply"'.($staff?'':' data-respect-lock').'>'.form('reply',$id);
         $review=PostApprovals::required('replies');
         if ($review) echo '<p class="notice">An administrator must approve your reply before other members can see it.</p>';
         $uploads=forumAttachmentAllowed((int)$b['id'],true)?[(int)$b['id']]:[];

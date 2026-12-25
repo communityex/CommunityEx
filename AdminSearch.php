@@ -60,6 +60,7 @@ final class AdminSearch {
         ['appearance','theme-import','Import theme','style design json'],
         ['guard','signup-notices','Signup notices','terms of use privacy policy acceptance registration'],
         ['general','social-sign-in','Social sign-in','login oauth google github facebook'],
+        ['general','topic-locks','Auto-lock topics','automatic autolock close expiry expire scheduled inactivity inactive old posts replies days'],
         ['email','mail-transport','Delivery method','smtp tls host port mail server'],
         ['email','mail-design','Email design','branding layout html preview plain text template'],
         ['email','mail-updates','Email updates','alerts notifications subscribed topics'],

@@ -1,6 +1,6 @@
 # CommunityEx developer manual
 
-**CommunityEx 0.3.43 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
+**CommunityEx 0.3.44 release** · [Administrator manual](ADMINISTRATOR.md) · [Install](README.md#install-communityex) · [Security](SECURITY.md)
 
 Run `php showcase.php --check` to build and validate the [sample forum](SHOWCASE.md) without listening on a port. [DemoSample.php](DemoSample.php) seeds the fictional discussions and [DemoShowcase.php](DemoShowcase.php) adds the project guides and Exchange design. The loopback router and its assets are independent of the production entry point.
 
@@ -126,6 +126,8 @@ A new block has no saved position until creation. `pageLayoutPreview()` in `Page
 
 ## Standalone donation goals
 
+Schema 24 adds `topics.lock_at`. [TopicLocks.php](TopicLocks.php) interprets zero as the site inactivity rule, -1 as exempt and a positive value as a UTC deadline. The database `locked` flag retains manual and imported locks. Use `topic()` for the effective state, including when authorizing writes under the existing transaction. For lists, load the policy once and pass the same time and policy to `TopicLocks::locked()` for every row. Run `php TopicLockTests.php` to exercise permissions, time zones, moderation and expiry.
+
 Schema 23 adds `donation_goals` and `donation_gifts`. `DatabaseConfig::installDonationGoals()` calls `restoreDonationGoals()` to recover missing closed goals from the private commerce archive. Only gifts matching the source goal and currency contribute to its opening balance. Repeating the restoration leaves existing goals intact.
 
 `donationGive()` in `Donations.php` links a one-time order to a goal using a unique request key. Keep the signed review, amount validation and replay checks together. `donationGoalTotal()` includes the opening amount and completed manual orders or matching paid live transactions. A donation block must still pass the store and goal checks in `donationGoalCard()`. Run `php DonationTests.php`, `php CommerceImportTests.php` and `php PageLayoutTests.php` after changes. Verify payment provider behavior separately in a sandbox.
@@ -156,7 +158,7 @@ Read the [chat guide](CHAT.md), then follow [ChatViews.php](ChatViews.php) and [
 
 Run changes through the normal POST gate and `chatChange()` inside `atomic()`. The client acknowledges the last displayed message using a separate form. Keep the read cursor monotonic and verify the message belongs to that room. Background poll, read and typing traffic must not extend the authenticated session. A direct chat uses the inbox's conversation allowance when opened for the first time and its message allowance on each send.
 
-[ChatSchema.php](ChatSchema.php) provisions storage during a fresh installation or via `php console.php chat-setup` on an upgraded site. Run it outside a MySQL write transaction. Core schema 23 does not imply that chat storage exists. Check `chatInstalled()` before using optional tables. Apply retention on reads, exports and cleanup. Include changes in the [erasure review](PRIVACY-ERASURE.md) and test preservation holds.
+[ChatSchema.php](ChatSchema.php) provisions storage during a fresh installation or via `php console.php chat-setup` on an upgraded site. Run it outside a MySQL write transaction. Core schema 24 does not imply that chat storage exists. Check `chatInstalled()` before using optional tables. Apply retention on reads, exports and cleanup. Include changes in the [erasure review](PRIVACY-ERASURE.md) and test preservation holds.
 
 ## Add a small feature
 

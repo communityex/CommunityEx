@@ -64,6 +64,36 @@ function sqlTestImport(string $dir): void {
     verifyDatabase();
 }
 
+// Only run against this suite's freshly installed server fixture. A genuine
+// 23 -> 24 migration must preserve imported locks and keep schedules off.
+function sqlTestTopicExpiry(string $password): void {
+    global $db;
+    $topics=rows('SELECT id,locked,lock_at FROM topics ORDER BY id');
+    check($topics && !value('SELECT COUNT(*) FROM topics WHERE lock_at<>0')
+        && databaseSchemaVersion($db)===DATABASE_SCHEMA_VERSION && password_verify($password,value('SELECT password FROM users WHERE id=1')),
+        'newly imported topics inherit the site policy');
+    if (isServerDb($db)) {
+        check(DatabaseConfig::matches(dataDir()),'disposable topic migration fixture');
+        $db->exec('ALTER TABLE topics DROP COLUMN lock_at');
+        $db->exec('UPDATE cx_install SET schema_version=23 WHERE id=1');
+        rejects(fn()=>connect(),'selected database and application version');
+        if (isMysql($db)) {
+            $db->exec('ALTER TABLE topics ADD COLUMN lock_at BIGINT UNSIGNED NOT NULL DEFAULT 0');
+            rejects(fn()=>connect(upgradeServer:true),'Unexpected topic expiry column');
+            check(databaseSchemaVersion($db)===23,'reject unsigned topic override on interrupted upgrade');
+            $db->exec('ALTER TABLE topics DROP COLUMN lock_at');
+        }
+        child(['upgrade-existing','--backup-confirmed']);
+        check(databaseSchemaVersion($db)===DATABASE_SCHEMA_VERSION && rows('SELECT id,locked,lock_at FROM topics ORDER BY id')===$topics,
+            'topic lock migration preserves imported topics');
+    }
+    foreach ([-1,4102444800,0] as $stamp) {
+        query('UPDATE topics SET lock_at=? WHERE id=?',[$stamp,$topics[0]['id']]);
+        check(value('SELECT lock_at FROM topics WHERE id=?',[$topics[0]['id']])===$stamp,
+            'signed topic expiry and post-2038 deadlines round trip');
+    }
+}
+
 // Exercise an interrupted 20 -> 21 migration only inside this run's new,
 // disposable server database. The two ALTERs and receipt CREATE have committed.
 function sqlTestReceiptRetry(string $password): void {
@@ -472,6 +502,20 @@ function sqlTestForum(string $base,#[SensitiveParameter] string $password): void
     check(str_contains($reader->request($url),'&lt;em&gt;sun&lt;/em&gt;'),'escaped post');
     check($views()===$before+1 && $read()===$first && $seen()>1,'GET records one topic view, first read and member activity');
     check(str_contains($owner->request($url),'Clear skies'),'published signature survives a stale edit');
+    $schedule=['id'=>$topic,'lock_mode'=>'after','lock_amount'=>'3','lock_unit'=>'hour'];
+    $reader->action('topic-lock-schedule',$schedule,403);
+    $start=time();
+    $owner->action('topic-lock-schedule',$schedule);
+    $at=value('SELECT lock_at FROM topics WHERE id=?',[$topic]);
+    check($at>=$start+10800 && $at<=time()+10800 && str_contains($reader->request($url),'value="reply"'),
+        'future topic expiry accepted without closing replies early');
+    query('UPDATE topics SET lock_at=? WHERE id=?',[time(),$topic]);
+    $reader->action('reply',['id'=>$topic,'body'=>'Late reply'],403);
+    check(!str_contains($reader->request($url),'value="reply"') && value('SELECT COUNT(*) FROM posts WHERE topic=?',[$topic])===1,
+        'expired topic closes replies and rejects stale forms');
+    $owner->action('topic-lock-schedule',['id'=>$topic,'lock_mode'=>'default']);
+    check(value('SELECT lock_at FROM topics WHERE id=?',[$topic])===0 && str_contains($reader->request($url),'value="reply"'),
+        'clearing a topic expiry restores the site policy');
     $ballot=['id'=>$topic,'choices[0]'=>'0'];
     $owner->action('poll-vote',$ballot);
     $reader->action('poll-vote',$ballot);
@@ -725,6 +769,7 @@ function sqlTestRun(bool $sqlite): void {
         check(password_verify($password,value("SELECT password FROM users WHERE role='admin'")),'CLI administrator password');
         child(['check']);
         sqlTestImport($dir);
+        sqlTestTopicExpiry($password);
         if ($pdoDriver==='mysql') {
             sqlTestReceiptRetry($password);
             require_once __DIR__.'/MysqlWritesTests.php';
